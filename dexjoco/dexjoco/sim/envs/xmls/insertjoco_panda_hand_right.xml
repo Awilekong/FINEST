@@ -1,0 +1,307 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="insertjoco_panda_hand_right">
+  <compiler angle="radian" autolimits="true" />
+  <option timestep=".002" noslip_iterations="5" noslip_tolerance="0" />
+  <default>
+    <default class="panda_right">
+      <joint armature="0.1" damping="1" axis="0 0 1" range="-2.8973 2.8973" />
+      <default class="panda/visual_right">
+        <geom type="mesh" contype="0" conaffinity="0" group="2" />
+      </default>
+      <default class="panda/collision_right">
+        <geom type="mesh" group="3" />
+      </default>
+      <site size="0.001" rgba="0.5 0.5 0.5 0.3" group="4" />
+    </default>
+  </default>
+  <asset>
+    <material name="white_right" rgba="1 1 1 1" />
+    <material name="off_white_right" rgba="0.901961 0.921569 0.929412 1" />
+    <material name="dark_grey_right" rgba="0.25 0.25 0.25 1" />
+    <material name="green_right" rgba="0 1 0 1" />
+    <material name="light_blue_right" rgba="0.039216 0.541176 0.780392 1" />
+    <material name="metal_right" rgba="0.58 0.58 0.58 1" />
+    <material name="silicone_right" rgba="0.1882 0.1882 0.1882 1" />
+    <material name="gray_right" rgba="0.4627 0.4627 0.4627 1" />
+    <material name="black_right" rgba="0.149 0.149 0.149 1" />
+    <mesh name="link0_c_right" file="franka_emika_panda/assets/link0.stl" />
+    <mesh name="link1_c_right" file="franka_emika_panda/assets/link1.stl" />
+    <mesh name="link2_c_right" file="franka_emika_panda/assets/link2.stl" />
+    <mesh name="link3_c_right" file="franka_emika_panda/assets/link3.stl" />
+    <mesh name="link4_c_right" file="franka_emika_panda/assets/link4.stl" />
+    <mesh name="link5_c0_right" file="franka_emika_panda/assets/link5_collision_0.obj" />
+    <mesh name="link5_c1_right" file="franka_emika_panda/assets/link5_collision_1.obj" />
+    <mesh name="link5_c2_right" file="franka_emika_panda/assets/link5_collision_2.obj" />
+    <mesh name="link6_c_right" file="franka_emika_panda/assets/link6.stl" />
+    <mesh name="link7_c_right" file="franka_emika_panda/assets/link7.stl" />
+    <mesh file="franka_emika_panda/assets/link0_0.obj" name="link0_0_right" />
+    <mesh file="franka_emika_panda/assets/link0_1.obj" name="link0_1_right" />
+    <mesh file="franka_emika_panda/assets/link0_2.obj" name="link0_2_right" />
+    <mesh file="franka_emika_panda/assets/link0_3.obj" name="link0_3_right" />
+    <mesh file="franka_emika_panda/assets/link0_4.obj" name="link0_4_right" />
+    <mesh file="franka_emika_panda/assets/link0_5.obj" name="link0_5_right" />
+    <mesh file="franka_emika_panda/assets/link0_7.obj" name="link0_7_right" />
+    <mesh file="franka_emika_panda/assets/link0_8.obj" name="link0_8_right" />
+    <mesh file="franka_emika_panda/assets/link0_9.obj" name="link0_9_right" />
+    <mesh file="franka_emika_panda/assets/link0_10.obj" name="link0_10_right" />
+    <mesh file="franka_emika_panda/assets/link0_11.obj" name="link0_11_right" />
+    <mesh file="franka_emika_panda/assets/link1.obj" name="link1_right" />
+    <mesh file="franka_emika_panda/assets/link2.obj" name="link2_right" />
+    <mesh file="franka_emika_panda/assets/link3_0.obj" name="link3_0_right" />
+    <mesh file="franka_emika_panda/assets/link3_1.obj" name="link3_1_right" />
+    <mesh file="franka_emika_panda/assets/link3_2.obj" name="link3_2_right" />
+    <mesh file="franka_emika_panda/assets/link3_3.obj" name="link3_3_right" />
+    <mesh file="franka_emika_panda/assets/link4_0.obj" name="link4_0_right" />
+    <mesh file="franka_emika_panda/assets/link4_1.obj" name="link4_1_right" />
+    <mesh file="franka_emika_panda/assets/link4_2.obj" name="link4_2_right" />
+    <mesh file="franka_emika_panda/assets/link4_3.obj" name="link4_3_right" />
+    <mesh file="franka_emika_panda/assets/link5_0.obj" name="link5_0_right" />
+    <mesh file="franka_emika_panda/assets/link5_1.obj" name="link5_1_right" />
+    <mesh file="franka_emika_panda/assets/link5_2.obj" name="link5_2_right" />
+    <mesh file="franka_emika_panda/assets/link6_0.obj" name="link6_0_right" />
+    <mesh file="franka_emika_panda/assets/link6_1.obj" name="link6_1_right" />
+    <mesh file="franka_emika_panda/assets/link6_2.obj" name="link6_2_right" />
+    <mesh file="franka_emika_panda/assets/link6_3.obj" name="link6_3_right" />
+    <mesh file="franka_emika_panda/assets/link6_4.obj" name="link6_4_right" />
+    <mesh file="franka_emika_panda/assets/link6_5.obj" name="link6_5_right" />
+    <mesh file="franka_emika_panda/assets/link6_6.obj" name="link6_6_right" />
+    <mesh file="franka_emika_panda/assets/link6_7.obj" name="link6_7_right" />
+    <mesh file="franka_emika_panda/assets/link6_8.obj" name="link6_8_right" />
+    <mesh file="franka_emika_panda/assets/link6_9.obj" name="link6_9_right" />
+    <mesh file="franka_emika_panda/assets/link6_10.obj" name="link6_10_right" />
+    <mesh file="franka_emika_panda/assets/link6_11.obj" name="link6_11_right" />
+    <mesh file="franka_emika_panda/assets/link6_12.obj" name="link6_12_right" />
+    <mesh file="franka_emika_panda/assets/link6_13.obj" name="link6_13_right" />
+    <mesh file="franka_emika_panda/assets/link6_14.obj" name="link6_14_right" />
+    <mesh file="franka_emika_panda/assets/link6_15.obj" name="link6_15_right" />
+    <mesh file="franka_emika_panda/assets/link6_16.obj" name="link6_16_right" />
+    <mesh file="franka_emika_panda/assets/link7_0.obj" name="link7_0_right" />
+    <mesh file="franka_emika_panda/assets/link7_1.obj" name="link7_1_right" />
+    <mesh file="franka_emika_panda/assets/link7_2.obj" name="link7_2_right" />
+    <mesh file="franka_emika_panda/assets/link7_3.obj" name="link7_3_right" />
+    <mesh file="franka_emika_panda/assets/link7_4.obj" name="link7_4_right" />
+    <mesh file="franka_emika_panda/assets/link7_5.obj" name="link7_5_right" />
+    <mesh file="franka_emika_panda/assets/link7_6.obj" name="link7_6_right" />
+    <mesh file="franka_emika_panda/assets/link7_7.obj" name="link7_7_right" />
+    <mesh name="pedestal_right" file="rethink_mount/pedestal.stl" />
+    <mesh name="hand_c_right" file="franka_emika_panda/assets/hand.stl" />
+    <mesh name="hand_0_right" file="franka_emika_panda/assets/hand_0.obj" />
+    <mesh name="hand_1_right" file="franka_emika_panda/assets/hand_1.obj" />
+    <mesh name="hand_2_right" file="franka_emika_panda/assets/hand_2.obj" />
+    <mesh name="hand_3_right" file="franka_emika_panda/assets/hand_3.obj" />
+    <mesh name="hand_4_right" file="franka_emika_panda/assets/hand_4.obj" />
+    <mesh name="finger_0_right" file="franka_emika_panda/assets/finger_0.obj" />
+    <mesh name="finger_1_right" file="franka_emika_panda/assets/finger_1.obj" />
+  </asset>
+  <worldbody>
+    <body name="base_right" pos="-0.8 -0.4 0.924">
+      <body name="controller_box_right" pos="0 0 0">
+        <inertial diaginertia="1.71363 1.27988 0.809981" mass="46.64" pos="-0.325 0 -0.38" />
+        <geom pos="-0.325 0 -0.38" size="0.11 0.2 0.265" type="box" name="controller_box_col_right" group="3" />
+      </body>
+      <body name="pedestal_feet_right" pos="0 0 0">
+        <inertial diaginertia="8.16095 9.59375 15.0785" mass="167.09" pos="-0.1225 0 -0.758" />
+        <geom pos="-0.1225 0 -0.758" size="0.385 0.35 0.155" type="box" name="pedestal_feet_col_right" group="3" />
+      </body>
+      <body name="torso_right" pos="0 0 0">
+        <inertial diaginertia="1e-08 1e-08 1e-08" mass="0.0001" pos="0 0 0" />
+        <geom conaffinity="0" contype="0" group="1" pos="0 0 -0.05" size="0.05 0.05 0.05" type="box" name="torso_vis_right" rgba="0.2 0.2 0.2 1" />
+      </body>
+      <body name="pedestal_right" pos="0 0 0">
+        <inertial diaginertia="6.0869 5.81635 4.20915" mass="60.864" pos="0 0 0" quat="0.659267 -0.259505 -0.260945 0.655692" />
+        <geom conaffinity="0" contype="0" group="1" mesh="pedestal_right" type="mesh" name="pedestal_vis_right" rgba="0.2 0.2 0.2 1" />
+        <geom pos="-0.02 0 -0.29" rgba="0.2 0.2 0.2 1" size="0.18 0.31" type="cylinder" name="pedestal_col_right" group="3" />
+      </body>
+      <body name="world_frame_right" pos="0 0 0">
+      </body>
+      <body name="link0_right" childclass="panda_right" pos="0.05 0 0">
+        <inertial mass="0.629769" pos="0 0 0" fullinertia="0.00315 0.00388 0.004285 8.2904e-7 0.00015 8.2299e-6" />
+        <geom mesh="link0_0_right" material="off_white_right" class="panda/visual_right" />
+        <geom mesh="link0_1_right" material="dark_grey_right" class="panda/visual_right" />
+        <geom mesh="link0_2_right" material="off_white_right" class="panda/visual_right" />
+        <geom mesh="link0_3_right" material="dark_grey_right" class="panda/visual_right" />
+        <geom mesh="link0_4_right" material="off_white_right" class="panda/visual_right" />
+        <geom mesh="link0_5_right" material="dark_grey_right" class="panda/visual_right" />
+        <geom mesh="link0_7_right" material="white_right" class="panda/visual_right" />
+        <geom mesh="link0_8_right" material="white_right" class="panda/visual_right" />
+        <geom mesh="link0_9_right" material="dark_grey_right" class="panda/visual_right" />
+        <geom mesh="link0_10_right" material="off_white_right" class="panda/visual_right" />
+        <geom mesh="link0_11_right" material="white_right" class="panda/visual_right" />
+        <geom mesh="link0_c_right" class="panda/collision_right" />
+        <body name="link1_right" pos="0 0 0.333">
+          <inertial mass="4.970684" pos="0.003875 0.002081 -0.04762" fullinertia="0.70337 0.70661 0.0091170 -0.00013900 0.0067720 0.019169" />
+          <joint name="joint1_right" />
+          <site name="joint1_right" />
+          <geom material="white_right" mesh="link1_right" class="panda/visual_right" />
+          <geom mesh="link1_c_right" class="panda/collision_right" />
+          <body name="link2_right" quat="1 -1 0 0">
+            <inertial mass="0.646926" pos="-0.003141 -0.02872 0.003495" fullinertia="0.0079620 2.8110e-2 2.5995e-2 -3.925e-3 1.0254e-2 7.04e-4" />
+            <joint name="joint2_right" range="-1.7628 1.7628" />
+            <site name="joint2_right" />
+            <geom material="white_right" mesh="link2_right" class="panda/visual_right" />
+            <geom mesh="link2_c_right" class="panda/collision_right" />
+            <body name="link3_right" pos="0 -0.316 0" quat="1 1 0 0">
+              <inertial mass="3.228604" pos="2.7518e-2 3.9252e-2 -6.6502e-2" fullinertia="3.7242e-2 3.6155e-2 1.083e-2 -4.761e-3 -1.1396e-2 -1.2805e-2" />
+              <joint name="joint3_right" />
+              <site name="joint3_right" />
+              <geom mesh="link3_0_right" material="white_right" class="panda/visual_right" />
+              <geom mesh="link3_1_right" material="white_right" class="panda/visual_right" />
+              <geom mesh="link3_2_right" material="white_right" class="panda/visual_right" />
+              <geom mesh="link3_3_right" material="dark_grey_right" class="panda/visual_right" />
+              <geom mesh="link3_c_right" class="panda/collision_right" />
+              <body name="link4_right" pos="0.0825 0 0" quat="1 1 0 0">
+                <inertial mass="3.587895" pos="-5.317e-2 1.04419e-1 2.7454e-2" fullinertia="2.5853e-2 1.9552e-2 2.8323e-2 7.796e-3 -1.332e-3 8.641e-3" />
+                <joint name="joint4_right" range="-3.0718 -0.0698" />
+                <site name="joint4_right" />
+                <geom mesh="link4_0_right" material="white_right" class="panda/visual_right" />
+                <geom mesh="link4_1_right" material="white_right" class="panda/visual_right" />
+                <geom mesh="link4_2_right" material="dark_grey_right" class="panda/visual_right" />
+                <geom mesh="link4_3_right" material="white_right" class="panda/visual_right" />
+                <geom mesh="link4_c_right" class="panda/collision_right" />
+                <body name="link5_right" pos="-0.0825 0.384 0" quat="1 -1 0 0">
+                  <inertial mass="1.225946" pos="-1.1953e-2 4.1065e-2 -3.8437e-2" fullinertia="3.5549e-2 2.9474e-2 8.627e-3 -2.117e-3 -4.037e-3 2.29e-4" />
+                  <joint name="joint5_right" />
+                  <site name="joint5_right" />
+                  <geom mesh="link5_0_right" material="dark_grey_right" class="panda/visual_right" />
+                  <geom mesh="link5_1_right" material="white_right" class="panda/visual_right" />
+                  <geom mesh="link5_2_right" material="white_right" class="panda/visual_right" />
+                  <geom mesh="link5_c0_right" class="panda/collision_right" />
+                  <geom mesh="link5_c1_right" class="panda/collision_right" />
+                  <geom mesh="link5_c2_right" class="panda/collision_right" />
+                  <body name="link6_right" quat="1 1 0 0">
+                    <inertial mass="1.666555" pos="6.0149e-2 -1.4117e-2 -1.0517e-2" fullinertia="1.964e-3 4.354e-3 5.433e-3 1.09e-4 -1.158e-3 3.41e-4" />
+                    <joint name="joint6_right" range="-0.0175 3.7525" />
+                    <site name="joint6_right" />
+                    <geom mesh="link6_0_right" material="off_white_right" class="panda/visual_right" />
+                    <geom mesh="link6_1_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_2_right" material="dark_grey_right" class="panda/visual_right" />
+                    <geom mesh="link6_3_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_4_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_5_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_6_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_7_right" material="light_blue_right" class="panda/visual_right" />
+                    <geom mesh="link6_8_right" material="light_blue_right" class="panda/visual_right" />
+                    <geom mesh="link6_9_right" material="dark_grey_right" class="panda/visual_right" />
+                    <geom mesh="link6_10_right" material="dark_grey_right" class="panda/visual_right" />
+                    <geom mesh="link6_11_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_12_right" material="green_right" class="panda/visual_right" />
+                    <geom mesh="link6_13_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_14_right" material="dark_grey_right" class="panda/visual_right" />
+                    <geom mesh="link6_15_right" material="dark_grey_right" class="panda/visual_right" />
+                    <geom mesh="link6_16_right" material="white_right" class="panda/visual_right" />
+                    <geom mesh="link6_c_right" class="panda/collision_right" />
+                    <body name="link7_right" pos="0.088 0 0" quat="1 1 0 0">
+                      <inertial mass="7.35522e-01" pos="1.0517e-2 -4.252e-3 6.1597e-2" fullinertia="1.2516e-2 1.0027e-2 4.815e-3 -4.28e-4 -1.196e-3 -7.41e-4" />
+                      <joint name="joint7_right" />
+                      <site name="joint7_right" />
+                      <geom mesh="link7_0_right" material="white_right" class="panda/visual_right" />
+                      <geom mesh="link7_1_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_2_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_3_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_4_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_5_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_6_right" material="dark_grey_right" class="panda/visual_right" />
+                      <geom mesh="link7_7_right" material="white_right" class="panda/visual_right" />
+                      <geom mesh="link7_c_right" class="panda/collision_right" />
+                      <body name="attachment_right" pos="0 0 0.107" quat="0.3826834 0 0 0.9238795">
+                        <camera name="handcam_rgb_right" pos="0.14 0.03 0.04" fovy="60" quat="-0.353553 0.612372 -0.612372 0.353553" />
+                        <site name="attachment_site_right" quat="0 0 0 1" />
+                        <body name="panda_hand_right" quat="0 0 0 1">
+                          <site name="pinch_right" pos="0 0 0.1035" size="0.005" rgba="0.9 0.9 0.9 1" />
+                          <inertial mass="0.73" pos="-0.01 0 0.03" diaginertia="0.001 0.0025 0.0017" />
+                          <geom mesh="hand_0_right" material="off_white_right" class="panda/visual_right" />
+                          <geom mesh="hand_1_right" material="black_right" class="panda/visual_right" />
+                          <geom mesh="hand_2_right" material="black_right" class="panda/visual_right" />
+                          <geom mesh="hand_3_right" material="white_right" class="panda/visual_right" />
+                          <geom mesh="hand_4_right" material="off_white_right" class="panda/visual_right" />
+                          <geom mesh="hand_c_right" class="panda/collision_right" />
+                          <body name="left_finger_right" pos="0 0 0.0584">
+                            <inertial mass="0.015" pos="0 0 0" diaginertia="2.375e-6 2.375e-6 7.5e-7" />
+                            <joint name="finger_joint1_right" axis="0 1 0" type="slide" range="0 0.04" damping="5" />
+                            <geom mesh="finger_0_right" material="off_white_right" class="panda/visual_right" />
+                            <geom mesh="finger_1_right" material="black_right" class="panda/visual_right" />
+                            <geom mesh="finger_0_right" class="panda/collision_right" />
+                            <geom type="box" size="0.0085 0.004 0.0085" pos="0 0.0055 0.0445" group="3" />
+                            <geom type="box" size="0.003 0.002 0.003" pos="0.0055 0.002 0.05" group="3" />
+                            <geom type="box" size="0.003 0.002 0.003" pos="-0.0055 0.002 0.05" group="3" />
+                            <geom type="box" size="0.003 0.002 0.0035" pos="0.0055 0.002 0.0395" group="3" />
+                            <geom type="box" size="0.003 0.002 0.0035" pos="-0.0055 0.002 0.0395" group="3" />
+                          </body>
+                          <body name="right_finger_right" pos="0 0 0.0584" quat="0 0 0 1">
+                            <inertial mass="0.015" pos="0 0 0" diaginertia="2.375e-6 2.375e-6 7.5e-7" />
+                            <joint name="finger_joint2_right" axis="0 1 0" type="slide" range="0 0.04" damping="5" />
+                            <geom mesh="finger_0_right" material="off_white_right" class="panda/visual_right" />
+                            <geom mesh="finger_1_right" material="black_right" class="panda/visual_right" />
+                            <geom mesh="finger_0_right" class="panda/collision_right" />
+                            <geom type="box" size="0.0085 0.004 0.0085" pos="0 0.0055 0.0445" group="3" />
+                            <geom type="box" size="0.003 0.002 0.003" pos="0.0055 0.002 0.05" group="3" />
+                            <geom type="box" size="0.003 0.002 0.003" pos="-0.0055 0.002 0.05" group="3" />
+                            <geom type="box" size="0.003 0.002 0.0035" pos="0.0055 0.002 0.0395" group="3" />
+                            <geom type="box" size="0.003 0.002 0.0035" pos="-0.0055 0.002 0.0395" group="3" />
+                          </body>
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="panda_hand_right" body2="left_finger_right" />
+    <exclude body1="panda_hand_right" body2="right_finger_right" />
+  </contact>
+  <tendon>
+    <fixed name="split_right">
+      <joint joint="finger_joint1_right" coef="0.5" />
+      <joint joint="finger_joint2_right" coef="0.5" />
+    </fixed>
+  </tendon>
+  <equality>
+    <joint joint1="finger_joint1_right" joint2="finger_joint2_right" solimp="0.95 0.99 0.001" solref="0.005 1" />
+  </equality>
+  <actuator>
+    <motor class="panda_right" name="actuator1_right" joint="joint1_right" ctrlrange="-87 87" />
+    <motor class="panda_right" name="actuator2_right" joint="joint2_right" ctrlrange="-87 87" />
+    <motor class="panda_right" name="actuator3_right" joint="joint3_right" ctrlrange="-87 87" />
+    <motor class="panda_right" name="actuator4_right" joint="joint4_right" ctrlrange="-87 87" />
+    <motor class="panda_right" name="actuator5_right" joint="joint5_right" ctrlrange="-12 12" />
+    <motor class="panda_right" name="actuator6_right" joint="joint6_right" ctrlrange="-12 12" />
+    <motor class="panda_right" name="actuator7_right" joint="joint7_right" ctrlrange="-12 12" />
+    <position name="gripper_actuator_right" tendon="split_right" kp="100" forcerange="-100 100" ctrlrange="0 0.04" />
+  </actuator>
+  <sensor>
+    <jointpos name="panda/joint1_pos_right" joint="joint1_right" />
+    <jointpos name="panda/joint2_pos_right" joint="joint2_right" />
+    <jointpos name="panda/joint3_pos_right" joint="joint3_right" />
+    <jointpos name="panda/joint4_pos_right" joint="joint4_right" />
+    <jointpos name="panda/joint5_pos_right" joint="joint5_right" />
+    <jointpos name="panda/joint6_pos_right" joint="joint6_right" />
+    <jointpos name="panda/joint7_pos_right" joint="joint7_right" />
+    <jointvel name="panda/joint1_vel_right" joint="joint1_right" />
+    <jointvel name="panda/joint2_vel_right" joint="joint2_right" />
+    <jointvel name="panda/joint3_vel_right" joint="joint3_right" />
+    <jointvel name="panda/joint4_vel_right" joint="joint4_right" />
+    <jointvel name="panda/joint5_vel_right" joint="joint5_right" />
+    <jointvel name="panda/joint6_vel_right" joint="joint6_right" />
+    <jointvel name="panda/joint7_vel_right" joint="joint7_right" />
+    <torque name="panda/joint1_torque_right" site="joint1_right" />
+    <torque name="panda/joint2_torque_right" site="joint2_right" />
+    <torque name="panda/joint3_torque_right" site="joint3_right" />
+    <torque name="panda/joint4_torque_right" site="joint4_right" />
+    <torque name="panda/joint5_torque_right" site="joint5_right" />
+    <torque name="panda/joint6_torque_right" site="joint6_right" />
+    <torque name="panda/joint7_torque_right" site="joint7_right" />
+    <force name="panda/wrist_force_right" site="attachment_site_right" />
+    <torque name="panda/wrist_torque_right" site="attachment_site_right" />
+    <framepos name="franka/flange_pos_right" objtype="site" objname="pinch_right" />
+    <framequat name="franka/flange_quat_right" objtype="site" objname="pinch_right" />
+    <framelinvel name="franka/flange_vel_right" objtype="site" objname="pinch_right" />
+    <jointpos name="panda/finger_joint1_pos_right" joint="finger_joint1_right" />
+    <jointpos name="panda/finger_joint2_pos_right" joint="finger_joint2_right" />
+  </sensor>
+</mujoco>
