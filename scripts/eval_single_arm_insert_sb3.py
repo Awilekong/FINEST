@@ -36,6 +36,14 @@ def _load_params(run_dir: Path) -> dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
+def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "controller_mode": params.get("controller_mode", "mujoco_opspace"),
+        "controller_preset": params.get("controller_preset", "current"),
+        "gripper_hold_width": params.get("gripper_hold_width", None),
+    }
+
+
 def _import_recurrent_ppo():
     try:
         from sb3_contrib import RecurrentPPO
@@ -94,6 +102,18 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "tip_to_socket_z": float(info.get("tip_to_socket_z", np.nan)),
         "root_to_socket_xy": float(info.get("root_to_socket_xy", np.nan)),
         "root_to_socket_z": float(info.get("root_to_socket_z", np.nan)),
+        "peg_tilt_deg": float(info.get("peg_tilt_deg", np.nan)),
+        "peg_angvel_norm": float(info.get("peg_angvel_norm", np.nan)),
+        "finger_peg_max_penetration": float(info.get("finger_peg_max_penetration", np.nan)),
+        "hand_socket_max_penetration": float(info.get("hand_socket_max_penetration", np.nan)),
+        "peg_socket_max_penetration": float(info.get("peg_socket_max_penetration", np.nan)),
+        "arm_tau_norm": float(info.get("arm_tau_norm", np.nan)),
+        "arm_tau_max_abs": float(info.get("arm_tau_max_abs", np.nan)),
+        "action_norm": float(info.get("action_norm", np.nan)),
+        "action_delta_norm": float(info.get("action_delta_norm", np.nan)),
+        "controller_mode": info.get("controller_mode", ""),
+        "controller_preset": info.get("controller_preset", ""),
+        "gripper_hold_width": float(info.get("gripper_hold_width", np.nan)),
     }
 
 
@@ -110,6 +130,18 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "tip_to_socket_z",
         "root_to_socket_xy",
         "root_to_socket_z",
+        "peg_tilt_deg",
+        "peg_angvel_norm",
+        "finger_peg_max_penetration",
+        "hand_socket_max_penetration",
+        "peg_socket_max_penetration",
+        "arm_tau_norm",
+        "arm_tau_max_abs",
+        "action_norm",
+        "action_delta_norm",
+        "controller_mode",
+        "controller_preset",
+        "gripper_hold_width",
     ]
     with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -158,6 +190,7 @@ def _rollout_trained(
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
+        **_controller_kwargs(params),
     )
     vec_path = run_dir / "vecnormalize.pkl"
     if vec_path.is_file():
@@ -204,12 +237,14 @@ def _rollout_random(
     max_steps: int | None,
     cameras: Sequence[str],
     seed: int,
+    controller_kwargs: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     vec = make_vec_env(
         num_envs=1,
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
+        **(controller_kwargs or {}),
     )
     env = vec.envs[0]
     raw_env = _unwrap_env(env)
@@ -247,6 +282,7 @@ def evaluate_checkpoint(
     output_dir = Path(output_dir) if output_dir is not None else run_dir / "eval"
     output_dir.mkdir(parents=True, exist_ok=True)
     cameras = _parse_cameras(cameras)
+    params = _load_params(run_dir)
 
     rows = _rollout_trained(
         run_dir=run_dir,
@@ -265,6 +301,7 @@ def evaluate_checkpoint(
                 max_steps=max_steps,
                 cameras=cameras,
                 seed=seed + 10_000,
+                controller_kwargs=_controller_kwargs(params),
             )
         )
     _write_metrics(output_dir, rows)

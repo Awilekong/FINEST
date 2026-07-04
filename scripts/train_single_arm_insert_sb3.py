@@ -16,6 +16,7 @@ from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
+from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 
 
@@ -29,7 +30,14 @@ def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _make_single_env(seed: int, camera_keys: Sequence[str], render_mode: str):
+def _make_single_env(
+    seed: int,
+    camera_keys: Sequence[str],
+    render_mode: str,
+    controller_mode: str = "mujoco_opspace",
+    controller_preset: str = "current",
+    gripper_hold_width: float | None = None,
+):
     def _init():
         config = CONFIG_MAPPING["bimanual_assembly_single"]()
         env = config.get_environment(
@@ -37,6 +45,9 @@ def _make_single_env(seed: int, camera_keys: Sequence[str], render_mode: str):
             render_mode=render_mode,
             seed=seed,
             camera_keys=tuple(camera_keys),
+            controller_mode=controller_mode,
+            controller_preset=controller_preset,
+            gripper_hold_width=gripper_hold_width,
         )
         return Monitor(env)
 
@@ -49,9 +60,19 @@ def make_vec_env(
     vec_env: str = "subproc",
     camera_keys: Sequence[str] = DEFAULT_CAMERAS,
     render_mode: str = "rgb_array",
+    controller_mode: str = "mujoco_opspace",
+    controller_preset: str = "current",
+    gripper_hold_width: float | None = None,
 ):
     env_fns = [
-        _make_single_env(seed=seed + rank, camera_keys=camera_keys, render_mode=render_mode)
+        _make_single_env(
+            seed=seed + rank,
+            camera_keys=camera_keys,
+            render_mode=render_mode,
+            controller_mode=controller_mode,
+            controller_preset=controller_preset,
+            gripper_hold_width=gripper_hold_width,
+        )
         for rank in range(num_envs)
     ]
     if vec_env == "dummy":
@@ -149,6 +170,13 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
     parser.add_argument("--gae-lambda", type=float, default=0.95)
     parser.add_argument("--clip-range", type=float, default=0.2)
     parser.add_argument("--target-kl", type=float, default=0.008)
+    parser.add_argument("--controller-mode", choices=assembly_env._RL_CONTROLLER_MODES, default="mujoco_opspace")
+    parser.add_argument(
+        "--controller-preset",
+        choices=tuple(sorted(assembly_env._RL_CONTROLLER_PRESETS)),
+        default="current",
+    )
+    parser.add_argument("--gripper-hold-width", type=float, default=None)
     parser.add_argument("--checkpoint-freq", type=int, default=25_000)
     parser.add_argument("--progress-bar", dest="progress_bar", action="store_true")
     parser.add_argument("--no-progress-bar", dest="progress_bar", action="store_false")
@@ -166,6 +194,9 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
         seed=args.seed,
         vec_env=args.vec_env,
         camera_keys=_parse_cameras(args.cameras),
+        controller_mode=args.controller_mode,
+        controller_preset=args.controller_preset,
+        gripper_hold_width=args.gripper_hold_width,
     )
     env = VecNormalize(
         env,

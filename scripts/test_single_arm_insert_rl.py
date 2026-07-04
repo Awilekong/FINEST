@@ -109,6 +109,27 @@ def _max_hand_socket_penetration(env):
     return max_penetration
 
 
+def _max_finger_peg_penetration(env):
+    base = _base(env)
+    model = base._model
+    data = base._data
+    peg_body_id = model.body("industreal_round_peg_8mm").id
+    finger_body_ids = {
+        model.body("left_finger").id,
+        model.body("right_finger").id,
+    }
+    max_penetration = 0.0
+    for i in range(data.ncon):
+        contact = data.contact[i]
+        body1 = int(model.geom_bodyid[contact.geom1])
+        body2 = int(model.geom_bodyid[contact.geom2])
+        if (body1 in finger_body_ids and body2 == peg_body_id) or (
+            body2 in finger_body_ids and body1 == peg_body_id
+        ):
+            max_penetration = max(max_penetration, max(0.0, -float(contact.dist)))
+    return max_penetration
+
+
 def _peg_gravcomp(env):
     base = _base(env)
     return float(base._model.body_gravcomp[base._peg_body_id])
@@ -126,6 +147,19 @@ def _scripted_insert_action(env, target_rel_z):
         1.0,
     )
     return action
+
+
+_STABILITY_INFO_KEYS = (
+    "peg_tilt_deg",
+    "peg_angvel_norm",
+    "finger_peg_max_penetration",
+    "hand_socket_max_penetration",
+    "peg_socket_max_penetration",
+    "arm_tau_norm",
+    "arm_tau_max_abs",
+    "action_norm",
+    "action_delta_norm",
+)
 
 
 def test_asset_geometry_matches_isaaclab_one_point_five_scale():
@@ -156,6 +190,70 @@ def test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame():
         base = _base(env)
         assert np.isclose(base._fixed_pos_obs_frame[2], _hole_collision_top_z(env), atol=1.0e-6)
         assert 0.010 <= _tip_to_hole_collision_top_z(env) <= 0.025
+    finally:
+        env.close()
+
+
+def test_info_reports_stability_metrics():
+    env = _make_env(seed=19)
+    try:
+        env.reset(seed=19)
+        _, reward, terminated, truncated, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert np.isfinite(reward)
+        assert terminated is False
+        assert truncated is False
+        for key in _STABILITY_INFO_KEYS:
+            assert key in info
+            assert np.isfinite(info[key])
+        assert info["controller_mode"] == "mujoco_opspace"
+        assert info["controller_preset"] == "current"
+        assert np.isclose(info["gripper_hold_width"], assembly_env._RL_GRIPPER_CLOSED_WIDTH)
+    finally:
+        env.close()
+
+
+def test_controller_modes_step_and_report_torque_limits():
+    cases = (
+        ("mujoco_opspace", "current"),
+        ("isaaclab_jt", "isaaclab_default"),
+    )
+    for controller_mode, controller_preset in cases:
+        env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+            policy_mode=True,
+            render_mode="rgb_array",
+            seed=29,
+            controller_mode=controller_mode,
+            controller_preset=controller_preset,
+        )
+        try:
+            obs, _ = env.reset(seed=29)
+            assert obs.shape == (19,)
+            action = np.zeros(env.action_space.shape, dtype=np.float32)
+            for _ in range(10):
+                obs, reward, terminated, truncated, info = env.step(action)
+                assert obs.shape == (19,)
+                assert np.isfinite(obs).all()
+                assert np.isfinite(reward)
+                assert info["controller_mode"] == controller_mode
+                assert info["controller_preset"] == controller_preset
+                assert np.isfinite(info["arm_tau_norm"])
+                assert np.isfinite(info["arm_tau_max_abs"])
+                if controller_mode == "isaaclab_jt":
+                    assert info["arm_tau_max_abs"] <= assembly_env._RL_ISAACLAB_TORQUE_LIMIT + 1.0e-6
+                if terminated or truncated:
+                    break
+        finally:
+            env.close()
+
+
+def test_finger_peg_penetration_metric_detects_current_overclosed_grasp():
+    env = _make_env(seed=31)
+    try:
+        env.reset(seed=31)
+        _, _, _, _, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        measured = _max_finger_peg_penetration(env)
+        assert np.isclose(info["finger_peg_max_penetration"], measured)
+        assert info["finger_peg_max_penetration"] > 0.001
     finally:
         env.close()
 
@@ -264,6 +362,9 @@ def test_success_pose_uses_isaaclab_base_frame():
 def main():
     test_asset_geometry_matches_isaaclab_one_point_five_scale()
     test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
+    test_info_reports_stability_metrics()
+    test_controller_modes_step_and_report_torque_limits()
+    test_finger_peg_penetration_metric_detects_current_overclosed_grasp()
     test_reset_starts_with_peg_held_above_socket()
     test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand()
     test_scripted_insert_does_not_eject_physical_grasp()

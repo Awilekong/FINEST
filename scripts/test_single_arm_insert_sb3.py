@@ -8,6 +8,7 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import numpy as np
+import yaml
 
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 
@@ -55,11 +56,22 @@ def test_sb3_tiny_learn_saves_model_and_vecnormalize():
                 "dummy",
                 "--run-dir",
                 str(run_dir),
+                "--controller-mode",
+                "isaaclab_jt",
+                "--controller-preset",
+                "isaaclab_default",
+                "--gripper-hold-width",
+                "0.0",
             ]
         )
         assert (run_dir / "model.zip").is_file()
         assert (run_dir / "vecnormalize.pkl").is_file()
         assert (run_dir / "params.yaml").is_file()
+        with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
+            params = yaml.safe_load(f)
+        assert params["controller_mode"] == "isaaclab_jt"
+        assert params["controller_preset"] == "isaaclab_default"
+        assert params["gripper_hold_width"] == 0.0
 
 
 def test_eval_checkpoint_writes_metrics_curve_and_videos():
@@ -106,6 +118,10 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
             header = next(csv.reader(f))
         assert "root_to_socket_xy" in header
         assert "root_to_socket_z" in header
+        assert "peg_tilt_deg" in header
+        assert "finger_peg_max_penetration" in header
+        assert "peg_socket_max_penetration" in header
+        assert "arm_tau_max_abs" in header
 
 
 def test_recurrent_ppo_model_can_be_constructed():

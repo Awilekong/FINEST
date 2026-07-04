@@ -68,6 +68,23 @@ _RL_RESET_ORI_GAINS = (20.0, 20.0, 20.0)
 _RL_ROLLOUT_POS_GAINS = (200.0, 200.0, 200.0)
 _RL_ROLLOUT_ORI_GAINS = (60.0, 60.0, 60.0)
 _RL_OPSPACE_DAMPING_RATIO = 1.0
+_RL_CONTROLLER_MODES = ("mujoco_opspace", "isaaclab_jt")
+_RL_CONTROLLER_PRESETS = {
+    "current": (_RL_ROLLOUT_POS_GAINS, _RL_ROLLOUT_ORI_GAINS),
+    "isaaclab_default": ((100.0, 100.0, 100.0), (30.0, 30.0, 30.0)),
+    "soft": ((75.0, 75.0, 75.0), (20.0, 20.0, 20.0)),
+}
+_RL_ISAACLAB_RESET_PROP_GAINS = np.asarray(
+    [300.0, 300.0, 300.0, 20.0, 20.0, 20.0],
+    dtype=np.float64,
+)
+_RL_ISAACLAB_DEFAULT_DOF_POS = np.asarray(
+    [-1.3003, -0.4015, 1.1791, -2.1493, 0.4001, 1.9425, 0.4754],
+    dtype=np.float64,
+)
+_RL_ISAACLAB_NULLSPACE_STIFFNESS = 10.0
+_RL_ISAACLAB_NULLSPACE_DAMPING = 6.3246
+_RL_ISAACLAB_TORQUE_LIMIT = 100.0
 _RL_PEG_GRASP_LOCAL = np.asarray([0.0, 0.0, 0.0645], dtype=np.float64)
 _RL_PEG_TIP_LOCAL = np.asarray([0.0, 0.0, 0.0045], dtype=np.float64)
 _RL_PEG_GRASP_TO_TIP = float(np.linalg.norm(_RL_PEG_TIP_LOCAL - _RL_PEG_GRASP_LOCAL))
@@ -675,10 +692,31 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     """Low-dimensional single-arm peg insertion environment for RL."""
 
     def __init__(self, *args, **kwargs):
+        controller_mode = kwargs.pop("controller_mode", "mujoco_opspace")
+        controller_preset = kwargs.pop("controller_preset", "current")
+        gripper_hold_width = kwargs.pop("gripper_hold_width", None)
+        if controller_mode not in _RL_CONTROLLER_MODES:
+            valid = ", ".join(_RL_CONTROLLER_MODES)
+            raise ValueError(f"Unknown controller_mode={controller_mode!r}; expected one of: {valid}.")
+        if controller_preset not in _RL_CONTROLLER_PRESETS:
+            valid = ", ".join(sorted(_RL_CONTROLLER_PRESETS))
+            raise ValueError(f"Unknown controller_preset={controller_preset!r}; expected one of: {valid}.")
+
         kwargs.setdefault("image_obs", False)
         kwargs.setdefault("camera_keys", ("front",))
         kwargs.setdefault("render_mode", "rgb_array")
         super().__init__(*args, bimanual=False, **kwargs)
+
+        rollout_pos_gains, rollout_ori_gains = _RL_CONTROLLER_PRESETS[controller_preset]
+        self._controller_mode = str(controller_mode)
+        self._controller_preset = str(controller_preset)
+        self._rollout_pos_gains = tuple(float(v) for v in rollout_pos_gains)
+        self._rollout_ori_gains = tuple(float(v) for v in rollout_ori_gains)
+        self._gripper_hold_width = (
+            _RL_GRIPPER_CLOSED_WIDTH
+            if gripper_hold_width is None
+            else float(np.clip(gripper_hold_width, 0.0, _GRIPPER_HOME_WIDTH))
+        )
 
         self.action_space = spaces.Box(
             low=-np.ones((_RL_ACTION_DIM,), dtype=np.float32),
@@ -696,12 +734,22 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self.peg_grasp_site_id = self._model.site("industreal_round_peg_8mm_rl_grasp_site").id
         self.peg_tip_site_id = self._model.site("industreal_round_peg_8mm_insert_tip_site").id
         self.socket_site_id = self._model.site("industreal_tray_insert_round_peg_8mm_socket_site").id
+        self._hand_body_ids = {
+            self._model.body("panda_hand").id,
+            self._model.body("left_finger").id,
+            self._model.body("right_finger").id,
+        }
+        self._finger_body_ids = {
+            self._model.body("left_finger").id,
+            self._model.body("right_finger").id,
+        }
         self._max_episode_steps = int(np.ceil(self._time_limit / self.control_dt))
         if not np.isfinite(self._max_episode_steps) or self._max_episode_steps <= 0:
             self._max_episode_steps = 500
 
         self._actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
         self._prev_actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
+        self._last_arm_tau = np.zeros((len(self._panda_dof_ids["single"]),), dtype=np.float64)
         self._ee_linvel = np.zeros((3,), dtype=np.float64)
         self._ee_angvel = np.zeros((3,), dtype=np.float64)
         self._prev_fingertip_pos = np.zeros((3,), dtype=np.float64)
@@ -847,23 +895,101 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def _apply_peg_gravity_compensation(self) -> None:
         self._data.qfrc_applied[:] = 0.0
 
+    def _arm_mass_matrix(self, dof_ids: np.ndarray) -> np.ndarray:
+        full_mass = np.zeros((self._model.nv, self._model.nv), dtype=np.float64)
+        try:
+            mujoco.mj_fullM(self._model, self._data, full_mass)
+        except TypeError:
+            mujoco.mj_fullM(self._model, full_mass, self._data.qM)
+        return full_mass[np.ix_(dof_ids, dof_ids)]
+
+    def _site_jacobian(self, site_id: int, dof_ids: np.ndarray) -> np.ndarray:
+        jac_pos = np.zeros((3, self._model.nv), dtype=np.float64)
+        jac_rot = np.zeros((3, self._model.nv), dtype=np.float64)
+        mujoco.mj_jacSite(self._model, self._data, jac_pos, jac_rot, site_id)
+        return np.concatenate([jac_pos[:, dof_ids], jac_rot[:, dof_ids]], axis=0)
+
+    def _mujoco_opspace_torque(self, reset_controller: bool) -> np.ndarray:
+        pos_gains = _RL_RESET_POS_GAINS if reset_controller else self._rollout_pos_gains
+        ori_gains = _RL_RESET_ORI_GAINS if reset_controller else self._rollout_ori_gains
+        return opspace(
+            model=self._model,
+            data=self._data,
+            site_id=self._site_ids["single"],
+            dof_ids=self._panda_dof_ids["single"],
+            pos=self._data.mocap_pos[self._mocap_ids["single"]],
+            ori=self._data.mocap_quat[self._mocap_ids["single"]],
+            joint=_PANDA_HOME,
+            gravity_comp=True,
+            pos_gains=pos_gains,
+            ori_gains=ori_gains,
+            damping_ratio=_RL_OPSPACE_DAMPING_RATIO,
+        )
+
+    def _isaaclab_prop_gains(self, reset_controller: bool) -> np.ndarray:
+        if reset_controller:
+            return _RL_ISAACLAB_RESET_PROP_GAINS.copy()
+        return np.asarray((*self._rollout_pos_gains, *self._rollout_ori_gains), dtype=np.float64)
+
+    def _isaaclab_deriv_gains(self, reset_controller: bool) -> np.ndarray:
+        gains = 2.0 * np.sqrt(self._isaaclab_prop_gains(reset_controller))
+        if reset_controller:
+            gains[3:] /= 10.0
+        return gains
+
+    def _isaaclab_jt_torque(self, reset_controller: bool) -> np.ndarray:
+        dof_ids = self._panda_dof_ids["single"]
+        qpos_ids = self._panda_qpos_ids["single"]
+        site_id = self._site_ids["single"]
+        jac = self._site_jacobian(site_id, dof_ids)
+
+        target_pos = self._data.mocap_pos[self._mocap_ids["single"]]
+        target_quat = self._data.mocap_quat[self._mocap_ids["single"]]
+        target_rot = self._quat_to_rot(target_quat / max(np.linalg.norm(target_quat), 1.0e-8))
+        current_pos = self._data.site_xpos[site_id].copy()
+        current_rot = R.from_matrix(self._data.site_xmat[site_id].reshape((3, 3)))
+
+        qvel = self._data.qvel[dof_ids].copy()
+        site_vel = jac @ qvel
+        pose_error = np.concatenate(
+            [
+                target_pos - current_pos,
+                (target_rot * current_rot.inv()).as_rotvec(),
+            ],
+            axis=0,
+        )
+        prop_gains = self._isaaclab_prop_gains(reset_controller)
+        deriv_gains = self._isaaclab_deriv_gains(reset_controller)
+        task_wrench = prop_gains * pose_error - deriv_gains * site_vel
+        tau = jac.T @ task_wrench
+
+        mass = self._arm_mass_matrix(dof_ids)
+        qpos = self._data.qpos[qpos_ids].copy()
+        joint_dist = (_RL_ISAACLAB_DEFAULT_DOF_POS - qpos + np.pi) % (2.0 * np.pi) - np.pi
+        u_null = _RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist - _RL_ISAACLAB_NULLSPACE_DAMPING * qvel
+        mass_inv = np.linalg.pinv(mass, rcond=1.0e-6)
+        task_mass_inv = jac @ mass_inv @ jac.T
+        task_mass = np.linalg.pinv(task_mass_inv, rcond=1.0e-4)
+        jac_bar = mass_inv @ jac.T @ task_mass
+        nullspace_filter = np.eye(len(dof_ids), dtype=np.float64) - jac.T @ jac_bar.T
+        tau = tau + nullspace_filter @ (mass @ u_null)
+
+        tau = tau + self._data.qfrc_bias[dof_ids]
+        return np.clip(tau, -_RL_ISAACLAB_TORQUE_LIMIT, _RL_ISAACLAB_TORQUE_LIMIT)
+
+    def _compute_arm_torque(self, reset_controller: bool = False) -> np.ndarray:
+        if self._controller_mode == "mujoco_opspace":
+            return self._mujoco_opspace_torque(reset_controller)
+        if self._controller_mode == "isaaclab_jt":
+            return self._isaaclab_jt_torque(reset_controller)
+        raise RuntimeError(f"Unsupported controller_mode={self._controller_mode!r}.")
+
     def _close_gripper_and_settle(self) -> None:
         for _ in range(max(1, int(0.25 / self.physics_dt))):
-            tau = opspace(
-                model=self._model,
-                data=self._data,
-                site_id=self._site_ids["single"],
-                dof_ids=self._panda_dof_ids["single"],
-                pos=self._data.mocap_pos[self._mocap_ids["single"]],
-                ori=self._data.mocap_quat[self._mocap_ids["single"]],
-                joint=_PANDA_HOME,
-                gravity_comp=True,
-                pos_gains=_RL_RESET_POS_GAINS,
-                ori_gains=_RL_RESET_ORI_GAINS,
-                damping_ratio=_RL_OPSPACE_DAMPING_RATIO,
-            )
+            tau = self._compute_arm_torque(reset_controller=True)
+            self._last_arm_tau = tau.copy()
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
-            self._set_gripper_width("single", _RL_GRIPPER_CLOSED_WIDTH)
+            self._set_gripper_width("single", self._gripper_hold_width)
             self._apply_peg_gravity_compensation()
             mujoco.mj_step(self._model, self._data)
         mujoco.mj_forward(self._model, self._data)
@@ -984,6 +1110,26 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         z_disp = float(peg_root[2] - socket_root[2])
         return xy_dist, z_disp
 
+    def _max_penetration_between_bodies(self, body_ids_a: set[int], body_ids_b: set[int]) -> float:
+        max_penetration = 0.0
+        for i in range(int(self._data.ncon)):
+            contact = self._data.contact[i]
+            body1 = int(self._model.geom_bodyid[int(contact.geom1)])
+            body2 = int(self._model.geom_bodyid[int(contact.geom2)])
+            if (body1 in body_ids_a and body2 in body_ids_b) or (
+                body2 in body_ids_a and body1 in body_ids_b
+            ):
+                max_penetration = max(max_penetration, max(0.0, -float(contact.dist)))
+        return float(max_penetration)
+
+    def _peg_tilt_deg(self) -> float:
+        alignment = float(np.clip(np.dot(self._peg_axis(), np.asarray([0.0, 0.0, -1.0])), -1.0, 1.0))
+        return float(np.rad2deg(np.arccos(alignment)))
+
+    def _peg_angvel_norm(self) -> float:
+        angvel = self._data.qvel[self._peg_qvel_adr + 3 : self._peg_qvel_adr + 6]
+        return float(np.linalg.norm(angvel))
+
     def _compute_success_metrics(self) -> bool:
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
@@ -1000,6 +1146,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def _compute_info(self, success: bool, reward: float) -> Dict[str, Any]:
         tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()
         root_to_socket_xy, root_to_socket_z = self._root_to_socket_metrics()
+        peg_body_ids = {int(self._peg_body_id)}
+        socket_body_ids = {int(self._socket_body_id)}
         return {
             "succeed": bool(success),
             "is_success": bool(success),
@@ -1009,6 +1157,27 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "tip_to_socket_z": tip_to_socket_z,
             "root_to_socket_xy": root_to_socket_xy,
             "root_to_socket_z": root_to_socket_z,
+            "peg_tilt_deg": self._peg_tilt_deg(),
+            "peg_angvel_norm": self._peg_angvel_norm(),
+            "finger_peg_max_penetration": self._max_penetration_between_bodies(
+                self._finger_body_ids,
+                peg_body_ids,
+            ),
+            "hand_socket_max_penetration": self._max_penetration_between_bodies(
+                self._hand_body_ids,
+                socket_body_ids,
+            ),
+            "peg_socket_max_penetration": self._max_penetration_between_bodies(
+                peg_body_ids,
+                socket_body_ids,
+            ),
+            "arm_tau_norm": float(np.linalg.norm(self._last_arm_tau)),
+            "arm_tau_max_abs": float(np.max(np.abs(self._last_arm_tau))),
+            "action_norm": float(np.linalg.norm(self._actions)),
+            "action_delta_norm": float(np.linalg.norm(self._actions - self._prev_actions)),
+            "controller_mode": self._controller_mode,
+            "controller_preset": self._controller_preset,
+            "gripper_hold_width": float(self._gripper_hold_width),
         }
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1039,22 +1208,11 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         target_pos, target_quat = self._target_pose_from_action(self._actions)
         self._data.mocap_pos[self._mocap_ids["single"]] = target_pos
         self._data.mocap_quat[self._mocap_ids["single"]] = target_quat
-        self._set_gripper_width("single", _RL_GRIPPER_CLOSED_WIDTH)
+        self._set_gripper_width("single", self._gripper_hold_width)
 
         for _ in range(self._n_substeps):
-            tau = opspace(
-                model=self._model,
-                data=self._data,
-                site_id=self._site_ids["single"],
-                dof_ids=self._panda_dof_ids["single"],
-                pos=self._data.mocap_pos[self._mocap_ids["single"]],
-                ori=self._data.mocap_quat[self._mocap_ids["single"]],
-                joint=_PANDA_HOME,
-                gravity_comp=True,
-                pos_gains=_RL_ROLLOUT_POS_GAINS,
-                ori_gains=_RL_ROLLOUT_ORI_GAINS,
-                damping_ratio=_RL_OPSPACE_DAMPING_RATIO,
-            )
+            tau = self._compute_arm_torque(reset_controller=False)
+            self._last_arm_tau = tau.copy()
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
             self._apply_peg_gravity_compensation()
             mujoco.mj_step(self._model, self._data)
