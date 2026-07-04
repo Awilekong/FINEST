@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import numpy as np
 
+from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 
 
@@ -80,6 +81,12 @@ def _peg_external_force_norm(env):
     return float(np.linalg.norm(base.data.qfrc_applied[peg_slice]))
 
 
+def _peg_qacc_max(env):
+    base = _base(env)
+    peg_slice = slice(base._peg_qvel_adr, base._peg_qvel_adr + 6)
+    return float(np.max(np.abs(base.data.qacc[peg_slice])))
+
+
 def _max_hand_socket_penetration(env):
     base = _base(env)
     model = base._model
@@ -105,6 +112,20 @@ def _max_hand_socket_penetration(env):
 def _peg_gravcomp(env):
     base = _base(env)
     return float(base._model.body_gravcomp[base._peg_body_id])
+
+
+def _scripted_insert_action(env, target_rel_z):
+    base = _base(env)
+    fingertip_pos = base.data.site_xpos[base.pinch_site_id].copy()
+    target_pos = base._fixed_pos_obs_frame.copy()
+    target_pos[2] += target_rel_z
+    action = np.zeros(env.action_space.shape, dtype=np.float32)
+    action[:3] = np.clip(
+        (target_pos - fingertip_pos) / assembly_env._RL_POS_ACTION_THRESHOLD,
+        -1.0,
+        1.0,
+    )
+    return action
 
 
 def test_asset_geometry_matches_isaaclab_one_point_five_scale():
@@ -177,6 +198,39 @@ def test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand():
         env.close()
 
 
+def test_scripted_insert_does_not_eject_physical_grasp():
+    env = _make_env(seed=2)
+    try:
+        env.reset(seed=2)
+        base = _base(env)
+        target_rel_z = float(assembly_env._RL_PEG_GRASP_LOCAL[2] - base._socket_top_local_z)
+        approach_rel_z = max(0.060, target_rel_z + assembly_env._RL_SOCKET_HEIGHT)
+
+        max_pinch_to_grasp = _pinch_to_grasp(env)
+        max_peg_qacc = _peg_qacc_max(env)
+        for step in range(500):
+            if step < 100:
+                rel_z = approach_rel_z
+            elif step < 350:
+                alpha = (step - 100) / 250.0
+                rel_z = approach_rel_z * (1.0 - alpha) + target_rel_z * alpha
+            else:
+                rel_z = target_rel_z
+            obs, reward, terminated, truncated, info = env.step(_scripted_insert_action(env, rel_z))
+            assert obs.shape == (19,)
+            assert np.isfinite(obs).all()
+            assert np.isfinite(reward)
+            max_pinch_to_grasp = max(max_pinch_to_grasp, _pinch_to_grasp(env))
+            max_peg_qacc = max(max_peg_qacc, _peg_qacc_max(env))
+            if terminated or truncated:
+                break
+
+        assert max_pinch_to_grasp <= 0.02
+        assert max_peg_qacc <= 1000.0
+    finally:
+        env.close()
+
+
 def test_reward_increases_for_near_success_geometry():
     env = _make_env(seed=13)
     try:
@@ -190,12 +244,31 @@ def test_reward_increases_for_near_success_geometry():
         env.close()
 
 
+def test_success_pose_uses_isaaclab_base_frame():
+    env = _make_env(seed=17)
+    try:
+        env.reset(seed=17)
+        base = _base(env)
+        base._set_peg_to_success_pose()
+        peg_root = base.data.xpos[base._peg_body_id]
+        socket_root = base.data.xpos[base._socket_body_id]
+
+        assert np.allclose(peg_root[:2], socket_root[:2], atol=1.0e-6)
+        assert np.isclose(peg_root[2] - socket_root[2], 0.0, atol=1.0e-6)
+        assert base._keypoint_distance() <= 1.0e-6
+        assert base._compute_success_metrics()
+    finally:
+        env.close()
+
+
 def main():
     test_asset_geometry_matches_isaaclab_one_point_five_scale()
     test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
     test_reset_starts_with_peg_held_above_socket()
     test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand()
+    test_scripted_insert_does_not_eject_physical_grasp()
     test_reward_increases_for_near_success_geometry()
+    test_success_pose_uses_isaaclab_base_frame()
 
 
 if __name__ == "__main__":

@@ -92,6 +92,8 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "keypoint_dist": float(info.get("keypoint_dist", np.nan)),
         "tip_to_socket_xy": float(info.get("tip_to_socket_xy", np.nan)),
         "tip_to_socket_z": float(info.get("tip_to_socket_z", np.nan)),
+        "root_to_socket_xy": float(info.get("root_to_socket_xy", np.nan)),
+        "root_to_socket_z": float(info.get("root_to_socket_z", np.nan)),
     }
 
 
@@ -106,6 +108,8 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "keypoint_dist",
         "tip_to_socket_xy",
         "tip_to_socket_z",
+        "root_to_socket_xy",
+        "root_to_socket_z",
     ]
     with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)

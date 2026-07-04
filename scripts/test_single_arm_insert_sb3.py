@@ -1,4 +1,5 @@
 import os
+import csv
 import sys
 import tempfile
 from pathlib import Path
@@ -101,6 +102,10 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         assert (eval_dir / "trained_wrist.mp4").is_file()
         assert (eval_dir / "random_front.mp4").is_file()
         assert (eval_dir / "random_wrist.mp4").is_file()
+        with (eval_dir / "eval_metrics.csv").open("r", encoding="utf-8", newline="") as f:
+            header = next(csv.reader(f))
+        assert "root_to_socket_xy" in header
+        assert "root_to_socket_z" in header
 
 
 def test_recurrent_ppo_model_can_be_constructed():

@@ -58,7 +58,16 @@ _RL_ROT_ACTION_THRESHOLD = np.asarray([0.097, 0.097, 0.097], dtype=np.float64)
 _RL_POS_ACTION_BOUNDS = np.asarray([0.05, 0.05, 0.12], dtype=np.float64)
 _RL_EMA_FACTOR = 0.2
 _RL_GRIPPER_CLOSED_WIDTH = 0.0
-_RL_GRIPPER_STIFFNESS = 1000.0
+_RL_PEG_DIAMETER = 0.0119
+_RL_GRIPPER_PREGRASP_WIDTH = _RL_PEG_DIAMETER * 1.25
+_RL_GRIPPER_STIFFNESS = 7500.0
+_RL_GRIPPER_DAMPING = 173.0
+_RL_GRIPPER_FORCE_LIMIT = 40.0
+_RL_RESET_POS_GAINS = (300.0, 300.0, 300.0)
+_RL_RESET_ORI_GAINS = (20.0, 20.0, 20.0)
+_RL_ROLLOUT_POS_GAINS = (200.0, 200.0, 200.0)
+_RL_ROLLOUT_ORI_GAINS = (60.0, 60.0, 60.0)
+_RL_OPSPACE_DAMPING_RATIO = 1.0
 _RL_PEG_GRASP_LOCAL = np.asarray([0.0, 0.0, 0.0645], dtype=np.float64)
 _RL_PEG_TIP_LOCAL = np.asarray([0.0, 0.0, 0.0045], dtype=np.float64)
 _RL_PEG_GRASP_TO_TIP = float(np.linalg.norm(_RL_PEG_TIP_LOCAL - _RL_PEG_GRASP_LOCAL))
@@ -737,6 +746,11 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         gripper_id = self._gripper_ctrl_ids["single"]
         self._model.actuator_gainprm[gripper_id, 0] = _RL_GRIPPER_STIFFNESS
         self._model.actuator_biasprm[gripper_id, 1] = -_RL_GRIPPER_STIFFNESS
+        self._model.actuator_biasprm[gripper_id, 2] = -_RL_GRIPPER_DAMPING
+        self._model.actuator_forcerange[gripper_id] = np.asarray(
+            [-_RL_GRIPPER_FORCE_LIMIT, _RL_GRIPPER_FORCE_LIMIT],
+            dtype=np.float64,
+        )
 
     def _randomize_table_height(self) -> None:
         self.delta_h = np.float64(self._random.uniform(0.0, 0.05))
@@ -776,6 +790,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         mujoco.mj_forward(self._model, self._data)
         self._data.mocap_pos[self._mocap_ids["single"]] = self._data.sensor("franka/flange_pos").data
         self._data.mocap_quat[self._mocap_ids["single"]] = self._data.sensor("franka/flange_quat").data
+
+    def _reset_single_robot_pregrasp(self) -> None:
+        self._reset_robot_home()
+        self._set_gripper_qpos("single", _RL_GRIPPER_PREGRASP_WIDTH)
 
     def _solve_ik_to_site_pose(self, target_pos: np.ndarray, target_quat: np.ndarray) -> bool:
         dof_ids = self._panda_dof_ids["single"]
@@ -840,8 +858,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
                 ori=self._data.mocap_quat[self._mocap_ids["single"]],
                 joint=_PANDA_HOME,
                 gravity_comp=True,
-                pos_gains=(400.0, 400.0, 400.0),
-                damping_ratio=4,
+                pos_gains=_RL_RESET_POS_GAINS,
+                ori_gains=_RL_RESET_ORI_GAINS,
+                damping_ratio=_RL_OPSPACE_DAMPING_RATIO,
             )
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
             self._set_gripper_width("single", _RL_GRIPPER_CLOSED_WIDTH)
@@ -871,7 +890,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._randomize_table_height()
         socket_yaw = self._randomize_socket_pose()
         self._fixed_pos_obs_noise = self._random.randn(3) * _RL_FIXED_POS_OBS_NOISE
-        self._reset_robot_home()
+        self._reset_single_robot_pregrasp()
 
         fixed_tip = self._fixed_pos_obs_frame.copy()
         ik_solved = False
@@ -886,7 +905,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             if ik_solved:
                 break
             if ik_attempt < 19:
-                self._reset_robot_home()
+                self._reset_single_robot_pregrasp()
 
         held_noise = self._random.uniform(-_RL_HELD_POS_NOISE, _RL_HELD_POS_NOISE)
         self._set_peg_pose_from_grasp(self._data.site_xpos[self.pinch_site_id], self._current_yaw, held_noise)
@@ -931,21 +950,24 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         axis = self._data.site_xpos[self.peg_tip_site_id] - self._data.site_xpos[self.peg_grasp_site_id]
         return axis / max(np.linalg.norm(axis), 1.0e-8)
 
+    def _body_rot(self, body_id: int) -> R:
+        return R.from_matrix(self._data.xmat[body_id].reshape((3, 3)))
+
     def _keypoint_distance(self) -> float:
-        peg_tip = self._data.site_xpos[self.peg_tip_site_id]
-        socket_tip = self._data.site_xpos[self.socket_site_id]
-        peg_axis = self._peg_axis()
-        target_axis = np.asarray([0.0, 0.0, -1.0], dtype=np.float64)
-        offsets = np.linspace(0.0, _RL_KEYPOINT_SCALE, _RL_NUM_KEYPOINTS)
-        held_keypoints = np.asarray([peg_tip - peg_axis * offset for offset in offsets])
-        target_keypoints = np.asarray([socket_tip - target_axis * offset for offset in offsets])
+        peg_pos = self._data.xpos[self._peg_body_id]
+        peg_rot = self._body_rot(self._peg_body_id)
+        socket_pos = self._data.xpos[self._socket_body_id]
+        socket_rot = self._body_rot(self._socket_body_id)
+        offsets = (np.linspace(0.0, 1.0, _RL_NUM_KEYPOINTS) - 0.5) * _RL_KEYPOINT_SCALE
+        held_keypoints = np.asarray([peg_pos + peg_rot.apply([0.0, 0.0, offset]) for offset in offsets])
+        target_keypoints = np.asarray([socket_pos + socket_rot.apply([0.0, 0.0, offset]) for offset in offsets])
         return float(np.linalg.norm(held_keypoints - target_keypoints, axis=1).mean())
 
     def _success_mask_for_threshold(self, height_fraction: float) -> bool:
-        peg_tip = self._data.site_xpos[self.peg_tip_site_id]
-        socket_tip = self._data.site_xpos[self.socket_site_id]
-        xy_dist = float(np.linalg.norm(peg_tip[:2] - socket_tip[:2]))
-        z_disp = float(peg_tip[2] - socket_tip[2])
+        peg_root = self._data.xpos[self._peg_body_id]
+        socket_root = self._data.xpos[self._socket_body_id]
+        xy_dist = float(np.linalg.norm(peg_root[:2] - socket_root[:2]))
+        z_disp = float(peg_root[2] - socket_root[2])
         return xy_dist < _RL_SUCCESS_XY_THRESHOLD and z_disp < _RL_SOCKET_HEIGHT * height_fraction
 
     def _tip_to_socket_metrics(self) -> tuple[float, float]:
@@ -953,6 +975,13 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         socket_tip = self._data.site_xpos[self.socket_site_id]
         xy_dist = float(np.linalg.norm(peg_tip[:2] - socket_tip[:2]))
         z_disp = float(peg_tip[2] - socket_tip[2])
+        return xy_dist, z_disp
+
+    def _root_to_socket_metrics(self) -> tuple[float, float]:
+        peg_root = self._data.xpos[self._peg_body_id]
+        socket_root = self._data.xpos[self._socket_body_id]
+        xy_dist = float(np.linalg.norm(peg_root[:2] - socket_root[:2]))
+        z_disp = float(peg_root[2] - socket_root[2])
         return xy_dist, z_disp
 
     def _compute_success_metrics(self) -> bool:
@@ -970,6 +999,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _compute_info(self, success: bool, reward: float) -> Dict[str, Any]:
         tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()
+        root_to_socket_xy, root_to_socket_z = self._root_to_socket_metrics()
         return {
             "succeed": bool(success),
             "is_success": bool(success),
@@ -977,6 +1007,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "keypoint_dist": float(self._keypoint_distance()),
             "tip_to_socket_xy": tip_to_socket_xy,
             "tip_to_socket_z": tip_to_socket_z,
+            "root_to_socket_xy": root_to_socket_xy,
+            "root_to_socket_z": root_to_socket_z,
         }
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1019,8 +1051,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
                 ori=self._data.mocap_quat[self._mocap_ids["single"]],
                 joint=_PANDA_HOME,
                 gravity_comp=True,
-                pos_gains=(400.0, 400.0, 400.0),
-                damping_ratio=4,
+                pos_gains=_RL_ROLLOUT_POS_GAINS,
+                ori_gains=_RL_ROLLOUT_ORI_GAINS,
+                damping_ratio=_RL_OPSPACE_DAMPING_RATIO,
             )
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
             self._apply_peg_gravity_compensation()
@@ -1042,9 +1075,11 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         return self._compute_observation(), reward, terminated, truncated, self._compute_info(success, reward)
 
     def _set_peg_to_success_pose(self) -> None:
-        socket_tip = self._data.site_xpos[self.socket_site_id].copy()
-        grasp_pos = socket_tip + np.asarray([0.0, 0.0, _RL_PEG_GRASP_TO_TIP], dtype=np.float64)
-        self._set_peg_pose_from_grasp(grasp_pos, self._current_yaw, np.zeros((3,), dtype=np.float64))
+        socket_root = self._data.xpos[self._socket_body_id].copy()
+        socket_quat = self._body_rot(self._socket_body_id).as_quat(scalar_first=True)
+        self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, socket_root, socket_quat)
+        self._peg_ori_pose = np.concatenate([socket_root, socket_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
 
 
 if __name__ == "__main__":
