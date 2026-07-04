@@ -63,6 +63,9 @@ _RL_GRIPPER_PREGRASP_WIDTH = _RL_PEG_DIAMETER * 1.25
 _RL_GRIPPER_STIFFNESS = 7500.0
 _RL_GRIPPER_DAMPING = 173.0
 _RL_GRIPPER_FORCE_LIMIT = 40.0
+_RL_PHYSICS_PROFILES = ("current", "noslip10", "soft_contact")
+_RL_SOFT_CONTACT_SOLREF = np.asarray([0.003, 1.0], dtype=np.float64)
+_RL_SOFT_CONTACT_SOLIMP = np.asarray([0.95, 0.99, 0.001], dtype=np.float64)
 _RL_RESET_POS_GAINS = (300.0, 300.0, 300.0)
 _RL_RESET_ORI_GAINS = (20.0, 20.0, 20.0)
 _RL_ROLLOUT_POS_GAINS = (200.0, 200.0, 200.0)
@@ -695,12 +698,19 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         controller_mode = kwargs.pop("controller_mode", "mujoco_opspace")
         controller_preset = kwargs.pop("controller_preset", "current")
         gripper_hold_width = kwargs.pop("gripper_hold_width", None)
+        gripper_stiffness = kwargs.pop("gripper_stiffness", _RL_GRIPPER_STIFFNESS)
+        gripper_damping = kwargs.pop("gripper_damping", _RL_GRIPPER_DAMPING)
+        gripper_force_limit = kwargs.pop("gripper_force_limit", _RL_GRIPPER_FORCE_LIMIT)
+        physics_profile = kwargs.pop("physics_profile", "current")
         if controller_mode not in _RL_CONTROLLER_MODES:
             valid = ", ".join(_RL_CONTROLLER_MODES)
             raise ValueError(f"Unknown controller_mode={controller_mode!r}; expected one of: {valid}.")
         if controller_preset not in _RL_CONTROLLER_PRESETS:
             valid = ", ".join(sorted(_RL_CONTROLLER_PRESETS))
             raise ValueError(f"Unknown controller_preset={controller_preset!r}; expected one of: {valid}.")
+        if physics_profile not in _RL_PHYSICS_PROFILES:
+            valid = ", ".join(_RL_PHYSICS_PROFILES)
+            raise ValueError(f"Unknown physics_profile={physics_profile!r}; expected one of: {valid}.")
 
         kwargs.setdefault("image_obs", False)
         kwargs.setdefault("camera_keys", ("front",))
@@ -717,6 +727,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             if gripper_hold_width is None
             else float(np.clip(gripper_hold_width, 0.0, _GRIPPER_HOME_WIDTH))
         )
+        self._gripper_stiffness = float(gripper_stiffness)
+        self._gripper_damping = float(gripper_damping)
+        self._gripper_force_limit = float(gripper_force_limit)
+        self._physics_profile = str(physics_profile)
 
         self.action_space = spaces.Box(
             low=-np.ones((_RL_ACTION_DIM,), dtype=np.float32),
@@ -743,6 +757,16 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             self._model.body("left_finger").id,
             self._model.body("right_finger").id,
         }
+        profile_geom_ids = {
+            int(self._peg_geom_id),
+            int(self._socket_bottom_geom_id),
+            *[int(gid) for gid in self._socket_wall_geom_ids],
+            *self._geom_ids_for_bodies(self._finger_body_ids),
+        }
+        self._physics_profile_geom_ids = np.asarray(sorted(profile_geom_ids), dtype=int)
+        self._profile_default_noslip_iterations = int(self._model.opt.noslip_iterations)
+        self._profile_default_geom_solref = self._model.geom_solref[self._physics_profile_geom_ids].copy()
+        self._profile_default_geom_solimp = self._model.geom_solimp[self._physics_profile_geom_ids].copy()
         self._max_episode_steps = int(np.ceil(self._time_limit / self.control_dt))
         if not np.isfinite(self._max_episode_steps) or self._max_episode_steps <= 0:
             self._max_episode_steps = 500
@@ -750,6 +774,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
         self._prev_actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
         self._last_arm_tau = np.zeros((len(self._panda_dof_ids["single"]),), dtype=np.float64)
+        self._last_step_wall_time = 0.0
+        self._last_mujoco_warning = False
         self._ee_linvel = np.zeros((3,), dtype=np.float64)
         self._ee_angvel = np.zeros((3,), dtype=np.float64)
         self._prev_fingertip_pos = np.zeros((3,), dtype=np.float64)
@@ -789,14 +815,39 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         random.seed(seed)
         np.random.seed(seed)
 
+    def _geom_ids_for_bodies(self, body_ids: set[int]) -> tuple[int, ...]:
+        return tuple(
+            int(gid)
+            for gid in range(self._model.ngeom)
+            if int(self._model.geom_bodyid[gid]) in body_ids
+        )
+
+    def _apply_physics_profile(self) -> None:
+        self._model.opt.noslip_iterations = self._profile_default_noslip_iterations
+        self._model.geom_solref[self._physics_profile_geom_ids] = self._profile_default_geom_solref
+        self._model.geom_solimp[self._physics_profile_geom_ids] = self._profile_default_geom_solimp
+
+        if self._physics_profile == "current":
+            return
+        if self._physics_profile == "noslip10":
+            self._model.opt.noslip_iterations = 10
+            return
+        if self._physics_profile == "soft_contact":
+            self._model.opt.noslip_iterations = 10
+            self._model.geom_solref[self._physics_profile_geom_ids] = _RL_SOFT_CONTACT_SOLREF
+            self._model.geom_solimp[self._physics_profile_geom_ids] = _RL_SOFT_CONTACT_SOLIMP
+            return
+        raise RuntimeError(f"Unsupported physics_profile={self._physics_profile!r}.")
+
     def _configure_single_rl_physics(self) -> None:
+        self._apply_physics_profile()
         self._model.body_gravcomp[self._peg_body_id] = 1.0
         gripper_id = self._gripper_ctrl_ids["single"]
-        self._model.actuator_gainprm[gripper_id, 0] = _RL_GRIPPER_STIFFNESS
-        self._model.actuator_biasprm[gripper_id, 1] = -_RL_GRIPPER_STIFFNESS
-        self._model.actuator_biasprm[gripper_id, 2] = -_RL_GRIPPER_DAMPING
+        self._model.actuator_gainprm[gripper_id, 0] = self._gripper_stiffness
+        self._model.actuator_biasprm[gripper_id, 1] = -self._gripper_stiffness
+        self._model.actuator_biasprm[gripper_id, 2] = -self._gripper_damping
         self._model.actuator_forcerange[gripper_id] = np.asarray(
-            [-_RL_GRIPPER_FORCE_LIMIT, _RL_GRIPPER_FORCE_LIMIT],
+            [-self._gripper_force_limit, self._gripper_force_limit],
             dtype=np.float64,
         )
 
@@ -1130,6 +1181,37 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         angvel = self._data.qvel[self._peg_qvel_adr + 3 : self._peg_qvel_adr + 6]
         return float(np.linalg.norm(angvel))
 
+    def _peg_qacc_max(self) -> float:
+        peg_slice = slice(self._peg_qvel_adr, self._peg_qvel_adr + 6)
+        return float(np.max(np.abs(self._data.qacc[peg_slice])))
+
+    def _pinch_to_grasp_dist(self) -> float:
+        return float(
+            np.linalg.norm(
+                self._data.site_xpos[self.pinch_site_id]
+                - self._data.site_xpos[self.peg_grasp_site_id]
+            )
+        )
+
+    def _arm_tau_saturation_frac(self) -> float:
+        ctrl_ids = self._panda_ctrl_ids["single"]
+        ctrl_range = self._model.actuator_ctrlrange[ctrl_ids]
+        limits = np.maximum(np.abs(ctrl_range[:, 0]), np.abs(ctrl_range[:, 1]))
+        finite = np.isfinite(limits) & (limits > 0.0)
+        if not np.any(finite):
+            return 0.0
+        saturated = np.abs(self._last_arm_tau[finite]) >= 0.98 * limits[finite]
+        return float(np.mean(saturated))
+
+    def _detect_mujoco_warning(self) -> bool:
+        warnings = getattr(self._data, "warning", None)
+        if warnings is None:
+            return False
+        try:
+            return any(int(warning.number) > 0 for warning in warnings)
+        except TypeError:
+            return bool(np.any(np.asarray(warnings) > 0))
+
     def _compute_success_metrics(self) -> bool:
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
@@ -1159,6 +1241,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "root_to_socket_z": root_to_socket_z,
             "peg_tilt_deg": self._peg_tilt_deg(),
             "peg_angvel_norm": self._peg_angvel_norm(),
+            "peg_qacc_max": self._peg_qacc_max(),
+            "pinch_to_grasp_dist": self._pinch_to_grasp_dist(),
             "finger_peg_max_penetration": self._max_penetration_between_bodies(
                 self._finger_body_ids,
                 peg_body_ids,
@@ -1171,13 +1255,21 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
                 peg_body_ids,
                 socket_body_ids,
             ),
+            "contact_count": int(self._data.ncon),
             "arm_tau_norm": float(np.linalg.norm(self._last_arm_tau)),
             "arm_tau_max_abs": float(np.max(np.abs(self._last_arm_tau))),
+            "arm_tau_saturation_frac": self._arm_tau_saturation_frac(),
             "action_norm": float(np.linalg.norm(self._actions)),
             "action_delta_norm": float(np.linalg.norm(self._actions - self._prev_actions)),
+            "step_wall_time": float(self._last_step_wall_time),
+            "mujoco_warning": bool(self._last_mujoco_warning),
             "controller_mode": self._controller_mode,
             "controller_preset": self._controller_preset,
             "gripper_hold_width": float(self._gripper_hold_width),
+            "gripper_stiffness": float(self._gripper_stiffness),
+            "gripper_damping": float(self._gripper_damping),
+            "gripper_force_limit": float(self._gripper_force_limit),
+            "physics_profile": self._physics_profile,
         }
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1198,6 +1290,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         return target_pos, target_quat
 
     def step(self, action) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
+        step_start = time.time()
         action = np.asarray(action, dtype=np.float64)
         if action.shape != (_RL_ACTION_DIM,):
             raise ValueError(f"Expected single-arm RL action shape ({_RL_ACTION_DIM},), got {action.shape}.")
@@ -1219,6 +1312,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
         self.env_step += 1
         self._update_ee_velocity(self.control_dt)
+        self._last_step_wall_time = time.time() - step_start
+        self._last_mujoco_warning = self._detect_mujoco_warning()
         success = self._compute_success_metrics()
         reward = self._compute_reward()
         terminated = False

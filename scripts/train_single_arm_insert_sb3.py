@@ -37,6 +37,10 @@ def _make_single_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
+    gripper_stiffness: float = assembly_env._RL_GRIPPER_STIFFNESS,
+    gripper_damping: float = assembly_env._RL_GRIPPER_DAMPING,
+    gripper_force_limit: float = assembly_env._RL_GRIPPER_FORCE_LIMIT,
+    physics_profile: str = "current",
 ):
     def _init():
         config = CONFIG_MAPPING["bimanual_assembly_single"]()
@@ -48,6 +52,10 @@ def _make_single_env(
             controller_mode=controller_mode,
             controller_preset=controller_preset,
             gripper_hold_width=gripper_hold_width,
+            gripper_stiffness=gripper_stiffness,
+            gripper_damping=gripper_damping,
+            gripper_force_limit=gripper_force_limit,
+            physics_profile=physics_profile,
         )
         return Monitor(env)
 
@@ -63,6 +71,10 @@ def make_vec_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
+    gripper_stiffness: float = assembly_env._RL_GRIPPER_STIFFNESS,
+    gripper_damping: float = assembly_env._RL_GRIPPER_DAMPING,
+    gripper_force_limit: float = assembly_env._RL_GRIPPER_FORCE_LIMIT,
+    physics_profile: str = "current",
 ):
     env_fns = [
         _make_single_env(
@@ -72,6 +84,10 @@ def make_vec_env(
             controller_mode=controller_mode,
             controller_preset=controller_preset,
             gripper_hold_width=gripper_hold_width,
+            gripper_stiffness=gripper_stiffness,
+            gripper_damping=gripper_damping,
+            gripper_force_limit=gripper_force_limit,
+            physics_profile=physics_profile,
         )
         for rank in range(num_envs)
     ]
@@ -177,6 +193,10 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
         default="current",
     )
     parser.add_argument("--gripper-hold-width", type=float, default=None)
+    parser.add_argument("--gripper-stiffness", type=float, default=assembly_env._RL_GRIPPER_STIFFNESS)
+    parser.add_argument("--gripper-damping", type=float, default=assembly_env._RL_GRIPPER_DAMPING)
+    parser.add_argument("--gripper-force-limit", type=float, default=assembly_env._RL_GRIPPER_FORCE_LIMIT)
+    parser.add_argument("--physics-profile", choices=assembly_env._RL_PHYSICS_PROFILES, default="current")
     parser.add_argument("--checkpoint-freq", type=int, default=25_000)
     parser.add_argument("--progress-bar", dest="progress_bar", action="store_true")
     parser.add_argument("--no-progress-bar", dest="progress_bar", action="store_false")
@@ -197,6 +217,10 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
         controller_mode=args.controller_mode,
         controller_preset=args.controller_preset,
         gripper_hold_width=args.gripper_hold_width,
+        gripper_stiffness=args.gripper_stiffness,
+        gripper_damping=args.gripper_damping,
+        gripper_force_limit=args.gripper_force_limit,
+        physics_profile=args.physics_profile,
     )
     env = VecNormalize(
         env,

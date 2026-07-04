@@ -25,13 +25,19 @@ METRIC_KEYS = (
     "root_to_socket_z",
     "peg_tilt_deg",
     "peg_angvel_norm",
+    "peg_qacc_max",
+    "pinch_to_grasp_dist",
     "finger_peg_max_penetration",
     "hand_socket_max_penetration",
     "peg_socket_max_penetration",
+    "contact_count",
     "arm_tau_norm",
     "arm_tau_max_abs",
+    "arm_tau_saturation_frac",
     "action_norm",
     "action_delta_norm",
+    "step_wall_time",
+    "mujoco_warning",
 )
 
 
@@ -59,6 +65,10 @@ def _make_env(
     controller_mode: str,
     controller_preset: str,
     gripper_hold_width: float,
+    gripper_stiffness: float,
+    gripper_damping: float,
+    gripper_force_limit: float,
+    physics_profile: str,
 ):
     return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
         policy_mode=True,
@@ -68,6 +78,10 @@ def _make_env(
         controller_mode=controller_mode,
         controller_preset=controller_preset,
         gripper_hold_width=gripper_hold_width,
+        gripper_stiffness=gripper_stiffness,
+        gripper_damping=gripper_damping,
+        gripper_force_limit=gripper_force_limit,
+        physics_profile=physics_profile,
     )
 
 
@@ -112,6 +126,10 @@ def _metric_row(
     controller_mode: str,
     controller_preset: str,
     gripper_hold_width: float,
+    gripper_stiffness: float,
+    gripper_damping: float,
+    gripper_force_limit: float,
+    physics_profile: str,
     seed: int,
     episode: int,
     policy: str,
@@ -125,6 +143,10 @@ def _metric_row(
         "controller_mode": controller_mode,
         "controller_preset": controller_preset,
         "gripper_hold_width": gripper_hold_width,
+        "gripper_stiffness": gripper_stiffness,
+        "gripper_damping": gripper_damping,
+        "gripper_force_limit": gripper_force_limit,
+        "physics_profile": physics_profile,
         "seed": seed,
         "episode": episode,
         "policy": policy,
@@ -150,6 +172,10 @@ def _write_rows(output_dir: Path, rows: list[dict[str, Any]]) -> Path:
         "controller_mode",
         "controller_preset",
         "gripper_hold_width",
+        "gripper_stiffness",
+        "gripper_damping",
+        "gripper_force_limit",
+        "physics_profile",
         "seed",
         "episode",
         "policy",
@@ -176,6 +202,10 @@ def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
     parser.add_argument("--controller-modes", default="mujoco_opspace,isaaclab_jt")
     parser.add_argument("--controller-presets", default="current,isaaclab_default")
     parser.add_argument("--gripper-hold-widths", default="0.0,0.006")
+    parser.add_argument("--gripper-stiffness", type=float, default=assembly_env._RL_GRIPPER_STIFFNESS)
+    parser.add_argument("--gripper-damping", type=float, default=assembly_env._RL_GRIPPER_DAMPING)
+    parser.add_argument("--gripper-force-limit", type=float, default=assembly_env._RL_GRIPPER_FORCE_LIMIT)
+    parser.add_argument("--physics-profile", choices=assembly_env._RL_PHYSICS_PROFILES, default="current")
     parser.add_argument("--cameras", default="front")
     args = parser.parse_args(argv)
 
@@ -199,6 +229,10 @@ def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
                         controller_mode=controller_mode,
                         controller_preset=controller_preset,
                         gripper_hold_width=gripper_hold_width,
+                        gripper_stiffness=args.gripper_stiffness,
+                        gripper_damping=args.gripper_damping,
+                        gripper_force_limit=args.gripper_force_limit,
+                        physics_profile=args.physics_profile,
                     )
                     try:
                         for episode in range(args.episodes):
@@ -214,6 +248,10 @@ def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
                                             controller_mode=controller_mode,
                                             controller_preset=controller_preset,
                                             gripper_hold_width=gripper_hold_width,
+                                            gripper_stiffness=args.gripper_stiffness,
+                                            gripper_damping=args.gripper_damping,
+                                            gripper_force_limit=args.gripper_force_limit,
+                                            physics_profile=args.physics_profile,
                                             seed=seed,
                                             episode=episode,
                                             policy=policy,

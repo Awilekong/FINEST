@@ -152,13 +152,18 @@ def _scripted_insert_action(env, target_rel_z):
 _STABILITY_INFO_KEYS = (
     "peg_tilt_deg",
     "peg_angvel_norm",
+    "peg_qacc_max",
+    "pinch_to_grasp_dist",
     "finger_peg_max_penetration",
     "hand_socket_max_penetration",
     "peg_socket_max_penetration",
+    "contact_count",
     "arm_tau_norm",
     "arm_tau_max_abs",
+    "arm_tau_saturation_frac",
     "action_norm",
     "action_delta_norm",
+    "step_wall_time",
 )
 
 
@@ -244,6 +249,55 @@ def test_controller_modes_step_and_report_torque_limits():
                     break
         finally:
             env.close()
+
+
+def test_custom_gripper_drive_and_physics_profile_are_applied_and_reported():
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=37,
+        gripper_stiffness=5000.0,
+        gripper_damping=140.0,
+        gripper_force_limit=30.0,
+        physics_profile="noslip10",
+    )
+    try:
+        env.reset(seed=37)
+        base = _base(env)
+        gripper_id = base._gripper_ctrl_ids["single"]
+        assert np.isclose(base._model.actuator_gainprm[gripper_id, 0], 5000.0)
+        assert np.isclose(base._model.actuator_biasprm[gripper_id, 1], -5000.0)
+        assert np.isclose(base._model.actuator_biasprm[gripper_id, 2], -140.0)
+        assert np.allclose(base._model.actuator_forcerange[gripper_id], [-30.0, 30.0])
+        assert int(base._model.opt.noslip_iterations) == 10
+
+        _, _, _, _, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert info["physics_profile"] == "noslip10"
+        assert np.isclose(info["gripper_stiffness"], 5000.0)
+        assert np.isclose(info["gripper_damping"], 140.0)
+        assert np.isclose(info["gripper_force_limit"], 30.0)
+        assert np.isclose(info["pinch_to_grasp_dist"], _pinch_to_grasp(env))
+        assert np.isclose(info["peg_qacc_max"], _peg_qacc_max(env))
+        assert info["contact_count"] >= 0
+        assert 0.0 <= info["arm_tau_saturation_frac"] <= 1.0
+        assert info["step_wall_time"] >= 0.0
+        assert isinstance(info["mujoco_warning"], bool)
+    finally:
+        env.close()
+
+
+def test_invalid_physics_profile_is_rejected():
+    try:
+        CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+            policy_mode=True,
+            render_mode="rgb_array",
+            seed=41,
+            physics_profile="does_not_exist",
+        )
+    except ValueError as exc:
+        assert "physics_profile" in str(exc)
+    else:
+        raise AssertionError("Expected invalid physics_profile to raise ValueError")
 
 
 def test_finger_peg_penetration_metric_detects_current_overclosed_grasp():
@@ -364,6 +418,8 @@ def main():
     test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
     test_info_reports_stability_metrics()
     test_controller_modes_step_and_report_torque_limits()
+    test_custom_gripper_drive_and_physics_profile_are_applied_and_reported()
+    test_invalid_physics_profile_is_rejected()
     test_finger_peg_penetration_metric_detects_current_overclosed_grasp()
     test_reset_starts_with_peg_held_above_socket()
     test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand()

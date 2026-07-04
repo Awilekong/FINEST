@@ -19,6 +19,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
+from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from train_single_arm_insert_sb3 import make_vec_env
 
 
@@ -41,6 +42,10 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "controller_mode": params.get("controller_mode", "mujoco_opspace"),
         "controller_preset": params.get("controller_preset", "current"),
         "gripper_hold_width": params.get("gripper_hold_width", None),
+        "gripper_stiffness": params.get("gripper_stiffness", assembly_env._RL_GRIPPER_STIFFNESS),
+        "gripper_damping": params.get("gripper_damping", assembly_env._RL_GRIPPER_DAMPING),
+        "gripper_force_limit": params.get("gripper_force_limit", assembly_env._RL_GRIPPER_FORCE_LIMIT),
+        "physics_profile": params.get("physics_profile", "current"),
     }
 
 
@@ -104,16 +109,26 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "root_to_socket_z": float(info.get("root_to_socket_z", np.nan)),
         "peg_tilt_deg": float(info.get("peg_tilt_deg", np.nan)),
         "peg_angvel_norm": float(info.get("peg_angvel_norm", np.nan)),
+        "peg_qacc_max": float(info.get("peg_qacc_max", np.nan)),
+        "pinch_to_grasp_dist": float(info.get("pinch_to_grasp_dist", np.nan)),
         "finger_peg_max_penetration": float(info.get("finger_peg_max_penetration", np.nan)),
         "hand_socket_max_penetration": float(info.get("hand_socket_max_penetration", np.nan)),
         "peg_socket_max_penetration": float(info.get("peg_socket_max_penetration", np.nan)),
+        "contact_count": int(info.get("contact_count", 0)),
         "arm_tau_norm": float(info.get("arm_tau_norm", np.nan)),
         "arm_tau_max_abs": float(info.get("arm_tau_max_abs", np.nan)),
+        "arm_tau_saturation_frac": float(info.get("arm_tau_saturation_frac", np.nan)),
         "action_norm": float(info.get("action_norm", np.nan)),
         "action_delta_norm": float(info.get("action_delta_norm", np.nan)),
+        "step_wall_time": float(info.get("step_wall_time", np.nan)),
+        "mujoco_warning": bool(info.get("mujoco_warning", False)),
         "controller_mode": info.get("controller_mode", ""),
         "controller_preset": info.get("controller_preset", ""),
         "gripper_hold_width": float(info.get("gripper_hold_width", np.nan)),
+        "gripper_stiffness": float(info.get("gripper_stiffness", np.nan)),
+        "gripper_damping": float(info.get("gripper_damping", np.nan)),
+        "gripper_force_limit": float(info.get("gripper_force_limit", np.nan)),
+        "physics_profile": info.get("physics_profile", ""),
     }
 
 
@@ -132,16 +147,26 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "root_to_socket_z",
         "peg_tilt_deg",
         "peg_angvel_norm",
+        "peg_qacc_max",
+        "pinch_to_grasp_dist",
         "finger_peg_max_penetration",
         "hand_socket_max_penetration",
         "peg_socket_max_penetration",
+        "contact_count",
         "arm_tau_norm",
         "arm_tau_max_abs",
+        "arm_tau_saturation_frac",
         "action_norm",
         "action_delta_norm",
+        "step_wall_time",
+        "mujoco_warning",
         "controller_mode",
         "controller_preset",
         "gripper_hold_width",
+        "gripper_stiffness",
+        "gripper_damping",
+        "gripper_force_limit",
+        "physics_profile",
     ]
     with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
