@@ -1,0 +1,202 @@
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("MUJOCO_GL", "egl")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
+
+import numpy as np
+
+from dexjoco.tasks.mappings import CONFIG_MAPPING
+
+
+def _make_env(seed=0):
+    config = CONFIG_MAPPING["bimanual_assembly_single"]()
+    return config.get_environment(policy_mode=True, render_mode="rgb_array", seed=seed)
+
+
+def _base(env):
+    return getattr(env, "unwrapped", env)
+
+
+def _axis_alignment(env):
+    base = _base(env)
+    peg_tip = base.data.site_xpos[base.peg_tip_site_id]
+    peg_grasp = base.data.site_xpos[base.peg_grasp_site_id]
+    peg_axis = peg_tip - peg_grasp
+    peg_axis /= max(np.linalg.norm(peg_axis), 1e-8)
+    insert_axis = np.asarray([0.0, 0.0, -1.0], dtype=np.float64)
+    return float(np.dot(peg_axis, insert_axis))
+
+
+def _pinch_to_grasp(env):
+    base = _base(env)
+    return float(np.linalg.norm(base.data.site_xpos[base.pinch_site_id] - base.data.site_xpos[base.peg_grasp_site_id]))
+
+
+def _tip_to_socket_xy(env):
+    base = _base(env)
+    return float(np.linalg.norm(base.data.site_xpos[base.peg_tip_site_id][:2] - base.data.site_xpos[base.socket_site_id][:2]))
+
+
+def _tip_to_socket_z(env):
+    base = _base(env)
+    return float(base.data.site_xpos[base.peg_tip_site_id][2] - base.data.site_xpos[base.socket_site_id][2])
+
+
+def _hole_collision_top_z(env):
+    base = _base(env)
+    model = base._model
+    data = base._data
+    wall_names = (
+        "industreal_tray_insert_round_peg_8mm_wall_pos_y",
+        "industreal_tray_insert_round_peg_8mm_wall_neg_y",
+        "industreal_tray_insert_round_peg_8mm_wall_pos_x",
+        "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+    )
+    return max(float(data.geom_xpos[model.geom(name).id, 2] + model.geom_size[model.geom(name).id, 2]) for name in wall_names)
+
+
+def _hole_collision_top_local_z(env):
+    base = _base(env)
+    model = base._model
+    wall_names = (
+        "industreal_tray_insert_round_peg_8mm_wall_pos_y",
+        "industreal_tray_insert_round_peg_8mm_wall_neg_y",
+        "industreal_tray_insert_round_peg_8mm_wall_pos_x",
+        "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+    )
+    return max(float(model.geom_pos[model.geom(name).id, 2] + model.geom_size[model.geom(name).id, 2]) for name in wall_names)
+
+
+def _tip_to_hole_collision_top_z(env):
+    base = _base(env)
+    return float(base.data.site_xpos[base.peg_tip_site_id][2] - _hole_collision_top_z(env))
+
+
+def _peg_external_force_norm(env):
+    base = _base(env)
+    peg_slice = slice(base._peg_qvel_adr, base._peg_qvel_adr + 6)
+    return float(np.linalg.norm(base.data.qfrc_applied[peg_slice]))
+
+
+def _max_hand_socket_penetration(env):
+    base = _base(env)
+    model = base._model
+    data = base._data
+    socket_body_id = model.body("industreal_tray_insert_round_peg_8mm").id
+    hand_body_ids = {
+        model.body("panda_hand").id,
+        model.body("left_finger").id,
+        model.body("right_finger").id,
+    }
+    max_penetration = 0.0
+    for i in range(data.ncon):
+        contact = data.contact[i]
+        body1 = int(model.geom_bodyid[contact.geom1])
+        body2 = int(model.geom_bodyid[contact.geom2])
+        if (body1 in hand_body_ids and body2 == socket_body_id) or (
+            body2 in hand_body_ids and body1 == socket_body_id
+        ):
+            max_penetration = max(max_penetration, max(0.0, -float(contact.dist)))
+    return max_penetration
+
+
+def _peg_gravcomp(env):
+    base = _base(env)
+    return float(base._model.body_gravcomp[base._peg_body_id])
+
+
+def test_asset_geometry_matches_isaaclab_one_point_five_scale():
+    env = _make_env(seed=3)
+    try:
+        base = _base(env)
+        model = base._model
+        peg_geom_size = model.geom_size[model.geom("industreal_round_peg_8mm_collision").id]
+        peg_upper_pos = model.geom_pos[model.geom("industreal_round_peg_8mm_collision_upper").id]
+        peg_upper_size = model.geom_size[model.geom("industreal_round_peg_8mm_collision_upper").id]
+        socket_site_pos = model.site_pos[base.socket_site_id]
+
+        assert np.allclose(peg_geom_size[:2], [0.00595, 0.0225], atol=1.0e-6)
+        assert np.allclose(peg_upper_pos, [0.0, 0.0, 0.0645], atol=1.0e-6)
+        assert np.allclose(peg_upper_size, [0.00595, 0.00595, 0.015], atol=1.0e-6)
+        assert np.allclose(model.site_pos[base.peg_grasp_site_id], [0.0, 0.0, 0.0645], atol=1.0e-6)
+        assert np.allclose(model.site_pos[base.peg_tip_site_id], [0.0, 0.0, 0.0045], atol=1.0e-6)
+        assert np.isclose(socket_site_pos[2], 0.009, atol=1.0e-6)
+        assert np.isclose(_hole_collision_top_local_z(env), 0.042, atol=1.0e-6)
+    finally:
+        env.close()
+
+
+def test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame():
+    env = _make_env(seed=7)
+    try:
+        env.reset(seed=7)
+        base = _base(env)
+        assert np.isclose(base._fixed_pos_obs_frame[2], _hole_collision_top_z(env), atol=1.0e-6)
+        assert 0.010 <= _tip_to_hole_collision_top_z(env) <= 0.025
+    finally:
+        env.close()
+
+
+def test_reset_starts_with_peg_held_above_socket():
+    env = _make_env(seed=7)
+    try:
+        obs, info = env.reset(seed=7)
+        assert obs.shape == (19,)
+        assert np.isfinite(obs).all()
+        assert info["succeed"] is False
+        assert _peg_gravcomp(env) == 1.0
+        assert _peg_external_force_norm(env) == 0.0
+        assert _max_hand_socket_penetration(env) <= 0.001
+        assert _pinch_to_grasp(env) <= 0.012
+        assert _axis_alignment(env) >= 0.98
+        assert _tip_to_socket_xy(env) <= 0.03
+        assert 0.03 <= _tip_to_socket_z(env) <= 0.065
+    finally:
+        env.close()
+
+
+def test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand():
+    env = _make_env(seed=11)
+    try:
+        obs, _ = env.reset(seed=11)
+        action = np.zeros(env.action_space.shape, dtype=np.float32)
+        for _ in range(20):
+            obs, reward, terminated, truncated, info = env.step(action)
+            assert obs.shape == (19,)
+            assert np.isfinite(obs).all()
+            assert np.isfinite(reward)
+            assert _peg_external_force_norm(env) == 0.0
+            assert _max_hand_socket_penetration(env) <= 0.001
+            assert _pinch_to_grasp(env) <= 0.012
+            assert "succeed" in info
+            if terminated or truncated:
+                break
+    finally:
+        env.close()
+
+
+def test_reward_increases_for_near_success_geometry():
+    env = _make_env(seed=13)
+    try:
+        env.reset(seed=13)
+        reset_reward = env._compute_reward()
+        env._set_peg_to_success_pose()
+        near_success_reward = env._compute_reward()
+        assert near_success_reward > reset_reward
+        assert env._compute_success_metrics()
+    finally:
+        env.close()
+
+
+def main():
+    test_asset_geometry_matches_isaaclab_one_point_five_scale()
+    test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
+    test_reset_starts_with_peg_held_above_socket()
+    test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand()
+    test_reward_increases_for_near_success_geometry()
+
+
+if __name__ == "__main__":
+    main()

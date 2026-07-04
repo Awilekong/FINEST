@@ -1,12 +1,13 @@
 import os
+import sys
 from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "egl")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import imageio
 import numpy as np
 from dexjoco.tasks.mappings import CONFIG_MAPPING
-from dexjoco.tasks.sim_teleop import BimanualTeleopConfig
 
 VIDEO_ROOT = Path("./test_headless_videos")
 VIDEO_FPS = 30
@@ -22,10 +23,8 @@ def write_observation_videos(obs, writers):
         v.append_data(frame)
 
 
-def zero_action(config):
-    if isinstance(config.teleop, BimanualTeleopConfig):
-        return np.zeros(46)
-    return np.zeros(23)
+def zero_action(env):
+    return np.zeros(env.action_space.shape, dtype=np.float32)
 
 
 def main():
@@ -33,7 +32,7 @@ def main():
         print(f"Testing environment: {env_name}")
         config = config_cls()
         env = config.get_environment(policy_mode=True, render_mode="rgb_array")
-        action = zero_action(config)
+        action = zero_action(env)
         video_dir = VIDEO_ROOT / env_name
         video_dir.mkdir(parents=True, exist_ok=True)
         writers = {}

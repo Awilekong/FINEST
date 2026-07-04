@@ -14,23 +14,71 @@ from ..rendering import MujocoRenderer
 
 
 _HERE = Path(__file__).parent
-_XML_PATH = _HERE / "xmls" / "arena_arm_hand_bimanual_assembly.xml"
+_BIMANUAL_XML_PATH = _HERE / "xmls" / "arena_insertjoco_bimanual.xml"
+_SINGLE_XML_PATH = _HERE / "xmls" / "arena_insertjoco_single.xml"
+
 _PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64)
-_ALLEGRO_HOME = np.asarray((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.263, 0, 0, 0), dtype=np.float32)
+_GRIPPER_HOME_WIDTH = 0.08
+_GRIPPER_CTRL_MAX = 0.04
 
 _PEG_SAMPLING_BOUNDS = np.asarray([[-0.30, -0.25], [-0.25, -0.20]], dtype=np.float64)
 _SOCKET_SAMPLING_BOUNDS = np.asarray([[-0.30, 0.15], [-0.20, 0.25]], dtype=np.float64)
 _PEG_YAW_BOUNDS_DEG = np.asarray([-10.0, 10.0], dtype=np.float64)
 _SOCKET_YAW_BOUNDS_DEG = np.asarray([-20.0, 20.0], dtype=np.float64)
+_BIMANUAL_DEFAULT_CAMERA_KEYS = ("ego", "wrist_left", "wrist_right")
+_SINGLE_DEFAULT_CAMERA_KEYS = ("front", "left", "right", "top", "wrist")
+_BIMANUAL_CAMERA_NAMES = {
+    "ego": "back",
+    "random_camera": "back",
+    "wrist_left": "handcam_rgb_left",
+    "wrist_right": "handcam_rgb_right",
+}
+_SINGLE_CAMERA_NAMES = {
+    "front": "front",
+    "random_camera": "front",
+    "left": "left",
+    "right": "right",
+    "top": "top0",
+    "top0": "top0",
+    "back": "back",
+    "ego": "front",
+    "wrist": "handcam_rgb",
+}
 
-_N_ALLEGRO = 16
+_RL_ACTION_DIM = 6
+_RL_OBS_DIM = 19
+_RL_SOCKET_POS_NOISE = np.asarray([0.05, 0.05, 0.0], dtype=np.float64)
+_RL_HAND_INIT_POS = np.asarray([0.0, 0.0, 0.081], dtype=np.float64)
+_RL_HAND_INIT_POS_NOISE = np.asarray([0.02, 0.02, 0.01], dtype=np.float64)
+_RL_HAND_YAW_NOISE = 0.785
+_RL_HELD_POS_NOISE = np.asarray([0.003, 0.0, 0.003], dtype=np.float64)
+_RL_POS_ACTION_THRESHOLD = np.asarray([0.02, 0.02, 0.02], dtype=np.float64)
+_RL_ROT_ACTION_THRESHOLD = np.asarray([0.097, 0.097, 0.097], dtype=np.float64)
+_RL_POS_ACTION_BOUNDS = np.asarray([0.05, 0.05, 0.12], dtype=np.float64)
+_RL_EMA_FACTOR = 0.2
+_RL_GRIPPER_CLOSED_WIDTH = 0.0
+_RL_GRIPPER_STIFFNESS = 1000.0
+_RL_PEG_GRASP_LOCAL = np.asarray([0.0, 0.0, 0.0645], dtype=np.float64)
+_RL_PEG_TIP_LOCAL = np.asarray([0.0, 0.0, 0.0045], dtype=np.float64)
+_RL_PEG_GRASP_TO_TIP = float(np.linalg.norm(_RL_PEG_TIP_LOCAL - _RL_PEG_GRASP_LOCAL))
+_RL_SOCKET_HEIGHT = 0.0375
+_RL_SUCCESS_XY_THRESHOLD = 0.0025
+_RL_SUCCESS_HEIGHT_FRACTION = 0.04
+_RL_ENGAGE_HEIGHT_FRACTION = 0.9
+_RL_NUM_KEYPOINTS = 4
+_RL_KEYPOINT_SCALE = 0.15
+_RL_KEYPOINT_COEF_BASELINE = (5.0, 4.0)
+_RL_KEYPOINT_COEF_COARSE = (50.0, 2.0)
+_RL_KEYPOINT_COEF_FINE = (100.0, 0.0)
 
 
-class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
+class _PandaAssemblyBase(MujocoGymEnv):
     metadata = {"render_modes": ["rgb_array", "human"]}
 
     def __init__(
         self,
+        *,
+        bimanual: bool,
         action_scale: np.ndarray = np.asarray([0.1, 1]),
         seed: int = 0,
         control_dt: float = 0.02,
@@ -43,14 +91,16 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
         randomize_dynamics: bool = False,
         config=None,
         hz=30,
+        camera_keys: Tuple[str, ...] | None = None,
     ):
-        self.hz = 30
+        self.bimanual = bimanual
+        self.hz = hz
         self._action_scale = action_scale
         self.randomize = randomize
         self._randomize_dynamics = randomize_dynamics
 
         super().__init__(
-            xml_path=_XML_PATH,
+            xml_path=_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH,
             seed=seed,
             control_dt=control_dt,
             physics_dt=physics_dt,
@@ -58,7 +108,6 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             render_spec=render_spec,
         )
 
-        # Seed the RNGs used by environment randomization.
         random.seed(seed)
         np.random.seed(seed)
 
@@ -66,93 +115,99 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             "render_modes": ["human", "rgb_array"],
             "render_fps": int(np.round(1.0 / self.control_dt)),
         }
-
         self.render_mode = render_mode
         self.image_obs = image_obs
         self.env_step = 0
         self.intervened = False
 
-        # Panda caches
-        self._panda_right_dof_ids = np.asarray([self._model.joint(f"joint{i}_right").id for i in range(1, 8)])
-        self._panda_right_ctrl_ids = np.asarray([self._model.actuator(f"actuator{i}_right").id for i in range(1, 8)])
-        self._site_right_id = self._model.site("attachment_site_right").id
+        self._arms = ("right", "left") if self.bimanual else ("single",)
+        self._suffix = {"single": "", "right": "_right", "left": "_left"}
+        self._mocap_body = {
+            "single": "target",
+            "right": "target_right",
+            "left": "target_left",
+        }
 
-        self._panda_left_dof_ids = np.asarray([self._model.joint(f"joint{i}_left").id for i in range(1, 8)])
-        self._panda_left_ctrl_ids = np.asarray([self._model.actuator(f"actuator{i}_left").id for i in range(1, 8)])
-        self._site_left_id = self._model.site("attachment_site_left").id
+        self._panda_dof_ids = {}
+        self._panda_qpos_ids = {}
+        self._panda_ctrl_ids = {}
+        self._site_ids = {}
+        self._mocap_ids = {}
+        self._gripper_ctrl_ids = {}
+        self._finger_qpos_ids = {}
+        for arm in self._arms:
+            suffix = self._suffix[arm]
+            self._panda_dof_ids[arm] = np.asarray(
+                [
+                    int(self._model.jnt_dofadr[self._model.joint(f"joint{i}{suffix}").id])
+                    for i in range(1, 8)
+                ],
+                dtype=int,
+            )
+            self._panda_qpos_ids[arm] = np.asarray(
+                [
+                    int(self._model.jnt_qposadr[self._model.joint(f"joint{i}{suffix}").id])
+                    for i in range(1, 8)
+                ],
+                dtype=int,
+            )
+            self._panda_ctrl_ids[arm] = np.asarray(
+                [self._model.actuator(f"actuator{i}{suffix}").id for i in range(1, 8)],
+                dtype=int,
+            )
+            self._site_ids[arm] = self._model.site(f"pinch{suffix}").id
+            mocap_body_id = self._model.body(self._mocap_body[arm]).id
+            self._mocap_ids[arm] = int(self._model.body_mocapid[mocap_body_id])
+            self._gripper_ctrl_ids[arm] = self._model.actuator(f"gripper_actuator{suffix}").id
+            self._finger_qpos_ids[arm] = (
+                int(self._model.jnt_qposadr[self._model.joint(f"finger_joint1{suffix}").id]),
+                int(self._model.jnt_qposadr[self._model.joint(f"finger_joint2{suffix}").id]),
+            )
 
-        self._panda_dof_ids = np.concatenate([self._panda_right_dof_ids, self._panda_left_dof_ids])
-        self._panda_ctrl_ids = np.concatenate([self._panda_right_ctrl_ids, self._panda_left_ctrl_ids])
-
-        allegro_actuator_right_names = [
-            "ffa0_right", "ffa1_right", "ffa2_right", "ffa3_right",
-            "mfa0_right", "mfa1_right", "mfa2_right", "mfa3_right",
-            "rfa0_right", "rfa1_right", "rfa2_right", "rfa3_right",
-            "tha0_right", "tha1_right", "tha2_right", "tha3_right",
-        ]
-        allegro_actuator_left_names = [
-            "rfa0_left", "rfa1_left", "rfa2_left", "rfa3_left",
-            "mfa0_left", "mfa1_left", "mfa2_left", "mfa3_left",
-            "ffa0_left", "ffa1_left", "ffa2_left", "ffa3_left",
-            "tha0_left", "tha1_left", "tha2_left", "tha3_left",
-        ]
-
-        self._allegro_joint_right_names = [
-            "ffj0_right", "ffj1_right", "ffj2_right", "ffj3_right",
-            "mfj0_right", "mfj1_right", "mfj2_right", "mfj3_right",
-            "rfj0_right", "rfj1_right", "rfj2_right", "rfj3_right",
-            "thj0_right", "thj1_right", "thj2_right", "thj3_right",
-        ]
-        self._allegro_joint_left_names = [
-            "rfj0_left", "rfj1_left", "rfj2_left", "rfj3_left",
-            "mfj0_left", "mfj1_left", "mfj2_left", "mfj3_left",
-            "ffj0_left", "ffj1_left", "ffj2_left", "ffj3_left",
-            "thj0_left", "thj1_left", "thj2_left", "thj3_left",
-        ]
-
-        allegro_ids = []
-        for name in allegro_actuator_right_names:
-            allegro_ids.append(self._model.actuator(name).id)
-        for name in allegro_actuator_left_names:
-            allegro_ids.append(self._model.actuator(name).id)
-        self._allegro_ctrl_ids = np.asarray(allegro_ids, dtype=int)
-
-        self._allegro_dof_right_ids = np.asarray(
-            [int(self._model.joint(n).qposadr) for n in self._allegro_joint_right_names],
-            dtype=int,
-        )
-        self._allegro_dof_left_ids = np.asarray(
-            [int(self._model.joint(n).qposadr) for n in self._allegro_joint_left_names],
-            dtype=int,
-        )
-
-        self._mocap_right_id = int(self._model.body("target_right").mocapid)
-        self._mocap_left_id = int(self._model.body("target_left").mocapid)
-
-        # Object handles
         self._peg_joint_id = self._model.joint("industreal_round_peg_8mm_joint").id
-        self._socket_joint_id = self._model.joint("industreal_tray_insert_round_peg_8mm_joint").id
         self._peg_qpos_adr = int(self._model.jnt_qposadr[self._peg_joint_id])
         self._peg_qvel_adr = int(self._model.jnt_dofadr[self._peg_joint_id])
-        self._socket_qpos_adr = int(self._model.jnt_qposadr[self._socket_joint_id])
-        self._socket_qvel_adr = int(self._model.jnt_dofadr[self._socket_joint_id])
+
+        try:
+            self._socket_joint_id = self._model.joint("industreal_tray_insert_round_peg_8mm_joint").id
+            self._socket_qpos_adr = int(self._model.jnt_qposadr[self._socket_joint_id])
+            self._socket_qvel_adr = int(self._model.jnt_dofadr[self._socket_joint_id])
+            self._socket_free = True
+        except KeyError:
+            self._socket_joint_id = None
+            self._socket_qpos_adr = None
+            self._socket_qvel_adr = None
+            self._socket_free = False
 
         self._peg_body_id = self._model.body("industreal_round_peg_8mm").id
         self._socket_body_id = self._model.body("industreal_tray_insert_round_peg_8mm").id
-
         self._peg_init_pos = self._model.body_pos[self._peg_body_id].copy()
         self._peg_init_quat = self._model.body_quat[self._peg_body_id].copy()
         self._socket_init_pos = self._model.body_pos[self._socket_body_id].copy()
         self._socket_init_quat = self._model.body_quat[self._socket_body_id].copy()
-
         self._peg_body_z0 = float(self._peg_init_pos[2])
         self._socket_body_z0 = float(self._socket_init_pos[2])
 
         self._peg_geom_id = self._model.geom("industreal_round_peg_8mm_collision").id
-        self._socket_bottom_geom_id = self._model.geom("industreal_tray_insert_round_peg_8mm_bottom_contact").id
-        # Table height randomization base values.
+        self._socket_bottom_geom_id = self._model.geom(
+            "industreal_tray_insert_round_peg_8mm_bottom_contact"
+        ).id
+        self._socket_wall_geom_ids = tuple(
+            self._model.geom(name).id
+            for name in (
+                "industreal_tray_insert_round_peg_8mm_wall_pos_y",
+                "industreal_tray_insert_round_peg_8mm_wall_neg_y",
+                "industreal_tray_insert_round_peg_8mm_wall_pos_x",
+                "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+            )
+        )
+        self._socket_top_local_z = max(
+            float(self._model.geom_pos[gid, 2] + self._model.geom_size[gid, 2])
+            for gid in self._socket_wall_geom_ids
+        )
+
         self._table_body_id = self._model.body("table").id
-        self._table_z = float(self._model.body("table").pos[2])
+        self._table_z = float(self._model.body_pos[self._table_body_id, 2])
         self._table_leg_geom_ids = [
             gid
             for gid in range(self._model.ngeom)
@@ -163,14 +218,24 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             gid: float(self._model.geom_size[gid, 1]) for gid in self._table_leg_geom_ids
         }
 
-        self._front_camera_id = int(self._model.camera("back").id)
-        self._wrist_left_camera_id = self._get_cam_id_by_name("handcam_rgb_left")
-        self._wrist_right_camera_id = self._get_cam_id_by_name("handcam_rgb_right")
-        self.camera_id = (
-            self._front_camera_id,
-            self._wrist_left_camera_id,
-            self._wrist_right_camera_id,
+        self._front_camera_id = self._get_cam_id_by_name("back" if self.bimanual else "front")
+        if self.bimanual:
+            self._wrist_left_camera_id = self._get_cam_id_by_name("handcam_rgb_left")
+            self._wrist_right_camera_id = self._get_cam_id_by_name("handcam_rgb_right")
+        else:
+            self._wrist_camera_id = self._get_cam_id_by_name("handcam_rgb")
+
+        camera_name_by_key = _BIMANUAL_CAMERA_NAMES if self.bimanual else _SINGLE_CAMERA_NAMES
+        default_camera_keys = (
+            _BIMANUAL_DEFAULT_CAMERA_KEYS if self.bimanual else _SINGLE_DEFAULT_CAMERA_KEYS
         )
+        self.camera_keys = self._resolve_camera_keys(
+            camera_keys or default_camera_keys, camera_name_by_key
+        )
+        self._camera_key_to_id = {
+            key: self._get_cam_id_by_name(camera_name_by_key[key]) for key in self.camera_keys
+        }
+        self.camera_id = tuple(self._camera_key_to_id[key] for key in self.camera_keys)
 
         self._camera_params = np.load(_HERE / "replay_cameras_2.npy")
         self._num_preset_cameras = int(self._camera_params.shape[0])
@@ -179,32 +244,34 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
         self._orig_light_dir = self._model.light_dir.copy()
         self._table_geom_id = self._model.geom("table_visual").id
         self._texture_names = [
-                                "table_bamboo",
-                                "table_blue-wood",
-                                "table_brass-ambra",
-                                "table_ceramic",
-                                "table_cream-plaster",
-                                "table_dark_wood_planks_2",
-                                "table_dark-wood",
-                                "table_gray-plaster",
-                                "table_gray_wood_planks",
-                                "table_light-wood",
-                                "table_metal",
-                                "table_pink-plaster",
-                                "table_red-wood",
-                                "table_legs_metal",
-                                "table_steel-scratched",
-                                "table_walnut_wood_grain",
-                                "table_warm_wood_grain_2",
-                                "table_white-plaster",
-                                "table_wood_grain_1",
-                                "table_yellow-plaster",
-                            ]
+            "table_bamboo",
+            "table_blue-wood",
+            "table_brass-ambra",
+            "table_ceramic",
+            "table_cream-plaster",
+            "table_dark_wood_planks_2",
+            "table_dark-wood",
+            "table_gray-plaster",
+            "table_gray_wood_planks",
+            "table_light-wood",
+            "table_metal",
+            "table_pink-plaster",
+            "table_red-wood",
+            "table_legs_metal",
+            "table_steel-scratched",
+            "table_walnut_wood_grain",
+            "table_warm_wood_grain_2",
+            "table_white-plaster",
+            "table_wood_grain_1",
+            "table_yellow-plaster",
+        ]
 
+        arm_count = 2 if self.bimanual else 1
         state_space = spaces.Dict(
             {
-                "tcp_pose": spaces.Box(-np.inf, np.inf, shape=(14,)),
-                "gripper_pose": spaces.Box(-np.inf, np.inf, shape=(32,)),
+                "tcp_pose": spaces.Box(-np.inf, np.inf, shape=(7 * arm_count,)),
+                "gripper_pose": spaces.Box(0.0, _GRIPPER_HOME_WIDTH, shape=(arm_count,)),
+                "wrist_force": spaces.Box(-np.inf, np.inf, shape=(6 * arm_count,)),
                 "socket_ori_pose": spaces.Box(-np.inf, np.inf, shape=(7,)),
                 "peg_ori_pose": spaces.Box(-np.inf, np.inf, shape=(7,)),
                 "table_delta_height": spaces.Box(-np.inf, np.inf, shape=(1,)),
@@ -215,33 +282,28 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
         if self.image_obs:
             image_h = int(self._model.vis.global_.offheight)
             image_w = int(self._model.vis.global_.offwidth)
-
-            observation_space_dict["images"] = spaces.Dict(
-                {
-                    "wrist_left": spaces.Box(
-                        0, 255, shape=(image_h, image_w, 3), dtype=np.uint8
-                    ),
-                    "wrist_right": spaces.Box(
-                        0, 255, shape=(image_h, image_w, 3), dtype=np.uint8
-                    ),
-                    "random_camera" if self.randomize else "ego": spaces.Box(
-                        0, 255, shape=(image_h, image_w, 3), dtype=np.uint8
-                    ),
-                }
-            )
+            image_space = {
+                key: spaces.Box(0, 255, shape=(image_h, image_w, 3), dtype=np.uint8)
+                for key in self.camera_keys
+            }
+            observation_space_dict["images"] = spaces.Dict(image_space)
 
         self.observation_space = spaces.Dict(observation_space_dict)
-
-
-        self.action_space = spaces.Box(
-            low=np.full(7 + _N_ALLEGRO, -1.0, dtype=np.float32),
-            high=np.full(7 + _N_ALLEGRO, 1.0, dtype=np.float32),
-            dtype=np.float32,
-        )
+        if self.bimanual:
+            per_arm = spaces.Box(
+                low=np.asarray([-np.inf] * 7 + [0.0], dtype=np.float32),
+                high=np.asarray([np.inf] * 7 + [_GRIPPER_HOME_WIDTH], dtype=np.float32),
+                dtype=np.float32,
+            )
+            self.action_space = spaces.Dict({"right": per_arm, "left": per_arm})
+        else:
+            self.action_space = spaces.Box(
+                low=np.asarray([-np.inf] * 7 + [0.0], dtype=np.float32),
+                high=np.asarray([np.inf] * 7 + [_GRIPPER_HOME_WIDTH], dtype=np.float32),
+                dtype=np.float32,
+            )
 
         self._viewer = MujocoRenderer(self.model, self.data)
-
-        #for dynamics randomization
         self._peg_mass0 = float(self._model.body_mass[self._peg_body_id])
         self._socket_mass0 = float(self._model.body_mass[self._socket_body_id])
         self._mass_mul = (0.75, 1.25)
@@ -252,15 +314,28 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             pass
 
     def _get_cam_id_by_name(self, name: str) -> int:
-        """Return camera id from name; return -1 if not found."""
         try:
-            cam = self._model.camera(name)
-            return int(cam.id)
+            return int(self._model.camera(name).id)
         except Exception:
-            try:
-                return int(mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, name))
-            except Exception:
-                return -1
+            return int(mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, name))
+
+    def _resolve_camera_keys(
+        self, camera_keys: Tuple[str, ...], camera_name_by_key: Dict[str, str]
+    ) -> Tuple[str, ...]:
+        resolved = []
+        for key in tuple(camera_keys):
+            resolved_key = key
+            if self.randomize and (
+                (self.bimanual and key == "ego") or (not self.bimanual and key == "front")
+            ):
+                resolved_key = "random_camera"
+            if resolved_key not in camera_name_by_key:
+                valid = ", ".join(sorted(camera_name_by_key))
+                raise ValueError(f"Unknown camera key '{key}'. Valid camera keys: {valid}.")
+            if resolved_key in resolved:
+                raise ValueError(f"Duplicate camera key after randomization: '{resolved_key}'.")
+            resolved.append(resolved_key)
+        return tuple(resolved)
 
     @staticmethod
     def _quat_mul(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
@@ -289,49 +364,55 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
         self._data.qpos[qpos_adr + 3 : qpos_adr + 7] = np.asarray(quat, dtype=np.float64)
         self._data.qvel[qvel_adr : qvel_adr + 6] = 0.0
 
+    def _set_socket_pose(self, pos: np.ndarray, quat: np.ndarray) -> None:
+        if self._socket_free:
+            self._set_free_joint_pose(self._socket_qpos_adr, self._socket_qvel_adr, pos, quat)
+        else:
+            self._model.body_pos[self._socket_body_id] = np.asarray(pos, dtype=np.float64)
+            self._model.body_quat[self._socket_body_id] = np.asarray(quat, dtype=np.float64)
+
+    def _set_gripper_width(self, arm: str, width: float) -> None:
+        width = float(np.clip(width, 0.0, _GRIPPER_HOME_WIDTH))
+        ctrl = width * 0.5
+        self._data.ctrl[self._gripper_ctrl_ids[arm]] = np.clip(ctrl, 0.0, _GRIPPER_CTRL_MAX)
+
+    def _set_gripper_qpos(self, arm: str, width: float) -> None:
+        per_finger = float(np.clip(width * 0.5, 0.0, _GRIPPER_CTRL_MAX))
+        q0, q1 = self._finger_qpos_ids[arm]
+        self._data.qpos[q0] = per_finger
+        self._data.qpos[q1] = per_finger
+        self._set_gripper_width(arm, width)
+
     def randomize_lighting(self):
-        model = self._model
-
-        model.light_pos[:] = self._orig_light_pos
-        model.light_dir[:] = self._orig_light_dir
-
-        for i in range(model.nlight):
-            model.light_pos[i, 0] += random.uniform(-0.3, 0.3)
-            model.light_pos[i, 1] += random.uniform(-0.3, 0.3)
-            model.light_dir[i, 0] += random.uniform(-0.4, 0.4)
-            model.light_dir[i, 1] += random.uniform(-0.4, 0.4)
-            model.light_diffuse[i] = [random.uniform(0.3, 0.8) for _ in range(3)]
-
-        model.vis.headlight.ambient[:] = [random.uniform(0.3, 0.7) for _ in range(3)]
-        model.vis.headlight.diffuse[:] = [random.uniform(0.2, 0.6) for _ in range(3)]
-
-        # print("Randomized light positions:", model.light_pos)
+        self._model.light_pos[:] = self._orig_light_pos
+        self._model.light_dir[:] = self._orig_light_dir
+        for i in range(self._model.nlight):
+            self._model.light_pos[i, 0] += random.uniform(-0.3, 0.3)
+            self._model.light_pos[i, 1] += random.uniform(-0.3, 0.3)
+            self._model.light_dir[i, 0] += random.uniform(-0.4, 0.4)
+            self._model.light_dir[i, 1] += random.uniform(-0.4, 0.4)
+            self._model.light_diffuse[i] = [random.uniform(0.3, 0.8) for _ in range(3)]
+        self._model.vis.headlight.ambient[:] = [random.uniform(0.3, 0.7) for _ in range(3)]
+        self._model.vis.headlight.diffuse[:] = [random.uniform(0.2, 0.6) for _ in range(3)]
 
     def randomize_desktop_texture(self):
-        chosen_texture = random.choice(self._texture_names)
-        mat_id = self._model.material(chosen_texture).id
+        mat_id = self._model.material(random.choice(self._texture_names)).id
         self._model.geom_matid[self._table_geom_id] = mat_id
 
     def randomize_camera(self):
-        """Randomly choose one preset camera from random_cameras.npy."""
-        random_camera_idx = random.randint(0, self._num_preset_cameras - 1)
-        self._apply_random_camera_to_front(random_camera_idx)
+        self._apply_random_camera_to_front(random.randint(0, self._num_preset_cameras - 1))
 
     def _prime_rgb_array_renderer(self):
-        """Discard one offscreen frame per camera to avoid stale first-reset images."""
-        self._viewer.render(render_mode="rgb_array", camera_id=self._wrist_left_camera_id)
-        self._viewer.render(render_mode="rgb_array", camera_id=self._wrist_right_camera_id)
-        self._viewer.render(render_mode="rgb_array", camera_id=self._front_camera_id)
+        for cam_id in self.camera_id:
+            self._viewer.render(render_mode="rgb_array", camera_id=cam_id)
 
     def _apply_random_camera_to_front(self, camera_idx):
         camera = self._camera_params[camera_idx]
         azimuth = float(camera[0])
         elevation = float(-camera[1])
         distance = float(camera[2])
-
         azim_rad = np.deg2rad(azimuth)
         elev_rad = np.deg2rad(elevation)
-
         cam_offset = np.array(
             [
                 -distance * np.cos(elev_rad) * np.cos(azim_rad),
@@ -341,64 +422,56 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             dtype=np.float64,
         )
         cam_pos = self._scene_center + cam_offset
-
         forward = -cam_offset
         forward /= np.linalg.norm(forward)
-
         world_up = np.array([0.0, 0.0, 1.0], dtype=np.float64)
         right = np.cross(forward, world_up)
         right /= np.linalg.norm(right)
         up = np.cross(right, forward)
-
         rot_matrix = np.column_stack([right, up, -forward])
-        cam_quat_wxyz = R.from_matrix(rot_matrix).as_quat(scalar_first=True)
-
         self._model.cam_pos[self._front_camera_id] = cam_pos
-        self._model.cam_quat[self._front_camera_id] = cam_quat_wxyz
+        self._model.cam_quat[self._front_camera_id] = R.from_matrix(rot_matrix).as_quat(
+            scalar_first=True
+        )
 
     def reset(self, seed=None, **kwargs) -> Tuple[Dict[str, np.ndarray], Dict[str, Any]]:
-        """Reset the environment."""
         mujoco.mj_resetData(self._model, self._data)
 
         self.delta_h = np.float64(np.random.uniform(0.0, 0.05))
-        table_pos = self._model.body("table").pos
-        table_pos[2] = self.delta_h + self._table_z
-        self._model.body("table").pos = table_pos
-
+        self._model.body_pos[self._table_body_id, 2] = self._table_z + self.delta_h
         for gid in self._table_leg_geom_ids:
             self._model.geom_size[gid, 1] = self._table_leg_half_len0[gid] + self.delta_h
 
         peg_xy = np.random.uniform(_PEG_SAMPLING_BOUNDS[0], _PEG_SAMPLING_BOUNDS[1])
         peg_yaw = np.deg2rad(np.random.uniform(*_PEG_YAW_BOUNDS_DEG))
-        peg_yaw_quat = np.array([np.cos(peg_yaw / 2.0), 0.0, 0.0, np.sin(peg_yaw / 2.0)], dtype=np.float64)
+        peg_yaw_quat = np.array([np.cos(peg_yaw / 2.0), 0.0, 0.0, np.sin(peg_yaw / 2.0)])
         peg_quat = self._quat_mul(peg_yaw_quat, self._peg_init_quat)
-        peg_pos = np.array([peg_xy[0], peg_xy[1], self._peg_body_z0 + self.delta_h], dtype=np.float64)
+        peg_pos = np.array([peg_xy[0], peg_xy[1], self._peg_body_z0 + self.delta_h])
         self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, peg_pos, peg_quat)
 
         socket_xy = np.random.uniform(_SOCKET_SAMPLING_BOUNDS[0], _SOCKET_SAMPLING_BOUNDS[1])
         socket_yaw = np.deg2rad(np.random.uniform(*_SOCKET_YAW_BOUNDS_DEG))
-        socket_yaw_quat = np.array([np.cos(socket_yaw / 2.0), 0.0, 0.0, np.sin(socket_yaw / 2.0)], dtype=np.float64)
+        socket_yaw_quat = np.array([np.cos(socket_yaw / 2.0), 0.0, 0.0, np.sin(socket_yaw / 2.0)])
         socket_quat = self._quat_mul(socket_yaw_quat, self._socket_init_quat)
-        socket_pos = np.array([socket_xy[0], socket_xy[1], self._socket_body_z0 + self.delta_h], dtype=np.float64)
-        self._set_free_joint_pose(self._socket_qpos_adr, self._socket_qvel_adr, socket_pos, socket_quat)
+        socket_pos = np.array([socket_xy[0], socket_xy[1], self._socket_body_z0 + self.delta_h])
+        self._set_socket_pose(socket_pos, socket_quat)
 
-        self._peg_ori_pose = np.concatenate([peg_pos, peg_quat])
-        self._socket_ori_pose = np.concatenate([socket_pos, socket_quat])
+        self._peg_ori_pose = np.concatenate([peg_pos, peg_quat]).astype(np.float64)
+        self._socket_ori_pose = np.concatenate([socket_pos, socket_quat]).astype(np.float64)
 
-        self._data.qpos[self._panda_right_dof_ids] = _PANDA_HOME
-        self._data.qpos[self._panda_left_dof_ids] = _PANDA_HOME
-        self._data.qpos[self._allegro_dof_right_ids] = _ALLEGRO_HOME
-        self._data.qpos[self._allegro_dof_left_ids] = _ALLEGRO_HOME
+        for arm in self._arms:
+            self._data.qpos[self._panda_qpos_ids[arm]] = _PANDA_HOME
+            self._set_gripper_qpos(arm, _GRIPPER_HOME_WIDTH)
         mujoco.mj_forward(self._model, self._data)
 
-        tcp_pos_right = self._data.sensor("franka/flange_pos_right").data
-        tcp_pos_left = self._data.sensor("franka/flange_pos_left").data
-        tcp_quat_right = self._data.sensor("franka/flange_quat_right").data
-        tcp_quat_left = self._data.sensor("franka/flange_quat_left").data
-        self._data.mocap_pos[self._mocap_right_id] = tcp_pos_right
-        self._data.mocap_pos[self._mocap_left_id] = tcp_pos_left
-        self._data.mocap_quat[self._mocap_right_id] = tcp_quat_right
-        self._data.mocap_quat[self._mocap_left_id] = tcp_quat_left
+        for arm in self._arms:
+            suffix = self._suffix[arm]
+            self._data.mocap_pos[self._mocap_ids[arm]] = self._data.sensor(
+                f"franka/flange_pos{suffix}"
+            ).data
+            self._data.mocap_quat[self._mocap_ids[arm]] = self._data.sensor(
+                f"franka/flange_quat{suffix}"
+            ).data
 
         if self.randomize:
             self.randomize_lighting()
@@ -411,125 +484,71 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
             mass = float(np.random.uniform(self._mass_mul[0], self._mass_mul[1]))
             self._model.body_mass[self._socket_body_id] = self._socket_mass0 * mass
 
-        # print(
-        #     "peg mass="
-        #     f"{self._model.body_mass[self._peg_body_id]}, "
-        #     "tray mass="
-        #     f"{self._model.body_mass[self._socket_body_id]}"
-        # )
-
         mujoco.mj_forward(self._model, self._data)
-
         self.env_step = 0
+        self._success_started = False
+        self._success_counter = 0
         self._prime_rgb_array_renderer()
-        obs = self._compute_observation()
-        return obs, {
+        return self._compute_observation(), {
             "succeed": False,
             "bottom_contact": False,
             "contact_count": 0,
         }
 
+    def _split_action(self, action):
+        if action is None:
+            return {}
+        if self.bimanual:
+            if isinstance(action, dict):
+                return {
+                    "right": np.asarray(action["right"], dtype=np.float64),
+                    "left": np.asarray(action["left"], dtype=np.float64),
+                }
+            action = np.asarray(action, dtype=np.float64)
+            if action.shape != (16,):
+                raise ValueError(f"Expected bimanual action shape (16,), got {action.shape}.")
+            return {"right": action[:8], "left": action[8:16]}
+
+        action = np.asarray(action, dtype=np.float64)
+        if action.shape != (8,):
+            raise ValueError(f"Expected single-arm action shape (8,), got {action.shape}.")
+        return {"single": action}
+
+    def _apply_arm_target(self, arm: str, arm_action: np.ndarray) -> None:
+        pos = np.asarray(arm_action[:3], dtype=np.float64)
+        quat = np.asarray(arm_action[3:7], dtype=np.float64)
+        if not np.allclose(pos, 0.0) and np.linalg.norm(quat) > 1e-8:
+            self._data.mocap_pos[self._mocap_ids[arm]] = pos
+            self._data.mocap_quat[self._mocap_ids[arm]] = quat / np.linalg.norm(quat)
+        self._set_gripper_width(arm, float(arm_action[7]))
+
     def step(self, action) -> Tuple[Dict[str, np.ndarray], float, bool, bool, Dict[str, Any]]:
         start_time = time.time()
-
-        is_zero_action = False
-        if action is None:
-            is_zero_action = True
-        else:
-            try:
-                if np.isscalar(action) and action == 0:
-                    is_zero_action = True
-                elif isinstance(action, np.ndarray) and action.size == 1 and action.item() == 0:
-                    is_zero_action = True
-            except Exception:
-                is_zero_action = False
-
-        if not is_zero_action:
-            right = np.asarray(action["right"])
-            left = np.asarray(action["left"])
-
-            x_r, y_r, z_r, w_r, qx_r, qy_r, qz_r = right[0:7]
-            x_l, y_l, z_l, w_l, qx_l, qy_l, qz_l = left[0:7]
-
-            allegro_r = np.asarray(right[7:7 + _N_ALLEGRO], dtype=np.float64)
-            allegro_l = np.asarray(left[7:7 + _N_ALLEGRO], dtype=np.float64)
-            allegro_angles = np.concatenate([allegro_r, allegro_l], axis=0)
-        else:
-            x_r = y_r = z_r = w_r = qx_r = qy_r = qz_r = 0.0
-            x_l = y_l = z_l = w_l = qx_l = qy_l = qz_l = 0.0
-            allegro_angles = None
-
-        r_pos = self._data.mocap_pos[self._mocap_right_id].copy()
-        l_pos = self._data.mocap_pos[self._mocap_left_id].copy()
-        r_quat = self._data.mocap_quat[self._mocap_right_id].copy()
-        l_quat = self._data.mocap_quat[self._mocap_left_id].copy()
-
-        tpos_r = np.asarray([x_r, y_r, z_r], dtype=np.float64)
-        tquat_r = np.array([w_r, qx_r, qy_r, qz_r], dtype=np.float64)
-        tpos_l = np.asarray([x_l, y_l, z_l], dtype=np.float64)
-        tquat_l = np.array([w_l, qx_l, qy_l, qz_l], dtype=np.float64)
-
-        if not is_zero_action and not (np.allclose(tpos_r, 0.0) and np.allclose(tquat_r, 0.0)):
-            self._data.mocap_pos[self._mocap_right_id] = tpos_r
-            self._data.mocap_quat[self._mocap_right_id] = tquat_r
-        else:
-            self._data.mocap_pos[self._mocap_right_id] = r_pos
-            self._data.mocap_quat[self._mocap_right_id] = r_quat
-
-        if not is_zero_action and not (np.allclose(tpos_l, 0.0) and np.allclose(tquat_l, 0.0)):
-            self._data.mocap_pos[self._mocap_left_id] = tpos_l
-            self._data.mocap_quat[self._mocap_left_id] = tquat_l
-        else:
-            self._data.mocap_pos[self._mocap_left_id] = l_pos
-            self._data.mocap_quat[self._mocap_left_id] = l_quat
-
-        # print("Applied mocap pos right:", self._data.mocap_pos[0])
-        # print("Applied mocap quat right:", self._data.mocap_quat[0])
-        # print("Applied mocap pos left:", self._data.mocap_pos[1])
-        # print("Applied mocap quat left:", self._data.mocap_quat[1])
+        action_by_arm = self._split_action(action)
+        for arm, arm_action in action_by_arm.items():
+            self._apply_arm_target(arm, arm_action)
 
         for _ in range(self._n_substeps):
-            tau_right = opspace(
-                model=self._model,
-                data=self._data,
-                site_id=self._site_right_id,
-                dof_ids=self._panda_right_dof_ids,
-                pos=self._data.mocap_pos[self._mocap_right_id],
-                ori=self._data.mocap_quat[self._mocap_right_id],
-                joint=_PANDA_HOME,
-                gravity_comp=True,
-                pos_gains=(400.0, 400.0, 400.0),
-                damping_ratio=4,
-            )
-            self._data.ctrl[self._panda_right_ctrl_ids] = tau_right
-
-            tau_left = opspace(
-                model=self._model,
-                data=self._data,
-                site_id=self._site_left_id,
-                dof_ids=self._panda_left_dof_ids,
-                pos=self._data.mocap_pos[self._mocap_left_id],
-                ori=self._data.mocap_quat[self._mocap_left_id],
-                joint=_PANDA_HOME,
-                gravity_comp=True,
-                pos_gains=(400.0, 400.0, 400.0),
-                damping_ratio=4,
-            )
-            self._data.ctrl[self._panda_left_ctrl_ids] = tau_left
-
-            if allegro_angles is not None:
-                self._data.ctrl[self._allegro_ctrl_ids] = allegro_angles
-
+            for arm in self._arms:
+                tau = opspace(
+                    model=self._model,
+                    data=self._data,
+                    site_id=self._site_ids[arm],
+                    dof_ids=self._panda_dof_ids[arm],
+                    pos=self._data.mocap_pos[self._mocap_ids[arm]],
+                    ori=self._data.mocap_quat[self._mocap_ids[arm]],
+                    joint=_PANDA_HOME,
+                    gravity_comp=True,
+                    pos_gains=(400.0, 400.0, 400.0),
+                    damping_ratio=4,
+                )
+                self._data.ctrl[self._panda_ctrl_ids[arm]] = tau
             mujoco.mj_step(self._model, self._data)
 
         success = self._compute_success_metrics()
-
         obs = self._compute_observation()
         self.env_step += 1
-
-        terminated = False
-        if self.env_step >= 1500:
-            terminated = True
+        terminated = self.env_step >= 1500 or success
 
         if self.render_mode == "human":
             try:
@@ -539,15 +558,9 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
 
         dt = time.time() - start_time
         time.sleep(max(0.0, (1.0 / self.hz) - dt))
+        return obs, 1.0 if success else 0.0, terminated, False, {"succeed": success}
 
-        reward = 1.0 if success else 0.0
-        terminated = terminated or success
-
-        return obs, reward, terminated, False, {
-            "succeed": success,
-        }
-
-    def _compute_success_metrics(self) -> Tuple[bool, bool, int]:
+    def _compute_success_metrics(self) -> bool:
         contact_count = 0
         for i in range(int(self._data.ncon)):
             c = self._data.contact[i]
@@ -558,10 +571,8 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
                 or (g2 == self._peg_geom_id and g1 == self._socket_bottom_geom_id)
             ):
                 contact_count += 1
-        bottom_contact = contact_count > 0
-        triggered = bottom_contact
 
-        if triggered:
+        if contact_count > 0:
             if not getattr(self, "_success_started", False):
                 self._success_started = True
                 self._success_counter = 1
@@ -570,97 +581,444 @@ class PandaBimanualAssemblyGymEnv(MujocoGymEnv):
         else:
             self._success_started = False
             self._success_counter = 0
-        # print(f"Triggered: {triggered}")
-        if getattr(self, "_success_counter", 0) >= 30:
-            return True
-
-        return False
-        # return bool(bottom_contact), bool(bottom_contact), int(contact_count)
+        return getattr(self, "_success_counter", 0) >= 30
 
     def _compute_success(self) -> bool:
-        success, _, _ = self._compute_success_metrics()
-        return bool(success)
+        return bool(self._compute_success_metrics())
 
     def render(self):
-        rendered_frames = []
-        for cam_id in self.camera_id:
-            rendered_frames.append(self._viewer.render(render_mode="rgb_array", camera_id=cam_id))
-        return rendered_frames
+        return [
+            self._viewer.render(render_mode="rgb_array", camera_id=cam_id)
+            for cam_id in self.camera_id
+        ]
+
+    def _arm_tcp_pose(self, arm: str) -> np.ndarray:
+        suffix = self._suffix[arm]
+        return np.concatenate(
+            [
+                self._data.sensor(f"franka/flange_pos{suffix}").data,
+                self._data.sensor(f"franka/flange_quat{suffix}").data,
+            ]
+        )
+
+    def _arm_gripper_width(self, arm: str) -> float:
+        suffix = self._suffix[arm]
+        f1 = float(self._data.sensor(f"panda/finger_joint1_pos{suffix}").data[0])
+        f2 = float(self._data.sensor(f"panda/finger_joint2_pos{suffix}").data[0])
+        return f1 + f2
+
+    def _arm_wrist_wrench(self, arm: str) -> np.ndarray:
+        suffix = self._suffix[arm]
+        return np.concatenate(
+            [
+                self._data.sensor(f"panda/wrist_force{suffix}").data,
+                self._data.sensor(f"panda/wrist_torque{suffix}").data,
+            ]
+        )
 
     def _compute_observation(self) -> dict:
-        obs = {}
-        obs["state"] = {}
+        tcp_pose = np.concatenate([self._arm_tcp_pose(arm) for arm in self._arms])
+        gripper_pose = np.asarray([self._arm_gripper_width(arm) for arm in self._arms], dtype=np.float64)
+        wrist_force = np.concatenate([self._arm_wrist_wrench(arm) for arm in self._arms])
 
-        tcp_pos_right = self._data.sensor("franka/flange_pos_right").data
-        tcp_quat_right = self._data.sensor("franka/flange_quat_right").data
-        tcp_pose_right = np.concatenate([tcp_pos_right, tcp_quat_right])
-
-        tcp_pos_left = self._data.sensor("franka/flange_pos_left").data
-        tcp_quat_left = self._data.sensor("franka/flange_quat_left").data
-        tcp_pose_left = np.concatenate([tcp_pos_left, tcp_quat_left])
-
-        tcp_pose = np.concatenate([tcp_pose_right, tcp_pose_left])
-
-        joint_names_right = [
-            "allegro_right/ffj0_pos", "allegro_right/ffj1_pos", "allegro_right/ffj2_pos", "allegro_right/ffj3_pos",
-            "allegro_right/mfj0_pos", "allegro_right/mfj1_pos", "allegro_right/mfj2_pos", "allegro_right/mfj3_pos",
-            "allegro_right/rfj0_pos", "allegro_right/rfj1_pos", "allegro_right/rfj2_pos", "allegro_right/rfj3_pos",
-            "allegro_right/thj0_pos", "allegro_right/thj1_pos", "allegro_right/thj2_pos", "allegro_right/thj3_pos",
-        ]
-        allegro_right_qpos = np.array([self._data.sensor(name).data for name in joint_names_right], dtype=np.float32)
-
-        joint_names_left = [
-            "allegro_left/rfj0_pos", "allegro_left/rfj1_pos", "allegro_left/rfj2_pos", "allegro_left/rfj3_pos",
-            "allegro_left/mfj0_pos", "allegro_left/mfj1_pos", "allegro_left/mfj2_pos", "allegro_left/mfj3_pos",
-            "allegro_left/ffj0_pos", "allegro_left/ffj1_pos", "allegro_left/ffj2_pos", "allegro_left/ffj3_pos",
-            "allegro_left/thj0_pos", "allegro_left/thj1_pos", "allegro_left/thj2_pos", "allegro_left/thj3_pos",
-        ]
-        allegro_left_qpos = np.array([self._data.sensor(name).data for name in joint_names_left], dtype=np.float32)
-        allegro_qpos = np.concatenate([allegro_right_qpos, allegro_left_qpos])
-
-        peg_pose = np.concatenate([
-            self._data.sensor("assembly_peg_pos").data,
-            self._data.body("industreal_round_peg_8mm").xquat,
-        ])
-        socket_pose = np.concatenate([
-            self._data.sensor("assembly_socket_pos").data,
-            self._data.body("industreal_tray_insert_round_peg_8mm").xquat,
-        ])
-
-        if self.image_obs:
-            obs["images"] = {}
-            obs["images"]["random_camera" if self.randomize else "ego"], obs["images"]["wrist_left"], obs["images"]["wrist_right"] = self.render()
-
-        obs["state"] = {
-            "tcp_pose": tcp_pose,
-            "gripper_pose": allegro_qpos,
-            "socket_ori_pose": self._socket_ori_pose,
-            "peg_ori_pose": self._peg_ori_pose,
-            "table_delta_height": self.delta_h,
+        obs = {
+            "state": {
+                "tcp_pose": tcp_pose,
+                "gripper_pose": gripper_pose,
+                "wrist_force": wrist_force,
+                "socket_ori_pose": self._socket_ori_pose,
+                "peg_ori_pose": self._peg_ori_pose,
+                "table_delta_height": np.asarray([self.delta_h], dtype=np.float64),
+            }
         }
-
+        if self.image_obs:
+            frames = self.render()
+            obs["images"] = {
+                key: frame for key, frame in zip(self.camera_keys, frames)
+            }
         return obs
 
-    def get_end_effector_pose_matrix(self) -> Tuple[np.ndarray, np.ndarray]:
-        pos_r = self._data.mocap_pos[self._mocap_right_id]
-        quat_r = self._data.mocap_quat[self._mocap_right_id]
-        quat_r = np.array([quat_r[1], quat_r[2], quat_r[3], quat_r[0]])
-        rot_r = R.from_quat(quat_r).as_matrix()
+    def get_end_effector_pose_matrix(self):
+        transforms = []
+        for arm in self._arms:
+            pos = self._data.mocap_pos[self._mocap_ids[arm]]
+            quat = self._data.mocap_quat[self._mocap_ids[arm]]
+            rot = R.from_quat([quat[1], quat[2], quat[3], quat[0]]).as_matrix()
+            transform = np.eye(4)
+            transform[:3, :3] = rot
+            transform[:3, 3] = pos
+            transforms.append(transform)
+        return tuple(transforms) if self.bimanual else transforms[0]
 
-        T_right = np.eye(4)
-        T_right[:3, :3] = rot_r
-        T_right[:3, 3] = pos_r
 
-        pos_l = self._data.mocap_pos[self._mocap_left_id]
-        quat_l = self._data.mocap_quat[self._mocap_left_id]
-        quat_l = np.array([quat_l[1], quat_l[2], quat_l[3], quat_l[0]])
-        rot_l = R.from_quat(quat_l).as_matrix()
+class PandaBimanualAssemblyGymEnv(_PandaAssemblyBase):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, bimanual=True, **kwargs)
 
-        T_left = np.eye(4)
-        T_left[:3, :3] = rot_l
-        T_left[:3, 3] = pos_l
 
-        return T_right, T_left
+class PandaSingleAssemblyGymEnv(_PandaAssemblyBase):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, bimanual=False, **kwargs)
+
+
+class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
+    """Low-dimensional single-arm peg insertion environment for RL."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("image_obs", False)
+        kwargs.setdefault("camera_keys", ("front",))
+        kwargs.setdefault("render_mode", "rgb_array")
+        super().__init__(*args, bimanual=False, **kwargs)
+
+        self.action_space = spaces.Box(
+            low=-np.ones((_RL_ACTION_DIM,), dtype=np.float32),
+            high=np.ones((_RL_ACTION_DIM,), dtype=np.float32),
+            dtype=np.float32,
+        )
+        self.observation_space = spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(_RL_OBS_DIM,),
+            dtype=np.float32,
+        )
+
+        self.pinch_site_id = self._site_ids["single"]
+        self.peg_grasp_site_id = self._model.site("industreal_round_peg_8mm_rl_grasp_site").id
+        self.peg_tip_site_id = self._model.site("industreal_round_peg_8mm_insert_tip_site").id
+        self.socket_site_id = self._model.site("industreal_tray_insert_round_peg_8mm_socket_site").id
+        self._max_episode_steps = int(np.ceil(self._time_limit / self.control_dt))
+        if not np.isfinite(self._max_episode_steps) or self._max_episode_steps <= 0:
+            self._max_episode_steps = 500
+
+        self._actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
+        self._prev_actions = np.zeros((_RL_ACTION_DIM,), dtype=np.float64)
+        self._ee_linvel = np.zeros((3,), dtype=np.float64)
+        self._ee_angvel = np.zeros((3,), dtype=np.float64)
+        self._prev_fingertip_pos = np.zeros((3,), dtype=np.float64)
+        self._prev_fingertip_quat = np.asarray([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        self._current_yaw = 0.0
+        self._fixed_pos_obs_frame = np.zeros((3,), dtype=np.float64)
+        self._configure_single_rl_physics()
+
+    @staticmethod
+    def _quat_to_rot(quat_wxyz: np.ndarray) -> R:
+        return R.from_quat(np.asarray(quat_wxyz, dtype=np.float64), scalar_first=True)
+
+    @staticmethod
+    def _rot_to_quat(rot: R) -> np.ndarray:
+        return rot.as_quat(scalar_first=True)
+
+    @staticmethod
+    def _down_quat(yaw: float) -> np.ndarray:
+        rot = R.from_euler("z", yaw) * R.from_euler("x", np.pi)
+        return rot.as_quat(scalar_first=True)
+
+    @staticmethod
+    def _squashing_fn(x: float, a: float, b: float) -> float:
+        x = float(np.clip(x, 0.0, 1.0))
+        ax = float(np.clip(a * x, -60.0, 60.0))
+        return float(1.0 / (np.exp(ax) + b + np.exp(-ax)))
+
+    def _site_quat(self, site_id: int) -> np.ndarray:
+        rot = R.from_matrix(self._data.site_xmat[site_id].reshape((3, 3)))
+        return rot.as_quat(scalar_first=True)
+
+    def _set_seed(self, seed) -> None:
+        if seed is None:
+            return
+        self._random = np.random.RandomState(seed)
+        random.seed(seed)
+        np.random.seed(seed)
+
+    def _configure_single_rl_physics(self) -> None:
+        self._model.body_gravcomp[self._peg_body_id] = 1.0
+        gripper_id = self._gripper_ctrl_ids["single"]
+        self._model.actuator_gainprm[gripper_id, 0] = _RL_GRIPPER_STIFFNESS
+        self._model.actuator_biasprm[gripper_id, 1] = -_RL_GRIPPER_STIFFNESS
+
+    def _randomize_table_height(self) -> None:
+        self.delta_h = np.float64(self._random.uniform(0.0, 0.05))
+        self._model.body_pos[self._table_body_id, 2] = self._table_z + self.delta_h
+        for gid in self._table_leg_geom_ids:
+            self._model.geom_size[gid, 1] = self._table_leg_half_len0[gid] + self.delta_h
+
+    def _fixed_tip_pos(self) -> np.ndarray:
+        return self._data.xpos[self._socket_body_id] + self._data.xmat[self._socket_body_id].reshape(3, 3) @ np.asarray(
+            [0.0, 0.0, self._socket_top_local_z], dtype=np.float64
+        )
+
+    def _randomize_socket_pose(self) -> float:
+        socket_pos = self._socket_init_pos.copy()
+        socket_pos[:2] += self._random.uniform(-_RL_SOCKET_POS_NOISE[:2], _RL_SOCKET_POS_NOISE[:2])
+        socket_pos[2] = self._socket_body_z0 + self.delta_h
+
+        socket_yaw = float(self._random.uniform(0.0, 2.0 * np.pi))
+        socket_yaw_quat = np.asarray(
+            [np.cos(socket_yaw / 2.0), 0.0, 0.0, np.sin(socket_yaw / 2.0)],
+            dtype=np.float64,
+        )
+        socket_quat = self._quat_mul(socket_yaw_quat, self._socket_init_quat)
+        self._set_socket_pose(socket_pos, socket_quat)
+        self._socket_ori_pose = np.concatenate([socket_pos, socket_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
+        self._fixed_pos_obs_frame = self._fixed_tip_pos()
+        return socket_yaw
+
+    def _reset_robot_home(self) -> None:
+        self._data.qpos[self._panda_qpos_ids["single"]] = _PANDA_HOME
+        self._data.qvel[self._panda_dof_ids["single"]] = 0.0
+        self._set_gripper_qpos("single", _GRIPPER_HOME_WIDTH)
+        mujoco.mj_forward(self._model, self._data)
+        self._data.mocap_pos[self._mocap_ids["single"]] = self._data.sensor("franka/flange_pos").data
+        self._data.mocap_quat[self._mocap_ids["single"]] = self._data.sensor("franka/flange_quat").data
+
+    def _solve_ik_to_site_pose(self, target_pos: np.ndarray, target_quat: np.ndarray) -> bool:
+        dof_ids = self._panda_dof_ids["single"]
+        qpos_ids = self._panda_qpos_ids["single"]
+        target_rot = self._quat_to_rot(target_quat)
+        damping = 0.1
+
+        for _ in range(250):
+            mujoco.mj_forward(self._model, self._data)
+            current_pos = self._data.site_xpos[self.pinch_site_id].copy()
+            current_rot = R.from_matrix(self._data.site_xmat[self.pinch_site_id].reshape((3, 3)))
+            pos_error = target_pos - current_pos
+            rot_error = (target_rot * current_rot.inv()).as_rotvec()
+            if np.linalg.norm(pos_error) < 1.0e-3 and np.linalg.norm(rot_error) < 1.0e-3:
+                break
+
+            jac_pos = np.zeros((3, self._model.nv), dtype=np.float64)
+            jac_rot = np.zeros((3, self._model.nv), dtype=np.float64)
+            mujoco.mj_jacSite(self._model, self._data, jac_pos, jac_rot, self.pinch_site_id)
+            jac = np.concatenate([jac_pos[:, dof_ids], jac_rot[:, dof_ids]], axis=0)
+            delta_pose = np.concatenate([pos_error, rot_error], axis=0)
+            lhs = jac @ jac.T + (damping**2) * np.eye(6)
+            delta_q = jac.T @ np.linalg.solve(lhs, delta_pose)
+            self._data.qpos[qpos_ids] += np.clip(delta_q, -0.05, 0.05)
+
+            for joint_name, qpos_id in zip((f"joint{i}" for i in range(1, 8)), qpos_ids):
+                joint_id = self._model.joint(joint_name).id
+                if self._model.jnt_limited[joint_id]:
+                    lo, hi = self._model.jnt_range[joint_id]
+                    self._data.qpos[qpos_id] = np.clip(self._data.qpos[qpos_id], lo, hi)
+            self._data.qvel[dof_ids] = 0.0
+
+        mujoco.mj_forward(self._model, self._data)
+        self._data.mocap_pos[self._mocap_ids["single"]] = target_pos
+        self._data.mocap_quat[self._mocap_ids["single"]] = target_quat / np.linalg.norm(target_quat)
+        current_pos = self._data.site_xpos[self.pinch_site_id].copy()
+        current_rot = R.from_matrix(self._data.site_xmat[self.pinch_site_id].reshape((3, 3)))
+        pos_error = np.linalg.norm(target_pos - current_pos)
+        rot_error = np.linalg.norm((target_rot * current_rot.inv()).as_rotvec())
+        return bool(pos_error < 2.0e-3 and rot_error < 2.0e-3)
+
+    def _set_peg_pose_from_grasp(self, grasp_pos: np.ndarray, yaw: float, pos_noise: np.ndarray | None = None) -> None:
+        peg_rot = R.from_euler("z", yaw)
+        peg_quat = peg_rot.as_quat(scalar_first=True)
+        noise = np.zeros((3,), dtype=np.float64) if pos_noise is None else np.asarray(pos_noise, dtype=np.float64)
+        peg_pos = np.asarray(grasp_pos, dtype=np.float64) + noise - peg_rot.apply(_RL_PEG_GRASP_LOCAL)
+        self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, peg_pos, peg_quat)
+        self._peg_ori_pose = np.concatenate([peg_pos, peg_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
+
+    def _apply_peg_gravity_compensation(self) -> None:
+        self._data.qfrc_applied[:] = 0.0
+
+    def _close_gripper_and_settle(self) -> None:
+        for _ in range(max(1, int(0.25 / self.physics_dt))):
+            tau = opspace(
+                model=self._model,
+                data=self._data,
+                site_id=self._site_ids["single"],
+                dof_ids=self._panda_dof_ids["single"],
+                pos=self._data.mocap_pos[self._mocap_ids["single"]],
+                ori=self._data.mocap_quat[self._mocap_ids["single"]],
+                joint=_PANDA_HOME,
+                gravity_comp=True,
+                pos_gains=(400.0, 400.0, 400.0),
+                damping_ratio=4,
+            )
+            self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
+            self._set_gripper_width("single", _RL_GRIPPER_CLOSED_WIDTH)
+            self._apply_peg_gravity_compensation()
+            mujoco.mj_step(self._model, self._data)
+        mujoco.mj_forward(self._model, self._data)
+
+    def _reset_velocity_buffers(self) -> None:
+        self._prev_fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
+        self._prev_fingertip_quat = self._site_quat(self.pinch_site_id)
+        self._ee_linvel[:] = 0.0
+        self._ee_angvel[:] = 0.0
+
+    def _update_ee_velocity(self, dt: float) -> None:
+        current_pos = self._data.site_xpos[self.pinch_site_id].copy()
+        current_quat = self._site_quat(self.pinch_site_id)
+        self._ee_linvel = (current_pos - self._prev_fingertip_pos) / dt
+        rot_delta = self._quat_to_rot(current_quat) * self._quat_to_rot(self._prev_fingertip_quat).inv()
+        self._ee_angvel = rot_delta.as_rotvec() / dt
+        self._prev_fingertip_pos = current_pos
+        self._prev_fingertip_quat = current_quat
+
+    def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
+        self._set_seed(seed)
+        mujoco.mj_resetData(self._model, self._data)
+        self._configure_single_rl_physics()
+        self._randomize_table_height()
+        socket_yaw = self._randomize_socket_pose()
+        self._reset_robot_home()
+
+        fixed_tip = self._fixed_pos_obs_frame.copy()
+        ik_solved = False
+        for ik_attempt in range(20):
+            hand_noise = self._random.uniform(-_RL_HAND_INIT_POS_NOISE, _RL_HAND_INIT_POS_NOISE)
+            if ik_attempt == 19:
+                hand_noise[:] = 0.0
+            grasp_target = fixed_tip + _RL_HAND_INIT_POS + hand_noise
+            self._current_yaw = socket_yaw + float(self._random.uniform(-_RL_HAND_YAW_NOISE, _RL_HAND_YAW_NOISE))
+            target_quat = self._down_quat(self._current_yaw)
+            ik_solved = self._solve_ik_to_site_pose(grasp_target, target_quat)
+            if ik_solved:
+                break
+            if ik_attempt < 19:
+                self._reset_robot_home()
+
+        held_noise = self._random.uniform(-_RL_HELD_POS_NOISE, _RL_HELD_POS_NOISE)
+        self._set_peg_pose_from_grasp(self._data.site_xpos[self.pinch_site_id], self._current_yaw, held_noise)
+        self._close_gripper_and_settle()
+
+        if self.randomize:
+            self.randomize_lighting()
+            self.randomize_camera()
+            self.randomize_desktop_texture()
+
+        if self._randomize_dynamics:
+            mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
+            self._model.body_mass[self._peg_body_id] = self._peg_mass0 * mass
+            mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
+            self._model.body_mass[self._socket_body_id] = self._socket_mass0 * mass
+
+        self.env_step = 0
+        self._actions[:] = 0.0
+        self._prev_actions[:] = 0.0
+        self._success_started = False
+        self._success_counter = 0
+        self._reset_velocity_buffers()
+        return self._compute_observation(), {"succeed": False}
+
+    def _compute_observation(self) -> np.ndarray:
+        fingertip_pos = self._data.site_xpos[self.pinch_site_id]
+        fingertip_quat = self._site_quat(self.pinch_site_id)
+        obs = np.concatenate(
+            [
+                fingertip_pos - self._fixed_pos_obs_frame,
+                fingertip_quat,
+                self._ee_linvel,
+                self._ee_angvel,
+                self._prev_actions,
+            ],
+            axis=0,
+        )
+        return obs.astype(np.float32, copy=False)
+
+    def _peg_axis(self) -> np.ndarray:
+        axis = self._data.site_xpos[self.peg_tip_site_id] - self._data.site_xpos[self.peg_grasp_site_id]
+        return axis / max(np.linalg.norm(axis), 1.0e-8)
+
+    def _keypoint_distance(self) -> float:
+        peg_tip = self._data.site_xpos[self.peg_tip_site_id]
+        socket_tip = self._data.site_xpos[self.socket_site_id]
+        peg_axis = self._peg_axis()
+        target_axis = np.asarray([0.0, 0.0, -1.0], dtype=np.float64)
+        offsets = np.linspace(0.0, _RL_KEYPOINT_SCALE, _RL_NUM_KEYPOINTS)
+        held_keypoints = np.asarray([peg_tip - peg_axis * offset for offset in offsets])
+        target_keypoints = np.asarray([socket_tip - target_axis * offset for offset in offsets])
+        return float(np.linalg.norm(held_keypoints - target_keypoints, axis=1).mean())
+
+    def _success_mask_for_threshold(self, height_fraction: float) -> bool:
+        peg_tip = self._data.site_xpos[self.peg_tip_site_id]
+        socket_tip = self._data.site_xpos[self.socket_site_id]
+        xy_dist = float(np.linalg.norm(peg_tip[:2] - socket_tip[:2]))
+        z_disp = float(peg_tip[2] - socket_tip[2])
+        return xy_dist < _RL_SUCCESS_XY_THRESHOLD and z_disp < _RL_SOCKET_HEIGHT * height_fraction
+
+    def _compute_success_metrics(self) -> bool:
+        return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
+
+    def _compute_reward(self) -> float:
+        keypoint_dist = self._keypoint_distance()
+        reward = 0.0
+        reward += self._squashing_fn(keypoint_dist, *_RL_KEYPOINT_COEF_BASELINE)
+        reward += self._squashing_fn(keypoint_dist, *_RL_KEYPOINT_COEF_COARSE)
+        reward += self._squashing_fn(keypoint_dist, *_RL_KEYPOINT_COEF_FINE)
+        reward += 1.0 if self._success_mask_for_threshold(_RL_ENGAGE_HEIGHT_FRACTION) else 0.0
+        reward += 1.0 if self._compute_success_metrics() else 0.0
+        return float(reward)
+
+    def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
+        pos_action = action[:3] * _RL_POS_ACTION_THRESHOLD
+        target_pos = fingertip_pos + pos_action
+        delta_from_socket = np.clip(
+            target_pos - self._fixed_pos_obs_frame,
+            -_RL_POS_ACTION_BOUNDS,
+            _RL_POS_ACTION_BOUNDS,
+        )
+        target_pos = self._fixed_pos_obs_frame + delta_from_socket
+
+        yaw_delta = float(action[5] * _RL_ROT_ACTION_THRESHOLD[2])
+        self._current_yaw += yaw_delta
+        target_quat = self._down_quat(self._current_yaw)
+        return target_pos, target_quat
+
+    def step(self, action) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
+        action = np.asarray(action, dtype=np.float64)
+        if action.shape != (_RL_ACTION_DIM,):
+            raise ValueError(f"Expected single-arm RL action shape ({_RL_ACTION_DIM},), got {action.shape}.")
+        action = np.clip(action, -1.0, 1.0)
+        self._prev_actions = self._actions.copy()
+        self._actions = _RL_EMA_FACTOR * action + (1.0 - _RL_EMA_FACTOR) * self._actions
+
+        target_pos, target_quat = self._target_pose_from_action(self._actions)
+        self._data.mocap_pos[self._mocap_ids["single"]] = target_pos
+        self._data.mocap_quat[self._mocap_ids["single"]] = target_quat
+        self._set_gripper_width("single", _RL_GRIPPER_CLOSED_WIDTH)
+
+        for _ in range(self._n_substeps):
+            tau = opspace(
+                model=self._model,
+                data=self._data,
+                site_id=self._site_ids["single"],
+                dof_ids=self._panda_dof_ids["single"],
+                pos=self._data.mocap_pos[self._mocap_ids["single"]],
+                ori=self._data.mocap_quat[self._mocap_ids["single"]],
+                joint=_PANDA_HOME,
+                gravity_comp=True,
+                pos_gains=(400.0, 400.0, 400.0),
+                damping_ratio=4,
+            )
+            self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
+            self._apply_peg_gravity_compensation()
+            mujoco.mj_step(self._model, self._data)
+
+        self.env_step += 1
+        self._update_ee_velocity(self.control_dt)
+        success = self._compute_success_metrics()
+        reward = self._compute_reward()
+        terminated = bool(success)
+        truncated = bool(self.env_step >= self._max_episode_steps)
+
+        if self.render_mode == "human":
+            try:
+                self._viewer.render("human")
+            except Exception:
+                pass
+
+        return self._compute_observation(), reward, terminated, truncated, {"succeed": success}
+
+    def _set_peg_to_success_pose(self) -> None:
+        socket_tip = self._data.site_xpos[self.socket_site_id].copy()
+        grasp_pos = socket_tip + np.asarray([0.0, 0.0, _RL_PEG_GRASP_TO_TIP], dtype=np.float64)
+        self._set_peg_pose_from_grasp(grasp_pos, self._current_yaw, np.zeros((3,), dtype=np.float64))
 
 
 if __name__ == "__main__":
@@ -668,8 +1026,8 @@ if __name__ == "__main__":
     obs, info = env.reset()
     for _ in range(200):
         action = {
-            "right": np.zeros(23, dtype=np.float32),
-            "left": np.zeros(23, dtype=np.float32),
+            "right": np.zeros(8, dtype=np.float32),
+            "left": np.zeros(8, dtype=np.float32),
         }
         obs, rew, done, trunc, info = env.step(action)
         if done or trunc:

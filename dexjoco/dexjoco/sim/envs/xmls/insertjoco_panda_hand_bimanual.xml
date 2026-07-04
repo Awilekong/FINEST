@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="insertjoco_panda_hand_bimanual">
+  <include file="insertjoco_panda_hand_right.xml" />
+  <include file="insertjoco_panda_hand_left.xml" />
+</mujoco>
