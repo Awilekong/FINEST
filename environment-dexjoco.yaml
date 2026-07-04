@@ -11,8 +11,15 @@ dependencies:
   - mujoco=3.4.0
   - numcodecs
   - numpy==1.26.4
+  - pyyaml
   - scipy
   - "zarr<3"
   - pip:
+      - stable-baselines3==2.9.0
+      - sb3-contrib==2.9.0
+      - torch==2.12.1
+      - tensorboard==2.21.0
+      - matplotlib==3.11.0
+      - imageio[ffmpeg]
       - -e ./dexjoco
       - -e ./openpi/packages/openpi-client

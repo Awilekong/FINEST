@@ -1,0 +1,295 @@
+import argparse
+import csv
+import os
+import sys
+from pathlib import Path
+from typing import Any, Sequence
+
+os.environ.setdefault("MUJOCO_GL", "egl")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
+
+import imageio.v2 as imageio
+import matplotlib
+import numpy as np
+import yaml
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from stable_baselines3 import PPO
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import VecNormalize
+
+from train_single_arm_insert_sb3 import make_vec_env
+
+
+def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return tuple(part.strip() for part in value.split(",") if part.strip())
+    return tuple(value)
+
+
+def _load_params(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "params.yaml"
+    if not path.is_file():
+        return {}
+    with path.open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _import_recurrent_ppo():
+    try:
+        from sb3_contrib import RecurrentPPO
+    except ImportError as exc:
+        raise ImportError(
+            "Recurrent PPO checkpoints require sb3-contrib==2.9.0."
+        ) from exc
+    return RecurrentPPO
+
+
+def _unwrap_env(vec_env) -> Any:
+    env = vec_env
+    if hasattr(env, "venv"):
+        env = env.venv
+    if hasattr(env, "envs"):
+        env = env.envs[0]
+    while isinstance(env, Monitor) or hasattr(env, "env"):
+        next_env = getattr(env, "env", None)
+        if next_env is None:
+            break
+        env = next_env
+    return env
+
+
+def _render_frames(env, cameras: Sequence[str]) -> dict[str, np.ndarray]:
+    frames = env.render()
+    by_camera = {key: frame for key, frame in zip(env.camera_keys, frames)}
+    missing = [camera for camera in cameras if camera not in by_camera]
+    if missing:
+        raise KeyError(f"Environment did not render requested cameras: {missing}")
+    return {camera: np.asarray(by_camera[camera]) for camera in cameras}
+
+
+def _open_writers(output_dir: Path, policy_name: str, cameras: Sequence[str], fps: int):
+    return {
+        camera: imageio.get_writer(output_dir / f"{policy_name}_{camera}.mp4", fps=fps)
+        for camera in cameras
+    }
+
+
+def _close_writers(writers) -> None:
+    for writer in writers.values():
+        writer.close()
+
+
+def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "policy": policy,
+        "episode": episode,
+        "step": step,
+        "reward": float(reward),
+        "succeed": bool(info.get("succeed", False)),
+        "is_success": bool(info.get("is_success", info.get("succeed", False))),
+        "keypoint_dist": float(info.get("keypoint_dist", np.nan)),
+        "tip_to_socket_xy": float(info.get("tip_to_socket_xy", np.nan)),
+        "tip_to_socket_z": float(info.get("tip_to_socket_z", np.nan)),
+    }
+
+
+def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
+    fieldnames = [
+        "policy",
+        "episode",
+        "step",
+        "reward",
+        "succeed",
+        "is_success",
+        "keypoint_dist",
+        "tip_to_socket_xy",
+        "tip_to_socket_z",
+    ]
+    with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
+    plt.figure(figsize=(8, 4.5))
+    for policy in sorted({row["policy"] for row in rows}):
+        policy_rows = [row for row in rows if row["policy"] == policy]
+        rewards = np.asarray([row["reward"] for row in policy_rows], dtype=np.float64)
+        if rewards.size == 0:
+            continue
+        plt.plot(np.arange(rewards.size), np.cumsum(rewards), label=policy)
+    plt.xlabel("Step")
+    plt.ylabel("Cumulative reward")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(output_dir / "reward_curve.png", dpi=150)
+    plt.close()
+
+
+def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
+    algo = params.get("algo", "ppo")
+    if algo == "ppo":
+        return PPO.load(run_dir / "model.zip", env=env, device=device)
+    if algo == "recurrent_ppo":
+        recurrent_ppo = _import_recurrent_ppo()
+        return recurrent_ppo.load(run_dir / "model.zip", env=env, device=device)
+    raise ValueError(f"Unsupported checkpoint algo={algo!r}")
+
+
+def _rollout_trained(
+    run_dir: Path,
+    output_dir: Path,
+    episodes: int,
+    max_steps: int | None,
+    cameras: Sequence[str],
+    seed: int,
+    device: str,
+) -> list[dict[str, Any]]:
+    params = _load_params(run_dir)
+    raw_vec = make_vec_env(
+        num_envs=1,
+        seed=seed,
+        vec_env="dummy",
+        camera_keys=cameras,
+    )
+    vec_path = run_dir / "vecnormalize.pkl"
+    if vec_path.is_file():
+        vec = VecNormalize.load(vec_path, raw_vec)
+        vec.training = False
+        vec.norm_reward = False
+    else:
+        vec = raw_vec
+
+    model = _load_model(run_dir, params, vec, device)
+    raw_env = _unwrap_env(vec)
+    horizon = max_steps or int(getattr(raw_env, "_max_episode_steps", 500))
+    rows: list[dict[str, Any]] = []
+    writers = _open_writers(output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
+    try:
+        for episode in range(episodes):
+            obs = vec.reset()
+            state = None
+            episode_start = np.ones((1,), dtype=bool)
+            for step in range(horizon):
+                action, state = model.predict(
+                    obs,
+                    state=state,
+                    episode_start=episode_start,
+                    deterministic=True,
+                )
+                obs, reward, done, infos = vec.step(action)
+                info = infos[0]
+                for camera, frame in _render_frames(raw_env, cameras).items():
+                    writers[camera].append_data(frame)
+                rows.append(_metric_row("trained", episode, step, float(reward[0]), info))
+                episode_start = done
+                if bool(done[0]):
+                    break
+    finally:
+        _close_writers(writers)
+        vec.close()
+    return rows
+
+
+def _rollout_random(
+    output_dir: Path,
+    episodes: int,
+    max_steps: int | None,
+    cameras: Sequence[str],
+    seed: int,
+) -> list[dict[str, Any]]:
+    vec = make_vec_env(
+        num_envs=1,
+        seed=seed,
+        vec_env="dummy",
+        camera_keys=cameras,
+    )
+    env = vec.envs[0]
+    raw_env = _unwrap_env(env)
+    horizon = max_steps or int(getattr(raw_env, "_max_episode_steps", 500))
+    rows: list[dict[str, Any]] = []
+    writers = _open_writers(output_dir, "random", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
+    try:
+        for episode in range(episodes):
+            raw_env.reset(seed=seed + episode)
+            for step in range(horizon):
+                action = raw_env.action_space.sample()
+                _, reward, terminated, truncated, info = raw_env.step(action)
+                for camera, frame in _render_frames(raw_env, cameras).items():
+                    writers[camera].append_data(frame)
+                rows.append(_metric_row("random", episode, step, float(reward), info))
+                if terminated or truncated:
+                    break
+    finally:
+        _close_writers(writers)
+        vec.close()
+    return rows
+
+
+def evaluate_checkpoint(
+    run_dir: str | Path,
+    output_dir: str | Path | None = None,
+    episodes: int = 3,
+    max_steps: int | None = None,
+    compare_random: bool = True,
+    cameras: Sequence[str] = ("front", "wrist"),
+    seed: int = 0,
+    device: str = "cpu",
+) -> Path:
+    run_dir = Path(run_dir)
+    output_dir = Path(output_dir) if output_dir is not None else run_dir / "eval"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    cameras = _parse_cameras(cameras)
+
+    rows = _rollout_trained(
+        run_dir=run_dir,
+        output_dir=output_dir,
+        episodes=episodes,
+        max_steps=max_steps,
+        cameras=cameras,
+        seed=seed,
+        device=device,
+    )
+    if compare_random:
+        rows.extend(
+            _rollout_random(
+                output_dir=output_dir,
+                episodes=episodes,
+                max_steps=max_steps,
+                cameras=cameras,
+                seed=seed + 10_000,
+            )
+        )
+    _write_metrics(output_dir, rows)
+    _plot_reward_curve(output_dir, rows)
+    return output_dir
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Evaluate a single-arm insertion SB3 checkpoint.")
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--episodes", type=int, default=3)
+    parser.add_argument("--max-steps", type=int, default=None)
+    parser.add_argument("--cameras", default="front,wrist")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--no-random", action="store_true")
+    args = parser.parse_args()
+    evaluate_checkpoint(
+        run_dir=args.run_dir,
+        output_dir=args.output_dir,
+        episodes=args.episodes,
+        max_steps=args.max_steps,
+        compare_random=not args.no_random,
+        cameras=_parse_cameras(args.cameras),
+        seed=args.seed,
+        device=args.device,
+    )
+
+
+if __name__ == "__main__":
+    main()

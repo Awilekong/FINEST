@@ -48,6 +48,7 @@ _SINGLE_CAMERA_NAMES = {
 _RL_ACTION_DIM = 6
 _RL_OBS_DIM = 19
 _RL_SOCKET_POS_NOISE = np.asarray([0.05, 0.05, 0.0], dtype=np.float64)
+_RL_FIXED_POS_OBS_NOISE = np.asarray([0.001, 0.001, 0.001], dtype=np.float64)
 _RL_HAND_INIT_POS = np.asarray([0.0, 0.0, 0.081], dtype=np.float64)
 _RL_HAND_INIT_POS_NOISE = np.asarray([0.02, 0.02, 0.01], dtype=np.float64)
 _RL_HAND_YAW_NOISE = 0.785
@@ -698,6 +699,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._prev_fingertip_quat = np.asarray([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
         self._current_yaw = 0.0
         self._fixed_pos_obs_frame = np.zeros((3,), dtype=np.float64)
+        self._fixed_pos_obs_noise = np.zeros((3,), dtype=np.float64)
         self._configure_single_rl_physics()
 
     @staticmethod
@@ -763,6 +765,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         mujoco.mj_forward(self._model, self._data)
         self._fixed_pos_obs_frame = self._fixed_tip_pos()
         return socket_yaw
+
+    def _noisy_fixed_pos_obs_frame(self) -> np.ndarray:
+        return self._fixed_pos_obs_frame + self._fixed_pos_obs_noise
 
     def _reset_robot_home(self) -> None:
         self._data.qpos[self._panda_qpos_ids["single"]] = _PANDA_HOME
@@ -865,6 +870,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._configure_single_rl_physics()
         self._randomize_table_height()
         socket_yaw = self._randomize_socket_pose()
+        self._fixed_pos_obs_noise = self._random.randn(3) * _RL_FIXED_POS_OBS_NOISE
         self._reset_robot_home()
 
         fixed_tip = self._fixed_pos_obs_frame.copy()
@@ -908,9 +914,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def _compute_observation(self) -> np.ndarray:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id]
         fingertip_quat = self._site_quat(self.pinch_site_id)
+        noisy_fixed_pos = self._noisy_fixed_pos_obs_frame()
         obs = np.concatenate(
             [
-                fingertip_pos - self._fixed_pos_obs_frame,
+                fingertip_pos - noisy_fixed_pos,
                 fingertip_quat,
                 self._ee_linvel,
                 self._ee_angvel,
@@ -941,6 +948,13 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         z_disp = float(peg_tip[2] - socket_tip[2])
         return xy_dist < _RL_SUCCESS_XY_THRESHOLD and z_disp < _RL_SOCKET_HEIGHT * height_fraction
 
+    def _tip_to_socket_metrics(self) -> tuple[float, float]:
+        peg_tip = self._data.site_xpos[self.peg_tip_site_id]
+        socket_tip = self._data.site_xpos[self.socket_site_id]
+        xy_dist = float(np.linalg.norm(peg_tip[:2] - socket_tip[:2]))
+        z_disp = float(peg_tip[2] - socket_tip[2])
+        return xy_dist, z_disp
+
     def _compute_success_metrics(self) -> bool:
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
@@ -954,16 +968,28 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         reward += 1.0 if self._compute_success_metrics() else 0.0
         return float(reward)
 
+    def _compute_info(self, success: bool, reward: float) -> Dict[str, Any]:
+        tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()
+        return {
+            "succeed": bool(success),
+            "is_success": bool(success),
+            "reward": float(reward),
+            "keypoint_dist": float(self._keypoint_distance()),
+            "tip_to_socket_xy": tip_to_socket_xy,
+            "tip_to_socket_z": tip_to_socket_z,
+        }
+
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
         pos_action = action[:3] * _RL_POS_ACTION_THRESHOLD
         target_pos = fingertip_pos + pos_action
+        fixed_pos_action_frame = self._noisy_fixed_pos_obs_frame()
         delta_from_socket = np.clip(
-            target_pos - self._fixed_pos_obs_frame,
+            target_pos - fixed_pos_action_frame,
             -_RL_POS_ACTION_BOUNDS,
             _RL_POS_ACTION_BOUNDS,
         )
-        target_pos = self._fixed_pos_obs_frame + delta_from_socket
+        target_pos = fixed_pos_action_frame + delta_from_socket
 
         yaw_delta = float(action[5] * _RL_ROT_ACTION_THRESHOLD[2])
         self._current_yaw += yaw_delta
@@ -1004,7 +1030,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._update_ee_velocity(self.control_dt)
         success = self._compute_success_metrics()
         reward = self._compute_reward()
-        terminated = bool(success)
+        terminated = False
         truncated = bool(self.env_step >= self._max_episode_steps)
 
         if self.render_mode == "human":
@@ -1013,7 +1039,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             except Exception:
                 pass
 
-        return self._compute_observation(), reward, terminated, truncated, {"succeed": success}
+        return self._compute_observation(), reward, terminated, truncated, self._compute_info(success, reward)
 
     def _set_peg_to_success_pose(self) -> None:
         socket_tip = self._data.site_xpos[self.socket_site_id].copy()

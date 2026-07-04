@@ -53,11 +53,14 @@ class SingleArmTaskConfig(TaskConfigBase):
         randomize=False,
         **kwargs,
     ):
-        kwargs.pop("camera_keys", None)
+        camera_keys = kwargs.pop("camera_keys", None)
+        if camera_keys is None:
+            camera_keys = self.camera_keys or ("front",)
         return PandaSingleAssemblyRLEnv(
             render_mode=render_mode,
             randomize=randomize,
             hz=30,
+            camera_keys=camera_keys,
             **kwargs,
         )
 
