@@ -7,7 +7,7 @@ export MUJOCO_GL="${MUJOCO_GL:-egl}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 
 CONDA_ENV="${CONDA_ENV:-forcejoco}"
-DEVICE="${DEVICE:-cpu}"
+DEVICE="${DEVICE:-cuda}"
 RESUME_FROM="${RESUME_FROM:-}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 RUN_DIR="${RUN_DIR:-logs/single_arm_insert_sb3/best_c003_30m_64env_${STAMP}}"
