@@ -25,7 +25,7 @@ echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"
 echo "TOTAL_TIMESTEPS=${TOTAL_TIMESTEPS}"
 echo "Eval videos: every 1/${EVAL_VIDEO_INTERVALS} total timesteps"
 
-conda run -n "${CONDA_ENV}" python scripts/train_single_arm_insert_sb3.py \
+conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert_sb3.py \
   --algo ppo \
   --total-timesteps "${TOTAL_TIMESTEPS}" \
   --num-envs "${NUM_ENVS}" \
