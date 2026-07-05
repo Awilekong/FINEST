@@ -124,6 +124,51 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         assert "arm_tau_max_abs" in header
 
 
+def test_train_eval_video_callback_writes_fractional_videos():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        run_dir = Path(tmpdir) / "run"
+        train_from_args(
+            [
+                "--total-timesteps",
+                "16",
+                "--num-envs",
+                "1",
+                "--n-steps",
+                "8",
+                "--batch-size",
+                "8",
+                "--n-epochs",
+                "1",
+                "--device",
+                "cpu",
+                "--vec-env",
+                "dummy",
+                "--run-dir",
+                str(run_dir),
+                "--eval-video",
+                "--eval-video-intervals",
+                "2",
+                "--eval-video-episodes",
+                "1",
+                "--eval-video-max-steps",
+                "2",
+                "--eval-video-cameras",
+                "front",
+                "--eval-video-device",
+                "cpu",
+            ]
+        )
+
+        eval_dirs = sorted((run_dir / "eval_videos").glob("step_*"))
+        assert eval_dirs
+        assert any((path / "trained_front.mp4").is_file() for path in eval_dirs)
+        assert any((path / "eval_metrics.csv").is_file() for path in eval_dirs)
+        with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
+            params = yaml.safe_load(f)
+        assert params["eval_video"] is True
+        assert params["eval_video_intervals"] == 2
+
+
 def test_recurrent_ppo_model_can_be_constructed():
     env = make_vec_env(num_envs=1, seed=5, vec_env="dummy")
     try:
@@ -145,6 +190,7 @@ def main():
     test_success_does_not_terminate_episode()
     test_sb3_tiny_learn_saves_model_and_vecnormalize()
     test_eval_checkpoint_writes_metrics_curve_and_videos()
+    test_train_eval_video_callback_writes_fractional_videos()
     test_recurrent_ppo_model_can_be_constructed()
 
 

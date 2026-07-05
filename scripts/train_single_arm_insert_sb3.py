@@ -1,5 +1,6 @@
 import argparse
 import os
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ import numpy as np
 import torch.nn as nn
 import yaml
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
@@ -168,6 +169,69 @@ def _save_params(run_dir: Path, args: argparse.Namespace) -> None:
         f.write(" ".join(sys.argv) + "\n")
 
 
+class EvalVideoCallback(BaseCallback):
+    def __init__(
+        self,
+        *,
+        run_dir: Path,
+        params_path: Path,
+        eval_freq_timesteps: int,
+        max_evals: int,
+        episodes: int,
+        max_steps: int | None,
+        cameras: Sequence[str],
+        seed: int,
+        device: str,
+        verbose: int = 1,
+    ):
+        super().__init__(verbose=verbose)
+        self.run_dir = Path(run_dir)
+        self.params_path = Path(params_path)
+        self.eval_freq_timesteps = max(1, int(eval_freq_timesteps))
+        self.max_evals = max(1, int(max_evals))
+        self.episodes = int(episodes)
+        self.max_steps = max_steps
+        self.cameras = tuple(cameras)
+        self.seed = int(seed)
+        self.device = device
+        self._next_eval_timestep = self.eval_freq_timesteps
+        self._eval_index = 1
+
+    def _on_step(self) -> bool:
+        if self._eval_index > self.max_evals:
+            return True
+        if self.num_timesteps < self._next_eval_timestep:
+            return True
+        self._write_eval_video()
+        self._eval_index += 1
+        self._next_eval_timestep = self.eval_freq_timesteps * self._eval_index
+        return True
+
+    def _write_eval_video(self) -> None:
+        from eval_single_arm_insert_sb3 import evaluate_checkpoint
+
+        eval_dir = self.run_dir / "eval_videos" / f"step_{self.num_timesteps:09d}"
+        checkpoint_dir = eval_dir / "checkpoint"
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        self.model.save(checkpoint_dir / "model")
+        vec_normalize = self.model.get_vec_normalize_env()
+        if vec_normalize is not None:
+            vec_normalize.save(checkpoint_dir / "vecnormalize.pkl")
+        shutil.copy2(self.params_path, checkpoint_dir / "params.yaml")
+        if self.verbose:
+            print(f"[eval-video] writing rollout video at {self.num_timesteps} steps -> {eval_dir}", flush=True)
+        evaluate_checkpoint(
+            run_dir=checkpoint_dir,
+            output_dir=eval_dir,
+            episodes=self.episodes,
+            max_steps=self.max_steps,
+            compare_random=False,
+            cameras=self.cameras,
+            seed=self.seed + self._eval_index,
+            device=self.device,
+        )
+
+
 def train_from_args(argv: Sequence[str] | None = None) -> Path:
     parser = argparse.ArgumentParser(description="Train SB3 PPO on the single-arm peg insertion task.")
     parser.add_argument("--algo", choices=("ppo", "recurrent_ppo"), default="ppo")
@@ -198,6 +262,13 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
     parser.add_argument("--gripper-force-limit", type=float, default=assembly_env._RL_GRIPPER_FORCE_LIMIT)
     parser.add_argument("--physics-profile", choices=assembly_env._RL_PHYSICS_PROFILES, default="current")
     parser.add_argument("--checkpoint-freq", type=int, default=25_000)
+    parser.add_argument("--eval-video", action="store_true")
+    parser.add_argument("--eval-video-intervals", type=int, default=10)
+    parser.add_argument("--eval-video-episodes", type=int, default=1)
+    parser.add_argument("--eval-video-max-steps", type=int, default=500)
+    parser.add_argument("--eval-video-cameras", default="front,wrist")
+    parser.add_argument("--eval-video-seed", type=int, default=100_000)
+    parser.add_argument("--eval-video-device", default="cpu")
     parser.add_argument("--progress-bar", dest="progress_bar", action="store_true")
     parser.add_argument("--no-progress-bar", dest="progress_bar", action="store_false")
     parser.set_defaults(progress_bar=False)
@@ -208,6 +279,7 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
     tensorboard_dir = run_dir / "tb"
     checkpoint_dir = run_dir / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    _save_params(run_dir, args)
 
     env = make_vec_env(
         num_envs=args.num_envs,
@@ -254,6 +326,24 @@ def train_from_args(argv: Sequence[str] | None = None) -> Path:
             name_prefix="model",
             save_vecnormalize=True,
         )
+        if args.eval_video:
+            eval_freq = int(np.ceil(args.total_timesteps / max(1, args.eval_video_intervals)))
+            callback = CallbackList(
+                [
+                    callback,
+                    EvalVideoCallback(
+                        run_dir=run_dir,
+                        params_path=run_dir / "params.yaml",
+                        eval_freq_timesteps=eval_freq,
+                        max_evals=args.eval_video_intervals,
+                        episodes=args.eval_video_episodes,
+                        max_steps=args.eval_video_max_steps,
+                        cameras=_parse_cameras(args.eval_video_cameras),
+                        seed=args.eval_video_seed,
+                        device=args.eval_video_device,
+                    ),
+                ]
+            )
         model.learn(
             total_timesteps=args.total_timesteps,
             callback=callback,
