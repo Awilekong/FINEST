@@ -227,6 +227,7 @@ def _rollout_trained(
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
+        render_mode="rgb_array",
         **_controller_kwargs(params),
     )
     vec_path = run_dir / "vecnormalize.pkl"
@@ -281,6 +282,7 @@ def _rollout_random(
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
+        render_mode="rgb_array",
         **(controller_kwargs or {}),
     )
     env = vec.envs[0]

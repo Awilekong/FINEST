@@ -37,7 +37,7 @@ def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
 def _make_single_env(
     seed: int,
     camera_keys: Sequence[str],
-    render_mode: str,
+    render_mode: str | None,
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
@@ -75,7 +75,7 @@ def make_vec_env(
     seed: int,
     vec_env: str = "subproc",
     camera_keys: Sequence[str] = DEFAULT_CAMERAS,
-    render_mode: str = "rgb_array",
+    render_mode: str | None = None,
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,

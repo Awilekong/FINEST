@@ -19,6 +19,13 @@ from train_single_arm_insert_sb3 import build_model, make_vec_env, train_from_ar
 from eval_single_arm_insert_sb3 import evaluate_checkpoint
 
 
+def _raw_env_from_dummy_vec(vec_env):
+    env = vec_env.envs[0]
+    while hasattr(env, "env"):
+        env = env.env
+    return env
+
+
 def test_success_does_not_terminate_episode():
     env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
         policy_mode=True,
@@ -107,6 +114,19 @@ def test_train_defaults_to_cpu_device():
         with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
         assert params["device"] == "cpu"
+
+
+def test_training_vec_env_disables_rendering_by_default():
+    env = make_vec_env(num_envs=1, seed=31, vec_env="dummy")
+    try:
+        raw_env = _raw_env_from_dummy_vec(env)
+        assert raw_env.render_mode is None
+        assert raw_env.image_obs is False
+        assert raw_env._viewer is None
+        env.reset()
+        assert raw_env._viewer is None
+    finally:
+        env.close()
 
 
 def test_resume_from_run_dir_loads_model_and_vecnormalize():
@@ -277,6 +297,7 @@ def main():
     test_success_does_not_terminate_episode()
     test_sb3_tiny_learn_saves_model_and_vecnormalize()
     test_train_defaults_to_cpu_device()
+    test_training_vec_env_disables_rendering_by_default()
     test_resume_from_run_dir_loads_model_and_vecnormalize()
     test_eval_checkpoint_writes_metrics_curve_and_videos()
     test_train_eval_video_callback_writes_fractional_videos()

@@ -217,6 +217,37 @@ def test_info_reports_stability_metrics():
         env.close()
 
 
+def test_state_based_rl_env_can_step_without_renderer():
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode=None,
+        seed=21,
+        camera_keys=("front",),
+    )
+    try:
+        base = _base(env)
+        assert base.render_mode is None
+        assert base.image_obs is False
+        assert base._viewer is None
+
+        obs, _ = env.reset(seed=21)
+        assert obs.shape == (19,)
+        assert np.isfinite(obs).all()
+        assert base._viewer is None
+
+        obs, reward, terminated, truncated, _ = env.step(
+            np.zeros(env.action_space.shape, dtype=np.float32)
+        )
+        assert obs.shape == (19,)
+        assert np.isfinite(obs).all()
+        assert np.isfinite(reward)
+        assert terminated is False
+        assert truncated is False
+        assert base._viewer is None
+    finally:
+        env.close()
+
+
 def test_controller_modes_step_and_report_torque_limits():
     cases = (
         ("mujoco_opspace", "current"),
@@ -503,6 +534,7 @@ def main():
     test_asset_geometry_matches_isaaclab_one_point_five_scale()
     test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
     test_info_reports_stability_metrics()
+    test_state_based_rl_env_can_step_without_renderer()
     test_controller_modes_step_and_report_torque_limits()
     test_custom_gripper_drive_and_physics_profile_are_applied_and_reported()
     test_soft_contact_profile_applies_shape_compatible_contact_params()

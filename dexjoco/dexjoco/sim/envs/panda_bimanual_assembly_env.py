@@ -127,7 +127,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
         physics_dt: float = 0.002,
         time_limit: float = 10.0,
         render_spec: GymRenderingSpec = GymRenderingSpec(),
-        render_mode: Literal["rgb_array", "human"] = "rgb_array",
+        render_mode: Literal["rgb_array", "human"] | None = "rgb_array",
         image_obs: bool = True,
         randomize: bool = False,
         randomize_dynamics: bool = False,
@@ -345,17 +345,23 @@ class _PandaAssemblyBase(MujocoGymEnv):
                 dtype=np.float32,
             )
 
-        self._viewer = MujocoRenderer(self.model, self.data)
+        self._viewer = None
         self._peg_mass0 = float(self._model.body_mass[self._peg_body_id])
         self._peg_inertia0 = self._model.body_inertia[self._peg_body_id].copy()
         self._socket_mass0 = float(self._model.body_mass[self._socket_body_id])
         self._socket_inertia0 = self._model.body_inertia[self._socket_body_id].copy()
         self._mass_mul = (0.75, 1.25)
 
-        try:
-            self._viewer.render(self.render_mode)
-        except Exception:
-            pass
+        if self.render_mode is not None:
+            try:
+                self._ensure_viewer().render(self.render_mode)
+            except Exception:
+                pass
+
+    def _ensure_viewer(self) -> MujocoRenderer:
+        if self._viewer is None:
+            self._viewer = MujocoRenderer(self.model, self.data)
+        return self._viewer
 
     def _get_cam_id_by_name(self, name: str) -> int:
         try:
@@ -461,8 +467,11 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._apply_random_camera_to_front(random.randint(0, self._num_preset_cameras - 1))
 
     def _prime_rgb_array_renderer(self):
+        if not (self.image_obs or self.render_mode == "rgb_array"):
+            return
+        viewer = self._ensure_viewer()
         for cam_id in self.camera_id:
-            self._viewer.render(render_mode="rgb_array", camera_id=cam_id)
+            viewer.render(render_mode="rgb_array", camera_id=cam_id)
 
     def _apply_random_camera_to_front(self, camera_idx):
         camera = self._camera_params[camera_idx]
@@ -615,7 +624,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
 
         if self.render_mode == "human":
             try:
-                self._viewer.render("human")
+                self._ensure_viewer().render("human")
             except Exception:
                 pass
 
@@ -650,8 +659,9 @@ class _PandaAssemblyBase(MujocoGymEnv):
         return bool(self._compute_success_metrics())
 
     def render(self):
+        viewer = self._ensure_viewer()
         return [
-            self._viewer.render(render_mode="rgb_array", camera_id=cam_id)
+            viewer.render(render_mode="rgb_array", camera_id=cam_id)
             for cam_id in self.camera_id
         ]
 
@@ -754,7 +764,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
         kwargs.setdefault("image_obs", False)
         kwargs.setdefault("camera_keys", ("front",))
-        kwargs.setdefault("render_mode", "rgb_array")
+        kwargs.setdefault("render_mode", None)
         super().__init__(*args, bimanual=False, **kwargs)
 
         self._held_peg_xml_mass = float(self._peg_mass0)
@@ -1439,7 +1449,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
         if self.render_mode == "human":
             try:
-                self._viewer.render("human")
+                self._ensure_viewer().render("human")
             except Exception:
                 pass
 
