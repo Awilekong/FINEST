@@ -63,9 +63,21 @@ _RL_GRIPPER_PREGRASP_WIDTH = _RL_PEG_DIAMETER * 1.25
 _RL_GRIPPER_STIFFNESS = 7500.0
 _RL_GRIPPER_DAMPING = 173.0
 _RL_GRIPPER_FORCE_LIMIT = 40.0
+_RL_ISAACLAB_HELD_PEG_MASS = 0.019
+_RL_SCALE_1P5_HELD_PEG_MASS = _RL_ISAACLAB_HELD_PEG_MASS * 1.5**3
 _RL_PHYSICS_PROFILES = ("current", "noslip10", "soft_contact")
 _RL_SOFT_CONTACT_SOLREF = np.asarray([0.003, 1.0], dtype=np.float64)
-_RL_SOFT_CONTACT_SOLIMP = np.asarray([0.95, 0.99, 0.001], dtype=np.float64)
+_RL_SOFT_CONTACT_SOLIMP = np.asarray([0.95, 0.99, 0.001, 0.5, 2.0], dtype=np.float64)
+_RL_SAFETY_PROFILES = ("current", "tail_safe")
+_RL_TAIL_SAFE_POS_ACTION_THRESHOLD = np.asarray([0.010, 0.010, 0.007], dtype=np.float64)
+_RL_TAIL_SAFE_ROT_ACTION_THRESHOLD = np.asarray([0.097, 0.097, 0.035], dtype=np.float64)
+_RL_TAIL_SAFE_POS_ACTION_BOUNDS = np.asarray([0.045, 0.045, 0.095], dtype=np.float64)
+_RL_TAIL_SAFE_EMA_FACTOR = 0.07
+_RL_TAIL_SAFE_INVALID_QACC_THRESHOLD = 5000.0
+_RL_TAIL_SAFE_INVALID_FINGER_PEG_PENETRATION = 0.018
+_RL_TAIL_SAFE_INVALID_PEG_SOCKET_PENETRATION = 0.006
+_RL_TAIL_SAFE_INVALID_PEG_TILT_DEG = 120.0
+_RL_TAIL_SAFE_INVALID_PINCH_TO_GRASP = 0.08
 _RL_RESET_POS_GAINS = (300.0, 300.0, 300.0)
 _RL_RESET_ORI_GAINS = (20.0, 20.0, 20.0)
 _RL_ROLLOUT_POS_GAINS = (200.0, 200.0, 200.0)
@@ -335,7 +347,9 @@ class _PandaAssemblyBase(MujocoGymEnv):
 
         self._viewer = MujocoRenderer(self.model, self.data)
         self._peg_mass0 = float(self._model.body_mass[self._peg_body_id])
+        self._peg_inertia0 = self._model.body_inertia[self._peg_body_id].copy()
         self._socket_mass0 = float(self._model.body_mass[self._socket_body_id])
+        self._socket_inertia0 = self._model.body_inertia[self._socket_body_id].copy()
         self._mass_mul = (0.75, 1.25)
 
         try:
@@ -393,6 +407,20 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._data.qpos[qpos_adr : qpos_adr + 3] = np.asarray(pos, dtype=np.float64)
         self._data.qpos[qpos_adr + 3 : qpos_adr + 7] = np.asarray(quat, dtype=np.float64)
         self._data.qvel[qvel_adr : qvel_adr + 6] = 0.0
+
+    def _set_body_mass_and_inertia(self, body_id: int, mass: float, inertia: np.ndarray) -> None:
+        self._model.body_mass[body_id] = float(mass)
+        self._model.body_inertia[body_id] = np.asarray(inertia, dtype=np.float64)
+
+    def _apply_body_dynamics_scale(
+        self,
+        body_id: int,
+        base_mass: float,
+        base_inertia: np.ndarray,
+        scale: float,
+    ) -> None:
+        scale = float(scale)
+        self._set_body_mass_and_inertia(body_id, float(base_mass) * scale, np.asarray(base_inertia) * scale)
 
     def _set_socket_pose(self, pos: np.ndarray, quat: np.ndarray) -> None:
         if self._socket_free:
@@ -510,9 +538,14 @@ class _PandaAssemblyBase(MujocoGymEnv):
 
         if self._randomize_dynamics:
             mass = float(np.random.uniform(self._mass_mul[0], self._mass_mul[1]))
-            self._model.body_mass[self._peg_body_id] = self._peg_mass0 * mass
+            self._apply_body_dynamics_scale(self._peg_body_id, self._peg_mass0, self._peg_inertia0, mass)
             mass = float(np.random.uniform(self._mass_mul[0], self._mass_mul[1]))
-            self._model.body_mass[self._socket_body_id] = self._socket_mass0 * mass
+            self._apply_body_dynamics_scale(
+                self._socket_body_id,
+                self._socket_mass0,
+                self._socket_inertia0,
+                mass,
+            )
 
         mujoco.mj_forward(self._model, self._data)
         self.env_step = 0
@@ -702,6 +735,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         gripper_damping = kwargs.pop("gripper_damping", _RL_GRIPPER_DAMPING)
         gripper_force_limit = kwargs.pop("gripper_force_limit", _RL_GRIPPER_FORCE_LIMIT)
         physics_profile = kwargs.pop("physics_profile", "current")
+        safety_profile = kwargs.pop("safety_profile", "current")
+        held_peg_mass = kwargs.pop("held_peg_mass", None)
         if controller_mode not in _RL_CONTROLLER_MODES:
             valid = ", ".join(_RL_CONTROLLER_MODES)
             raise ValueError(f"Unknown controller_mode={controller_mode!r}; expected one of: {valid}.")
@@ -711,11 +746,22 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         if physics_profile not in _RL_PHYSICS_PROFILES:
             valid = ", ".join(_RL_PHYSICS_PROFILES)
             raise ValueError(f"Unknown physics_profile={physics_profile!r}; expected one of: {valid}.")
+        if safety_profile not in _RL_SAFETY_PROFILES:
+            valid = ", ".join(_RL_SAFETY_PROFILES)
+            raise ValueError(f"Unknown safety_profile={safety_profile!r}; expected one of: {valid}.")
+        if held_peg_mass is not None and float(held_peg_mass) <= 0.0:
+            raise ValueError(f"held_peg_mass must be positive when provided, got {held_peg_mass!r}.")
 
         kwargs.setdefault("image_obs", False)
         kwargs.setdefault("camera_keys", ("front",))
         kwargs.setdefault("render_mode", "rgb_array")
         super().__init__(*args, bimanual=False, **kwargs)
+
+        self._held_peg_xml_mass = float(self._peg_mass0)
+        self._held_peg_xml_inertia = self._peg_inertia0.copy()
+        self._held_peg_mass_override = None if held_peg_mass is None else float(held_peg_mass)
+        if self._held_peg_mass_override is not None:
+            self._set_held_peg_nominal_mass(self._held_peg_mass_override)
 
         rollout_pos_gains, rollout_ori_gains = _RL_CONTROLLER_PRESETS[controller_preset]
         self._controller_mode = str(controller_mode)
@@ -731,6 +777,26 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._gripper_damping = float(gripper_damping)
         self._gripper_force_limit = float(gripper_force_limit)
         self._physics_profile = str(physics_profile)
+        self._safety_profile = str(safety_profile)
+        self._pos_action_threshold = _RL_POS_ACTION_THRESHOLD.copy()
+        self._rot_action_threshold = _RL_ROT_ACTION_THRESHOLD.copy()
+        self._pos_action_bounds = _RL_POS_ACTION_BOUNDS.copy()
+        self._ema_factor = float(_RL_EMA_FACTOR)
+        self._invalid_physics_qacc_threshold = np.inf
+        self._invalid_finger_peg_penetration = np.inf
+        self._invalid_peg_socket_penetration = np.inf
+        self._invalid_peg_tilt_deg = np.inf
+        self._invalid_pinch_to_grasp = np.inf
+        if self._safety_profile == "tail_safe":
+            self._pos_action_threshold = _RL_TAIL_SAFE_POS_ACTION_THRESHOLD.copy()
+            self._rot_action_threshold = _RL_TAIL_SAFE_ROT_ACTION_THRESHOLD.copy()
+            self._pos_action_bounds = _RL_TAIL_SAFE_POS_ACTION_BOUNDS.copy()
+            self._ema_factor = float(_RL_TAIL_SAFE_EMA_FACTOR)
+            self._invalid_physics_qacc_threshold = float(_RL_TAIL_SAFE_INVALID_QACC_THRESHOLD)
+            self._invalid_finger_peg_penetration = float(_RL_TAIL_SAFE_INVALID_FINGER_PEG_PENETRATION)
+            self._invalid_peg_socket_penetration = float(_RL_TAIL_SAFE_INVALID_PEG_SOCKET_PENETRATION)
+            self._invalid_peg_tilt_deg = float(_RL_TAIL_SAFE_INVALID_PEG_TILT_DEG)
+            self._invalid_pinch_to_grasp = float(_RL_TAIL_SAFE_INVALID_PINCH_TO_GRASP)
 
         self.action_space = spaces.Box(
             low=-np.ones((_RL_ACTION_DIM,), dtype=np.float32),
@@ -839,7 +905,18 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             return
         raise RuntimeError(f"Unsupported physics_profile={self._physics_profile!r}.")
 
+    def _set_held_peg_nominal_mass(self, held_peg_mass: float) -> None:
+        mass = float(held_peg_mass)
+        scale = mass / self._held_peg_xml_mass
+        self._peg_mass0 = mass
+        self._peg_inertia0 = self._held_peg_xml_inertia * scale
+        self._set_body_mass_and_inertia(self._peg_body_id, self._peg_mass0, self._peg_inertia0)
+
+    def _apply_held_peg_nominal_dynamics(self) -> None:
+        self._set_body_mass_and_inertia(self._peg_body_id, self._peg_mass0, self._peg_inertia0)
+
     def _configure_single_rl_physics(self) -> None:
+        self._apply_held_peg_nominal_dynamics()
         self._apply_physics_profile()
         self._model.body_gravcomp[self._peg_body_id] = 1.0
         gripper_id = self._gripper_ctrl_ids["single"]
@@ -1095,9 +1172,14 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
         if self._randomize_dynamics:
             mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
-            self._model.body_mass[self._peg_body_id] = self._peg_mass0 * mass
+            self._apply_body_dynamics_scale(self._peg_body_id, self._peg_mass0, self._peg_inertia0, mass)
             mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
-            self._model.body_mass[self._socket_body_id] = self._socket_mass0 * mass
+            self._apply_body_dynamics_scale(
+                self._socket_body_id,
+                self._socket_mass0,
+                self._socket_inertia0,
+                mass,
+            )
 
         self.env_step = 0
         self._actions[:] = 0.0
@@ -1215,6 +1297,35 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def _compute_success_metrics(self) -> bool:
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
+    def _invalid_physics_reason(self, obs: np.ndarray | None = None, reward: float | None = None) -> str:
+        if self._safety_profile == "current":
+            return ""
+        if obs is not None and not np.isfinite(obs).all():
+            return "nonfinite_obs"
+        if reward is not None and not np.isfinite(reward):
+            return "nonfinite_reward"
+        if not np.isfinite(self._data.qpos).all() or not np.isfinite(self._data.qvel).all():
+            return "nonfinite_state"
+        peg_qacc = self._peg_qacc_max()
+        if not np.isfinite(peg_qacc):
+            return "nonfinite_peg_qacc"
+        if peg_qacc > self._invalid_physics_qacc_threshold:
+            return "peg_qacc"
+
+        peg_body_ids = {int(self._peg_body_id)}
+        socket_body_ids = {int(self._socket_body_id)}
+        finger_peg_pen = self._max_penetration_between_bodies(self._finger_body_ids, peg_body_ids)
+        if finger_peg_pen > self._invalid_finger_peg_penetration:
+            return "finger_peg_penetration"
+        peg_socket_pen = self._max_penetration_between_bodies(peg_body_ids, socket_body_ids)
+        if peg_socket_pen > self._invalid_peg_socket_penetration:
+            return "peg_socket_penetration"
+        if self._peg_tilt_deg() > self._invalid_peg_tilt_deg:
+            return "peg_tilt"
+        if self._pinch_to_grasp_dist() > self._invalid_pinch_to_grasp:
+            return "pinch_to_grasp"
+        return ""
+
     def _compute_reward(self) -> float:
         keypoint_dist = self._keypoint_distance()
         reward = 0.0
@@ -1225,7 +1336,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         reward += 1.0 if self._compute_success_metrics() else 0.0
         return float(reward)
 
-    def _compute_info(self, success: bool, reward: float) -> Dict[str, Any]:
+    def _compute_info(self, success: bool, reward: float, invalid_physics_reason: str = "") -> Dict[str, Any]:
         tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()
         root_to_socket_xy, root_to_socket_z = self._root_to_socket_metrics()
         peg_body_ids = {int(self._peg_body_id)}
@@ -1263,8 +1374,13 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "action_delta_norm": float(np.linalg.norm(self._actions - self._prev_actions)),
             "step_wall_time": float(self._last_step_wall_time),
             "mujoco_warning": bool(self._last_mujoco_warning),
+            "invalid_physics": bool(invalid_physics_reason),
+            "invalid_physics_reason": str(invalid_physics_reason),
             "controller_mode": self._controller_mode,
             "controller_preset": self._controller_preset,
+            "safety_profile": self._safety_profile,
+            "held_peg_mass": float(self._model.body_mass[self._peg_body_id]),
+            "held_peg_mass_scale": float(self._model.body_mass[self._peg_body_id] / self._held_peg_xml_mass),
             "gripper_hold_width": float(self._gripper_hold_width),
             "gripper_stiffness": float(self._gripper_stiffness),
             "gripper_damping": float(self._gripper_damping),
@@ -1274,17 +1390,17 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
-        pos_action = action[:3] * _RL_POS_ACTION_THRESHOLD
+        pos_action = action[:3] * self._pos_action_threshold
         target_pos = fingertip_pos + pos_action
         fixed_pos_action_frame = self._noisy_fixed_pos_obs_frame()
         delta_from_socket = np.clip(
             target_pos - fixed_pos_action_frame,
-            -_RL_POS_ACTION_BOUNDS,
-            _RL_POS_ACTION_BOUNDS,
+            -self._pos_action_bounds,
+            self._pos_action_bounds,
         )
         target_pos = fixed_pos_action_frame + delta_from_socket
 
-        yaw_delta = float(action[5] * _RL_ROT_ACTION_THRESHOLD[2])
+        yaw_delta = float(action[5] * self._rot_action_threshold[2])
         self._current_yaw += yaw_delta
         target_quat = self._down_quat(self._current_yaw)
         return target_pos, target_quat
@@ -1296,7 +1412,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             raise ValueError(f"Expected single-arm RL action shape ({_RL_ACTION_DIM},), got {action.shape}.")
         action = np.clip(action, -1.0, 1.0)
         self._prev_actions = self._actions.copy()
-        self._actions = _RL_EMA_FACTOR * action + (1.0 - _RL_EMA_FACTOR) * self._actions
+        self._actions = self._ema_factor * action + (1.0 - self._ema_factor) * self._actions
 
         target_pos, target_quat = self._target_pose_from_action(self._actions)
         self._data.mocap_pos[self._mocap_ids["single"]] = target_pos
@@ -1316,8 +1432,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._last_mujoco_warning = self._detect_mujoco_warning()
         success = self._compute_success_metrics()
         reward = self._compute_reward()
+        obs = self._compute_observation()
+        invalid_physics_reason = self._invalid_physics_reason(obs, reward)
         terminated = False
-        truncated = bool(self.env_step >= self._max_episode_steps)
+        truncated = bool(self.env_step >= self._max_episode_steps or invalid_physics_reason)
 
         if self.render_mode == "human":
             try:
@@ -1325,7 +1443,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             except Exception:
                 pass
 
-        return self._compute_observation(), reward, terminated, truncated, self._compute_info(success, reward)
+        return obs, reward, terminated, truncated, self._compute_info(success, reward, invalid_physics_reason)
 
     def _set_peg_to_success_pose(self) -> None:
         socket_root = self._data.xpos[self._socket_body_id].copy()

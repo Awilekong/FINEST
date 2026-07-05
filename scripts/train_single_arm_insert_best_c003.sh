@@ -7,6 +7,8 @@ export MUJOCO_GL="${MUJOCO_GL:-egl}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 
 CONDA_ENV="${CONDA_ENV:-forcejoco}"
+DEVICE="${DEVICE:-cpu}"
+RESUME_FROM="${RESUME_FROM:-}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 RUN_DIR="${RUN_DIR:-logs/single_arm_insert_sb3/best_c003_5m_64env_${STAMP}}"
 TOTAL_TIMESTEPS="${TOTAL_TIMESTEPS:-5242880}"
@@ -17,13 +19,26 @@ EVAL_VIDEO_EPISODES="${EVAL_VIDEO_EPISODES:-1}"
 EVAL_VIDEO_MAX_STEPS="${EVAL_VIDEO_MAX_STEPS:-500}"
 EVAL_VIDEO_CAMERAS="${EVAL_VIDEO_CAMERAS:-front,wrist}"
 EVAL_VIDEO_DEVICE="${EVAL_VIDEO_DEVICE:-cpu}"
+PHYSICS_PROFILE="${PHYSICS_PROFILE:-soft_contact}"
+SAFETY_PROFILE="${SAFETY_PROFILE:-tail_safe}"
+HELD_PEG_MASS="${HELD_PEG_MASS:-0.064125}"
 
 mkdir -p "${RUN_DIR}"
 
 echo "Run dir: ${RUN_DIR}"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"
+echo "DEVICE=${DEVICE}"
 echo "TOTAL_TIMESTEPS=${TOTAL_TIMESTEPS}"
+echo "PHYSICS_PROFILE=${PHYSICS_PROFILE}"
+echo "SAFETY_PROFILE=${SAFETY_PROFILE}"
+echo "HELD_PEG_MASS=${HELD_PEG_MASS}"
 echo "Eval videos: every 1/${EVAL_VIDEO_INTERVALS} total timesteps"
+RESUME_ARGS=()
+if [[ -n "${RESUME_FROM}" ]]; then
+  echo "RESUME_FROM=${RESUME_FROM}"
+  echo "Resume semantics: TOTAL_TIMESTEPS is additional timesteps."
+  RESUME_ARGS=(--resume-from "${RESUME_FROM}")
+fi
 
 conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert_sb3.py \
   --algo ppo \
@@ -31,7 +46,7 @@ conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_
   --num-envs "${NUM_ENVS}" \
   --vec-env subproc \
   --seed 0 \
-  --device cuda \
+  --device "${DEVICE}" \
   --run-dir "${RUN_DIR}" \
   --cameras front \
   --n-steps 128 \
@@ -48,7 +63,10 @@ conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_
   --gripper-stiffness 7500 \
   --gripper-damping 250 \
   --gripper-force-limit 40 \
-  --physics-profile current \
+  --physics-profile "${PHYSICS_PROFILE}" \
+  --safety-profile "${SAFETY_PROFILE}" \
+  --held-peg-mass "${HELD_PEG_MASS}" \
+  "${RESUME_ARGS[@]}" \
   --checkpoint-freq "${CHECKPOINT_FREQ}" \
   --eval-video \
   --eval-video-intervals "${EVAL_VIDEO_INTERVALS}" \

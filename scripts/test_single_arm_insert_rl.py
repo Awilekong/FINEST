@@ -286,6 +286,92 @@ def test_custom_gripper_drive_and_physics_profile_are_applied_and_reported():
         env.close()
 
 
+def test_soft_contact_profile_applies_shape_compatible_contact_params():
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=39,
+        physics_profile="soft_contact",
+    )
+    try:
+        env.reset(seed=39)
+        base = _base(env)
+        assert int(base._model.opt.noslip_iterations) == 10
+        assert base._model.geom_solimp[base._physics_profile_geom_ids].shape[1] == 5
+        _, _, _, _, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert info["physics_profile"] == "soft_contact"
+    finally:
+        env.close()
+
+
+def test_tail_safe_profile_tightens_actions_and_reports_invalid_physics():
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=43,
+        safety_profile="tail_safe",
+    )
+    try:
+        env.reset(seed=43)
+        base = _base(env)
+        assert base._safety_profile == "tail_safe"
+        assert np.all(base._pos_action_threshold <= assembly_env._RL_POS_ACTION_THRESHOLD)
+        assert base._pos_action_threshold[2] < assembly_env._RL_POS_ACTION_THRESHOLD[2]
+        assert base._rot_action_threshold[2] < assembly_env._RL_ROT_ACTION_THRESHOLD[2]
+        assert base._ema_factor < assembly_env._RL_EMA_FACTOR
+
+        base._invalid_physics_qacc_threshold = -1.0
+        _, _, terminated, truncated, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert terminated is False
+        assert truncated is True
+        assert info["safety_profile"] == "tail_safe"
+        assert info["invalid_physics"] is True
+        assert info["invalid_physics_reason"] == "peg_qacc"
+    finally:
+        env.close()
+
+
+def test_held_peg_mass_override_scales_inertia_and_reports_mass():
+    target_mass = assembly_env._RL_SCALE_1P5_HELD_PEG_MASS
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=45,
+        held_peg_mass=target_mass,
+    )
+    try:
+        base = _base(env)
+        expected_scale = target_mass / base._held_peg_xml_mass
+        expected_inertia = base._held_peg_xml_inertia * expected_scale
+        assert np.isclose(base._model.body_mass[base._peg_body_id], target_mass)
+        assert np.allclose(base._model.body_inertia[base._peg_body_id], expected_inertia)
+        assert np.isclose(base._peg_mass0, target_mass)
+
+        env.reset(seed=45)
+        assert np.isclose(base._model.body_mass[base._peg_body_id], target_mass)
+        assert np.allclose(base._model.body_inertia[base._peg_body_id], expected_inertia)
+
+        _, _, _, _, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert np.isclose(info["held_peg_mass"], target_mass)
+        assert np.isclose(info["held_peg_mass_scale"], expected_scale)
+    finally:
+        env.close()
+
+
+def test_invalid_safety_profile_is_rejected():
+    try:
+        CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+            policy_mode=True,
+            render_mode="rgb_array",
+            seed=47,
+            safety_profile="does_not_exist",
+        )
+    except ValueError as exc:
+        assert "safety_profile" in str(exc)
+    else:
+        raise AssertionError("Expected invalid safety_profile to raise ValueError")
+
+
 def test_invalid_physics_profile_is_rejected():
     try:
         CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
@@ -419,6 +505,10 @@ def main():
     test_info_reports_stability_metrics()
     test_controller_modes_step_and_report_torque_limits()
     test_custom_gripper_drive_and_physics_profile_are_applied_and_reported()
+    test_soft_contact_profile_applies_shape_compatible_contact_params()
+    test_tail_safe_profile_tightens_actions_and_reports_invalid_physics()
+    test_held_peg_mass_override_scales_inertia_and_reports_mass()
+    test_invalid_safety_profile_is_rejected()
     test_invalid_physics_profile_is_rejected()
     test_finger_peg_penetration_metric_detects_current_overclosed_grasp()
     test_reset_starts_with_peg_held_above_socket()
