@@ -21,6 +21,7 @@ live in `dexjoco.tasks.state_restorers`.
 
 import copy
 import datetime
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,8 @@ import zarr
 from absl import app, flags
 from scipy.spatial.transform import Rotation
 from tqdm import tqdm
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 from dexjoco.data.depth_capture import collect_depth_frames, write_depth_outputs
 from dexjoco.data.episode_store import ZarrEpisodeStore
@@ -38,8 +41,8 @@ from dexjoco.tasks.state_restorers import has_restorer, restore_initial_state
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "exp_name",
-    "water_plant",
-    "Task name, such as water_plant.",
+    "bimanual_assembly",
+    "Task name, such as bimanual_assembly or bimanual_assembly_single.",
 )
 flags.DEFINE_string(
     "input_dir",
@@ -90,21 +93,6 @@ flags.DEFINE_bool(
     False,
     "Also render a depth_array per RGB camera and save <cam>_depth.npz + .mp4 alongside each video",
 )
-flags.DEFINE_bool(
-    "camera_screen_effect",
-    False,
-    "(bimanual_photograph only) Enable the camera live-screen effect "
-    "(live preview + shutter flash + frozen photo). When False, the screen "
-    "geom is hidden entirely.",
-)
-flags.DEFINE_bool(
-    "ipad_screen_effect",
-    False,
-    "(bimanual_unlock_ipad only) Enable the iPad unlock screen fade-in "
-    "transition. When False, the screen flips to unlocked instantly on the "
-    "final correct press.",
-)
-
 
 def _safe_squeeze_image(img: np.ndarray) -> np.ndarray:
     """Squeeze common single-batch dimensions and ensure HWC uint8 RGB."""
@@ -133,8 +121,8 @@ def convert_action_quat_to_rotvec(action: np.ndarray) -> np.ndarray:
     """Convert action quaternions from wxyz to rotation vectors.
 
     Supported layouts:
-      - single-arm 23-d: [pos3, quat4, 16 joints] -> 22-d
-      - bimanual 46-d: [right23, left23] -> 44-d
+      - single-arm 8-d: [pos3, quat4, gripper_width] -> 7-d
+      - bimanual 16-d: [right8, left8] -> 14-d
     """
     action = np.asarray(action)
     if action.ndim != 1:
@@ -143,7 +131,7 @@ def convert_action_quat_to_rotvec(action: np.ndarray) -> np.ndarray:
     def _convert_single_arm(single_arm_action: np.ndarray) -> np.ndarray:
         pos = single_arm_action[0:3]
         quat = single_arm_action[3:7].astype(np.float64)
-        hand_joints = single_arm_action[7:23]
+        gripper_width = single_arm_action[7:8]
 
         norm = np.linalg.norm(quat)
         if norm < 1e-8:
@@ -153,15 +141,15 @@ def convert_action_quat_to_rotvec(action: np.ndarray) -> np.ndarray:
             quat_xyzw = [quat[1], quat[2], quat[3], quat[0]]
             rotvec = Rotation.from_quat(quat_xyzw).as_rotvec()
 
-        return np.concatenate([pos, rotvec, hand_joints])
+        return np.concatenate([pos, rotvec, gripper_width])
 
-    if action.shape[0] == 23:
+    if action.shape[0] == 8:
         return _convert_single_arm(action)
-    if action.shape[0] == 46:
+    if action.shape[0] == 16:
         return np.concatenate(
             [
-                _convert_single_arm(action[:23]),
-                _convert_single_arm(action[23:46]),
+                _convert_single_arm(action[:8]),
+                _convert_single_arm(action[8:16]),
             ],
             axis=0,
         )
@@ -185,20 +173,23 @@ def _load_episode_initial_state(zarr_path: Path):
 def _step_with_recorded_action(env, action_flat: np.ndarray):
     """Step the raw env with a recorded action and rewrap the observation.
 
-    Recorded actions are stored in the same layout that the raw bimanual env consumes
-    (``[right(23), left(23)]``), whereas ``DualArmPolicyWrapper`` expects
-    ``[r_pose, l_pose, r_hand, l_hand]``. We bypass the policy wrapper and feed the
-    raw env directly to keep replay faithful to the recording.
+    Recorded bimanual actions are stored as ``[right8, left8]``. We bypass the
+    policy wrapper and feed the raw env directly to keep replay faithful.
     """
     raw_env = env.unwrapped
     action_flat = np.asarray(action_flat, dtype=np.float64)
-    if action_flat.shape == (46,):
+    if action_flat.shape == (16,):
         raw_action = {
-            "right": action_flat[:23],
-            "left": action_flat[23:46],
+            "right": action_flat[:8],
+            "left": action_flat[8:16],
         }
-    else:
+    elif action_flat.shape == (8,):
         raw_action = action_flat
+    else:
+        raise ValueError(
+            f"Unsupported recorded action shape {action_flat.shape}; "
+            "expected InsertJoco Panda action shape (8,) or (16,)."
+        )
     raw_obs, rew, done, trunc, info = raw_env.step(raw_action)
     return env.observation(raw_obs), rew, done, trunc, info
 
@@ -295,19 +286,12 @@ def _replay_single_demo(
     env_seed: int,
     desc: str,
 ):
-    env_extra_kwargs = {}
-    if task_id == "bimanual_photograph":
-        env_extra_kwargs["camera_screen_effect"] = FLAGS.camera_screen_effect
-    if task_id == "bimanual_unlock_ipad":
-        env_extra_kwargs["ipad_screen_effect"] = FLAGS.ipad_screen_effect
-
     env = config.get_environment(
         policy_mode=True,
         render_mode="rgb_array",
         randomize=FLAGS.randomize,
         randomize_dynamics=False,
         seed=env_seed,
-        **env_extra_kwargs,
     )
     try:
         obs, _info = env.reset()

@@ -1,453 +1,155 @@
-<p align="center">
-  <img src="docs/pics/dexjoco_logo.jpg" alt="dexjoco logo" height="110">
-</p>
+# InsertJoco
 
-<p align="center">
-  <a href="https://arxiv.org/abs/2605.16257"><img src="https://img.shields.io/badge/arXiv-2605.16257-b31b1b?style=flat-square" alt="arXiv"></a>
-  <a href="https://dexjoco.github.io/"><img src="https://img.shields.io/badge/GitHub-Page-FF6B00?style=flat-square&logo=github&logoColor=white" alt="Project Homepage"></a>
-  <a href="https://huggingface.co/datasets/DexJoCo/DexJoCo-Datasets-LeRobot"><img src="https://img.shields.io/badge/🤗%20HF-Dataset-FFD21E?style=flat-square" alt="HF Dataset"></a>
-  <a href="https://huggingface.co/DexJoCo/DexJoCo-Pi05"><img src="https://img.shields.io/badge/🤗%20HF-Model-FFD21E?style=flat-square" alt="HF Models"></a>
-  <a href="https://huggingface.co/papers/2605.16257"><img src="https://img.shields.io/badge/🤗%20HF-Paper-FFD21E?style=flat-square" alt="HF Paper"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
-</p>
+InsertJoco 是基于 MuJoCo 的插接/装配任务仿真仓库。当前仓库来自 DexJoCo 的裁剪和改造版本，但目标已经不是完整复刻原 DexJoCo benchmark，而是围绕 peg-in-hole / assembly 场景保留和整理可运行的仿真环境、任务配置、XML 资产、数据回放和数据转换工具。
 
----
+## 当前仓库状态
 
-DexJoCo is a MuJoCo-based simulation benchmark and toolkit for task-oriented
-dexterous manipulation. It provides **11 functionally grounded tasks** covering
-🛠️ **tool use**, 🤝 **bimanual coordination**, ⏱️ **long-horizon execution**,
-and ⚙️ **reasoning**, together with a low-cost teleoperation data collection
-system, replayable demonstrations, domain randomization, and OpenPI π0.5 policy
-training/evaluation support.
+这个仓库目前是一个整理中的 InsertJoco 快照，代码中仍有一些历史命名没有完全改完：
 
-<table width="100%">
-  <tr>
-    <td align="center" width="20%">
-      <img src="docs/pics/photograph_4.png" alt="Bimanual photograph" width="100%">
-      <br><sub>Bimanual photograph</sub>
-    </td>
-    <td align="center" width="20%">
-      <img src="docs/pics/ipad_2.png" alt="Bimanual unlock iPad" width="100%">
-      <br><sub>Bimanual unlock iPad</sub>
-    </td>
-    <td align="center" width="20%">
-      <img src="docs/pics/assembly_3.png" alt="Bimanual assembly" width="100%">
-      <br><sub>Bimanual assembly</sub>
-    </td>
-    <td align="center" width="20%">
-      <img src="docs/pics/hanoi_3.png" alt="Bimanual hanoi" width="100%">
-      <br><sub>Bimanual hanoi</sub>
-    </td>
-    <td align="center" width="20%">
-      <img src="docs/pics/microwave_2.png" alt="Bimanual microwave" width="100%">
-      <br><sub>Bimanual microwave</sub>
-    </td>
-  </tr>
-</table>
+- Python 包名仍然是 `dexjoco`，导入路径也仍是 `dexjoco.*`。
+- 当前实际注册的任务入口在 `dexjoco/dexjoco/tasks/mappings.py` 中，包含：
+  - `bimanual_assembly`：双臂插接/装配环境
+  - `bimanual_assembly_single`：单臂插接/装配环境
+- `configs/` 下仍保留了一批原 DexJoCo 任务配置文件，但目前核心环境映射只保留上面两个 assembly 任务。
+- `environment-dexjoco.yaml`、`dexjoco/pyproject.toml` 等文件里仍有部分 DexJoCo/OpenPI 历史配置，后续需要继续清理。
+- 这个公开快照不包含 OpenPI 训练/服务代码，也不包含本地渲染预览图片目录。
 
-<table width="100%">
-  <tr>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/water_plant_4.png" alt="Water plant" width="100%">
-      <br><sub>Water plant</sub>
-    </td>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/hammer_3.png" alt="Hammer nail" width="100%">
-      <br><sub>Hammer nail</sub>
-    </td>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/glass_1.png" alt="Fold glasses" width="100%">
-      <br><sub>Fold glasses</sub>
-    </td>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/tongs_3.png" alt="Pinch tongs" width="100%">
-      <br><sub>Pinch tongs</sub>
-    </td>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/bucket_4.png" alt="Pick bucket" width="100%">
-      <br><sub>Pick bucket</sub>
-    </td>
-    <td align="center" width="16.66%">
-      <img src="docs/pics/mouse_3.png" alt="Click mouse" width="100%">
-      <br><sub>Click mouse</sub>
-    </td>
-  </tr>
-</table>
-
-## Table of Contents
-
-- [Installation](#-installation)
-- [Policy Evaluation](#-policy-evaluation)
-- [Custom Policy Integration](#-custom-policy-integration)
-- [Data Collection](#-data-collection)
-- [Demonstration Replay](#-demonstration-replay)
-- [Data Format](#data-format)
-- [Data Conversion](#data-conversion)
-- [Policy Training](#policy-training)
-- [Headless Rendering](#headless-rendering)
-- [License](#-license)
-- [Citation](#-citation)
-
-## 🚀 Installation
-
-Create and activate the DexJoCo environment:
-
-```bash
-conda env create -f environment-dexjoco.yaml
-conda activate dexjoco
-```
-
-OpenPI training and serving environment
-
-```bash
-cd openpi
-bash install.bash
-conda activate openpi
-```
-
-## 🤖 Policy Evaluation
-
-Download model checkpoints from
-[DexJoCo-Pi05](https://huggingface.co/DexJoCo/DexJoCo-Pi05) or train them
-yourself before evaluation.
-
-Start an OpenPI policy server from the `openpi` environment:
-
-```bash
-cd openpi
-conda activate openpi
-python scripts/serve_policy.py --port=8000 policy:checkpoint \
-  --policy.config water_plant \
-  --policy.dir ../checkpoints/pi05_ckpts/water_plant/<exp_name>/<step>
-```
-
-Run evaluation from the repository root in the `dexjoco` environment:
-
-```bash
-conda activate dexjoco
-dexjoco-openpi-eval \
-  --config=./configs/rand_obj/water_plant.yaml \
-  --seed=0 \
-  --port=8000
-```
-
-For `rand_full` evaluation, use a config under `configs/rand_full/` and pass
-`--rand-full`:
-
-```bash
-dexjoco-openpi-eval \
-  --config=./configs/rand_full/water_plant.yaml \
-  --seed=0 \
-  --port=8000 \
-  --rand-full
-```
-
-Convenience launch templates are available at
-[`scripts/serve_pi05.bash`](scripts/serve_pi05.bash) and
-[`scripts/evaluate_pi05.bash`](scripts/evaluate_pi05.bash).
-
-`dexjoco-openpi-eval` options:
-
-| Option                            | Default        | Description                                                        |
-| --------------------------------- | -------------- | ------------------------------------------------------------------ |
-| `--config PATH`                   | Required       | Evaluation YAML under `configs/rand_obj/` or `configs/rand_full/`. |
-| `--seed INT`                      | `0`            | Random seed for NumPy and Python random state.                     |
-| `--rand-full`                     | `False`        | Enables the `rand_full` evaluation regime.                         |
-| `--randomize-dynamics`            | `False`        | Enables dynamics randomization.                                    |
-| `--port INT`                      | `8000`         | OpenPI websocket policy server port.                               |
-| `--output PATH`                   | Auto-generated | Output directory for videos and success-rate marker files.         |
-| `--render-mode {rgb_array,human}` | `rgb_array`    | DexJoCo rendering mode. `rgb_array` is headless.                   |
-| `--episodes INT`                  | `50`           | Number of evaluation episodes to run.                              |
-
-See
-[`dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py`](dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py)
-for the complete option set.
-
-## 🔌 Custom Policy Integration
-
-DexJoCo supports custom policy evaluation through the same environment contract
-used by the OpenPI client. Observations are collected from the simulator and
-passed to a policy for action inference. The resulting actions are executed in
-the environment.
-
-Custom integrations should follow the protocol described in
-[`docs/custom_policy_integration.md`](docs/custom_policy_integration.md),
-including:
-
-- observation fields for camera images, proprioceptive state, and prompts
-- action layout conversion from rotation-vector policy actions to quaternion
-  environment actions
-- chunked action execution and replanning for latency-tolerant inference
-- optional multi-frame observation history
-- LeRobot-style `async_inference` integration patterns
-
-## 📦 Data Collection
-
-Please refer to the [`teleoperation/`](teleoperation/) directory for the
-hardware and software configuration required for teleoperation:
-
-| Component                   | Documentation                                                                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| teleoperation overview      | [`teleoperation/README.md`](teleoperation/README.md)                                                 |
-| hardware setup              | [`teleoperation/Teleoperation_System_Tutorial.pdf`](teleoperation/Teleoperation_System_Tutorial.pdf) |
-| Vive tracker bridge         | [`teleoperation/vive_bridge`](teleoperation/vive_bridge)                                             |
-| Rokoko hand-keypoint bridge | [`teleoperation/rokoko`](teleoperation/rokoko)                                                       |
-| GeoRT hand retargeting      | [`teleoperation/GeoRT`](teleoperation/GeoRT)                                                         |
-
-Supported tasks:
-
-| Task           | Setup      | Task Name                 |
-| -------------- | ---------- | ------------------------- |
-| Unlock iPad    | Bimanual   | `bimanual_unlock_ipad`    |
-| Hanoi          | Bimanual   | `bimanual_hanoi`          |
-| Assembly       | Bimanual   | `bimanual_assembly`       |
-| Microwave cook | Bimanual   | `bimanual_microwave_cook` |
-| Photograph     | Bimanual   | `bimanual_photograph`     |
-| Hammer nail    | Single-arm | `hammer_nail`             |
-| Click mouse    | Single-arm | `click_mouse`             |
-| Pick bucket    | Single-arm | `pick_bucket`             |
-| Pinch tongs    | Single-arm | `pinch_tongs`             |
-| Fold glasses   | Single-arm | `fold_glasses`            |
-| Water plant    | Single-arm | `water_plant`             |
-
-TODO: how to add new tasks?
-
-Start demonstration recording from the repository root with
-[`scripts/record_demos_zarr.py`](scripts/record_demos_zarr.py):
-
-```bash
-conda activate dexjoco
-python scripts/record_demos_zarr.py \
-  --exp_name=water_plant \
-  --successes_needed=20 \
-  --randomize=True \
-  --out_dir=./demos
-```
-
-The script opens the selected DexJoCo task, records successful teleoperation
-episodes, and writes each success as a replayable Zarr episode with camera
-videos.
-
-Common `record_demos_zarr.py` options:
-
-| Flag                 | Purpose                                                                       |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `--exp_name`         | Selects one of the task names.                                                |
-| `--successes_needed` | Stops collection after the requested number of successful demos.              |
-| `--randomize`        | Enables the `rand_full` visual randomization regime used for data collection. |
-| `--show_sim_cameras` | Displays camera streams during interactive collection.                        |
-| `--save_depth`       | Saves depth arrays and depth videos alongside RGB videos.                     |
-| `--out_dir`          | Selects the output directory for collected demos.                             |
-
-[`scripts/record_demos_zarr.py`](scripts/record_demos_zarr.py) supports
-`--camera_screen_effect` to display a camera viewfinder overlay, defaults to
-`False`.
-
-## 🎬 Demonstration Replay
-
-Raw DexJoCo datasets for replay are available from
-[`DexJoCo/DexJoCo-Datasets-Raw`](https://huggingface.co/datasets/DexJoCo/DexJoCo-Datasets-Raw).
-
-Replay recorded demonstrations with
-[`scripts/replay_demos_zarr.py`](scripts/replay_demos_zarr.py):
-
-```bash
-conda activate dexjoco
-python scripts/replay_demos_zarr.py \
-  --exp_name=water_plant \
-  --input_dir=./demos \
-  --out_dir=./replay_output \
-  --randomize=True \
-  --restore_state=True
-```
-
-Replay runs through the policy interface, can restore recorded initial object
-poses and table height, and can generate `rand_full` visual variants through
-camera, lighting, and table texture randomization.
-
-Common `replay_demos_zarr.py` options:
-
-| Flag           | Default           | Purpose                                                                                                 |
-| -------------- | ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `--exp_name`   | `water_plant`     | Selects the task used to replay the demonstrations.                                                     |
-| `--input_dir`  | `./`              | Directory containing recorded demo folders with `replay.zarr`.                                          |
-| `--out_dir`    | `./replay_output` | Output directory for replayed Zarr episodes and videos.                                                 |
-| `--randomize`  | `True`            | Enables replay-time `rand_full` visual randomization with preset camera, lighting, and texture changes. |
-| `--seed`       | `0`               | Base replay seed; the demo index is added for each input demo.                                          |
-| `--save_depth` | `False`           | Saves depth arrays and depth videos alongside RGB replay videos.                                        |
-
-See [`scripts/replay_demos_zarr.py`](scripts/replay_demos_zarr.py) for the
-complete option set.
-
-[`scripts/replay_demos_zarr.py`](scripts/replay_demos_zarr.py) supports
-`--camera_screen_effect` to display a camera viewfinder overlay, defaults to
-`False`.
-
-<a id="data-format"></a>
-
-## 🗂️ Data Format
-
-Each successful demonstration is written as:
+明确未纳入当前公开仓库的路径包括：
 
 ```text
-<out_dir>/<exp_name>_demo_<index>_<timestamp>/
-  replay.zarr/
-  videos/<camera_key>.mp4
-  videos/<camera_key>_depth.npz
-  videos/<camera_key>_depth.mp4
+openpi/
+render_insertjoco_env/
+dexjoco/dexjoco_openpi_client/
+scripts/evaluate_pi05.bash
+scripts/serve_pi05.bash
 ```
 
-Depth outputs are present when `--save_depth=True`.
+因此，README 不再引用原 DexJoCo 的 OpenPI π0.5 训练、服务、评测流程。
 
-The Zarr replay buffer stores low-dimensional episode data:
-
-| Field           | Description                                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| `action`        | Recorded policy or teleoperation actions.                                                       |
-| `action_rotvec` | Action representation with orientation stored as rotation vectors when conversion is available. |
-| `timestamp`     | Per-step timestamps derived from `--data_fps`.                                                  |
-| `state`         | Proprioceptive and task state used by replay and state restoration when available.              |
-
-### Policy Training Action and State Layout
-
-For bimanual demonstrations, the recorded action layout is:
+## 目录结构
 
 ```text
-[r_pose7, r_hand16, l_pose7, l_hand16]
+.
+├── configs/
+│   ├── multi_task/
+│   ├── rand_full/
+│   ├── rand_obj/
+│   └── ipad_reasoning/
+├── dexjoco/
+│   ├── dexjoco/
+│   │   ├── data/
+│   │   ├── sim/
+│   │   │   ├── controllers/
+│   │   │   ├── envs/
+│   │   │   │   └── xmls/
+│   │   │   ├── mujoco_gym_env.py
+│   │   │   └── rendering.py
+│   │   └── tasks/
+│   ├── README.md
+│   └── pyproject.toml
+├── dexjoco-data-converter/
+├── docs/
+├── scripts/
+├── environment-dexjoco.yaml
+├── LICENSE
+└── README.md
 ```
 
-The policy-mode DexJoCo environment expects the flat action layout:
+### `dexjoco/dexjoco/sim/`
 
-```text
-[r_pose7, l_pose7, r_hand16, l_hand16]
-```
+仿真核心代码，包含 MuJoCo Gym 环境基类、渲染封装、控制器和具体环境实现。
 
-During OpenPI evaluation,
-[`dexjoco/dexjoco_openpi_client/dexjoco_openpi_env.py`](dexjoco/dexjoco_openpi_client/dexjoco_openpi_env.py)
-handles the action order conversion automatically. It also converts
-rotation-vector actions into the quaternion pose representation used by the
-DexJoCo environment.
+重要文件：
 
-OpenPI training uses `action_rotvec` as the action target. The raw `action`
-field stores quaternion poses with 23 dimensions for single-arm tasks and 46
-dimensions for bimanual tasks. `action_rotvec` stores the action layout with 22
-dimensions for single-arm tasks and 44 dimensions for bimanual tasks.
+- `dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py`：InsertJoco 当前主要环境实现。
+- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_bimanual.xml`：双臂插接场景。
+- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_single.xml`：单臂插接场景。
+- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand*.xml`：Panda 机械臂与手爪组合模型。
+- `dexjoco/dexjoco/sim/envs/xmls/industreal_*`：圆柱 peg 和 tray/socket 相关资产。
 
-The recorded `state` field includes privileged environment state for replay,
-such as object poses and table height. Policy training should use only robot
-proprioception:
+### `dexjoco/dexjoco/tasks/`
 
-| Setup      | Policy State                                                              |
-| ---------- | ------------------------------------------------------------------------- |
-| Single-arm | First 23 dimensions: TCP pose and hand joints                             |
-| Bimanual   | First 46 dimensions: right TCP pose, left TCP pose, right hand, left hand |
+任务层封装，负责把底层 MuJoCo 环境包装成 policy-facing 接口。
 
-Privileged environment fields should be filtered out before training policy
-models.
+重要文件：
 
-<a id="data-conversion"></a>
+- `mappings.py`：当前任务名到配置类的映射。
+- `bimanual_assembly/config.py`：双臂和单臂 assembly 任务配置。
+- `obs_adapters.py`：把原始观测整理为策略接口使用的 `state` 和图像键。
+- `policy_wrappers.py`：把 policy action 转换为环境 action。
+- `state_restorers.py`：回放 demo 时恢复初始状态。
 
-## 🔄 Data Conversion
+### `configs/`
 
-Use [`dexjoco-data-converter/`](dexjoco-data-converter/) to convert raw DexJoCo
-datasets into LeRobot datasets or Zarr replay buffers.
+保留了原项目的配置目录。当前与 InsertJoco 直接相关的是 assembly 相关配置；其他旧任务配置还未系统清理。
+
+目录含义：
+
+- `multi_task/`：多任务配置集合。
+- `rand_obj/`：对象随机化相关配置。
+- `rand_full/`：更完整的随机化配置。
+- `ipad_reasoning/`：原 DexJoCo reasoning 配置，当前不是 InsertJoco 的核心入口。
+
+### `scripts/`
+
+当前公开快照保留的脚本：
+
+- `scripts/test_envs.py`：用零动作快速跑当前注册环境。
+- `scripts/test_headless_envs.py`：无头渲染测试，并输出测试视频。
+- `scripts/test_insertjoco_contract.py`：检查 InsertJoco 当前两个任务的 action/state/image contract。
+- `scripts/replay_demos_zarr.py`：回放已有 Zarr demo，并重新保存 Zarr 和 MP4 视频。
+
+### `dexjoco-data-converter/`
+
+数据转换工具，保留了 Zarr / LeRobot 相关转换逻辑和数据一致性检查脚本。
+
+主要内容：
+
+- `src/dexjoco_data_converter/to_zarr/`：转换为 Zarr 数据。
+- `src/dexjoco_data_converter/to_lerobot/`：转换为 LeRobot 数据格式。
+- `scripts/check_dataset_consistency.py`：检查数据集一致性。
+- `configs/`：数据转换相关配置。
+- `src/3rd/diffusion_policy`：以 git submodule 形式保留的第三方引用。
+
+### `docs/`
+
+文档和参考代码目录。当前仍包含部分 DexJoCo 历史材料：
+
+- `docs/custom_policy_integration.md`：自定义策略集成说明，仍有参考价值，但部分内容带有历史上下文。
+- `docs/reference_code/`：旧策略评测/客户端参考代码。
+- `docs/pics/`：原 DexJoCo 图片资源。
+
+## 快速检查
+
+如果已经准备好 MuJoCo、EGL/GLFW 和 Python 依赖，可以在仓库根目录运行：
 
 ```bash
-bash dexjoco-data-converter/install.bash
-conda activate dexjoco-dc
-
-dexjoco-dc-single-lerobot \
-  --input ./datasets/raw/dexjoco_raw_datasets/water_plant \
-  --output ./converted_datasets/lerobot/single/water_plant \
-  --language-instruction "Grasp the watering can and apply water to the plant." \
-  --selected-data-yaml "{action: action_rotvec, state: state, cameras: {front: front, wrist: wrist}}" \
-  --slice-yaml "{state: [null, 23]}"
+python scripts/test_insertjoco_contract.py
 ```
 
-See [`dexjoco-data-converter/README.md`](dexjoco-data-converter/README.md) for
-batch conversion, multi-task merge and configuration files.
+也可以跑一个更直接的环境 smoke test：
 
-<a id="policy-training"></a>
-
-## ⚙️ Policy Training
-
-DexJoCo LeRobot datasets are available from
-[`DexJoCo/DexJoCo-Datasets-LeRobot`](https://huggingface.co/datasets/DexJoCo/DexJoCo-Datasets-LeRobot).
-
-OpenPI π0.5 training support lives under [`openpi/`](openpi). The OpenPI setup
-covers two DexJoCo data regimes:
-
-| Regime      | Randomization                                                                  |
-| ----------- | ------------------------------------------------------------------------------ |
-| `rand_obj`  | Object placement and table height randomization                                |
-| `rand_full` | `rand_obj` plus third-person camera, lighting, and table texture randomization |
-
-Training workflow:
-
-1. Install the OpenPI environment with
-   [`openpi/install.bash`](openpi/install.bash).
-2. Place checkpoints and LeRobot datasets according to
-   [`openpi/config.yaml`](openpi/config.yaml).
-3. Convert the π0.5 base checkpoint for 44-dimensional bimanual actions with
-   [`openpi/scripts/convert_to_action_dim_44_model.py`](openpi/scripts/convert_to_action_dim_44_model.py)
-   when training bimanual tasks.
-4. Compute normalization statistics with
-   [`openpi/scripts/compute_norm_stats.py`](openpi/scripts/compute_norm_stats.py)
-   or
-   [`openpi/scripts/compute_norm_stats.bash`](openpi/scripts/compute_norm_stats.bash).
-5. Launch multiple tmux training jobs with
-   [`openpi/scripts/launch_tmux_train.py`](openpi/scripts/launch_tmux_train.py),
-   or train a single policy with
-   [`openpi/scripts/train.py`](openpi/scripts/train.py).
-
-See [`openpi/README.md`](openpi/README.md) for command examples and checkpoint
-layout details.
-
-<a id="headless-rendering"></a>
-
-## 🖥️ Headless Rendering
-
-Headless environments use `policy_mode=True` and `render_mode="rgb_array"`:
-
-```python
-TaskConfig.get_environment(
-    policy_mode=True,
-    render_mode="rgb_array",
-    ...
-)
+```bash
+python scripts/test_envs.py
 ```
 
-`policy_mode=True` exposes the policy action interface and disables the
-teleoperation wrapper. `render_mode="rgb_array"` selects offscreen rendering for
-policy evaluation and automated environment usage.
+无头渲染测试：
 
-Interactive teleoperation collection uses `policy_mode=False` and the MuJoCo
-viewer, so it does not require the headless configuration.
-
-## 📄 License
-
-DexJoCo-owned code in this repository is released under the
-[`MIT License`](LICENSE).
-
-Bundled third-party components and assets retain their separate license terms:
-
-| Component                                                                | License Scope                                                        |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [`teleoperation/GeoRT`](teleoperation/GeoRT)                             | Upstream non-commercial GeoRT license                                |
-| [`franka_emika_panda`](dexjoco/dexjoco/sim/envs/xmls/franka_emika_panda) | Apache-2.0                                                           |
-| [`wonik_allegro`](dexjoco/dexjoco/sim/envs/xmls/wonik_allegro)           | BSD-2-Clause                                                         |
-| [`openpi/`](openpi)                                                      | Apache License, Version 2.0, plus Gemma model terms where applicable |
-
-## 📚 Citation
-
-```bibtex
-@misc{wang2026dexjocobenchmarktoolkittaskoriented,
-      title={DexJoCo: A Benchmark and Toolkit for Task-Oriented Dexterous Manipulation on MuJoCo},
-      author={Hanwen Wang and Weizhi Zhao and Xiangyu Wang and Siyuan Huang and He Lin and Boyuan Zheng and Rongtao Xu and Gang Wang and Yao Mu and He Wang and Lue Fan and Hongsheng Li and Zhaoxiang Zhang and Tieniu Tan},
-      year={2026},
-      eprint={2605.16257},
-      archivePrefix={arXiv},
-      primaryClass={cs.RO},
-      url={https://arxiv.org/abs/2605.16257},
-}
+```bash
+MUJOCO_GL=egl python scripts/test_headless_envs.py
 ```
+
+这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
+
+## 后续整理事项
+
+当前仓库已经从原 DexJoCo 中裁剪出 InsertJoco 的核心部分，但还不是完全清理后的发布状态。后续建议继续处理：
+
+- 将包名、项目描述和脚本入口从 `dexjoco` 逐步改成 `insertjoco`。
+- 清理 `environment-dexjoco.yaml` 和 `dexjoco/pyproject.toml` 中对 OpenPI / 旧 client 的引用。
+- 移除或归档 `configs/`、`docs/` 中不再服务于 InsertJoco 的旧任务内容。
+- 补充正式安装说明和最小可复现实验流程。
+
+## License
+
+当前仓库保留原项目的 `LICENSE` 文件。第三方模型、资产或子模块的许可请分别参考对应目录中的 license / README。
