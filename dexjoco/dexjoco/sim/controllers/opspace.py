@@ -149,7 +149,10 @@ def opspace(
 
     # Compute inertia matrix in joint space.
     M = np.zeros((model.nv, model.nv), dtype=np.float64)
-    mujoco.mj_fullM(model, M, data.qM)
+    try:
+        mujoco.mj_fullM(model, data, M)
+    except TypeError:
+        mujoco.mj_fullM(model, M, data.qM)
     M = M[dof_ids, :][:, dof_ids]
 
     # Compute inertia matrix in task space.
