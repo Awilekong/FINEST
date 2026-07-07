@@ -1,11 +1,12 @@
-# Changelog
+# 更新日志
 
-本文档记录合入 `main` 的重要变化。新增条目先写入 `## Unreleased`，发布或阶段性归档时再移动到带日期的版本小节。
+本文档记录合入 `main` 的重要变化。新增条目先写入 `## 未发布`，发布或阶段性归档时再移动到带日期的版本小节。
 
-历史提交在引入 changelog 前没有逐条回填；从本文件加入仓库后开始维护。
+历史提交在引入更新日志前没有逐条回填；从本文件加入仓库后开始维护。
 
-## Unreleased
+## 未发布
 
-### Docs
+### 文档
 
-- Add collaboration workflow docs, PR template, CODEOWNERS, commit message rules, and changelog policy.
+- 建立协作流程文档、合并请求模板、代码负责人配置、提交信息规范和更新日志规范。
+- 统一协作文档、提交信息示例、合并请求模板和更新日志为中文表达。
