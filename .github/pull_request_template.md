@@ -12,6 +12,12 @@
 # 在这里填写实际运行过的验证命令；如果是人工检查，也请在下方说明。
 ```
 
+## Commit 和 Changelog
+
+- [ ] Commit message 符合 `CONTRIBUTING.md` 中的格式要求
+- [ ] 已更新 `CHANGELOG.md`
+- [ ] 本 PR 不需要更新 `CHANGELOG.md`，原因：
+
 ## 是否影响关键模块
 
 - [ ] MuJoCo 环境或资产
