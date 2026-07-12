@@ -3,6 +3,7 @@ __pycache__/
 *$py.class
 .DS_Store
 .vscode/
+.worktrees/
 
 /outputs
 /checkpoints
