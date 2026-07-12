@@ -204,11 +204,6 @@ class EvaluationOptions:
 
 
 @dataclass
-class EvalRootConfig:
-    eval: EvaluationOptions = field(default_factory=EvaluationOptions)
-
-
-@dataclass
 class MatrixOptions:
     run_dir: str = ""
     checkpoint: str | None = None
@@ -227,11 +222,6 @@ class MatrixOptions:
 
 
 @dataclass
-class MatrixRootConfig:
-    matrix_eval: MatrixOptions = field(default_factory=MatrixOptions)
-
-
-@dataclass
 class SweepOptions:
     output_dir: str = "logs/single_arm_insert_controller_sweep"
     episodes: int = 1
@@ -242,12 +232,6 @@ class SweepOptions:
     controller_presets: list[str] = field(default_factory=lambda: ["current", "isaaclab_default"])
     gripper_hold_widths: list[float] = field(default_factory=lambda: [0.0, 0.006])
     cameras: list[str] = field(default_factory=lambda: ["front"])
-
-
-@dataclass
-class SweepRootConfig:
-    environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
-    sweep: SweepOptions = field(default_factory=SweepOptions)
 
 
 @dataclass
@@ -269,13 +253,6 @@ class DiagnosticsOptions:
 
 
 @dataclass
-class DiagnosticsRootConfig:
-    environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
-    diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
-    phase_e_train: "PhaseETrainOptions" = field(default_factory=lambda: PhaseETrainOptions())
-
-
-@dataclass
 class PhaseETrainOptions:
     total_timesteps: int = 250_000
     num_envs: int = 16
@@ -285,12 +262,19 @@ class PhaseETrainOptions:
     device: str = "cpu"
 
 
+@dataclass
+class EvalRootConfig:
+    environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
+    eval: EvaluationOptions = field(default_factory=EvaluationOptions)
+    matrix_eval: MatrixOptions = field(default_factory=MatrixOptions)
+    sweep: SweepOptions = field(default_factory=SweepOptions)
+    diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
+    phase_e_train: PhaseETrainOptions = field(default_factory=PhaseETrainOptions)
+
+
 _SCHEMAS = {
     "train": TrainRootConfig,
     "eval": EvalRootConfig,
-    "matrix_eval": MatrixRootConfig,
-    "controller_sweep": SweepRootConfig,
-    "diagnostics": DiagnosticsRootConfig,
 }
 
 
@@ -355,8 +339,8 @@ def _validate_environment(cfg: DictConfig) -> None:
 
 
 def validate_config(config_name: str, cfg: DictConfig) -> None:
+    _validate_environment(cfg.environment)
     if config_name == "train":
-        _validate_environment(cfg.environment)
         rollout_size = int(cfg.training.num_envs) * int(cfg.algorithm.n_steps)
         if rollout_size <= 0 or rollout_size % int(cfg.algorithm.batch_size) != 0:
             raise ValueError("algorithm.batch_size must divide num_envs * n_steps")
@@ -370,8 +354,6 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("eval_video.every_timesteps must be positive")
         if int(cfg.eval_video.max_evaluations) <= 0:
             raise ValueError("eval_video.max_evaluations must be positive")
-    elif config_name in {"controller_sweep", "diagnostics"}:
-        _validate_environment(cfg.environment)
 
 
 def core_training_config(cfg: DictConfig) -> dict[str, Any]:

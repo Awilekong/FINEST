@@ -1,0 +1,60 @@
+environment:
+  task_id: bimanual_assembly_single
+  cameras: [front]
+  controller_mode: mujoco_opspace
+  controller_preset: current
+  gripper_hold_width: 0.0
+  gripper_stiffness: 7500.0
+  gripper_damping: 250.0
+  gripper_force_limit: 40.0
+  physics_profile: soft_contact
+  safety_profile: tail_safe
+  held_peg_mass: 0.064125
+  randomization:
+    reset:
+      table_height: {enabled: true, low: 0.0, high: 0.05}
+      socket_position:
+        enabled: true
+        low: [-0.05, -0.05, 0.0]
+        high: [0.05, 0.05, 0.0]
+      socket_yaw: {enabled: true, low: 0.0, high: 6.283185307179586}
+      hand_position:
+        enabled: true
+        low: [-0.02, -0.02, -0.01]
+        high: [0.02, 0.02, 0.01]
+      hand_yaw: {enabled: true, low: -0.785, high: 0.785}
+      held_peg_position:
+        enabled: true
+        low: [-0.003, 0.0, -0.003]
+        high: [0.003, 0.0, 0.003]
+    visual:
+      enabled: false
+    dynamics:
+      enabled: false
+      mass_scale_range: [0.75, 1.25]
+  observation_noise:
+    enabled: true
+    socket_position:
+      enabled: true
+      episode_bias_std: [0.001, 0.001, 0.001]
+      step_noise_std: [0.0, 0.0, 0.0]
+    fingertip_position:
+      enabled: false
+      episode_bias_std: [0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    fingertip_orientation:
+      enabled: false
+      episode_bias_std: [0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    linear_velocity:
+      enabled: false
+      episode_bias_std: [0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    angular_velocity:
+      enabled: false
+      episode_bias_std: [0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    previous_action:
+      enabled: false
+      episode_bias_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
