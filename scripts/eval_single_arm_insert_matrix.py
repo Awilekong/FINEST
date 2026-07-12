@@ -20,7 +20,6 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
 from eval_single_arm_insert_sb3 import (
-    _controller_kwargs,
     _environment_config,
     _load_params,
     _metric_row,
@@ -409,7 +408,6 @@ def _rollout_one(
         camera_keys=cameras,
         render_mode="rgb_array",
         environment_config=environment_config,
-        **({} if environment_config is not None else _controller_kwargs(params)),
     )
     if checkpoint.vecnormalize is not None:
         vec = VecNormalize.load(checkpoint.vecnormalize, raw_vec)
@@ -557,8 +555,6 @@ def run_matrix_eval(
         raise ValueError(f"Unsupported force_mode={force_mode!r}; only 'raw' is currently implemented.")
     checkpoint = _resolve_checkpoint(run_dir, checkpoint_path)
     params = _load_params(checkpoint.params.parent if checkpoint.params.parent.name == "checkpoint" else run_dir)
-    if not params:
-        params = _load_params(run_dir)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     model = PPO.load(checkpoint.model, device=device)
@@ -669,9 +665,9 @@ def run_matrix_eval_from_config(cfg: DictConfig) -> Path:
     return out
 
 
-@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="matrix_eval")
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="eval")
 def main(cfg: DictConfig) -> None:
-    run_matrix_eval_from_config(structure_single_arm_config("matrix_eval", cfg))
+    run_matrix_eval_from_config(structure_single_arm_config("eval", cfg))
 
 
 if __name__ == "__main__":

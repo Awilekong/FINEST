@@ -223,9 +223,7 @@ def train(cfg) -> Path:
         params_path = run_dir / "params.yaml"
         if not params_path.is_file():
             raise RuntimeError("Cannot resume training without params.yaml")
-        previous_cfg = OmegaConf.load(params_path)
-        if "environment" not in previous_cfg or "algorithm" not in previous_cfg:
-            raise RuntimeError("Legacy flat params.yaml checkpoints cannot be resumed")
+        previous_cfg = structure_single_arm_config("train", OmegaConf.load(params_path))
         if core_training_config(previous_cfg) != core_training_config(cfg):
             raise ValueError("Cannot change core training configuration while resuming")
         resume_source = Path(cfg.run.resume_checkpoint) if cfg.run.resume_checkpoint else run_dir

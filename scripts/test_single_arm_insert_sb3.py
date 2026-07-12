@@ -10,6 +10,7 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import numpy as np
+import pytest
 import torch.nn as nn
 import yaml
 from omegaconf import OmegaConf
@@ -19,7 +20,7 @@ from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 
 import train_single_arm_insert_sb3 as train_script
 from train_single_arm_insert_sb3 import build_model, make_vec_env, train
-from eval_single_arm_insert_sb3 import evaluate_checkpoint
+from eval_single_arm_insert_sb3 import _load_params, evaluate_checkpoint
 
 
 def _raw_env_from_dummy_vec(vec_env):
@@ -45,6 +46,23 @@ def _tiny_config(run_dir: Path, total_timesteps: int = 32):
     cfg.eval_video.enabled = False
     cfg.wandb.mode = "disabled"
     return cfg
+
+
+def test_eval_params_require_current_hydra_checkpoint_format(tmp_path):
+    with pytest.raises(FileNotFoundError, match="params.yaml"):
+        _load_params(tmp_path)
+
+    params_path = tmp_path / "params.yaml"
+    params_path.write_text("controller_mode: mujoco_opspace\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="current Hydra format"):
+        _load_params(tmp_path)
+
+    params_path.write_text(
+        "environment: {}\ntraining: {algo: ppo}\nalgorithm: {}\n",
+        encoding="utf-8",
+    )
+    params = _load_params(tmp_path)
+    assert params["training"]["algo"] == "ppo"
 
 
 def test_success_does_not_terminate_episode():

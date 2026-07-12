@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import hydra
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -21,8 +21,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
-from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
-from dexjoco.training.single_arm_insert_config import structure_single_arm_config
+from dexjoco.training.single_arm_insert_config import resolved_config, structure_single_arm_config
 from train_single_arm_insert_sb3 import make_vec_env
 
 
@@ -35,43 +34,34 @@ def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
 def _load_params(run_dir: Path) -> dict[str, Any]:
     path = run_dir / "params.yaml"
     if not path.is_file():
-        return {}
+        raise FileNotFoundError(f"Current training checkpoint requires {path}")
     with path.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+        source = OmegaConf.create(yaml.safe_load(f) or {})
+    try:
+        return resolved_config(structure_single_arm_config("train", source))
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError(f"{path} is not in the current Hydra format") from exc
 
 
 def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
-    environment = _environment_config(params)
-    if environment is not None:
-        return {
-            "controller_mode": environment["controller_mode"],
-            "controller_preset": environment["controller_preset"],
-            "gripper_hold_width": environment["gripper_hold_width"],
-            "gripper_stiffness": environment["gripper_stiffness"],
-            "gripper_damping": environment["gripper_damping"],
-            "gripper_force_limit": environment["gripper_force_limit"],
-            "physics_profile": environment["physics_profile"],
-            "safety_profile": environment["safety_profile"],
-            "held_peg_mass": environment["held_peg_mass"],
-            "randomization_config": environment["randomization"],
-            "observation_noise_config": environment["observation_noise"],
-        }
+    environment = params["environment"]
     return {
-        "controller_mode": params.get("controller_mode", "mujoco_opspace"),
-        "controller_preset": params.get("controller_preset", "current"),
-        "gripper_hold_width": params.get("gripper_hold_width", None),
-        "gripper_stiffness": params.get("gripper_stiffness", assembly_env._RL_GRIPPER_STIFFNESS),
-        "gripper_damping": params.get("gripper_damping", assembly_env._RL_GRIPPER_DAMPING),
-        "gripper_force_limit": params.get("gripper_force_limit", assembly_env._RL_GRIPPER_FORCE_LIMIT),
-        "physics_profile": params.get("physics_profile", "current"),
-        "safety_profile": params.get("safety_profile", "current"),
-        "held_peg_mass": params.get("held_peg_mass", None),
+        "controller_mode": environment["controller_mode"],
+        "controller_preset": environment["controller_preset"],
+        "gripper_hold_width": environment["gripper_hold_width"],
+        "gripper_stiffness": environment["gripper_stiffness"],
+        "gripper_damping": environment["gripper_damping"],
+        "gripper_force_limit": environment["gripper_force_limit"],
+        "physics_profile": environment["physics_profile"],
+        "safety_profile": environment["safety_profile"],
+        "held_peg_mass": environment["held_peg_mass"],
+        "randomization_config": environment["randomization"],
+        "observation_noise_config": environment["observation_noise"],
     }
 
 
-def _environment_config(params: dict[str, Any]) -> dict[str, Any] | None:
-    environment = params.get("environment")
-    return environment if isinstance(environment, dict) else None
+def _environment_config(params: dict[str, Any]) -> dict[str, Any]:
+    return params["environment"]
 
 
 def _import_recurrent_ppo():
@@ -228,7 +218,7 @@ def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
-    algo = params.get("training", {}).get("algo", params.get("algo", "ppo"))
+    algo = params["training"]["algo"]
     if algo == "ppo":
         return PPO.load(run_dir / "model.zip", env=env, device=device)
     if algo == "recurrent_ppo":
@@ -255,7 +245,6 @@ def _rollout_trained(
         camera_keys=cameras,
         render_mode="rgb_array",
         environment_config=environment_config,
-        **({} if environment_config is not None else _controller_kwargs(params)),
     )
     vec_path = run_dir / "vecnormalize.pkl"
     if vec_path.is_file():

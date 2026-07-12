@@ -869,9 +869,9 @@ def run_diagnostics(cfg: DictConfig) -> Path:
     return _run_diagnostics(args)
 
 
-@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="diagnostics")
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="eval")
 def main(cfg: DictConfig) -> None:
-    run_diagnostics(structure_single_arm_config("diagnostics", cfg))
+    run_diagnostics(structure_single_arm_config("eval", cfg))
 
 
 if __name__ == "__main__":

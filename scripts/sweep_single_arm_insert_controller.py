@@ -267,9 +267,9 @@ def run_controller_sweep(cfg: DictConfig) -> Path:
     return _write_rows(output_dir, rows)
 
 
-@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="controller_sweep")
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="eval")
 def main(cfg: DictConfig) -> None:
-    run_controller_sweep(structure_single_arm_config("controller_sweep", cfg))
+    run_controller_sweep(structure_single_arm_config("eval", cfg))
 
 
 if __name__ == "__main__":
