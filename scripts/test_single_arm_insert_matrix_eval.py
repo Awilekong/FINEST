@@ -20,7 +20,7 @@ from eval_single_arm_insert_matrix import (
 
 
 def test_matrix_eval_hydra_config_caps_episodes_to_grid(monkeypatch, tmp_path):
-    cfg = compose_single_arm_config("matrix_eval")
+    cfg = compose_single_arm_config("eval")
     OmegaConf.set_readonly(cfg, False)
     cfg.matrix_eval.run_dir = str(tmp_path / "run")
     cfg.matrix_eval.output_dir = str(tmp_path / "out")

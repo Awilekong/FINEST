@@ -17,7 +17,7 @@ from sweep_single_arm_insert_controller import run_controller_sweep
 def test_controller_sweep_writes_metrics_csv():
     with tempfile.TemporaryDirectory() as tmpdir:
         output_dir = Path(tmpdir) / "sweep"
-        cfg = compose_single_arm_config("controller_sweep")
+        cfg = compose_single_arm_config("eval")
         OmegaConf.set_readonly(cfg, False)
         cfg.sweep.output_dir = str(output_dir)
         cfg.sweep.episodes = 1

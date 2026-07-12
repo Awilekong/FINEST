@@ -60,7 +60,7 @@ def test_diagnostics_runner_writes_raw_summary_manifest_and_process_doc():
     with tempfile.TemporaryDirectory() as tmpdir:
         output_dir = Path(tmpdir) / "diag"
         doc_path = output_dir / "process.md"
-        cfg = compose_single_arm_config("diagnostics")
+        cfg = compose_single_arm_config("eval")
         OmegaConf.set_readonly(cfg, False)
         cfg.diagnostics.output_dir = str(output_dir)
         cfg.diagnostics.doc_path = str(doc_path)

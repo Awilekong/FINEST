@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training.single_arm_insert_config import (
+    CONFIG_DIR,
     compose_single_arm_config,
     core_training_config,
     resolved_config,
@@ -17,10 +18,10 @@ from dexjoco.training.single_arm_insert_config import (
 )
 
 
-def test_best_c003_composes_current_training_values():
+def test_train_composes_single_arm_ppo_defaults():
     cfg = compose_single_arm_config("train")
 
-    assert cfg.experiment.name == "best_c003"
+    assert cfg.experiment.name == "single_arm_insert_ppo"
     assert cfg.training.total_timesteps == 30_000_000
     assert cfg.training.num_envs == 64
     assert cfg.algorithm.learning_rate == 1.0e-4
@@ -34,11 +35,27 @@ def test_best_c003_composes_current_training_values():
     assert cfg.wandb.mode == "offline"
 
 
-@pytest.mark.parametrize("config_name", ["train", "eval", "matrix_eval", "controller_sweep", "diagnostics"])
+def test_config_directory_contains_only_three_yaml_files():
+    yaml_files = sorted(path.relative_to(CONFIG_DIR).as_posix() for path in CONFIG_DIR.rglob("*.yaml"))
+
+    assert yaml_files == ["environment.yaml", "eval.yaml", "train.yaml"]
+
+
+@pytest.mark.parametrize("config_name", ["train", "eval"])
 def test_all_hydra_entrypoint_configs_compose(config_name):
     cfg = compose_single_arm_config(config_name)
     validate_config(config_name, cfg)
     assert resolved_config(cfg)
+
+
+def test_eval_config_contains_all_non_training_workflows():
+    cfg = compose_single_arm_config("eval")
+
+    assert cfg.environment.task_id == "bimanual_assembly_single"
+    assert cfg.matrix_eval.rows == 3
+    assert cfg.sweep.episodes == 1
+    assert cfg.diagnostics.phases == ["A", "B", "C", "D"]
+    assert cfg.phase_e_train.total_timesteps == 250_000
 
 
 def test_config_is_structured_and_rejects_unknown_keys():
