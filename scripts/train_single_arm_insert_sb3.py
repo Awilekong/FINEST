@@ -27,11 +27,25 @@ from dexjoco.training.single_arm_insert_config import (
     resolved_config,
     structure_single_arm_config,
 )
+from dexjoco.training.single_arm_insert_policies import (
+    AsymmetricActorCriticPolicy,
+    TacInsertRecurrentPolicy,
+)
 from dexjoco.training.wandb_logging import WandbKVWriter, init_wandb_run
 
 
 DEFAULT_CAMERAS = ("front",)
 _SB3_CHECKPOINT_RE = re.compile(r"model_(\d+)_steps\.zip$")
+REWARD_COMPONENT_KEYS = (
+    "reward_xy",
+    "reward_z",
+    "reward_action",
+    "reward_action_gradient",
+    "reward_engage_half",
+    "reward_engage",
+    "reward_success",
+    "reward_force_limit",
+)
 
 
 def _make_single_env(
@@ -48,6 +62,7 @@ def _make_single_env(
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
     environment_config=None,
+    policy_config=None,
 ):
     def _init():
         config = CONFIG_MAPPING["bimanual_assembly_single"]()
@@ -65,6 +80,17 @@ def _make_single_env(
                 "held_peg_mass": environment_config["held_peg_mass"],
                 "randomization_config": environment_config["randomization"],
                 "observation_noise_config": environment_config["observation_noise"],
+                "wrist_wrench_config": environment_config["wrist_wrench"],
+                "reward_config": environment_config["reward"],
+                "asymmetric_enabled": bool(
+                    policy_config is not None
+                    and policy_config.get("asymmetric", {}).get("enabled", False)
+                ),
+                "critic_state_order": (
+                    policy_config.get("asymmetric", {}).get("critic_state_order")
+                    if policy_config is not None
+                    else None
+                ),
             }
         else:
             environment_kwargs = {
@@ -106,6 +132,7 @@ def make_vec_env(
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
     environment_config=None,
+    policy_config=None,
 ):
     env_fns = [
         _make_single_env(
@@ -122,6 +149,7 @@ def make_vec_env(
             safety_profile=safety_profile,
             held_peg_mass=held_peg_mass,
             environment_config=environment_config,
+            policy_config=policy_config,
         )
         for rank in range(num_envs)
     ]
@@ -144,7 +172,6 @@ def _import_recurrent_ppo():
 
 def build_model(
     env,
-    algo: str = "ppo",
     device: str = "cuda",
     n_steps: int = 128,
     batch_size: int = 512,
@@ -161,7 +188,13 @@ def build_model(
         "activation": "elu",
         "actor_layers": [512, 128, 64],
         "critic_layers": [512, 128, 64],
+        "log_std_init": 0.0,
+        "use_sde": False,
+        "recurrent": {"enabled": False},
+        "asymmetric": {"enabled": False},
     }
+    if isinstance(policy_config, DictConfig):
+        policy_config = OmegaConf.to_container(policy_config, resolve=True)
     activation_by_name = {"elu": nn.ELU, "relu": nn.ReLU, "tanh": nn.Tanh}
     activation_name = str(policy_config["activation"]).lower()
     if activation_name not in activation_by_name:
@@ -172,7 +205,20 @@ def build_model(
             "pi": list(policy_config["actor_layers"]),
             "vf": list(policy_config["critic_layers"]),
         },
+        "log_std_init": float(policy_config.get("log_std_init", 0.0)),
     }
+    recurrent_config = dict(policy_config.get("recurrent", {}))
+    asymmetric_config = dict(policy_config.get("asymmetric", {}))
+    recurrent_enabled = bool(recurrent_config.get("enabled", False))
+    asymmetric_enabled = bool(asymmetric_config.get("enabled", False))
+    if recurrent_enabled:
+        policy_kwargs.update(
+            {
+                "lstm_hidden_size": int(recurrent_config.get("hidden_size", 1024)),
+                "n_lstm_layers": int(recurrent_config.get("num_layers", 2)),
+                "layer_norm_enabled": bool(recurrent_config.get("layer_norm", True)),
+            }
+        )
     common_kwargs = dict(
         env=env,
         device=device,
@@ -187,16 +233,17 @@ def build_model(
         policy_kwargs=policy_kwargs,
         seed=seed,
         verbose=1,
+        use_sde=bool(policy_config.get("use_sde", False)),
     )
     if target_kl is not None and target_kl > 0:
         common_kwargs["target_kl"] = target_kl
 
-    if algo == "ppo":
-        return PPO("MlpPolicy", **common_kwargs)
-    if algo == "recurrent_ppo":
+    if recurrent_enabled:
         recurrent_ppo = _import_recurrent_ppo()
-        return recurrent_ppo("MlpLstmPolicy", **common_kwargs)
-    raise ValueError(f"Unsupported algo={algo!r}; expected 'ppo' or 'recurrent_ppo'.")
+        return recurrent_ppo(TacInsertRecurrentPolicy, **common_kwargs)
+    if asymmetric_enabled:
+        return PPO(AsymmetricActorCriticPolicy, **common_kwargs)
+    return PPO("MlpPolicy", **common_kwargs)
 
 
 def _save_resolved_config(run_dir: Path, cfg) -> None:
@@ -238,6 +285,7 @@ def train(cfg) -> Path:
         _save_resolved_config(run_dir, cfg)
 
     environment_config = resolved_config(cfg).get("environment", {})
+    policy_config = resolved_config(cfg).get("policy", {})
     raw_env = make_vec_env(
         num_envs=int(cfg.training.num_envs),
         seed=int(cfg.training.seed),
@@ -245,6 +293,7 @@ def train(cfg) -> Path:
         camera_keys=tuple(cfg.environment.cameras),
         render_mode=None,
         environment_config=environment_config,
+        policy_config=policy_config,
     )
     if resume_vecnormalize_path is not None:
         env = VecNormalize.load(resume_vecnormalize_path, raw_env)
@@ -264,7 +313,7 @@ def train(cfg) -> Path:
         wandb_run = init_wandb_run(cfg, run_dir, resume=bool(cfg.run.resume))
         if resume_model_path is not None:
             model = _load_resume_model(
-                algo=str(cfg.training.algo),
+                recurrent_enabled=bool(cfg.policy.recurrent.enabled),
                 model_path=resume_model_path,
                 env=env,
                 device=str(cfg.training.device),
@@ -273,7 +322,6 @@ def train(cfg) -> Path:
         else:
             model = build_model(
                 env=env,
-                algo=str(cfg.training.algo),
                 device=str(cfg.training.device),
                 n_steps=int(cfg.algorithm.n_steps),
                 batch_size=int(cfg.algorithm.batch_size),
@@ -290,12 +338,15 @@ def train(cfg) -> Path:
         logger.output_formats.append(WandbKVWriter(wandb_run))
         model.set_logger(logger)
         save_freq = max(1, int(cfg.checkpoint.every_timesteps) // max(1, int(cfg.training.num_envs)))
-        callbacks = [CheckpointCallback(
-            save_freq=save_freq,
-            save_path=str(checkpoint_dir),
-            name_prefix="model",
-            save_vecnormalize=True,
-        )]
+        callbacks = [
+            CheckpointCallback(
+                save_freq=save_freq,
+                save_path=str(checkpoint_dir),
+                name_prefix="model",
+                save_vecnormalize=True,
+            ),
+            RewardComponentLoggingCallback(),
+        ]
         if cfg.eval_video.enabled:
             callbacks.append(
                 EvalVideoCallback(
@@ -380,7 +431,7 @@ def _resolve_resume_paths(resume_from: str | Path) -> tuple[Path, Path | None]:
 
 def _load_resume_model(
     *,
-    algo: str,
+    recurrent_enabled: bool,
     model_path: Path,
     env,
     device: str,
@@ -391,12 +442,32 @@ def _load_resume_model(
         device=device,
         seed=seed,
     )
-    if algo == "ppo":
-        return PPO.load(model_path, **kwargs)
-    if algo == "recurrent_ppo":
+    if recurrent_enabled:
         recurrent_ppo = _import_recurrent_ppo()
         return recurrent_ppo.load(model_path, **kwargs)
-    raise ValueError(f"Unsupported algo={algo!r}; expected 'ppo' or 'recurrent_ppo'.")
+    return PPO.load(model_path, **kwargs)
+
+
+class RewardComponentLoggingCallback(BaseCallback):
+    """Aggregate environment reward decomposition into each SB3/W&B rollout dump."""
+
+    def __init__(self):
+        super().__init__(verbose=0)
+        self._values = {key: [] for key in REWARD_COMPONENT_KEYS}
+
+    def _on_step(self) -> bool:
+        for info in self.locals.get("infos", ()):
+            for key in REWARD_COMPONENT_KEYS:
+                value = info.get(key)
+                if value is not None and np.isfinite(value):
+                    self._values[key].append(float(value))
+        return True
+
+    def _on_rollout_end(self) -> None:
+        for key, values in self._values.items():
+            if values:
+                self.logger.record(f"rollout/{key}_mean", float(np.mean(values)))
+                values.clear()
 
 
 class EvalVideoCallback(BaseCallback):
@@ -491,14 +562,16 @@ class EvalVideoCallback(BaseCallback):
                 invalid_rate = np.mean(
                     [any(row["invalid_physics"].lower() == "true" for row in values) for values in episodes.values()]
                 )
-                self.wandb_run.log(
-                    {
-                        "eval/mean_episode_return": float(np.mean(episode_returns)),
-                        "eval/success_rate": float(success_rate),
-                        "eval/invalid_physics_rate": float(invalid_rate),
-                    },
-                    step=int(self.num_timesteps),
-                )
+                eval_metrics = {
+                    "eval/mean_episode_return": float(np.mean(episode_returns)),
+                    "eval/success_rate": float(success_rate),
+                    "eval/invalid_physics_rate": float(invalid_rate),
+                }
+                for key in REWARD_COMPONENT_KEYS:
+                    values = [float(row[key]) for row in rows if row.get(key) not in (None, "", "nan")]
+                    if values:
+                        eval_metrics[f"eval/{key}_mean"] = float(np.mean(values))
+                self.wandb_run.log(eval_metrics, step=int(self.num_timesteps))
         if self.verbose:
             print(
                 f"[eval-video] done step={self.num_timesteps} elapsed_sec={time.time() - start_time:.2f} "

@@ -48,6 +48,7 @@ _SINGLE_CAMERA_NAMES = {
 
 _RL_ACTION_DIM = 6
 _RL_OBS_DIM = 19
+_RL_WRIST_WRENCH_DIM = 6
 _RL_SOCKET_POS_NOISE = np.asarray([0.05, 0.05, 0.0], dtype=np.float64)
 _RL_FIXED_POS_OBS_NOISE = np.asarray([0.001, 0.001, 0.001], dtype=np.float64)
 _RL_HAND_INIT_POS = np.asarray([0.0, 0.0, 0.081], dtype=np.float64)
@@ -121,6 +122,7 @@ _RL_OBSERVATION_NOISE_DIMS = {
     "linear_velocity": 3,
     "angular_velocity": 3,
     "previous_action": 6,
+    "wrist_wrench": 6,
 }
 _RL_DEFAULT_RESET_RANDOMIZATION = {
     "table_height": {"enabled": True, "low": 0.0, "high": 0.05},
@@ -152,6 +154,56 @@ _RL_DEFAULT_OBSERVATION_NOISE = {
         }
         for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
     },
+}
+_RL_DEFAULT_WRIST_WRENCH = {
+    "actor_observation_enabled": False,
+    "critic_state_enabled": False,
+    "tare_enabled": True,
+    "ema_alpha": 0.25,
+}
+_RL_DEFAULT_TACINSERT_REWARD = {
+    "enabled": False,
+    "xy_dist_coef": [50.0, 2.0],
+    "xy_dist_scale": 2.0,
+    "z_dist_coef": [20.0, 4.0],
+    "z_dist_scale": 2.5,
+    "z_gate_sharpness": 100.0,
+    "action_penalty_scale": 0.3,
+    "action_gradient_penalty_scale": 0.6,
+    "engage_half_fraction": 0.55,
+    "engage_fraction": 0.90,
+    "success_fraction": 0.04,
+    "milestone_xy_threshold_m": 0.0025,
+    "engage_half_scale": 1.0,
+    "engage_scale": 1.0,
+    "success_scale": 1.0,
+    "force_limit": {
+        "enabled": True,
+        "threshold_n": 30.0,
+        "excess_squared_scale": 0.01,
+    },
+}
+_RL_CRITIC_STATE_DIMS = {
+    "fingertip_pos": 3,
+    "fingertip_pos_rel_fixed": 3,
+    "fingertip_quat": 4,
+    "fingertip_quat_rel_fixed": 4,
+    "ee_linvel": 3,
+    "ee_angvel": 3,
+    "wrist_wrench": 6,
+    "joint_pos": 7,
+    "held_pos": 3,
+    "held_pos_rel_fixed": 3,
+    "held_quat": 4,
+    "fixed_pos": 3,
+    "fixed_quat": 4,
+    "task_prop_gains": 6,
+    "ema_factor": 1,
+    "pos_threshold": 3,
+    "rot_threshold": 3,
+    "held_peg_mass": 1,
+    "socket_mass": 1,
+    "previous_action": 6,
 }
 
 
@@ -781,6 +833,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def __init__(self, *args, **kwargs):
         randomization_config = kwargs.pop("randomization_config", None)
         observation_noise_config = kwargs.pop("observation_noise_config", None)
+        wrist_wrench_config = kwargs.pop("wrist_wrench_config", None)
+        reward_config = kwargs.pop("reward_config", None)
+        asymmetric_enabled = bool(kwargs.pop("asymmetric_enabled", False))
+        critic_state_order = kwargs.pop("critic_state_order", None)
         controller_mode = kwargs.pop("controller_mode", "mujoco_opspace")
         controller_preset = kwargs.pop("controller_preset", "current")
         gripper_hold_width = kwargs.pop("gripper_hold_width", None)
@@ -807,6 +863,20 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._observation_noise_config = deepcopy(
             _RL_DEFAULT_OBSERVATION_NOISE if observation_noise_config is None else observation_noise_config
         )
+        self._wrist_wrench_config = deepcopy(
+            _RL_DEFAULT_WRIST_WRENCH if wrist_wrench_config is None else wrist_wrench_config
+        )
+        reward_config = {} if reward_config is None else dict(reward_config)
+        self._reward_config = {
+            "tacinsert": deepcopy(reward_config.get("tacinsert", _RL_DEFAULT_TACINSERT_REWARD))
+        }
+        self._asymmetric_enabled = asymmetric_enabled
+        requested_critic_state_order = list(critic_state_order or _RL_CRITIC_STATE_DIMS)
+        self._critic_state_order = [
+            name
+            for name in requested_critic_state_order
+            if name != "wrist_wrench" or bool(self._wrist_wrench_config.get("critic_state_enabled", False))
+        ]
         if controller_mode not in _RL_CONTROLLER_MODES:
             valid = ", ".join(_RL_CONTROLLER_MODES)
             raise ValueError(f"Unknown controller_mode={controller_mode!r}; expected one of: {valid}.")
@@ -873,12 +943,32 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             high=np.ones((_RL_ACTION_DIM,), dtype=np.float32),
             dtype=np.float32,
         )
-        self.observation_space = spaces.Box(
+        policy_obs_dim = _RL_OBS_DIM + (
+            _RL_WRIST_WRENCH_DIM
+            if bool(self._wrist_wrench_config.get("actor_observation_enabled", False))
+            else 0
+        )
+        policy_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(_RL_OBS_DIM,),
+            shape=(policy_obs_dim,),
             dtype=np.float32,
         )
+        if self._asymmetric_enabled:
+            critic_obs_dim = sum(_RL_CRITIC_STATE_DIMS[name] for name in self._critic_state_order)
+            self.observation_space = spaces.Dict(
+                {
+                    "policy": policy_space,
+                    "critic": spaces.Box(
+                        low=-np.inf,
+                        high=np.inf,
+                        shape=(critic_obs_dim,),
+                        dtype=np.float32,
+                    ),
+                }
+            )
+        else:
+            self.observation_space = policy_space
 
         self.pinch_site_id = self._site_ids["single"]
         self.peg_grasp_site_id = self._model.site("industreal_round_peg_8mm_rl_grasp_site").id
@@ -919,6 +1009,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._current_yaw = 0.0
         self._fixed_pos_obs_frame = np.zeros((3,), dtype=np.float64)
         self._fixed_pos_obs_noise = np.zeros((3,), dtype=np.float64)
+        self._wrist_wrench_tare = np.zeros((_RL_WRIST_WRENCH_DIM,), dtype=np.float64)
+        self._processed_wrist_wrench = np.zeros((_RL_WRIST_WRENCH_DIM,), dtype=np.float64)
+        self._last_reward_components: dict[str, float] = {}
         self._observation_episode_bias = {
             name: np.zeros((size,), dtype=np.float64) for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
         }
@@ -945,6 +1038,13 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         x = float(np.clip(x, 0.0, 1.0))
         ax = float(np.clip(a * x, -60.0, 60.0))
         return float(1.0 / (np.exp(ax) + b + np.exp(-ax)))
+
+    @staticmethod
+    def _tacinsert_squashing_fn(x: float, a: float, b: float) -> float:
+        ax = float(a) * float(x)
+        with np.errstate(over="ignore"):
+            denominator = np.exp(ax) + float(b) + np.exp(-ax)
+        return float(1.0 / denominator)
 
     def _site_quat(self, site_id: int) -> np.ndarray:
         rot = R.from_matrix(self._data.site_xmat[site_id].reshape((3, 3)))
@@ -1244,6 +1344,23 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._prev_fingertip_pos = current_pos
         self._prev_fingertip_quat = current_quat
 
+    def _raw_wrist_wrench(self) -> np.ndarray:
+        return self._arm_wrist_wrench("single").astype(np.float64, copy=True)
+
+    def _reset_wrist_wrench(self) -> None:
+        if bool(self._wrist_wrench_config.get("tare_enabled", True)):
+            self._wrist_wrench_tare = self._raw_wrist_wrench()
+        else:
+            self._wrist_wrench_tare[:] = 0.0
+        self._processed_wrist_wrench[:] = 0.0
+
+    def _update_processed_wrist_wrench(self) -> None:
+        corrected = self._raw_wrist_wrench() - self._wrist_wrench_tare
+        alpha = float(self._wrist_wrench_config.get("ema_alpha", 0.25))
+        self._processed_wrist_wrench = (
+            alpha * corrected + (1.0 - alpha) * self._processed_wrist_wrench
+        )
+
     def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
         self._set_seed(seed)
         mujoco.mj_resetData(self._model, self._data)
@@ -1311,24 +1428,26 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._success_started = False
         self._success_counter = 0
         self._reset_velocity_buffers()
+        self._reset_wrist_wrench()
+        self._last_reward_components = {}
         return self._compute_observation(), {"succeed": False}
 
     def _clean_observation(self) -> np.ndarray:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id]
         fingertip_quat = self._site_quat(self.pinch_site_id)
-        obs = np.concatenate(
-            [
-                fingertip_pos - self._fixed_pos_obs_frame,
-                fingertip_quat,
-                self._ee_linvel,
-                self._ee_angvel,
-                self._prev_actions,
-            ],
-            axis=0,
-        )
+        fields = [
+            fingertip_pos - self._fixed_pos_obs_frame,
+            fingertip_quat,
+            self._ee_linvel,
+            self._ee_angvel,
+        ]
+        if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
+            fields.append(self._processed_wrist_wrench)
+        fields.append(self._prev_actions)
+        obs = np.concatenate(fields, axis=0)
         return obs.astype(np.float32, copy=False)
 
-    def _compute_observation(self) -> np.ndarray:
+    def _compute_policy_observation(self) -> np.ndarray:
         clean = self._clean_observation().astype(np.float64)
         socket_noise = self._observation_noise_value("socket_position")
         fingertip_noise = self._observation_noise_value("fingertip_position")
@@ -1341,12 +1460,59 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             )
         clean[7:10] += self._observation_noise_value("linear_velocity")
         clean[10:13] += self._observation_noise_value("angular_velocity")
-        clean[13:19] = np.clip(
-            clean[13:19] + self._observation_noise_value("previous_action"),
+        action_start = 13
+        if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
+            clean[13:19] += self._observation_noise_value("wrist_wrench")
+            action_start = 19
+        clean[action_start : action_start + 6] = np.clip(
+            clean[action_start : action_start + 6] + self._observation_noise_value("previous_action"),
             -1.0,
             1.0,
         )
         return clean.astype(np.float32, copy=False)
+
+    def _critic_state_fields(self) -> dict[str, np.ndarray]:
+        fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
+        fingertip_rot = self._quat_to_rot(self._site_quat(self.pinch_site_id))
+        fixed_pos = self._data.xpos[self._socket_body_id].copy()
+        fixed_rot = self._body_rot(self._socket_body_id)
+        held_pos = self._data.xpos[self._peg_body_id].copy()
+        return {
+            "fingertip_pos": fingertip_pos,
+            "fingertip_pos_rel_fixed": fingertip_pos - fixed_pos,
+            "fingertip_quat": self._rot_to_quat(fingertip_rot),
+            "fingertip_quat_rel_fixed": self._rot_to_quat(fixed_rot.inv() * fingertip_rot),
+            "ee_linvel": self._ee_linvel.copy(),
+            "ee_angvel": self._ee_angvel.copy(),
+            "wrist_wrench": self._processed_wrist_wrench.copy(),
+            "joint_pos": self._data.qpos[self._panda_qpos_ids["single"]].copy(),
+            "held_pos": held_pos,
+            "held_pos_rel_fixed": held_pos - fixed_pos,
+            "held_quat": self._rot_to_quat(self._body_rot(self._peg_body_id)),
+            "fixed_pos": fixed_pos,
+            "fixed_quat": self._rot_to_quat(fixed_rot),
+            "task_prop_gains": np.asarray(
+                (*self._rollout_pos_gains, *self._rollout_ori_gains), dtype=np.float64
+            ),
+            "ema_factor": np.asarray([self._ema_factor], dtype=np.float64),
+            "pos_threshold": self._pos_action_threshold.copy(),
+            "rot_threshold": self._rot_action_threshold.copy(),
+            "held_peg_mass": np.asarray([self._model.body_mass[self._peg_body_id]], dtype=np.float64),
+            "socket_mass": np.asarray([self._model.body_mass[self._socket_body_id]], dtype=np.float64),
+            "previous_action": self._prev_actions.copy(),
+        }
+
+    def _compute_critic_state(self) -> np.ndarray:
+        fields = self._critic_state_fields()
+        return np.concatenate([fields[name] for name in self._critic_state_order]).astype(
+            np.float32, copy=False
+        )
+
+    def _compute_observation(self) -> np.ndarray | dict[str, np.ndarray]:
+        policy_obs = self._compute_policy_observation()
+        if not self._asymmetric_enabled:
+            return policy_obs
+        return {"policy": policy_obs, "critic": self._compute_critic_state()}
 
     def _peg_axis(self) -> np.ndarray:
         axis = self._data.site_xpos[self.peg_tip_site_id] - self._data.site_xpos[self.peg_grasp_site_id]
@@ -1365,12 +1531,16 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         target_keypoints = np.asarray([socket_pos + socket_rot.apply([0.0, 0.0, offset]) for offset in offsets])
         return float(np.linalg.norm(held_keypoints - target_keypoints, axis=1).mean())
 
-    def _success_mask_for_threshold(self, height_fraction: float) -> bool:
+    def _success_mask_for_threshold(
+        self,
+        height_fraction: float,
+        xy_threshold: float = _RL_SUCCESS_XY_THRESHOLD,
+    ) -> bool:
         peg_root = self._data.xpos[self._peg_body_id]
         socket_root = self._data.xpos[self._socket_body_id]
         xy_dist = float(np.linalg.norm(peg_root[:2] - socket_root[:2]))
         z_disp = float(peg_root[2] - socket_root[2])
-        return xy_dist < _RL_SUCCESS_XY_THRESHOLD and z_disp < _RL_SOCKET_HEIGHT * height_fraction
+        return xy_dist < xy_threshold and z_disp < _RL_SOCKET_HEIGHT * height_fraction
 
     def _tip_to_socket_metrics(self) -> tuple[float, float]:
         peg_tip = self._data.site_xpos[self.peg_tip_site_id]
@@ -1438,12 +1608,23 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             return bool(np.any(np.asarray(warnings) > 0))
 
     def _compute_success_metrics(self) -> bool:
+        config = self._reward_config["tacinsert"]
+        if bool(config.get("enabled", False)):
+            return self._success_mask_for_threshold(
+                float(config["success_fraction"]),
+                float(config["milestone_xy_threshold_m"]),
+            )
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
-    def _invalid_physics_reason(self, obs: np.ndarray | None = None, reward: float | None = None) -> str:
+    def _invalid_physics_reason(
+        self,
+        obs: np.ndarray | dict[str, np.ndarray] | None = None,
+        reward: float | None = None,
+    ) -> str:
         if self._safety_profile == "current":
             return ""
-        if obs is not None and not np.isfinite(obs).all():
+        obs_values = obs.values() if isinstance(obs, dict) else (() if obs is None else (obs,))
+        if any(not np.isfinite(value).all() for value in obs_values):
             return "nonfinite_obs"
         if reward is not None and not np.isfinite(reward):
             return "nonfinite_reward"
@@ -1469,7 +1650,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             return "pinch_to_grasp"
         return ""
 
-    def _compute_reward(self) -> float:
+    def _legacy_reward(self) -> float:
         keypoint_dist = self._keypoint_distance()
         reward = 0.0
         reward += self._squashing_fn(keypoint_dist, *_RL_KEYPOINT_COEF_BASELINE)
@@ -1479,12 +1660,66 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         reward += 1.0 if self._compute_success_metrics() else 0.0
         return float(reward)
 
+    def _force_limit_reward(self, force_norm: float) -> float:
+        config = self._reward_config["tacinsert"]["force_limit"]
+        if not bool(config.get("enabled", True)):
+            return 0.0
+        excess = max(float(force_norm) - float(config["threshold_n"]), 0.0)
+        return -float(config["excess_squared_scale"]) * excess**2
+
+    def _compute_reward(self) -> float:
+        config = self._reward_config["tacinsert"]
+        if not bool(config.get("enabled", False)):
+            reward = self._legacy_reward()
+            self._last_reward_components = {"reward_legacy": reward}
+            return reward
+
+        xy_dist, z_disp = self._root_to_socket_metrics()
+        xy_reward = float(config["xy_dist_scale"]) * self._tacinsert_squashing_fn(
+            xy_dist, *config["xy_dist_coef"]
+        )
+        z_reward = (
+            float(config["z_dist_scale"])
+            * self._tacinsert_squashing_fn(abs(z_disp), *config["z_dist_coef"])
+            * float(np.exp(-float(config["z_gate_sharpness"]) * xy_dist))
+        )
+        action_reward = -float(config["action_penalty_scale"]) * float(
+            np.linalg.norm(self._actions)
+        )
+        action_gradient_reward = -float(config["action_gradient_penalty_scale"]) * float(
+            np.linalg.norm(self._actions - self._prev_actions)
+        )
+        xy_threshold = float(config["milestone_xy_threshold_m"])
+        engage_half_reward = float(config["engage_half_scale"]) * float(
+            self._success_mask_for_threshold(float(config["engage_half_fraction"]), xy_threshold)
+        )
+        engage_reward = float(config["engage_scale"]) * float(
+            self._success_mask_for_threshold(float(config["engage_fraction"]), xy_threshold)
+        )
+        success_reward = float(config["success_scale"]) * float(
+            self._success_mask_for_threshold(float(config["success_fraction"]), xy_threshold)
+        )
+        force_limit_reward = self._force_limit_reward(
+            float(np.linalg.norm(self._processed_wrist_wrench[:3]))
+        )
+        self._last_reward_components = {
+            "reward_xy": xy_reward,
+            "reward_z": z_reward,
+            "reward_action": action_reward,
+            "reward_action_gradient": action_gradient_reward,
+            "reward_engage_half": engage_half_reward,
+            "reward_engage": engage_reward,
+            "reward_success": success_reward,
+            "reward_force_limit": force_limit_reward,
+        }
+        return float(sum(self._last_reward_components.values()))
+
     def _compute_info(self, success: bool, reward: float, invalid_physics_reason: str = "") -> Dict[str, Any]:
         tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()
         root_to_socket_xy, root_to_socket_z = self._root_to_socket_metrics()
         peg_body_ids = {int(self._peg_body_id)}
         socket_body_ids = {int(self._socket_body_id)}
-        return {
+        info = {
             "succeed": bool(success),
             "is_success": bool(success),
             "reward": float(reward),
@@ -1529,7 +1764,11 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "gripper_damping": float(self._gripper_damping),
             "gripper_force_limit": float(self._gripper_force_limit),
             "physics_profile": self._physics_profile,
+            "wrist_force_norm": float(np.linalg.norm(self._processed_wrist_wrench[:3])),
+            "wrist_torque_norm": float(np.linalg.norm(self._processed_wrist_wrench[3:])),
         }
+        info.update(self._last_reward_components)
+        return info
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
@@ -1571,6 +1810,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
         self.env_step += 1
         self._update_ee_velocity(self.control_dt)
+        self._update_processed_wrist_wrench()
         self._last_step_wall_time = time.time() - step_start
         self._last_mujoco_warning = self._detect_mujoco_warning()
         success = self._compute_success_metrics()

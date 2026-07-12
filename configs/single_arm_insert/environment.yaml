@@ -10,6 +10,32 @@ environment:
   physics_profile: soft_contact
   safety_profile: tail_safe
   held_peg_mass: 0.064125
+  wrist_wrench:
+    actor_observation_enabled: true
+    critic_state_enabled: true
+    tare_enabled: true
+    ema_alpha: 0.25
+  reward:
+    tacinsert:
+      enabled: true
+      xy_dist_coef: [50.0, 2.0]
+      xy_dist_scale: 2.0
+      z_dist_coef: [20.0, 4.0]
+      z_dist_scale: 2.5
+      z_gate_sharpness: 100.0
+      action_penalty_scale: 0.3
+      action_gradient_penalty_scale: 0.6
+      engage_half_fraction: 0.55
+      engage_fraction: 0.90
+      success_fraction: 0.04
+      milestone_xy_threshold_m: 0.0025
+      engage_half_scale: 1.0
+      engage_scale: 1.0
+      success_scale: 1.0
+      force_limit:
+        enabled: true
+        threshold_n: 30.0
+        excess_squared_scale: 0.01
   randomization:
     reset:
       table_height: {enabled: true, low: 0.0, high: 0.05}
@@ -58,3 +84,7 @@ environment:
       enabled: false
       episode_bias_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
       step_noise_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    wrist_wrench:
+      enabled: true
+      episode_bias_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      step_noise_std: [0.1, 0.1, 0.1, 0.01, 0.01, 0.01]

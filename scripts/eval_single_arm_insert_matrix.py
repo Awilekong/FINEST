@@ -21,6 +21,7 @@ from stable_baselines3.common.vec_env import VecNormalize
 
 from eval_single_arm_insert_sb3 import (
     _environment_config,
+    _import_recurrent_ppo,
     _load_params,
     _metric_row,
 )
@@ -408,6 +409,7 @@ def _rollout_one(
         camera_keys=cameras,
         render_mode="rgb_array",
         environment_config=environment_config,
+        policy_config=params["policy"],
     )
     if checkpoint.vecnormalize is not None:
         vec = VecNormalize.load(checkpoint.vecnormalize, raw_vec)
@@ -557,7 +559,10 @@ def run_matrix_eval(
     params = _load_params(checkpoint.params.parent if checkpoint.params.parent.name == "checkpoint" else run_dir)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    model = PPO.load(checkpoint.model, device=device)
+    if bool(params["policy"]["recurrent"]["enabled"]):
+        model = _import_recurrent_ppo().load(checkpoint.model, device=device)
+    else:
+        model = PPO.load(checkpoint.model, device=device)
 
     all_metric_rows: list[dict[str, Any]] = []
     summary_rows: list[dict[str, Any]] = []

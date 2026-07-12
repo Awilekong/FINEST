@@ -17,6 +17,10 @@ from omegaconf import OmegaConf
 
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 from dexjoco.training.single_arm_insert_config import compose_single_arm_config
+from dexjoco.training.single_arm_insert_policies import (
+    AsymmetricActorCriticPolicy,
+    TacInsertRecurrentPolicy,
+)
 
 import train_single_arm_insert_sb3 as train_script
 from train_single_arm_insert_sb3 import build_model, make_vec_env, train
@@ -42,6 +46,10 @@ def _tiny_config(run_dir: Path, total_timesteps: int = 32):
     cfg.algorithm.n_steps = 8
     cfg.algorithm.batch_size = 8
     cfg.algorithm.n_epochs = 1
+    cfg.policy.actor_layers = [32, 16]
+    cfg.policy.critic_layers = [32, 16]
+    cfg.policy.recurrent.hidden_size = 32
+    cfg.policy.recurrent.num_layers = 1
     cfg.checkpoint.every_timesteps = 8
     cfg.eval_video.enabled = False
     cfg.wandb.mode = "disabled"
@@ -58,11 +66,11 @@ def test_eval_params_require_current_hydra_checkpoint_format(tmp_path):
         _load_params(tmp_path)
 
     params_path.write_text(
-        "environment: {}\ntraining: {algo: ppo}\nalgorithm: {}\n",
+        "environment: {}\ntraining: {}\nalgorithm: {}\npolicy: {}\n",
         encoding="utf-8",
     )
     params = _load_params(tmp_path)
-    assert params["training"]["algo"] == "ppo"
+    assert params["policy"]["recurrent"]["enabled"] is True
 
 
 def test_success_does_not_terminate_episode():
@@ -179,6 +187,16 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         assert "safety_profile" in header
         assert "held_peg_mass" in header
         assert "held_peg_mass_scale" in header
+        assert "wrist_force_norm" in header
+        assert "wrist_torque_norm" in header
+        assert "reward_xy" in header
+        assert "reward_z" in header
+        assert "reward_action" in header
+        assert "reward_action_gradient" in header
+        assert "reward_engage_half" in header
+        assert "reward_engage" in header
+        assert "reward_success" in header
+        assert "reward_force_limit" in header
 
 
 def test_train_eval_video_callback_writes_fractional_videos():
@@ -214,13 +232,30 @@ def test_recurrent_ppo_model_can_be_constructed():
     try:
         model = build_model(
             env=env,
-            algo="recurrent_ppo",
             device="cpu",
             n_steps=8,
             batch_size=8,
             n_epochs=1,
+            policy_config={
+                "activation": "elu",
+                "actor_layers": [32, 16],
+                "critic_layers": [32, 16],
+                "log_std_init": 0.0,
+                "use_sde": False,
+                "recurrent": {
+                    "enabled": True,
+                    "hidden_size": 32,
+                    "num_layers": 2,
+                    "layer_norm": True,
+                },
+                "asymmetric": {"enabled": False},
+            },
         )
         assert model.__class__.__name__ == "RecurrentPPO"
+        assert isinstance(model.policy, TacInsertRecurrentPolicy)
+        assert model.policy.lstm_actor.hidden_size == 32
+        assert model.policy.lstm_actor.num_layers == 2
+        assert isinstance(model.policy.actor_layer_norm, nn.LayerNorm)
     finally:
         env.close()
 
@@ -238,10 +273,114 @@ def test_policy_network_architecture_comes_from_yaml_config():
                 "activation": "relu",
                 "actor_layers": [32, 16],
                 "critic_layers": [24, 12],
+                "log_std_init": 0.0,
+                "use_sde": False,
+                "recurrent": {"enabled": False},
+                "asymmetric": {"enabled": False},
             },
         )
         assert model.policy_kwargs["activation_fn"] is nn.ReLU
         assert model.policy_kwargs["net_arch"] == {"pi": [32, 16], "vf": [24, 12]}
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("recurrent", [False, True])
+@pytest.mark.parametrize("asymmetric", [False, True])
+def test_policy_feature_switch_matrix_constructs_and_predicts(recurrent, asymmetric):
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_readonly(cfg, False)
+    cfg.policy.recurrent.enabled = recurrent
+    cfg.policy.recurrent.hidden_size = 16
+    cfg.policy.recurrent.num_layers = 1
+    cfg.policy.asymmetric.enabled = asymmetric
+    cfg.policy.actor_layers = [16]
+    cfg.policy.critic_layers = [16]
+    environment_config = OmegaConf.to_container(cfg.environment, resolve=True)
+    policy_config = OmegaConf.to_container(cfg.policy, resolve=True)
+    env = make_vec_env(
+        num_envs=1,
+        seed=101,
+        vec_env="dummy",
+        environment_config=environment_config,
+        policy_config=policy_config,
+    )
+    try:
+        model = build_model(
+            env=env,
+            device="cpu",
+            n_steps=4,
+            batch_size=4,
+            n_epochs=1,
+            policy_config=policy_config,
+        )
+        obs = env.reset()
+        action, state = model.predict(
+            obs,
+            state=None,
+            episode_start=np.ones((1,), dtype=bool),
+            deterministic=True,
+        )
+        assert action.shape == (1, 6)
+        assert (state is not None) is recurrent
+        if asymmetric and recurrent:
+            assert isinstance(model.policy, TacInsertRecurrentPolicy)
+        elif asymmetric:
+            assert isinstance(model.policy, AsymmetricActorCriticPolicy)
+        elif recurrent:
+            assert isinstance(model.policy, TacInsertRecurrentPolicy)
+        else:
+            assert model.policy.__class__.__name__ == "ActorCriticPolicy"
+        model.learn(total_timesteps=4)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "model"
+            model.save(path)
+            loaded = model.__class__.load(path, env=env, device="cpu")
+            loaded_action, _ = loaded.predict(
+                env.reset(),
+                episode_start=np.ones((1,), dtype=bool),
+                deterministic=True,
+            )
+            assert loaded_action.shape == (1, 6)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("recurrent", [False, True])
+def test_asymmetric_actor_is_invariant_to_critic_only_observation_changes(recurrent):
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_readonly(cfg, False)
+    cfg.policy.recurrent.enabled = recurrent
+    cfg.policy.recurrent.hidden_size = 16
+    cfg.policy.recurrent.num_layers = 1
+    cfg.policy.asymmetric.enabled = True
+    cfg.policy.actor_layers = [16]
+    cfg.policy.critic_layers = [16]
+    environment_config = OmegaConf.to_container(cfg.environment, resolve=True)
+    policy_config = OmegaConf.to_container(cfg.policy, resolve=True)
+    env = make_vec_env(
+        num_envs=1,
+        seed=103,
+        vec_env="dummy",
+        environment_config=environment_config,
+        policy_config=policy_config,
+    )
+    try:
+        model = build_model(
+            env=env,
+            device="cpu",
+            n_steps=4,
+            batch_size=4,
+            n_epochs=1,
+            policy_config=policy_config,
+        )
+        obs = env.reset()
+        changed = {name: value.copy() for name, value in obs.items()}
+        changed["critic"] += 1000.0
+        episode_start = np.ones((1,), dtype=bool)
+        action_a, _ = model.predict(obs, episode_start=episode_start, deterministic=True)
+        action_b, _ = model.predict(changed, episode_start=episode_start, deterministic=True)
+        assert np.array_equal(action_a, action_b)
     finally:
         env.close()
 

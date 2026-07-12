@@ -1,3 +1,5 @@
+# ruff: noqa: E402
+
 import sys
 from pathlib import Path
 
@@ -30,6 +32,21 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.held_peg_mass == 0.064125
     assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.001, 0.001, 0.001]
     assert cfg.environment.observation_noise.socket_position.step_noise_std == [0.0, 0.0, 0.0]
+    assert cfg.environment.wrist_wrench.actor_observation_enabled is True
+    assert cfg.environment.wrist_wrench.critic_state_enabled is True
+    assert cfg.environment.wrist_wrench.ema_alpha == 0.25
+    assert cfg.environment.reward.tacinsert.enabled is True
+    assert cfg.environment.reward.tacinsert.force_limit.enabled is True
+    assert cfg.environment.reward.tacinsert.force_limit.threshold_n == 30.0
+    assert cfg.policy.recurrent.enabled is True
+    assert cfg.policy.recurrent.hidden_size == 1024
+    assert cfg.policy.recurrent.num_layers == 2
+    assert cfg.policy.recurrent.layer_norm is True
+    assert cfg.policy.asymmetric.enabled is True
+    assert len(cfg.policy.asymmetric.critic_state_order) == 20
+    assert cfg.policy.log_std_init == 0.0
+    assert cfg.policy.use_sde is False
+    assert "algo" not in cfg.training
     assert cfg.eval_video.every_timesteps == 1_000_000
     assert cfg.eval_video.max_evaluations == 30
     assert cfg.wandb.mode == "offline"
@@ -86,6 +103,15 @@ def test_validation_rejects_wrong_noise_vector_length():
         validate_config("train", cfg)
 
 
+def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_struct(cfg, False)
+    cfg.environment.observation_noise.wrist_wrench.step_noise_std = [0.1] * 5
+
+    with pytest.raises(ValueError, match="wrist_wrench.step_noise_std"):
+        validate_config("train", cfg)
+
+
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
@@ -93,6 +119,13 @@ def test_validation_rejects_wrong_noise_vector_length():
         ("wandb.mode", "sometimes", "wandb.mode"),
         ("eval_video.every_timesteps", 0, "eval_video.every_timesteps"),
         ("policy.activation", "sigmoid", "policy.activation"),
+        ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
+        ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),
+        ("policy.recurrent.hidden_size", 0, "hidden_size"),
+        ("policy.recurrent.num_layers", 0, "num_layers"),
+        ("policy.actor_layers", [], "actor_layers"),
+        ("policy.critic_layers", [64, 0], "critic_layers"),
+        ("policy.asymmetric.critic_state_order", ["fingertip_pos", "fingertip_pos"], "critic_state_order"),
     ],
 )
 def test_train_validation_rejects_invalid_config_values(path, value, message):

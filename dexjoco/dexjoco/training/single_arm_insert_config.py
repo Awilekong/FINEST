@@ -15,6 +15,34 @@ def _zeros3() -> list[float]:
     return [0.0, 0.0, 0.0]
 
 
+def _zeros6() -> list[float]:
+    return [0.0] * 6
+
+
+CRITIC_STATE_FIELDS = (
+    "fingertip_pos",
+    "fingertip_pos_rel_fixed",
+    "fingertip_quat",
+    "fingertip_quat_rel_fixed",
+    "ee_linvel",
+    "ee_angvel",
+    "wrist_wrench",
+    "joint_pos",
+    "held_pos",
+    "held_pos_rel_fixed",
+    "held_quat",
+    "fixed_pos",
+    "fixed_quat",
+    "task_prop_gains",
+    "ema_factor",
+    "pos_threshold",
+    "rot_threshold",
+    "held_peg_mass",
+    "socket_mass",
+    "previous_action",
+)
+
+
 @dataclass
 class NoiseFieldConfig:
     enabled: bool = False
@@ -36,6 +64,53 @@ class ObservationNoiseConfig:
             step_noise_std=[0.0] * 6,
         )
     )
+    wrist_wrench: NoiseFieldConfig = field(
+        default_factory=lambda: NoiseFieldConfig(
+            enabled=True,
+            episode_bias_std=_zeros6(),
+            step_noise_std=[0.1, 0.1, 0.1, 0.01, 0.01, 0.01],
+        )
+    )
+
+
+@dataclass
+class WristWrenchConfig:
+    actor_observation_enabled: bool = True
+    critic_state_enabled: bool = True
+    tare_enabled: bool = True
+    ema_alpha: float = 0.25
+
+
+@dataclass
+class ForceLimitRewardConfig:
+    enabled: bool = True
+    threshold_n: float = 30.0
+    excess_squared_scale: float = 0.01
+
+
+@dataclass
+class TacInsertRewardConfig:
+    enabled: bool = True
+    xy_dist_coef: list[float] = field(default_factory=lambda: [50.0, 2.0])
+    xy_dist_scale: float = 2.0
+    z_dist_coef: list[float] = field(default_factory=lambda: [20.0, 4.0])
+    z_dist_scale: float = 2.5
+    z_gate_sharpness: float = 100.0
+    action_penalty_scale: float = 0.3
+    action_gradient_penalty_scale: float = 0.6
+    engage_half_fraction: float = 0.55
+    engage_fraction: float = 0.90
+    success_fraction: float = 0.04
+    milestone_xy_threshold_m: float = 0.0025
+    engage_half_scale: float = 1.0
+    engage_scale: float = 1.0
+    success_scale: float = 1.0
+    force_limit: ForceLimitRewardConfig = field(default_factory=ForceLimitRewardConfig)
+
+
+@dataclass
+class RewardConfig:
+    tacinsert: TacInsertRewardConfig = field(default_factory=TacInsertRewardConfig)
 
 
 @dataclass
@@ -95,6 +170,8 @@ class EnvironmentConfig:
     held_peg_mass: float | None = None
     randomization: RandomizationConfig = field(default_factory=RandomizationConfig)
     observation_noise: ObservationNoiseConfig = field(default_factory=ObservationNoiseConfig)
+    wrist_wrench: WristWrenchConfig = field(default_factory=WristWrenchConfig)
+    reward: RewardConfig = field(default_factory=RewardConfig)
 
 
 @dataclass
@@ -111,7 +188,6 @@ class RunConfig:
 
 @dataclass
 class TrainingConfig:
-    algo: str = "ppo"
     total_timesteps: int = 50_000
     max_total_timesteps: int = 50_000
     num_envs: int = 8
@@ -134,10 +210,28 @@ class AlgorithmConfig:
 
 
 @dataclass
+class RecurrentPolicyConfig:
+    enabled: bool = True
+    hidden_size: int = 1024
+    num_layers: int = 2
+    layer_norm: bool = True
+
+
+@dataclass
+class AsymmetricPolicyConfig:
+    enabled: bool = True
+    critic_state_order: list[str] = field(default_factory=lambda: list(CRITIC_STATE_FIELDS))
+
+
+@dataclass
 class PolicyConfig:
     activation: str = "elu"
     actor_layers: list[int] = field(default_factory=lambda: [512, 128, 64])
     critic_layers: list[int] = field(default_factory=lambda: [512, 128, 64])
+    log_std_init: float = 0.0
+    use_sde: bool = False
+    recurrent: RecurrentPolicyConfig = field(default_factory=RecurrentPolicyConfig)
+    asymmetric: AsymmetricPolicyConfig = field(default_factory=AsymmetricPolicyConfig)
 
 
 @dataclass
@@ -317,11 +411,39 @@ def _validate_environment(cfg: DictConfig) -> None:
         "linear_velocity": 3,
         "angular_velocity": 3,
         "previous_action": 6,
+        "wrist_wrench": 6,
     }
     for name, size in fields.items():
         noise = cfg.observation_noise[name]
         _validate_vector(f"{name}.episode_bias_std", noise.episode_bias_std, size)
         _validate_vector(f"{name}.step_noise_std", noise.step_noise_std, size)
+    if not 0.0 < float(cfg.wrist_wrench.ema_alpha) <= 1.0:
+        raise ValueError("wrist_wrench.ema_alpha must be in (0, 1]")
+    reward = cfg.reward.tacinsert
+    for name in ("xy_dist_coef", "z_dist_coef"):
+        values = reward[name]
+        if len(values) != 2 or any(float(value) <= 0.0 for value in values):
+            raise ValueError(f"reward.tacinsert.{name} must contain two positive values")
+    non_negative_reward_fields = (
+        "xy_dist_scale",
+        "z_dist_scale",
+        "z_gate_sharpness",
+        "action_penalty_scale",
+        "action_gradient_penalty_scale",
+        "milestone_xy_threshold_m",
+        "engage_half_scale",
+        "engage_scale",
+        "success_scale",
+    )
+    if any(float(reward[name]) < 0.0 for name in non_negative_reward_fields):
+        raise ValueError("reward.tacinsert scales and thresholds must be non-negative")
+    for name in ("engage_half_fraction", "engage_fraction", "success_fraction"):
+        if not 0.0 <= float(reward[name]) <= 1.0:
+            raise ValueError(f"reward.tacinsert.{name} must be in [0, 1]")
+    if float(reward.force_limit.threshold_n) < 0.0:
+        raise ValueError("reward.tacinsert.force_limit.threshold_n must be non-negative")
+    if float(reward.force_limit.excess_squared_scale) < 0.0:
+        raise ValueError("reward.tacinsert.force_limit.excess_squared_scale must be non-negative")
     mass_range = cfg.randomization.dynamics.mass_scale_range
     if len(mass_range) != 2 or mass_range[0] <= 0 or mass_range[0] > mass_range[1]:
         raise ValueError("dynamics.mass_scale_range must be two positive ordered values")
@@ -348,6 +470,20 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("training.total_timesteps must be positive and not exceed max_total_timesteps")
         if str(cfg.policy.activation).lower() not in {"elu", "relu", "tanh"}:
             raise ValueError("policy.activation must be elu, relu, or tanh")
+        for name in ("actor_layers", "critic_layers"):
+            layers = list(cfg.policy[name])
+            if not layers or any(int(size) <= 0 for size in layers):
+                raise ValueError(f"policy.{name} must contain positive layer sizes")
+        if int(cfg.policy.recurrent.hidden_size) <= 0:
+            raise ValueError("policy.recurrent.hidden_size must be positive")
+        if int(cfg.policy.recurrent.num_layers) <= 0:
+            raise ValueError("policy.recurrent.num_layers must be positive")
+        critic_state_order = list(cfg.policy.asymmetric.critic_state_order)
+        if not critic_state_order or len(set(critic_state_order)) != len(critic_state_order):
+            raise ValueError("policy.asymmetric.critic_state_order must be non-empty and unique")
+        unknown_fields = sorted(set(critic_state_order) - set(CRITIC_STATE_FIELDS))
+        if unknown_fields:
+            raise ValueError(f"policy.asymmetric.critic_state_order contains unknown fields: {unknown_fields}")
         if str(cfg.wandb.mode) not in {"online", "offline", "disabled"}:
             raise ValueError("wandb.mode must be online, offline, or disabled")
         if cfg.eval_video.enabled and int(cfg.eval_video.every_timesteps) <= 0:

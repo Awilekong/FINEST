@@ -57,6 +57,8 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "held_peg_mass": environment["held_peg_mass"],
         "randomization_config": environment["randomization"],
         "observation_noise_config": environment["observation_noise"],
+        "wrist_wrench_config": environment["wrist_wrench"],
+        "reward_config": environment["reward"],
     }
 
 
@@ -151,6 +153,16 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "gripper_damping": float(info.get("gripper_damping", np.nan)),
         "gripper_force_limit": float(info.get("gripper_force_limit", np.nan)),
         "physics_profile": info.get("physics_profile", ""),
+        "wrist_force_norm": float(info.get("wrist_force_norm", np.nan)),
+        "wrist_torque_norm": float(info.get("wrist_torque_norm", np.nan)),
+        "reward_xy": float(info.get("reward_xy", np.nan)),
+        "reward_z": float(info.get("reward_z", np.nan)),
+        "reward_action": float(info.get("reward_action", np.nan)),
+        "reward_action_gradient": float(info.get("reward_action_gradient", np.nan)),
+        "reward_engage_half": float(info.get("reward_engage_half", np.nan)),
+        "reward_engage": float(info.get("reward_engage", np.nan)),
+        "reward_success": float(info.get("reward_success", np.nan)),
+        "reward_force_limit": float(info.get("reward_force_limit", np.nan)),
     }
 
 
@@ -194,6 +206,16 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "gripper_damping",
         "gripper_force_limit",
         "physics_profile",
+        "wrist_force_norm",
+        "wrist_torque_norm",
+        "reward_xy",
+        "reward_z",
+        "reward_action",
+        "reward_action_gradient",
+        "reward_engage_half",
+        "reward_engage",
+        "reward_success",
+        "reward_force_limit",
     ]
     with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -218,13 +240,10 @@ def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
-    algo = params["training"]["algo"]
-    if algo == "ppo":
-        return PPO.load(run_dir / "model.zip", env=env, device=device)
-    if algo == "recurrent_ppo":
+    if bool(params["policy"]["recurrent"]["enabled"]):
         recurrent_ppo = _import_recurrent_ppo()
         return recurrent_ppo.load(run_dir / "model.zip", env=env, device=device)
-    raise ValueError(f"Unsupported checkpoint algo={algo!r}")
+    return PPO.load(run_dir / "model.zip", env=env, device=device)
 
 
 def _rollout_trained(
@@ -245,6 +264,7 @@ def _rollout_trained(
         camera_keys=cameras,
         render_mode="rgb_array",
         environment_config=environment_config,
+        policy_config=params["policy"],
     )
     vec_path = run_dir / "vecnormalize.pkl"
     if vec_path.is_file():
@@ -293,6 +313,7 @@ def _rollout_random(
     seed: int,
     controller_kwargs: dict[str, Any] | None = None,
     environment_config: dict[str, Any] | None = None,
+    policy_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     vec = make_vec_env(
         num_envs=1,
@@ -301,6 +322,7 @@ def _rollout_random(
         camera_keys=cameras,
         render_mode="rgb_array",
         environment_config=environment_config,
+        policy_config=policy_config,
         **({} if environment_config is not None else (controller_kwargs or {})),
     )
     env = vec.envs[0]
@@ -360,6 +382,7 @@ def evaluate_checkpoint(
                 seed=seed + 10_000,
                 controller_kwargs=_controller_kwargs(params),
                 environment_config=_environment_config(params),
+                policy_config=params["policy"],
             )
         )
     _write_metrics(output_dir, rows)

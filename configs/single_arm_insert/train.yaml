@@ -9,7 +9,6 @@ run:
   resume: false
   resume_checkpoint: null
 training:
-  algo: ppo
   total_timesteps: 30000000
   max_total_timesteps: 30000000
   num_envs: 64
@@ -30,6 +29,36 @@ policy:
   activation: elu
   actor_layers: [512, 128, 64]
   critic_layers: [512, 128, 64]
+  log_std_init: 0.0
+  use_sde: false
+  recurrent:
+    enabled: true
+    hidden_size: 1024
+    num_layers: 2
+    layer_norm: true
+  asymmetric:
+    enabled: true
+    critic_state_order:
+      - fingertip_pos
+      - fingertip_pos_rel_fixed
+      - fingertip_quat
+      - fingertip_quat_rel_fixed
+      - ee_linvel
+      - ee_angvel
+      - wrist_wrench
+      - joint_pos
+      - held_pos
+      - held_pos_rel_fixed
+      - held_quat
+      - fixed_pos
+      - fixed_quat
+      - task_prop_gains
+      - ema_factor
+      - pos_threshold
+      - rot_threshold
+      - held_peg_mass
+      - socket_mass
+      - previous_action
 normalization:
   norm_obs: true
   norm_reward: true

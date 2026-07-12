@@ -18,9 +18,9 @@ def _make_env(seed=0):
     return config.get_environment(policy_mode=True, render_mode="rgb_array", seed=seed)
 
 
-def _configured_env(seed=0, mutate=None):
-    cfg = compose_single_arm_config("train").environment
-    cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
+def _configured_env(seed=0, mutate=None, asymmetric=False):
+    root_cfg = compose_single_arm_config("train")
+    cfg = OmegaConf.create(OmegaConf.to_container(root_cfg.environment, resolve=True))
     if mutate is not None:
         mutate(cfg)
     return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
@@ -29,6 +29,10 @@ def _configured_env(seed=0, mutate=None):
         seed=seed,
         randomization_config=OmegaConf.to_container(cfg.randomization, resolve=True),
         observation_noise_config=OmegaConf.to_container(cfg.observation_noise, resolve=True),
+        wrist_wrench_config=OmegaConf.to_container(cfg.wrist_wrench, resolve=True),
+        reward_config=OmegaConf.to_container(cfg.reward, resolve=True),
+        asymmetric_enabled=asymmetric,
+        critic_state_order=list(root_cfg.policy.asymmetric.critic_state_order),
     )
 
 
@@ -637,9 +641,147 @@ def test_grouped_observation_noise_targets_only_its_observation_slice():
         assert np.isclose(noisy[0] - clean[0], 0.01)
         assert np.isclose(noisy[7] - clean[7], 0.03)
         assert np.isclose(noisy[10] - clean[10], 0.04)
-        assert np.allclose(noisy[13:19] - clean[13:19], 0.05)
+        assert np.allclose(noisy[19:25] - clean[19:25], 0.05)
         assert np.isclose(np.linalg.norm(noisy[3:7]), 1.0)
         assert not np.allclose(noisy[3:7], clean[3:7])
+    finally:
+        env.close()
+
+
+def test_yaml_defaults_add_tared_wrist_wrench_to_actor_observation():
+    env = _configured_env(seed=71)
+    try:
+        obs, _ = env.reset(seed=71)
+        base = _base(env)
+        assert obs.shape == (25,)
+        assert base.observation_space.shape == (25,)
+        assert np.allclose(base._wrist_wrench_tare, base._raw_wrist_wrench())
+        assert np.allclose(base._processed_wrist_wrench, 0.0)
+        assert np.isfinite(obs).all()
+    finally:
+        env.close()
+
+
+def test_asymmetric_observation_has_25d_policy_and_71d_clean_critic_state():
+    env = _configured_env(seed=73, asymmetric=True)
+    try:
+        obs, _ = env.reset(seed=73)
+        base = _base(env)
+        assert set(obs) == {"policy", "critic"}
+        assert obs["policy"].shape == (25,)
+        assert obs["critic"].shape == (71,)
+        critic_before = obs["critic"].copy()
+        base._observation_episode_bias["wrist_wrench"][:] = 100.0
+        policy_noisy = base._compute_observation()
+        assert not np.allclose(policy_noisy["policy"][13:19], 0.0)
+        assert np.allclose(policy_noisy["critic"], critic_before)
+    finally:
+        env.close()
+
+
+def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_reward():
+    def disable(cfg):
+        cfg.wrist_wrench.actor_observation_enabled = False
+        cfg.wrist_wrench.critic_state_enabled = False
+        cfg.reward.tacinsert.enabled = False
+
+    env = _configured_env(seed=79, mutate=disable, asymmetric=False)
+    try:
+        obs, _ = env.reset(seed=79)
+        base = _base(env)
+        keypoint_dist = base._keypoint_distance()
+        expected = sum(
+            base._squashing_fn(keypoint_dist, *coef)
+            for coef in (
+                assembly_env._RL_KEYPOINT_COEF_BASELINE,
+                assembly_env._RL_KEYPOINT_COEF_COARSE,
+                assembly_env._RL_KEYPOINT_COEF_FINE,
+            )
+        )
+        expected += float(base._success_mask_for_threshold(assembly_env._RL_ENGAGE_HEIGHT_FRACTION))
+        expected += float(base._compute_success_metrics())
+        assert obs.shape == (19,)
+        assert np.isclose(base._compute_reward(), expected)
+    finally:
+        env.close()
+
+
+def test_tacinsert_force_limit_penalizes_only_squared_excess_force():
+    env = _configured_env(seed=83)
+    try:
+        base = _base(env)
+        assert base._force_limit_reward(29.0) == 0.0
+        assert base._force_limit_reward(30.0) == 0.0
+        assert np.isclose(base._force_limit_reward(40.0), -1.0)
+        base._reward_config["tacinsert"]["force_limit"]["enabled"] = False
+        assert base._force_limit_reward(100.0) == 0.0
+    finally:
+        env.close()
+
+
+def test_tacinsert_squashing_does_not_clip_distance_to_legacy_unit_interval():
+    env = _configured_env(seed=87)
+    try:
+        base = _base(env)
+        expected = 1.0 / (np.exp(2.0) + 2.0 + np.exp(-2.0))
+        assert np.isclose(base._tacinsert_squashing_fn(2.0, 1.0, 2.0), expected)
+        assert not np.isclose(
+            base._tacinsert_squashing_fn(2.0, 1.0, 2.0),
+            base._squashing_fn(2.0, 1.0, 2.0),
+        )
+    finally:
+        env.close()
+
+
+def test_tacinsert_yaml_success_threshold_drives_reward_and_reported_success():
+    env = _configured_env(seed=88)
+    try:
+        env.reset(seed=88)
+        base = _base(env)
+        socket_root = base._data.xpos[base._socket_body_id].copy()
+        socket_quat = base._body_rot(base._socket_body_id).as_quat(scalar_first=True)
+        peg_root = socket_root + np.asarray([0.0, 0.0, 0.5 * assembly_env._RL_SOCKET_HEIGHT])
+        base._set_free_joint_pose(base._peg_qpos_adr, base._peg_qvel_adr, peg_root, socket_quat)
+        assembly_env.mujoco.mj_forward(base._model, base._data)
+
+        reward_cfg = base._reward_config["tacinsert"]
+        reward_cfg["success_fraction"] = 0.6
+        reward_cfg["milestone_xy_threshold_m"] = 0.01
+        reward = base._compute_reward()
+        assert base._last_reward_components["reward_success"] == 1.0
+        assert base._compute_success_metrics() is True
+        assert base._compute_info(True, reward)["is_success"] is True
+
+        reward_cfg["success_fraction"] = 0.4
+        base._compute_reward()
+        assert base._last_reward_components["reward_success"] == 0.0
+        assert base._compute_success_metrics() is False
+    finally:
+        env.close()
+
+
+def test_tacinsert_reward_components_sum_to_total_and_are_reported():
+    env = _configured_env(seed=89)
+    try:
+        env.reset(seed=89)
+        base = _base(env)
+        base._set_peg_to_success_pose()
+        reward = base._compute_reward()
+        components = base._last_reward_components
+        assert set(components) == {
+            "reward_xy",
+            "reward_z",
+            "reward_action",
+            "reward_action_gradient",
+            "reward_engage_half",
+            "reward_engage",
+            "reward_success",
+            "reward_force_limit",
+        }
+        assert np.isclose(reward, sum(components.values()))
+        info = base._compute_info(True, reward)
+        for name, value in components.items():
+            assert np.isclose(info[name], value)
     finally:
         env.close()
 
