@@ -150,3 +150,5 @@ RUN_DIR=logs/single_arm_insert_sb3/resume_tail_safe_$(date +%Y%m%d_%H%M%S) \
 TOTAL_TIMESTEPS=1000000 \
 bash scripts/train_single_arm_insert_best_c003.sh
 ```
+
+> 以上为 2026-07-05 的历史 argparse 接口。当前训练、评估和续训已迁移到 Hydra/OmegaConf 与 WandB，最新命令和原地续训约束见 `docs/single_arm_insert_hydra_wandb.md`。

@@ -1,9 +1,11 @@
-import argparse
 import csv
 import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
+
+import hydra
+from omegaconf import DictConfig, OmegaConf
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -12,6 +14,7 @@ import numpy as np
 
 from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.training.single_arm_insert_config import structure_single_arm_config
 
 
 METRIC_KEYS = (
@@ -69,7 +72,9 @@ def _make_env(
     gripper_damping: float,
     gripper_force_limit: float,
     physics_profile: str,
+    environment_config: dict[str, Any] | None = None,
 ):
+    environment_config = environment_config or {}
     return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
         policy_mode=True,
         render_mode="rgb_array",
@@ -82,6 +87,10 @@ def _make_env(
         gripper_damping=gripper_damping,
         gripper_force_limit=gripper_force_limit,
         physics_profile=physics_profile,
+        safety_profile=environment_config.get("safety_profile", "current"),
+        held_peg_mass=environment_config.get("held_peg_mass"),
+        randomization_config=environment_config.get("randomization"),
+        observation_noise_config=environment_config.get("observation_noise"),
     )
 
 
@@ -192,31 +201,18 @@ def _write_rows(output_dir: Path, rows: list[dict[str, Any]]) -> Path:
     return path
 
 
-def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
-    parser = argparse.ArgumentParser(description="Sweep controller settings for single-arm insertion.")
-    parser.add_argument("--output-dir", type=Path, default=Path("logs") / "single_arm_insert_controller_sweep")
-    parser.add_argument("--episodes", type=int, default=1)
-    parser.add_argument("--steps", type=int, default=100)
-    parser.add_argument("--seeds", default="0")
-    parser.add_argument("--policies", default="zero,scripted")
-    parser.add_argument("--controller-modes", default="mujoco_opspace,isaaclab_jt")
-    parser.add_argument("--controller-presets", default="current,isaaclab_default")
-    parser.add_argument("--gripper-hold-widths", default="0.0,0.006")
-    parser.add_argument("--gripper-stiffness", type=float, default=assembly_env._RL_GRIPPER_STIFFNESS)
-    parser.add_argument("--gripper-damping", type=float, default=assembly_env._RL_GRIPPER_DAMPING)
-    parser.add_argument("--gripper-force-limit", type=float, default=assembly_env._RL_GRIPPER_FORCE_LIMIT)
-    parser.add_argument("--physics-profile", choices=assembly_env._RL_PHYSICS_PROFILES, default="current")
-    parser.add_argument("--cameras", default="front")
-    args = parser.parse_args(argv)
+def run_controller_sweep(cfg: DictConfig) -> Path:
+    options = cfg.sweep
+    environment = OmegaConf.to_container(cfg.environment, resolve=True)
+    output_dir = Path(options.output_dir)
+    seeds = tuple(int(value) for value in options.seeds)
+    policies = tuple(options.policies)
+    controller_modes = tuple(options.controller_modes)
+    controller_presets = tuple(options.controller_presets)
+    gripper_hold_widths = tuple(float(value) for value in options.gripper_hold_widths)
+    camera_keys = tuple(options.cameras)
 
-    seeds = _parse_int_csv(args.seeds)
-    policies = _parse_csv(args.policies)
-    controller_modes = _parse_csv(args.controller_modes)
-    controller_presets = _parse_csv(args.controller_presets)
-    gripper_hold_widths = _parse_float_csv(args.gripper_hold_widths)
-    camera_keys = _parse_csv(args.cameras)
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = []
     for controller_mode in controller_modes:
         for controller_preset in controller_presets:
@@ -229,29 +225,30 @@ def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
                         controller_mode=controller_mode,
                         controller_preset=controller_preset,
                         gripper_hold_width=gripper_hold_width,
-                        gripper_stiffness=args.gripper_stiffness,
-                        gripper_damping=args.gripper_damping,
-                        gripper_force_limit=args.gripper_force_limit,
-                        physics_profile=args.physics_profile,
+                        gripper_stiffness=environment["gripper_stiffness"],
+                        gripper_damping=environment["gripper_damping"],
+                        gripper_force_limit=environment["gripper_force_limit"],
+                        physics_profile=environment["physics_profile"],
+                        environment_config=environment,
                     )
                     try:
-                        for episode in range(args.episodes):
+                        for episode in range(options.episodes):
                             env.reset(seed=seed + episode)
                             for policy in policies:
                                 if policy != policies[0]:
                                     env.reset(seed=seed + episode)
-                                for step in range(args.steps):
-                                    action = _action_for_policy(env, policy, step, args.steps, rng)
+                                for step in range(options.steps):
+                                    action = _action_for_policy(env, policy, step, options.steps, rng)
                                     _, reward, terminated, truncated, info = env.step(action)
                                     rows.append(
                                         _metric_row(
                                             controller_mode=controller_mode,
                                             controller_preset=controller_preset,
                                             gripper_hold_width=gripper_hold_width,
-                                            gripper_stiffness=args.gripper_stiffness,
-                                            gripper_damping=args.gripper_damping,
-                                            gripper_force_limit=args.gripper_force_limit,
-                                            physics_profile=args.physics_profile,
+                                            gripper_stiffness=environment["gripper_stiffness"],
+                                            gripper_damping=environment["gripper_damping"],
+                                            gripper_force_limit=environment["gripper_force_limit"],
+                                            physics_profile=environment["physics_profile"],
                                             seed=seed,
                                             episode=episode,
                                             policy=policy,
@@ -267,11 +264,12 @@ def sweep_from_args(argv: Sequence[str] | None = None) -> Path:
                     finally:
                         env.close()
 
-    return _write_rows(args.output_dir, rows)
+    return _write_rows(output_dir, rows)
 
 
-def main() -> None:
-    sweep_from_args()
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="controller_sweep")
+def main(cfg: DictConfig) -> None:
+    run_controller_sweep(structure_single_arm_config("controller_sweep", cfg))
 
 
 if __name__ == "__main__":

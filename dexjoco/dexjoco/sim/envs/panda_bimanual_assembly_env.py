@@ -1,5 +1,6 @@
 import random
 import time
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Literal, Tuple
 
@@ -112,6 +113,46 @@ _RL_KEYPOINT_SCALE = 0.15
 _RL_KEYPOINT_COEF_BASELINE = (5.0, 4.0)
 _RL_KEYPOINT_COEF_COARSE = (50.0, 2.0)
 _RL_KEYPOINT_COEF_FINE = (100.0, 0.0)
+
+_RL_OBSERVATION_NOISE_DIMS = {
+    "socket_position": 3,
+    "fingertip_position": 3,
+    "fingertip_orientation": 3,
+    "linear_velocity": 3,
+    "angular_velocity": 3,
+    "previous_action": 6,
+}
+_RL_DEFAULT_RESET_RANDOMIZATION = {
+    "table_height": {"enabled": True, "low": 0.0, "high": 0.05},
+    "socket_position": {
+        "enabled": True,
+        "low": (-_RL_SOCKET_POS_NOISE).tolist(),
+        "high": _RL_SOCKET_POS_NOISE.tolist(),
+    },
+    "socket_yaw": {"enabled": True, "low": 0.0, "high": 2.0 * np.pi},
+    "hand_position": {
+        "enabled": True,
+        "low": (-_RL_HAND_INIT_POS_NOISE).tolist(),
+        "high": _RL_HAND_INIT_POS_NOISE.tolist(),
+    },
+    "hand_yaw": {"enabled": True, "low": -_RL_HAND_YAW_NOISE, "high": _RL_HAND_YAW_NOISE},
+    "held_peg_position": {
+        "enabled": True,
+        "low": (-_RL_HELD_POS_NOISE).tolist(),
+        "high": _RL_HELD_POS_NOISE.tolist(),
+    },
+}
+_RL_DEFAULT_OBSERVATION_NOISE = {
+    "enabled": True,
+    **{
+        name: {
+            "enabled": name == "socket_position",
+            "episode_bias_std": (_RL_FIXED_POS_OBS_NOISE.tolist() if name == "socket_position" else [0.0] * size),
+            "step_noise_std": [0.0] * size,
+        }
+        for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
+    },
+}
 
 
 class _PandaAssemblyBase(MujocoGymEnv):
@@ -738,6 +779,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     """Low-dimensional single-arm peg insertion environment for RL."""
 
     def __init__(self, *args, **kwargs):
+        randomization_config = kwargs.pop("randomization_config", None)
+        observation_noise_config = kwargs.pop("observation_noise_config", None)
         controller_mode = kwargs.pop("controller_mode", "mujoco_opspace")
         controller_preset = kwargs.pop("controller_preset", "current")
         gripper_hold_width = kwargs.pop("gripper_hold_width", None)
@@ -747,6 +790,23 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         physics_profile = kwargs.pop("physics_profile", "current")
         safety_profile = kwargs.pop("safety_profile", "current")
         held_peg_mass = kwargs.pop("held_peg_mass", None)
+        if randomization_config is None:
+            self._reset_randomization_config = deepcopy(_RL_DEFAULT_RESET_RANDOMIZATION)
+            self._dynamics_mass_scale_range = (0.75, 1.25)
+        else:
+            randomization_config = dict(randomization_config)
+            self._reset_randomization_config = deepcopy(
+                randomization_config.get("reset", _RL_DEFAULT_RESET_RANDOMIZATION)
+            )
+            visual_config = dict(randomization_config.get("visual", {}))
+            dynamics_config = dict(randomization_config.get("dynamics", {}))
+            kwargs["randomize"] = bool(visual_config.get("enabled", False))
+            kwargs["randomize_dynamics"] = bool(dynamics_config.get("enabled", False))
+            mass_range = dynamics_config.get("mass_scale_range", (0.75, 1.25))
+            self._dynamics_mass_scale_range = (float(mass_range[0]), float(mass_range[1]))
+        self._observation_noise_config = deepcopy(
+            _RL_DEFAULT_OBSERVATION_NOISE if observation_noise_config is None else observation_noise_config
+        )
         if controller_mode not in _RL_CONTROLLER_MODES:
             valid = ", ".join(_RL_CONTROLLER_MODES)
             raise ValueError(f"Unknown controller_mode={controller_mode!r}; expected one of: {valid}.")
@@ -859,6 +919,12 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._current_yaw = 0.0
         self._fixed_pos_obs_frame = np.zeros((3,), dtype=np.float64)
         self._fixed_pos_obs_noise = np.zeros((3,), dtype=np.float64)
+        self._observation_episode_bias = {
+            name: np.zeros((size,), dtype=np.float64) for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
+        }
+        self._observation_step_noise = {
+            name: np.zeros((size,), dtype=np.float64) for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
+        }
         self._configure_single_rl_physics()
 
     @staticmethod
@@ -939,7 +1005,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         )
 
     def _randomize_table_height(self) -> None:
-        self.delta_h = np.float64(self._random.uniform(0.0, 0.05))
+        config = self._reset_randomization_config["table_height"]
+        self.delta_h = np.float64(
+            self._random.uniform(float(config["low"]), float(config["high"])) if config["enabled"] else 0.0
+        )
         self._model.body_pos[self._table_body_id, 2] = self._table_z + self.delta_h
         for gid in self._table_leg_geom_ids:
             self._model.geom_size[gid, 1] = self._table_leg_half_len0[gid] + self.delta_h
@@ -951,10 +1020,23 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _randomize_socket_pose(self) -> float:
         socket_pos = self._socket_init_pos.copy()
-        socket_pos[:2] += self._random.uniform(-_RL_SOCKET_POS_NOISE[:2], _RL_SOCKET_POS_NOISE[:2])
-        socket_pos[2] = self._socket_body_z0 + self.delta_h
+        position_config = self._reset_randomization_config["socket_position"]
+        socket_z_offset = 0.0
+        if position_config["enabled"]:
+            low = np.asarray(position_config["low"], dtype=np.float64)
+            high = np.asarray(position_config["high"], dtype=np.float64)
+            socket_pos[:2] += self._random.uniform(low[:2], high[:2])
+            socket_z_offset = (
+                float(low[2]) if low[2] == high[2] else float(self._random.uniform(low[2], high[2]))
+            )
+        socket_pos[2] = self._socket_body_z0 + self.delta_h + socket_z_offset
 
-        socket_yaw = float(self._random.uniform(0.0, 2.0 * np.pi))
+        yaw_config = self._reset_randomization_config["socket_yaw"]
+        socket_yaw = (
+            float(self._random.uniform(float(yaw_config["low"]), float(yaw_config["high"])))
+            if yaw_config["enabled"]
+            else 0.0
+        )
         socket_yaw_quat = np.asarray(
             [np.cos(socket_yaw / 2.0), 0.0, 0.0, np.sin(socket_yaw / 2.0)],
             dtype=np.float64,
@@ -968,6 +1050,21 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _noisy_fixed_pos_obs_frame(self) -> np.ndarray:
         return self._fixed_pos_obs_frame + self._fixed_pos_obs_noise
+
+    def _sample_observation_noise(self, key: str) -> None:
+        target = self._observation_episode_bias if key == "episode_bias_std" else self._observation_step_noise
+        global_enabled = bool(self._observation_noise_config.get("enabled", True))
+        for name, size in _RL_OBSERVATION_NOISE_DIMS.items():
+            field_config = self._observation_noise_config.get(name, {})
+            if global_enabled and field_config.get("enabled", False):
+                std = np.asarray(field_config.get(key, [0.0] * size), dtype=np.float64)
+                target[name] = self._random.randn(size) * std if np.any(std) else np.zeros((size,), dtype=np.float64)
+            else:
+                target[name] = np.zeros((size,), dtype=np.float64)
+        self._fixed_pos_obs_noise = self._observation_noise_value("socket_position")
+
+    def _observation_noise_value(self, name: str) -> np.ndarray:
+        return self._observation_episode_bias[name] + self._observation_step_noise[name]
 
     def _reset_robot_home(self) -> None:
         self._data.qpos[self._panda_qpos_ids["single"]] = _PANDA_HOME
@@ -1153,17 +1250,29 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._configure_single_rl_physics()
         self._randomize_table_height()
         socket_yaw = self._randomize_socket_pose()
-        self._fixed_pos_obs_noise = self._random.randn(3) * _RL_FIXED_POS_OBS_NOISE
+        self._sample_observation_noise("episode_bias_std")
+        self._sample_observation_noise("step_noise_std")
         self._reset_single_robot_pregrasp()
 
         fixed_tip = self._fixed_pos_obs_frame.copy()
         ik_solved = False
         for ik_attempt in range(20):
-            hand_noise = self._random.uniform(-_RL_HAND_INIT_POS_NOISE, _RL_HAND_INIT_POS_NOISE)
+            hand_config = self._reset_randomization_config["hand_position"]
+            hand_noise = (
+                self._random.uniform(hand_config["low"], hand_config["high"])
+                if hand_config["enabled"]
+                else np.zeros((3,), dtype=np.float64)
+            )
             if ik_attempt == 19:
                 hand_noise[:] = 0.0
             grasp_target = fixed_tip + _RL_HAND_INIT_POS + hand_noise
-            self._current_yaw = socket_yaw + float(self._random.uniform(-_RL_HAND_YAW_NOISE, _RL_HAND_YAW_NOISE))
+            yaw_config = self._reset_randomization_config["hand_yaw"]
+            yaw_noise = (
+                float(self._random.uniform(float(yaw_config["low"]), float(yaw_config["high"])))
+                if yaw_config["enabled"]
+                else 0.0
+            )
+            self._current_yaw = socket_yaw + yaw_noise
             target_quat = self._down_quat(self._current_yaw)
             ik_solved = self._solve_ik_to_site_pose(grasp_target, target_quat)
             if ik_solved:
@@ -1171,7 +1280,12 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             if ik_attempt < 19:
                 self._reset_single_robot_pregrasp()
 
-        held_noise = self._random.uniform(-_RL_HELD_POS_NOISE, _RL_HELD_POS_NOISE)
+        held_config = self._reset_randomization_config["held_peg_position"]
+        held_noise = (
+            self._random.uniform(held_config["low"], held_config["high"])
+            if held_config["enabled"]
+            else np.zeros((3,), dtype=np.float64)
+        )
         self._set_peg_pose_from_grasp(self._data.site_xpos[self.pinch_site_id], self._current_yaw, held_noise)
         self._close_gripper_and_settle()
 
@@ -1181,9 +1295,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             self.randomize_desktop_texture()
 
         if self._randomize_dynamics:
-            mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
+            mass = float(self._random.uniform(*self._dynamics_mass_scale_range))
             self._apply_body_dynamics_scale(self._peg_body_id, self._peg_mass0, self._peg_inertia0, mass)
-            mass = float(self._random.uniform(self._mass_mul[0], self._mass_mul[1]))
+            mass = float(self._random.uniform(*self._dynamics_mass_scale_range))
             self._apply_body_dynamics_scale(
                 self._socket_body_id,
                 self._socket_mass0,
@@ -1199,13 +1313,12 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._reset_velocity_buffers()
         return self._compute_observation(), {"succeed": False}
 
-    def _compute_observation(self) -> np.ndarray:
+    def _clean_observation(self) -> np.ndarray:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id]
         fingertip_quat = self._site_quat(self.pinch_site_id)
-        noisy_fixed_pos = self._noisy_fixed_pos_obs_frame()
         obs = np.concatenate(
             [
-                fingertip_pos - noisy_fixed_pos,
+                fingertip_pos - self._fixed_pos_obs_frame,
                 fingertip_quat,
                 self._ee_linvel,
                 self._ee_angvel,
@@ -1214,6 +1327,26 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             axis=0,
         )
         return obs.astype(np.float32, copy=False)
+
+    def _compute_observation(self) -> np.ndarray:
+        clean = self._clean_observation().astype(np.float64)
+        socket_noise = self._observation_noise_value("socket_position")
+        fingertip_noise = self._observation_noise_value("fingertip_position")
+        clean[:3] += fingertip_noise - socket_noise
+
+        orientation_noise = self._observation_noise_value("fingertip_orientation")
+        if np.any(orientation_noise):
+            clean[3:7] = (R.from_rotvec(orientation_noise) * self._quat_to_rot(clean[3:7])).as_quat(
+                scalar_first=True
+            )
+        clean[7:10] += self._observation_noise_value("linear_velocity")
+        clean[10:13] += self._observation_noise_value("angular_velocity")
+        clean[13:19] = np.clip(
+            clean[13:19] + self._observation_noise_value("previous_action"),
+            -1.0,
+            1.0,
+        )
+        return clean.astype(np.float32, copy=False)
 
     def _peg_axis(self) -> np.ndarray:
         axis = self._data.site_xpos[self.peg_tip_site_id] - self._data.site_xpos[self.peg_grasp_site_id]
@@ -1442,6 +1575,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._last_mujoco_warning = self._detect_mujoco_warning()
         success = self._compute_success_metrics()
         reward = self._compute_reward()
+        self._sample_observation_noise("step_noise_std")
         obs = self._compute_observation()
         invalid_physics_reason = self._invalid_physics_reason(obs, reward)
         terminated = False

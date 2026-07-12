@@ -5,11 +5,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+from omegaconf import OmegaConf
+
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[0]))
 
-from run_single_arm_insert_diagnostics import run_diagnostics_from_args, summarize_rows
+from dexjoco.training.single_arm_insert_config import compose_single_arm_config
+from run_single_arm_insert_diagnostics import run_diagnostics, summarize_rows
 
 
 def _summary_row(**overrides):
@@ -57,28 +60,18 @@ def test_diagnostics_runner_writes_raw_summary_manifest_and_process_doc():
     with tempfile.TemporaryDirectory() as tmpdir:
         output_dir = Path(tmpdir) / "diag"
         doc_path = output_dir / "process.md"
-        run_diagnostics_from_args(
-            [
-                "--output-dir",
-                str(output_dir),
-                "--doc-path",
-                str(doc_path),
-                "--phases",
-                "A",
-                "--episodes",
-                "1",
-                "--steps",
-                "2",
-                "--seeds",
-                "0",
-                "--policies",
-                "zero",
-                "--parallel-workers",
-                "1",
-                "--max-hours",
-                "0.05",
-            ]
-        )
+        cfg = compose_single_arm_config("diagnostics")
+        OmegaConf.set_readonly(cfg, False)
+        cfg.diagnostics.output_dir = str(output_dir)
+        cfg.diagnostics.doc_path = str(doc_path)
+        cfg.diagnostics.phases = ["A"]
+        cfg.diagnostics.episodes = 1
+        cfg.diagnostics.steps = 2
+        cfg.diagnostics.seeds = [0]
+        cfg.diagnostics.policies = ["zero"]
+        cfg.diagnostics.parallel_workers = 1
+        cfg.diagnostics.max_hours = 0.05
+        run_diagnostics(cfg)
 
         raw_path = output_dir / "raw" / "phase_A.csv"
         summary_path = output_dir / "summary.csv"

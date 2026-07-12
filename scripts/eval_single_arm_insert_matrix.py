@@ -1,4 +1,3 @@
-import argparse
 import csv
 import os
 import re
@@ -6,6 +5,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
+
+import hydra
+from omegaconf import DictConfig
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -17,7 +19,13 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
-from eval_single_arm_insert_sb3 import _controller_kwargs, _load_params, _metric_row, _parse_cameras
+from eval_single_arm_insert_sb3 import (
+    _controller_kwargs,
+    _environment_config,
+    _load_params,
+    _metric_row,
+)
+from dexjoco.training.single_arm_insert_config import structure_single_arm_config
 from train_single_arm_insert_sb3 import make_vec_env
 
 
@@ -108,6 +116,8 @@ def _unwrap_env(vec_env) -> Any:
 def _render_frames(env, cameras: Sequence[str]) -> dict[str, np.ndarray]:
     frames = env.render()
     by_camera = {key: frame for key, frame in zip(env.camera_keys, frames)}
+    if "front" not in by_camera and "random_camera" in by_camera:
+        by_camera["front"] = by_camera["random_camera"]
     return {camera: np.asarray(by_camera[camera]) for camera in cameras}
 
 
@@ -206,7 +216,6 @@ def _draw_wrist_series(
     title: str,
 ) -> None:
     left, top, right, bottom = box
-    width = max(1, right - left)
     height = max(1, bottom - top)
     draw.rectangle(box, fill=(18, 18, 18), outline=(70, 70, 70))
     draw.text((left + 5, top + 4), title, fill=(220, 220, 220))
@@ -392,13 +401,15 @@ def _rollout_one(
     max_steps: int,
     cell_size: int,
 ) -> tuple[list[dict[str, Any]], dict[str, Path]]:
+    environment_config = _environment_config(params)
     raw_vec = make_vec_env(
         num_envs=1,
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
         render_mode="rgb_array",
-        **_controller_kwargs(params),
+        environment_config=environment_config,
+        **({} if environment_config is not None else _controller_kwargs(params)),
     )
     if checkpoint.vecnormalize is not None:
         vec = VecNormalize.load(checkpoint.vecnormalize, raw_vec)
@@ -626,44 +637,41 @@ def run_matrix_eval(
     return output_dir
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Create a tiled matrix rollout video for a single-arm insertion checkpoint.")
-    parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--checkpoint", type=Path, default=None)
-    parser.add_argument("--output-dir", type=Path, default=None)
-    parser.add_argument("--episodes", type=int, default=9)
-    parser.add_argument("--rows", type=int, default=3)
-    parser.add_argument("--cols", type=int, default=3)
-    parser.add_argument("--max-steps", type=int, default=500)
-    parser.add_argument("--seed", type=int, default=200000)
-    parser.add_argument("--cameras", default="front,wrist")
-    parser.add_argument("--cell-size", type=int, default=320)
-    parser.add_argument("--device", default="cpu")
-    parser.add_argument("--plot-wrist-force", action="store_true")
-    parser.add_argument("--force-mode", choices=("raw",), default="raw")
-    parser.add_argument("--force-plot-height", type=int, default=224)
-    args = parser.parse_args()
-
-    cameras = _parse_cameras(args.cameras)
-    episodes = min(args.episodes, args.rows * args.cols)
-    output_dir = args.output_dir or args.run_dir / "matrix_eval" / f"latest_seed_{args.seed}_{args.rows}x{args.cols}"
+def run_matrix_eval_from_config(cfg: DictConfig) -> Path:
+    options = cfg.matrix_eval
+    if not options.run_dir:
+        raise ValueError("matrix_eval.run_dir must point to a training run directory")
+    run_dir = Path(options.run_dir)
+    cameras = tuple(options.cameras)
+    episodes = min(int(options.episodes), int(options.rows) * int(options.cols))
+    output_dir = (
+        Path(options.output_dir)
+        if options.output_dir
+        else run_dir / "matrix_eval" / f"latest_seed_{options.seed}_{options.rows}x{options.cols}"
+    )
     out = run_matrix_eval(
-        run_dir=args.run_dir,
-        checkpoint_path=args.checkpoint,
+        run_dir=run_dir,
+        checkpoint_path=Path(options.checkpoint) if options.checkpoint else None,
         output_dir=output_dir,
         episodes=episodes,
-        rows=args.rows,
-        cols=args.cols,
-        max_steps=args.max_steps,
-        seed=args.seed,
+        rows=int(options.rows),
+        cols=int(options.cols),
+        max_steps=int(options.max_steps),
+        seed=int(options.seed),
         cameras=cameras,
-        cell_size=args.cell_size,
-        device=args.device,
-        plot_wrist_force=args.plot_wrist_force,
-        force_mode=args.force_mode,
-        force_plot_height=args.force_plot_height,
+        cell_size=int(options.cell_size),
+        device=str(options.device),
+        plot_wrist_force=bool(options.plot_wrist_force),
+        force_mode=str(options.force_mode),
+        force_plot_height=int(options.force_plot_height),
     )
     print(f"[matrix-eval] output={out}", flush=True)
+    return out
+
+
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="matrix_eval")
+def main(cfg: DictConfig) -> None:
+    run_matrix_eval_from_config(structure_single_arm_config("matrix_eval", cfg))
 
 
 if __name__ == "__main__":

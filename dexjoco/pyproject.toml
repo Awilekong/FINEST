@@ -40,10 +40,12 @@ dependencies = [
     "stable-baselines3==2.9.0",
     "sb3-contrib==2.9.0",
     "torch==2.12.1",
-    "tensorboard==2.21.0",
     "matplotlib==3.11.0",
     "pyyaml",
-    "tyro"
+    "tyro",
+    "hydra-core==1.3.2",
+    "omegaconf==2.3.0",
+    "wandb>=0.19.1"
 ]
 
 [project.scripts]

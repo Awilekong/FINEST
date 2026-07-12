@@ -1,37 +1,37 @@
-import argparse
 import os
 import re
 import shutil
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
+import hydra
 import numpy as np
 import torch.nn as nn
 import yaml
+from omegaconf import DictConfig, OmegaConf
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
+from stable_baselines3.common.logger import configure
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.training.single_arm_insert_config import (
+    core_training_config,
+    resolved_config,
+    structure_single_arm_config,
+)
+from dexjoco.training.wandb_logging import WandbKVWriter, init_wandb_run
 
 
 DEFAULT_CAMERAS = ("front",)
-DEFAULT_RUN_ROOT = Path("logs") / "single_arm_insert_sb3"
 _SB3_CHECKPOINT_RE = re.compile(r"model_(\d+)_steps\.zip$")
-
-
-def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
-    if isinstance(value, str):
-        return tuple(part.strip() for part in value.split(",") if part.strip())
-    return tuple(value)
 
 
 def _make_single_env(
@@ -47,23 +47,43 @@ def _make_single_env(
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
+    environment_config=None,
 ):
     def _init():
         config = CONFIG_MAPPING["bimanual_assembly_single"]()
+        environment_kwargs = {}
+        if environment_config is not None:
+            environment_kwargs = {
+                "controller_mode": environment_config["controller_mode"],
+                "controller_preset": environment_config["controller_preset"],
+                "gripper_hold_width": environment_config["gripper_hold_width"],
+                "gripper_stiffness": environment_config["gripper_stiffness"],
+                "gripper_damping": environment_config["gripper_damping"],
+                "gripper_force_limit": environment_config["gripper_force_limit"],
+                "physics_profile": environment_config["physics_profile"],
+                "safety_profile": environment_config["safety_profile"],
+                "held_peg_mass": environment_config["held_peg_mass"],
+                "randomization_config": environment_config["randomization"],
+                "observation_noise_config": environment_config["observation_noise"],
+            }
+        else:
+            environment_kwargs = {
+                "controller_mode": controller_mode,
+                "controller_preset": controller_preset,
+                "gripper_hold_width": gripper_hold_width,
+                "gripper_stiffness": gripper_stiffness,
+                "gripper_damping": gripper_damping,
+                "gripper_force_limit": gripper_force_limit,
+                "physics_profile": physics_profile,
+                "safety_profile": safety_profile,
+                "held_peg_mass": held_peg_mass,
+            }
         env = config.get_environment(
             policy_mode=True,
             render_mode=render_mode,
             seed=seed,
             camera_keys=tuple(camera_keys),
-            controller_mode=controller_mode,
-            controller_preset=controller_preset,
-            gripper_hold_width=gripper_hold_width,
-            gripper_stiffness=gripper_stiffness,
-            gripper_damping=gripper_damping,
-            gripper_force_limit=gripper_force_limit,
-            physics_profile=physics_profile,
-            safety_profile=safety_profile,
-            held_peg_mass=held_peg_mass,
+            **environment_kwargs,
         )
         return Monitor(env)
 
@@ -85,6 +105,7 @@ def make_vec_env(
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
+    environment_config=None,
 ):
     env_fns = [
         _make_single_env(
@@ -100,6 +121,7 @@ def make_vec_env(
             physics_profile=physics_profile,
             safety_profile=safety_profile,
             held_peg_mass=held_peg_mass,
+            environment_config=environment_config,
         )
         for rank in range(num_envs)
     ]
@@ -127,17 +149,29 @@ def build_model(
     n_steps: int = 128,
     batch_size: int = 512,
     n_epochs: int = 4,
-    tensorboard_log: str | Path | None = None,
     seed: int = 0,
     learning_rate: float = 1.0e-4,
     gamma: float = 0.995,
     gae_lambda: float = 0.95,
     clip_range: float = 0.2,
     target_kl: float | None = 0.008,
+    policy_config=None,
 ):
+    policy_config = policy_config or {
+        "activation": "elu",
+        "actor_layers": [512, 128, 64],
+        "critic_layers": [512, 128, 64],
+    }
+    activation_by_name = {"elu": nn.ELU, "relu": nn.ReLU, "tanh": nn.Tanh}
+    activation_name = str(policy_config["activation"]).lower()
+    if activation_name not in activation_by_name:
+        raise ValueError(f"Unsupported policy activation: {activation_name}")
     policy_kwargs = {
-        "activation_fn": nn.ELU,
-        "net_arch": {"pi": [512, 128, 64], "vf": [512, 128, 64]},
+        "activation_fn": activation_by_name[activation_name],
+        "net_arch": {
+            "pi": list(policy_config["actor_layers"]),
+            "vf": list(policy_config["critic_layers"]),
+        },
     }
     common_kwargs = dict(
         env=env,
@@ -151,7 +185,6 @@ def build_model(
         clip_range=clip_range,
         normalize_advantage=True,
         policy_kwargs=policy_kwargs,
-        tensorboard_log=str(tensorboard_log) if tensorboard_log is not None else None,
         seed=seed,
         verbose=1,
     )
@@ -166,21 +199,138 @@ def build_model(
     raise ValueError(f"Unsupported algo={algo!r}; expected 'ppo' or 'recurrent_ppo'.")
 
 
-def _default_run_dir(algo: str) -> Path:
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return DEFAULT_RUN_ROOT / f"{algo}_{stamp}"
-
-
-def _save_params(run_dir: Path, args: argparse.Namespace) -> None:
-    params = {
-        key: str(value) if isinstance(value, Path) else value
-        for key, value in vars(args).items()
-    }
-    params["run_dir"] = str(run_dir)
+def _save_resolved_config(run_dir: Path, cfg) -> None:
     with (run_dir / "params.yaml").open("w", encoding="utf-8") as f:
-        yaml.safe_dump(params, f, sort_keys=True)
-    with (run_dir / "command.txt").open("w", encoding="utf-8") as f:
-        f.write(" ".join(sys.argv) + "\n")
+        yaml.safe_dump(resolved_config(cfg), f, sort_keys=False)
+
+
+def _save_resume_config(run_dir: Path, cfg, step: int) -> None:
+    history_dir = run_dir / "config_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    with (history_dir / f"resume_{int(step):012d}.yaml").open("w", encoding="utf-8") as f:
+        yaml.safe_dump(resolved_config(cfg), f, sort_keys=False)
+
+
+def train(cfg) -> Path:
+    run_dir = Path(cfg.run.dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint_dir = run_dir / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    resume_model_path = None
+    resume_vecnormalize_path = None
+    if cfg.run.resume:
+        params_path = run_dir / "params.yaml"
+        if not params_path.is_file():
+            raise RuntimeError("Cannot resume training without params.yaml")
+        previous_cfg = OmegaConf.load(params_path)
+        if "environment" not in previous_cfg or "algorithm" not in previous_cfg:
+            raise RuntimeError("Legacy flat params.yaml checkpoints cannot be resumed")
+        if core_training_config(previous_cfg) != core_training_config(cfg):
+            raise ValueError("Cannot change core training configuration while resuming")
+        resume_source = Path(cfg.run.resume_checkpoint) if cfg.run.resume_checkpoint else run_dir
+        if not resume_source.is_absolute():
+            resume_source = run_dir / resume_source
+        if not resume_source.resolve().is_relative_to(run_dir.resolve()):
+            raise ValueError("Resume checkpoint must be inside run.dir")
+        resume_model_path, resume_vecnormalize_path = _resolve_resume_paths(resume_source)
+        if resume_vecnormalize_path is None:
+            raise RuntimeError("Cannot resume training without the matching VecNormalize state")
+    else:
+        _save_resolved_config(run_dir, cfg)
+
+    environment_config = resolved_config(cfg).get("environment", {})
+    raw_env = make_vec_env(
+        num_envs=int(cfg.training.num_envs),
+        seed=int(cfg.training.seed),
+        vec_env=str(cfg.training.vec_env),
+        camera_keys=tuple(cfg.environment.cameras),
+        render_mode=None,
+        environment_config=environment_config,
+    )
+    if resume_vecnormalize_path is not None:
+        env = VecNormalize.load(resume_vecnormalize_path, raw_env)
+        env.training = True
+        env.norm_reward = bool(cfg.normalization.norm_reward)
+    else:
+        env = VecNormalize(
+            raw_env,
+            norm_obs=bool(cfg.normalization.norm_obs),
+            norm_reward=bool(cfg.normalization.norm_reward),
+            clip_obs=float(cfg.normalization.clip_obs),
+            clip_reward=float(cfg.normalization.clip_reward),
+            gamma=float(cfg.algorithm.gamma),
+        )
+    wandb_run = None
+    try:
+        wandb_run = init_wandb_run(cfg, run_dir, resume=bool(cfg.run.resume))
+        if resume_model_path is not None:
+            model = _load_resume_model(
+                algo=str(cfg.training.algo),
+                model_path=resume_model_path,
+                env=env,
+                device=str(cfg.training.device),
+                seed=int(cfg.training.seed),
+            )
+        else:
+            model = build_model(
+                env=env,
+                algo=str(cfg.training.algo),
+                device=str(cfg.training.device),
+                n_steps=int(cfg.algorithm.n_steps),
+                batch_size=int(cfg.algorithm.batch_size),
+                n_epochs=int(cfg.algorithm.n_epochs),
+                seed=int(cfg.training.seed),
+                learning_rate=float(cfg.algorithm.learning_rate),
+                gamma=float(cfg.algorithm.gamma),
+                gae_lambda=float(cfg.algorithm.gae_lambda),
+                clip_range=float(cfg.algorithm.clip_range),
+                target_kl=float(cfg.algorithm.target_kl),
+                policy_config=cfg.policy,
+            )
+        logger = configure(folder=None, format_strings=["stdout"])
+        logger.output_formats.append(WandbKVWriter(wandb_run))
+        model.set_logger(logger)
+        save_freq = max(1, int(cfg.checkpoint.every_timesteps) // max(1, int(cfg.training.num_envs)))
+        callbacks = [CheckpointCallback(
+            save_freq=save_freq,
+            save_path=str(checkpoint_dir),
+            name_prefix="model",
+            save_vecnormalize=True,
+        )]
+        if cfg.eval_video.enabled:
+            callbacks.append(
+                EvalVideoCallback(
+                    run_dir=run_dir,
+                    params_path=run_dir / "params.yaml",
+                    eval_freq_timesteps=int(cfg.eval_video.every_timesteps),
+                    max_evals=int(cfg.eval_video.max_evaluations),
+                    episodes=int(cfg.eval_video.episodes),
+                    max_steps=int(cfg.eval_video.max_steps),
+                    cameras=tuple(cfg.eval_video.cameras),
+                    seed=int(cfg.eval_video.seed),
+                    device=str(cfg.eval_video.device),
+                    compare_random=bool(cfg.eval_video.compare_random),
+                    wandb_run=wandb_run,
+                )
+            )
+        callback = CallbackList(callbacks)
+        model.learn(
+            total_timesteps=int(cfg.training.total_timesteps),
+            callback=callback,
+            progress_bar=bool(cfg.training.progress_bar),
+            reset_num_timesteps=not bool(cfg.run.resume),
+        )
+        model.save(run_dir / "model")
+        env.save(run_dir / "vecnormalize.pkl")
+        if cfg.run.resume:
+            _save_resume_config(run_dir, cfg, model.num_timesteps)
+        _save_resolved_config(run_dir, cfg)
+    finally:
+        env.close()
+        if wandb_run is not None:
+            wandb_run.finish()
+    return run_dir
 
 
 def _checkpoint_step(path: Path) -> int:
@@ -236,13 +386,11 @@ def _load_resume_model(
     model_path: Path,
     env,
     device: str,
-    tensorboard_log: Path,
     seed: int,
 ):
     kwargs = dict(
         env=env,
         device=device,
-        tensorboard_log=str(tensorboard_log),
         seed=seed,
     )
     if algo == "ppo":
@@ -266,6 +414,8 @@ class EvalVideoCallback(BaseCallback):
         cameras: Sequence[str],
         seed: int,
         device: str,
+        compare_random: bool = False,
+        wandb_run=None,
         verbose: int = 1,
     ):
         super().__init__(verbose=verbose)
@@ -278,8 +428,14 @@ class EvalVideoCallback(BaseCallback):
         self.cameras = tuple(cameras)
         self.seed = int(seed)
         self.device = device
+        self.compare_random = bool(compare_random)
+        self.wandb_run = wandb_run
         self._next_eval_timestep = self.eval_freq_timesteps
         self._eval_index = 1
+
+    def _on_training_start(self) -> None:
+        current = int(self.num_timesteps)
+        self._next_eval_timestep = (current // self.eval_freq_timesteps + 1) * self.eval_freq_timesteps
 
     def _on_step(self) -> bool:
         if self._eval_index > self.max_evals:
@@ -288,7 +444,7 @@ class EvalVideoCallback(BaseCallback):
             return True
         self._write_eval_video()
         self._eval_index += 1
-        self._next_eval_timestep = self.eval_freq_timesteps * self._eval_index
+        self._next_eval_timestep += self.eval_freq_timesteps
         return True
 
     def _write_eval_video(self) -> None:
@@ -315,11 +471,36 @@ class EvalVideoCallback(BaseCallback):
             output_dir=eval_dir,
             episodes=self.episodes,
             max_steps=self.max_steps,
-            compare_random=False,
+            compare_random=self.compare_random,
             cameras=self.cameras,
             seed=self.seed + self._eval_index,
             device=self.device,
         )
+        metrics_path = eval_dir / "eval_metrics.csv"
+        if self.wandb_run is not None and metrics_path.is_file():
+            import csv
+
+            with metrics_path.open("r", encoding="utf-8", newline="") as f:
+                rows = [row for row in csv.DictReader(f) if row.get("policy") == "trained"]
+            if rows:
+                episodes = {}
+                for row in rows:
+                    episodes.setdefault(row["episode"], []).append(row)
+                episode_returns = [sum(float(row["reward"]) for row in values) for values in episodes.values()]
+                success_rate = np.mean(
+                    [any(row["succeed"].lower() == "true" for row in values) for values in episodes.values()]
+                )
+                invalid_rate = np.mean(
+                    [any(row["invalid_physics"].lower() == "true" for row in values) for values in episodes.values()]
+                )
+                self.wandb_run.log(
+                    {
+                        "eval/mean_episode_return": float(np.mean(episode_returns)),
+                        "eval/success_rate": float(success_rate),
+                        "eval/invalid_physics_rate": float(invalid_rate),
+                    },
+                    step=int(self.num_timesteps),
+                )
         if self.verbose:
             print(
                 f"[eval-video] done step={self.num_timesteps} elapsed_sec={time.time() - start_time:.2f} "
@@ -328,182 +509,9 @@ class EvalVideoCallback(BaseCallback):
             )
 
 
-def train_from_args(argv: Sequence[str] | None = None) -> Path:
-    parser = argparse.ArgumentParser(description="Train SB3 PPO on the single-arm peg insertion task.")
-    parser.add_argument("--algo", choices=("ppo", "recurrent_ppo"), default="ppo")
-    parser.add_argument("--total-timesteps", type=int, default=50_000)
-    parser.add_argument("--num-envs", type=int, default=8)
-    parser.add_argument("--vec-env", choices=("dummy", "subproc"), default="subproc")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--device", default="cpu")
-    parser.add_argument("--run-dir", type=Path, default=None)
-    parser.add_argument(
-        "--resume-from",
-        type=Path,
-        default=None,
-        help=(
-            "Resume from a run dir, eval-video checkpoint dir, checkpoints dir, or SB3 model .zip. "
-            "When set, --total-timesteps is treated as additional timesteps."
-        ),
-    )
-    parser.add_argument("--cameras", default="front")
-    parser.add_argument("--n-steps", type=int, default=128)
-    parser.add_argument("--batch-size", type=int, default=512)
-    parser.add_argument("--n-epochs", type=int, default=4)
-    parser.add_argument("--learning-rate", type=float, default=1.0e-4)
-    parser.add_argument("--gamma", type=float, default=0.995)
-    parser.add_argument("--gae-lambda", type=float, default=0.95)
-    parser.add_argument("--clip-range", type=float, default=0.2)
-    parser.add_argument("--target-kl", type=float, default=0.008)
-    parser.add_argument("--controller-mode", choices=assembly_env._RL_CONTROLLER_MODES, default="mujoco_opspace")
-    parser.add_argument(
-        "--controller-preset",
-        choices=tuple(sorted(assembly_env._RL_CONTROLLER_PRESETS)),
-        default="current",
-    )
-    parser.add_argument("--gripper-hold-width", type=float, default=None)
-    parser.add_argument("--gripper-stiffness", type=float, default=assembly_env._RL_GRIPPER_STIFFNESS)
-    parser.add_argument("--gripper-damping", type=float, default=assembly_env._RL_GRIPPER_DAMPING)
-    parser.add_argument("--gripper-force-limit", type=float, default=assembly_env._RL_GRIPPER_FORCE_LIMIT)
-    parser.add_argument("--physics-profile", choices=assembly_env._RL_PHYSICS_PROFILES, default="current")
-    parser.add_argument("--safety-profile", choices=assembly_env._RL_SAFETY_PROFILES, default="current")
-    parser.add_argument("--held-peg-mass", type=float, default=None)
-    parser.add_argument("--checkpoint-freq", type=int, default=25_000)
-    parser.add_argument("--eval-video", action="store_true")
-    parser.add_argument("--eval-video-intervals", type=int, default=10)
-    parser.add_argument("--eval-video-episodes", type=int, default=1)
-    parser.add_argument("--eval-video-max-steps", type=int, default=500)
-    parser.add_argument("--eval-video-cameras", default="front,wrist")
-    parser.add_argument("--eval-video-seed", type=int, default=100_000)
-    parser.add_argument("--eval-video-device", default="cpu")
-    parser.add_argument("--progress-bar", dest="progress_bar", action="store_true")
-    parser.add_argument("--no-progress-bar", dest="progress_bar", action="store_false")
-    parser.set_defaults(progress_bar=False)
-    args = parser.parse_args(argv)
-
-    run_dir = args.run_dir or _default_run_dir(args.algo)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    tensorboard_dir = run_dir / "tb"
-    checkpoint_dir = run_dir / "checkpoints"
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    _save_params(run_dir, args)
-
-    raw_env = make_vec_env(
-        num_envs=args.num_envs,
-        seed=args.seed,
-        vec_env=args.vec_env,
-        camera_keys=_parse_cameras(args.cameras),
-        controller_mode=args.controller_mode,
-        controller_preset=args.controller_preset,
-        gripper_hold_width=args.gripper_hold_width,
-        gripper_stiffness=args.gripper_stiffness,
-        gripper_damping=args.gripper_damping,
-        gripper_force_limit=args.gripper_force_limit,
-        physics_profile=args.physics_profile,
-        safety_profile=args.safety_profile,
-        held_peg_mass=args.held_peg_mass,
-    )
-    resume_model_path = None
-    resume_vecnormalize_path = None
-    if args.resume_from is not None:
-        resume_model_path, resume_vecnormalize_path = _resolve_resume_paths(args.resume_from)
-        if resume_vecnormalize_path is not None:
-            env = VecNormalize.load(resume_vecnormalize_path, raw_env)
-            env.training = True
-            env.norm_reward = True
-        else:
-            env = VecNormalize(
-                raw_env,
-                norm_obs=True,
-                norm_reward=True,
-                clip_obs=5.0,
-                clip_reward=np.inf,
-                gamma=args.gamma,
-            )
-        print(
-            f"[resume] model={resume_model_path} "
-            f"vecnormalize={resume_vecnormalize_path if resume_vecnormalize_path is not None else 'none'}",
-            flush=True,
-        )
-    else:
-        env = VecNormalize(
-            raw_env,
-            norm_obs=True,
-            norm_reward=True,
-            clip_obs=5.0,
-            clip_reward=np.inf,
-            gamma=args.gamma,
-        )
-
-    try:
-        if resume_model_path is not None:
-            model = _load_resume_model(
-                algo=args.algo,
-                model_path=resume_model_path,
-                env=env,
-                device=args.device,
-                tensorboard_log=tensorboard_dir,
-                seed=args.seed,
-            )
-        else:
-            model = build_model(
-                env=env,
-                algo=args.algo,
-                device=args.device,
-                n_steps=args.n_steps,
-                batch_size=args.batch_size,
-                n_epochs=args.n_epochs,
-                tensorboard_log=tensorboard_dir,
-                seed=args.seed,
-                learning_rate=args.learning_rate,
-                gamma=args.gamma,
-                gae_lambda=args.gae_lambda,
-                clip_range=args.clip_range,
-                target_kl=args.target_kl,
-            )
-        save_freq = max(1, args.checkpoint_freq // max(1, args.num_envs))
-        callback = CheckpointCallback(
-            save_freq=save_freq,
-            save_path=str(checkpoint_dir),
-            name_prefix="model",
-            save_vecnormalize=True,
-        )
-        if args.eval_video:
-            eval_freq = int(np.ceil(args.total_timesteps / max(1, args.eval_video_intervals)))
-            callback = CallbackList(
-                [
-                    callback,
-                    EvalVideoCallback(
-                        run_dir=run_dir,
-                        params_path=run_dir / "params.yaml",
-                        eval_freq_timesteps=eval_freq,
-                        max_evals=args.eval_video_intervals,
-                        episodes=args.eval_video_episodes,
-                        max_steps=args.eval_video_max_steps,
-                        cameras=_parse_cameras(args.eval_video_cameras),
-                        seed=args.eval_video_seed,
-                        device=args.eval_video_device,
-                    ),
-                ]
-            )
-        model.learn(
-            total_timesteps=args.total_timesteps,
-            callback=callback,
-            progress_bar=args.progress_bar,
-            tb_log_name=args.algo,
-            reset_num_timesteps=args.resume_from is None,
-        )
-        model.save(run_dir / "model")
-        env.save(run_dir / "vecnormalize.pkl")
-        _save_params(run_dir, args)
-    finally:
-        env.close()
-
-    return run_dir
-
-
-def main() -> None:
-    train_from_args()
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="train")
+def main(cfg: DictConfig) -> None:
+    train(structure_single_arm_config("train", cfg))
 
 
 if __name__ == "__main__":

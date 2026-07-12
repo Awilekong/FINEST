@@ -1,9 +1,11 @@
-import argparse
 import csv
 import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
+
+import hydra
+from omegaconf import DictConfig
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -20,6 +22,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
 from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
+from dexjoco.training.single_arm_insert_config import structure_single_arm_config
 from train_single_arm_insert_sb3 import make_vec_env
 
 
@@ -38,6 +41,21 @@ def _load_params(run_dir: Path) -> dict[str, Any]:
 
 
 def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
+    environment = _environment_config(params)
+    if environment is not None:
+        return {
+            "controller_mode": environment["controller_mode"],
+            "controller_preset": environment["controller_preset"],
+            "gripper_hold_width": environment["gripper_hold_width"],
+            "gripper_stiffness": environment["gripper_stiffness"],
+            "gripper_damping": environment["gripper_damping"],
+            "gripper_force_limit": environment["gripper_force_limit"],
+            "physics_profile": environment["physics_profile"],
+            "safety_profile": environment["safety_profile"],
+            "held_peg_mass": environment["held_peg_mass"],
+            "randomization_config": environment["randomization"],
+            "observation_noise_config": environment["observation_noise"],
+        }
     return {
         "controller_mode": params.get("controller_mode", "mujoco_opspace"),
         "controller_preset": params.get("controller_preset", "current"),
@@ -49,6 +67,11 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "safety_profile": params.get("safety_profile", "current"),
         "held_peg_mass": params.get("held_peg_mass", None),
     }
+
+
+def _environment_config(params: dict[str, Any]) -> dict[str, Any] | None:
+    environment = params.get("environment")
+    return environment if isinstance(environment, dict) else None
 
 
 def _import_recurrent_ppo():
@@ -78,6 +101,8 @@ def _unwrap_env(vec_env) -> Any:
 def _render_frames(env, cameras: Sequence[str]) -> dict[str, np.ndarray]:
     frames = env.render()
     by_camera = {key: frame for key, frame in zip(env.camera_keys, frames)}
+    if "front" not in by_camera and "random_camera" in by_camera:
+        by_camera["front"] = by_camera["random_camera"]
     missing = [camera for camera in cameras if camera not in by_camera]
     if missing:
         raise KeyError(f"Environment did not render requested cameras: {missing}")
@@ -203,7 +228,7 @@ def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
-    algo = params.get("algo", "ppo")
+    algo = params.get("training", {}).get("algo", params.get("algo", "ppo"))
     if algo == "ppo":
         return PPO.load(run_dir / "model.zip", env=env, device=device)
     if algo == "recurrent_ppo":
@@ -222,13 +247,15 @@ def _rollout_trained(
     device: str,
 ) -> list[dict[str, Any]]:
     params = _load_params(run_dir)
+    environment_config = _environment_config(params)
     raw_vec = make_vec_env(
         num_envs=1,
         seed=seed,
         vec_env="dummy",
         camera_keys=cameras,
         render_mode="rgb_array",
-        **_controller_kwargs(params),
+        environment_config=environment_config,
+        **({} if environment_config is not None else _controller_kwargs(params)),
     )
     vec_path = run_dir / "vecnormalize.pkl"
     if vec_path.is_file():
@@ -276,6 +303,7 @@ def _rollout_random(
     cameras: Sequence[str],
     seed: int,
     controller_kwargs: dict[str, Any] | None = None,
+    environment_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     vec = make_vec_env(
         num_envs=1,
@@ -283,7 +311,8 @@ def _rollout_random(
         vec_env="dummy",
         camera_keys=cameras,
         render_mode="rgb_array",
-        **(controller_kwargs or {}),
+        environment_config=environment_config,
+        **({} if environment_config is not None else (controller_kwargs or {})),
     )
     env = vec.envs[0]
     raw_env = _unwrap_env(env)
@@ -341,6 +370,7 @@ def evaluate_checkpoint(
                 cameras=cameras,
                 seed=seed + 10_000,
                 controller_kwargs=_controller_kwargs(params),
+                environment_config=_environment_config(params),
             )
         )
     _write_metrics(output_dir, rows)
@@ -348,27 +378,27 @@ def evaluate_checkpoint(
     return output_dir
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate a single-arm insertion SB3 checkpoint.")
-    parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, default=None)
-    parser.add_argument("--episodes", type=int, default=3)
-    parser.add_argument("--max-steps", type=int, default=None)
-    parser.add_argument("--cameras", default="front,wrist")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--device", default="cpu")
-    parser.add_argument("--no-random", action="store_true")
-    args = parser.parse_args()
-    evaluate_checkpoint(
-        run_dir=args.run_dir,
-        output_dir=args.output_dir,
-        episodes=args.episodes,
-        max_steps=args.max_steps,
-        compare_random=not args.no_random,
-        cameras=_parse_cameras(args.cameras),
-        seed=args.seed,
-        device=args.device,
+def evaluate_from_config(cfg: DictConfig) -> Path:
+    options = cfg.eval
+    if not options.run_dir:
+        raise ValueError("eval.run_dir must point to a training run directory")
+    run_dir = Path(options.run_dir)
+    output_dir = Path(options.output_dir) if options.output_dir else run_dir / "eval"
+    return evaluate_checkpoint(
+        run_dir=run_dir,
+        output_dir=output_dir,
+        episodes=int(options.episodes),
+        max_steps=int(options.max_steps) if options.max_steps is not None else None,
+        compare_random=bool(options.compare_random),
+        cameras=tuple(options.cameras),
+        seed=int(options.seed),
+        device=str(options.device),
     )
+
+
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="eval")
+def main(cfg: DictConfig) -> None:
+    evaluate_from_config(structure_single_arm_config("eval", cfg))
 
 
 if __name__ == "__main__":

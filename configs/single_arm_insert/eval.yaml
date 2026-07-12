@@ -1,0 +1,14 @@
+eval:
+  run_dir: ""
+  output_dir: null
+  episodes: 3
+  max_steps: null
+  cameras: [front, wrist]
+  seed: 0
+  device: cpu
+  compare_random: true
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: "outputs/single_arm_insert_eval/${now:%Y%m%d_%H%M%S}"

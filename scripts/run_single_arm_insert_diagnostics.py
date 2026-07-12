@@ -1,4 +1,3 @@
-import argparse
 import csv
 import json
 import os
@@ -7,7 +6,11 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Sequence
+
+import hydra
+from omegaconf import DictConfig, OmegaConf
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -16,6 +19,7 @@ import numpy as np
 
 from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.training.single_arm_insert_config import structure_single_arm_config
 
 
 METRIC_KEYS = (
@@ -140,6 +144,10 @@ def _make_env(config: dict[str, Any], seed: int):
         gripper_damping=config["gripper_damping"],
         gripper_force_limit=config["gripper_force_limit"],
         physics_profile=config["physics_profile"],
+        safety_profile=config.get("safety_profile", "current"),
+        held_peg_mass=config.get("held_peg_mass"),
+        randomization_config=config.get("randomization_config"),
+        observation_noise_config=config.get("observation_noise_config"),
     )
 
 
@@ -559,7 +567,7 @@ def _load_all_raw_rows(output_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _write_manifest(output_dir: Path, args: argparse.Namespace, phases: Sequence[str], started_at: str) -> dict[str, Any]:
+def _write_manifest(output_dir: Path, args: SimpleNamespace, phases: Sequence[str], started_at: str) -> dict[str, Any]:
     serializable_args = {
         key: str(value) if isinstance(value, Path) else value
         for key, value in vars(args).items()
@@ -733,11 +741,12 @@ def _run_phase(
     return rows
 
 
-def _run_phase_e(output_dir: Path, summaries: list[dict[str, Any]], args: argparse.Namespace, deadline: float) -> None:
+def _run_phase_e(output_dir: Path, summaries: list[dict[str, Any]], args: SimpleNamespace, deadline: float) -> None:
     if time.time() >= deadline:
         return
     from eval_single_arm_insert_sb3 import evaluate_checkpoint
-    from train_single_arm_insert_sb3 import train_from_args
+    from train_single_arm_insert_sb3 import train
+    from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 
     candidates = _select_top_configs(summaries, count=args.phase_e_candidates)
     train_root = output_dir / "phase_E_training"
@@ -746,37 +755,27 @@ def _run_phase_e(output_dir: Path, summaries: list[dict[str, Any]], args: argpar
         if time.time() >= deadline:
             break
         run_dir = train_root / f"candidate_{index:02d}"
-        train_args = [
-            "--total-timesteps",
-            str(args.phase_e_timesteps),
-            "--num-envs",
-            str(args.phase_e_num_envs),
-            "--n-steps",
-            str(args.phase_e_n_steps),
-            "--batch-size",
-            str(args.phase_e_batch_size),
-            "--device",
-            args.phase_e_device,
-            "--vec-env",
-            args.phase_e_vec_env,
-            "--run-dir",
-            str(run_dir),
-            "--controller-mode",
-            config["controller_mode"],
-            "--controller-preset",
-            config["controller_preset"],
-            "--gripper-hold-width",
-            str(config["gripper_hold_width"]),
-            "--gripper-stiffness",
-            str(config["gripper_stiffness"]),
-            "--gripper-damping",
-            str(config["gripper_damping"]),
-            "--gripper-force-limit",
-            str(config["gripper_force_limit"]),
-            "--physics-profile",
-            config["physics_profile"],
-        ]
-        train_from_args(train_args)
+        train_cfg = compose_single_arm_config("train")
+        train_cfg.run.dir = str(run_dir)
+        train_cfg.training.total_timesteps = args.phase_e_timesteps
+        train_cfg.training.max_total_timesteps = args.phase_e_timesteps
+        train_cfg.training.num_envs = args.phase_e_num_envs
+        train_cfg.training.device = args.phase_e_device
+        train_cfg.training.vec_env = args.phase_e_vec_env
+        train_cfg.algorithm.n_steps = args.phase_e_n_steps
+        train_cfg.algorithm.batch_size = args.phase_e_batch_size
+        for key, value in args.environment_config.items():
+            OmegaConf.update(train_cfg.environment, key, value, merge=True)
+        train_cfg.environment.controller_mode = config["controller_mode"]
+        train_cfg.environment.controller_preset = config["controller_preset"]
+        train_cfg.environment.gripper_hold_width = config["gripper_hold_width"]
+        train_cfg.environment.gripper_stiffness = config["gripper_stiffness"]
+        train_cfg.environment.gripper_damping = config["gripper_damping"]
+        train_cfg.environment.gripper_force_limit = config["gripper_force_limit"]
+        train_cfg.environment.physics_profile = config["physics_profile"]
+        train_cfg.eval_video.enabled = False
+        train_cfg.wandb.mode = "disabled"
+        train(train_cfg)
         evaluate_checkpoint(
             run_dir=run_dir,
             output_dir=run_dir / "eval",
@@ -789,30 +788,7 @@ def _run_phase_e(output_dir: Path, summaries: list[dict[str, Any]], args: argpar
         )
 
 
-def run_diagnostics_from_args(argv: Sequence[str] | None = None) -> Path:
-    parser = argparse.ArgumentParser(description="Run long-horizon single-arm insertion diagnostics.")
-    parser.add_argument("--output-dir", type=Path, default=Path("logs") / "single_arm_insert_diagnostics")
-    parser.add_argument("--doc-path", type=Path, default=None)
-    parser.add_argument("--phases", default="A,B,C,D")
-    parser.add_argument("--episodes", type=int, default=3)
-    parser.add_argument("--steps", type=int, default=200)
-    parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--policies", default="zero,random,scripted")
-    parser.add_argument("--parallel-workers", type=int, default=1)
-    parser.add_argument("--max-hours", type=float, default=20.0)
-    parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--phase-e-candidates", type=int, default=2)
-    parser.add_argument("--phase-e-timesteps", type=int, default=250_000)
-    parser.add_argument("--phase-e-num-envs", type=int, default=16)
-    parser.add_argument("--phase-e-n-steps", type=int, default=128)
-    parser.add_argument("--phase-e-batch-size", type=int, default=512)
-    parser.add_argument("--phase-e-vec-env", choices=("dummy", "subproc"), default="subproc")
-    parser.add_argument("--phase-e-device", default="cpu")
-    parser.add_argument("--phase-e-eval-episodes", type=int, default=20)
-    parser.add_argument("--phase-e-eval-steps", type=int, default=500)
-    parser.add_argument("--phase-e-eval-seed", type=int, default=50_000)
-    args = parser.parse_args(argv)
-
+def _run_diagnostics(args: SimpleNamespace) -> Path:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     doc_path = args.doc_path or args.output_dir / "process.md"
     phases = tuple(phase.upper() for phase in _parse_csv(args.phases))
@@ -839,6 +815,13 @@ def run_diagnostics_from_args(argv: Sequence[str] | None = None) -> Path:
             _write_process_doc(doc_path, manifest, summaries)
             continue
         configs = _phase_configs(phase, summaries)
+        for config in configs:
+            config.update(
+                safety_profile=args.environment_config["safety_profile"],
+                held_peg_mass=args.environment_config["held_peg_mass"],
+                randomization_config=args.environment_config["randomization"],
+                observation_noise_config=args.environment_config["observation_noise"],
+            )
         rows = _run_phase(
             args.output_dir,
             phase,
@@ -857,8 +840,38 @@ def run_diagnostics_from_args(argv: Sequence[str] | None = None) -> Path:
     return args.output_dir
 
 
-def main() -> None:
-    run_diagnostics_from_args()
+def run_diagnostics(cfg: DictConfig) -> Path:
+    options = cfg.diagnostics
+    phase_e = cfg.phase_e_train
+    args = SimpleNamespace(
+        output_dir=Path(options.output_dir),
+        doc_path=Path(options.doc_path) if options.doc_path else None,
+        phases=tuple(options.phases),
+        episodes=int(options.episodes),
+        steps=int(options.steps),
+        seeds=",".join(str(value) for value in options.seeds),
+        policies=tuple(options.policies),
+        parallel_workers=int(options.parallel_workers),
+        max_hours=float(options.max_hours),
+        resume=bool(options.resume),
+        phase_e_candidates=int(options.phase_e_candidates),
+        phase_e_timesteps=int(phase_e.total_timesteps),
+        phase_e_num_envs=int(phase_e.num_envs),
+        phase_e_n_steps=int(phase_e.n_steps),
+        phase_e_batch_size=int(phase_e.batch_size),
+        phase_e_vec_env=str(phase_e.vec_env),
+        phase_e_device=str(phase_e.device),
+        phase_e_eval_episodes=int(options.phase_e_eval_episodes),
+        phase_e_eval_steps=int(options.phase_e_eval_steps),
+        phase_e_eval_seed=int(options.phase_e_eval_seed),
+        environment_config=OmegaConf.to_container(cfg.environment, resolve=True),
+    )
+    return _run_diagnostics(args)
+
+
+@hydra.main(version_base="1.3", config_path="../configs/single_arm_insert", config_name="diagnostics")
+def main(cfg: DictConfig) -> None:
+    run_diagnostics(structure_single_arm_config("diagnostics", cfg))
 
 
 if __name__ == "__main__":

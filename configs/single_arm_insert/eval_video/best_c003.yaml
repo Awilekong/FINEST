@@ -1,0 +1,10 @@
+enabled: true
+every_timesteps: 1000000
+max_evaluations: 30
+episodes: 1
+max_steps: 500
+cameras: [front, wrist]
+seed: 100000
+device: cpu
+compare_random: false
+

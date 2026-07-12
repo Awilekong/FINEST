@@ -6,14 +6,30 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import numpy as np
+from omegaconf import OmegaConf
 
 from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 
 
 def _make_env(seed=0):
     config = CONFIG_MAPPING["bimanual_assembly_single"]()
     return config.get_environment(policy_mode=True, render_mode="rgb_array", seed=seed)
+
+
+def _configured_env(seed=0, mutate=None):
+    cfg = compose_single_arm_config("train").environment
+    cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
+    if mutate is not None:
+        mutate(cfg)
+    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode=None,
+        seed=seed,
+        randomization_config=OmegaConf.to_container(cfg.randomization, resolve=True),
+        observation_noise_config=OmegaConf.to_container(cfg.observation_noise, resolve=True),
+    )
 
 
 def _base(env):
@@ -530,6 +546,104 @@ def test_success_pose_uses_isaaclab_base_frame():
         env.close()
 
 
+def test_yaml_reset_randomization_can_be_disabled():
+    def disable(cfg):
+        for item in cfg.randomization.reset.values():
+            item.enabled = False
+        cfg.observation_noise.enabled = False
+
+    env = _configured_env(seed=53, mutate=disable)
+    try:
+        env.reset(seed=53)
+        base = _base(env)
+        assert base.delta_h == 0.0
+        assert np.allclose(base._data.xpos[base._socket_body_id][:2], base._socket_init_pos[:2])
+        assert np.allclose(base._fixed_pos_obs_noise, 0.0)
+    finally:
+        env.close()
+
+
+def test_yaml_dynamics_randomization_scales_peg_and_socket_mass():
+    def fixed_double_mass(cfg):
+        cfg.randomization.dynamics.enabled = True
+        cfg.randomization.dynamics.mass_scale_range = [2.0, 2.0]
+
+    env = _configured_env(seed=59, mutate=fixed_double_mass)
+    try:
+        base = _base(env)
+        env.reset(seed=59)
+        assert np.isclose(base._model.body_mass[base._peg_body_id], 2.0 * base._peg_mass0)
+        assert np.isclose(base._model.body_mass[base._socket_body_id], 2.0 * base._socket_mass0)
+    finally:
+        env.close()
+
+
+def test_yaml_socket_position_randomization_applies_z_offset():
+    def fixed_socket_z(cfg):
+        cfg.randomization.reset.socket_position.low = [0.0, 0.0, 0.01]
+        cfg.randomization.reset.socket_position.high = [0.0, 0.0, 0.01]
+        cfg.randomization.reset.table_height.enabled = False
+
+    env = _configured_env(seed=60, mutate=fixed_socket_z)
+    try:
+        env.reset(seed=60)
+        base = _base(env)
+        assert np.isclose(base._data.xpos[base._socket_body_id][2], base._socket_body_z0 + 0.01)
+    finally:
+        env.close()
+
+
+def test_episode_bias_persists_and_step_noise_resamples():
+    def enable_noise(cfg):
+        field = cfg.observation_noise.socket_position
+        field.enabled = True
+        field.episode_bias_std = [0.01, 0.01, 0.01]
+        field.step_noise_std = [0.005, 0.005, 0.005]
+
+    env = _configured_env(seed=61, mutate=enable_noise)
+    try:
+        env.reset(seed=61)
+        base = _base(env)
+        episode_bias = base._observation_episode_bias["socket_position"].copy()
+        first_step_noise = base._observation_step_noise["socket_position"].copy()
+        env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        assert np.array_equal(base._observation_episode_bias["socket_position"], episode_bias)
+        assert not np.array_equal(base._observation_step_noise["socket_position"], first_step_noise)
+    finally:
+        env.close()
+
+
+def test_grouped_observation_noise_targets_only_its_observation_slice():
+    def enable_all(cfg):
+        for field in cfg.observation_noise.values():
+            if hasattr(field, "enabled"):
+                field.enabled = True
+
+    env = _configured_env(seed=67, mutate=enable_all)
+    try:
+        env.reset(seed=67)
+        base = _base(env)
+        clean = base._clean_observation()
+        base._observation_episode_bias["socket_position"][:] = [0.01, 0.0, 0.0]
+        base._observation_episode_bias["fingertip_position"][:] = [0.02, 0.0, 0.0]
+        base._observation_episode_bias["fingertip_orientation"][:] = [0.0, 0.0, 0.1]
+        base._observation_episode_bias["linear_velocity"][:] = [0.03, 0.0, 0.0]
+        base._observation_episode_bias["angular_velocity"][:] = [0.04, 0.0, 0.0]
+        base._observation_episode_bias["previous_action"][:] = [0.05] * 6
+        for value in base._observation_step_noise.values():
+            value[:] = 0.0
+
+        noisy = base._compute_observation()
+        assert np.isclose(noisy[0] - clean[0], 0.01)
+        assert np.isclose(noisy[7] - clean[7], 0.03)
+        assert np.isclose(noisy[10] - clean[10], 0.04)
+        assert np.allclose(noisy[13:19] - clean[13:19], 0.05)
+        assert np.isclose(np.linalg.norm(noisy[3:7]), 1.0)
+        assert not np.allclose(noisy[3:7], clean[3:7])
+    finally:
+        env.close()
+
+
 def main():
     test_asset_geometry_matches_isaaclab_one_point_five_scale()
     test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame()
@@ -548,6 +662,11 @@ def main():
     test_scripted_insert_does_not_eject_physical_grasp()
     test_reward_increases_for_near_success_geometry()
     test_success_pose_uses_isaaclab_base_frame()
+    test_yaml_reset_randomization_can_be_disabled()
+    test_yaml_dynamics_randomization_scales_peg_and_socket_mass()
+    test_yaml_socket_position_randomization_applies_z_offset()
+    test_episode_bias_persists_and_step_noise_resamples()
+    test_grouped_observation_noise_targets_only_its_observation_slice()
 
 
 if __name__ == "__main__":

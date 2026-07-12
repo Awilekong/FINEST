@@ -158,7 +158,7 @@ python scripts/eval_single_arm_insert_matrix_video.py --help
 
 不要提交以下内容到仓库：
 
-- 训练日志和 TensorBoard 文件。
+- 训练日志和 WandB offline run 目录。
 - SB3 模型检查点、模型权重、临时快照。
 - 策略执行视频、评估视频、矩阵拼接视频。
 - 数据集、缓存、仿真输出目录。

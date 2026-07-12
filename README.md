@@ -141,6 +141,8 @@ MUJOCO_GL=egl python scripts/test_headless_envs.py
 
 这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
 
+单臂 PPO 的 Hydra 配置、随机化、观测噪声、WandB 和续训方式见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)。
+
 ## 后续整理事项
 
 当前仓库已经从原 DexJoCo 中裁剪出 InsertJoco 的核心部分，但还不是完全清理后的发布状态。后续建议继续处理：

@@ -10,12 +10,15 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import numpy as np
+import torch.nn as nn
 import yaml
+from omegaconf import OmegaConf
 
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 
 import train_single_arm_insert_sb3 as train_script
-from train_single_arm_insert_sb3 import build_model, make_vec_env, train_from_args
+from train_single_arm_insert_sb3 import build_model, make_vec_env, train
 from eval_single_arm_insert_sb3 import evaluate_checkpoint
 
 
@@ -24,6 +27,24 @@ def _raw_env_from_dummy_vec(vec_env):
     while hasattr(env, "env"):
         env = env.env
     return env
+
+
+def _tiny_config(run_dir: Path, total_timesteps: int = 32):
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_readonly(cfg, False)
+    cfg.run.dir = str(run_dir)
+    cfg.training.total_timesteps = total_timesteps
+    cfg.training.max_total_timesteps = total_timesteps
+    cfg.training.num_envs = 1
+    cfg.training.vec_env = "dummy"
+    cfg.training.device = "cpu"
+    cfg.algorithm.n_steps = 8
+    cfg.algorithm.batch_size = 8
+    cfg.algorithm.n_epochs = 1
+    cfg.checkpoint.every_timesteps = 8
+    cfg.eval_video.enabled = False
+    cfg.wandb.mode = "disabled"
+    return cfg
 
 
 def test_success_does_not_terminate_episode():
@@ -48,72 +69,29 @@ def test_success_does_not_terminate_episode():
 def test_sb3_tiny_learn_saves_model_and_vecnormalize():
     with tempfile.TemporaryDirectory() as tmpdir:
         run_dir = Path(tmpdir) / "run"
-        train_from_args(
-            [
-                "--total-timesteps",
-                "32",
-                "--num-envs",
-                "1",
-                "--n-steps",
-                "8",
-                "--batch-size",
-                "8",
-                "--n-epochs",
-                "1",
-                "--device",
-                "cpu",
-                "--vec-env",
-                "dummy",
-                "--run-dir",
-                str(run_dir),
-                "--controller-mode",
-                "isaaclab_jt",
-                "--controller-preset",
-                "isaaclab_default",
-                "--gripper-hold-width",
-                "0.0",
-                "--safety-profile",
-                "tail_safe",
-                "--held-peg-mass",
-                "0.064125",
-            ]
-        )
+        cfg = _tiny_config(run_dir)
+        cfg.environment.controller_mode = "isaaclab_jt"
+        cfg.environment.controller_preset = "isaaclab_default"
+        train(cfg)
         assert (run_dir / "model.zip").is_file()
         assert (run_dir / "vecnormalize.pkl").is_file()
         assert (run_dir / "params.yaml").is_file()
         with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
-        assert params["controller_mode"] == "isaaclab_jt"
-        assert params["controller_preset"] == "isaaclab_default"
-        assert params["gripper_hold_width"] == 0.0
-        assert params["safety_profile"] == "tail_safe"
-        assert params["held_peg_mass"] == 0.064125
+        assert params["environment"]["controller_mode"] == "isaaclab_jt"
+        assert params["environment"]["controller_preset"] == "isaaclab_default"
+        assert params["environment"]["gripper_hold_width"] == 0.0
+        assert params["environment"]["safety_profile"] == "tail_safe"
+        assert params["environment"]["held_peg_mass"] == 0.064125
 
 
 def test_train_defaults_to_cpu_device():
     with tempfile.TemporaryDirectory() as tmpdir:
         run_dir = Path(tmpdir) / "run"
-        train_from_args(
-            [
-                "--total-timesteps",
-                "8",
-                "--num-envs",
-                "1",
-                "--n-steps",
-                "8",
-                "--batch-size",
-                "8",
-                "--n-epochs",
-                "1",
-                "--vec-env",
-                "dummy",
-                "--run-dir",
-                str(run_dir),
-            ]
-        )
+        train(_tiny_config(run_dir, total_timesteps=8))
         with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
-        assert params["device"] == "cpu"
+        assert params["training"]["device"] == "cpu"
 
 
 def test_training_vec_env_disables_rendering_by_default():
@@ -132,68 +110,27 @@ def test_training_vec_env_disables_rendering_by_default():
 def test_resume_from_run_dir_loads_model_and_vecnormalize():
     with tempfile.TemporaryDirectory() as tmpdir:
         source_dir = Path(tmpdir) / "source"
-        resumed_dir = Path(tmpdir) / "resumed"
-        common_args = [
-            "--total-timesteps",
-            "8",
-            "--num-envs",
-            "1",
-            "--n-steps",
-            "8",
-            "--batch-size",
-            "8",
-            "--n-epochs",
-            "1",
-            "--device",
-            "cpu",
-            "--vec-env",
-            "dummy",
-        ]
-        train_from_args([*common_args, "--run-dir", str(source_dir)])
+        cfg = _tiny_config(source_dir, total_timesteps=8)
+        train(cfg)
 
         model_path, vec_path = train_script._resolve_resume_paths(source_dir)
         assert model_path == source_dir / "model.zip"
         assert vec_path == source_dir / "vecnormalize.pkl"
 
-        train_from_args(
-            [
-                *common_args,
-                "--run-dir",
-                str(resumed_dir),
-                "--resume-from",
-                str(source_dir),
-            ]
-        )
-        assert (resumed_dir / "model.zip").is_file()
-        assert (resumed_dir / "vecnormalize.pkl").is_file()
-        with (resumed_dir / "params.yaml").open("r", encoding="utf-8") as f:
+        (source_dir / "wandb_run_id.txt").write_text("test-run-id\n", encoding="utf-8")
+        cfg.run.resume = True
+        train(cfg)
+        assert (source_dir / "model.zip").is_file()
+        assert (source_dir / "vecnormalize.pkl").is_file()
+        with (source_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
-        assert params["resume_from"] == str(source_dir)
+        assert params["run"]["resume"] is True
 
 
 def test_eval_checkpoint_writes_metrics_curve_and_videos():
     with tempfile.TemporaryDirectory() as tmpdir:
         run_dir = Path(tmpdir) / "run"
-        train_from_args(
-            [
-                "--total-timesteps",
-                "32",
-                "--num-envs",
-                "1",
-                "--n-steps",
-                "8",
-                "--batch-size",
-                "8",
-                "--n-epochs",
-                "1",
-                "--device",
-                "cpu",
-                "--vec-env",
-                "dummy",
-                "--run-dir",
-                str(run_dir),
-            ]
-        )
+        train(_tiny_config(run_dir))
 
         eval_dir = run_dir / "eval"
         evaluate_checkpoint(
@@ -231,37 +168,15 @@ def test_train_eval_video_callback_writes_fractional_videos():
         run_dir = Path(tmpdir) / "run"
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            train_from_args(
-                [
-                    "--total-timesteps",
-                    "16",
-                    "--num-envs",
-                    "1",
-                    "--n-steps",
-                    "8",
-                    "--batch-size",
-                    "8",
-                    "--n-epochs",
-                    "1",
-                    "--device",
-                    "cpu",
-                    "--vec-env",
-                    "dummy",
-                    "--run-dir",
-                    str(run_dir),
-                    "--eval-video",
-                    "--eval-video-intervals",
-                    "2",
-                    "--eval-video-episodes",
-                    "1",
-                    "--eval-video-max-steps",
-                    "2",
-                    "--eval-video-cameras",
-                    "front",
-                    "--eval-video-device",
-                    "cpu",
-                ]
-            )
+            cfg = _tiny_config(run_dir, total_timesteps=16)
+            cfg.eval_video.enabled = True
+            cfg.eval_video.every_timesteps = 8
+            cfg.eval_video.max_evaluations = 2
+            cfg.eval_video.episodes = 1
+            cfg.eval_video.max_steps = 2
+            cfg.eval_video.cameras = ["front"]
+            cfg.eval_video.device = "cpu"
+            train(cfg)
 
         eval_dirs = sorted((run_dir / "eval_videos").glob("step_*"))
         assert eval_dirs
@@ -272,8 +187,8 @@ def test_train_eval_video_callback_writes_fractional_videos():
         assert "[eval-video] done" in eval_log
         with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
-        assert params["eval_video"] is True
-        assert params["eval_video_intervals"] == 2
+        assert params["eval_video"]["enabled"] is True
+        assert params["eval_video"]["max_evaluations"] == 2
 
 
 def test_recurrent_ppo_model_can_be_constructed():
@@ -286,9 +201,29 @@ def test_recurrent_ppo_model_can_be_constructed():
             n_steps=8,
             batch_size=8,
             n_epochs=1,
-            tensorboard_log=None,
         )
         assert model.__class__.__name__ == "RecurrentPPO"
+    finally:
+        env.close()
+
+
+def test_policy_network_architecture_comes_from_yaml_config():
+    env = make_vec_env(num_envs=1, seed=6, vec_env="dummy")
+    try:
+        model = build_model(
+            env=env,
+            device="cpu",
+            n_steps=8,
+            batch_size=8,
+            n_epochs=1,
+            policy_config={
+                "activation": "relu",
+                "actor_layers": [32, 16],
+                "critic_layers": [24, 12],
+            },
+        )
+        assert model.policy_kwargs["activation_fn"] is nn.ReLU
+        assert model.policy_kwargs["net_arch"] == {"pi": [32, 16], "vf": [24, 12]}
     finally:
         env.close()
 
@@ -302,6 +237,7 @@ def main():
     test_eval_checkpoint_writes_metrics_curve_and_videos()
     test_train_eval_video_callback_writes_fractional_videos()
     test_recurrent_ppo_model_can_be_constructed()
+    test_policy_network_architecture_comes_from_yaml_config()
 
 
 if __name__ == "__main__":
