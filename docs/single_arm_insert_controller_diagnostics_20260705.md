@@ -88,7 +88,7 @@
 
 测试条件：
 
-- checkpoint：`logs/single_arm_insert_sb3/best_c003_5m_64env_20260705_112735/eval_videos/step_004718592/checkpoint`
+- checkpoint：已归档的 2026-07-05 实验 checkpoint（当前工作流不再兼容）
 - rollout：single-process `DummyVecEnv`，stochastic policy
 - controller：`mujoco_opspace`
 - controller preset：`current`
@@ -136,19 +136,4 @@
 3. 默认 CPU：SB3 训练脚本和正式 shell 入口默认使用 `device=cpu`，避免 MLP PPO 在 GPU 上触发 SB3 warning 和低效调度。仍可通过 `DEVICE=cuda` 显式覆盖。
 4. eval-video 日志：每次 eval video 会打印 `[eval-video] start ...` 和 `[eval-video] done ... elapsed_sec=...`，用于区分“正在写评估视频”和“训练卡死”。
 
-正式入口示例：
-
-```bash
-bash scripts/train_single_arm_insert_best_c003.sh
-```
-
-从旧 run 的最新 checkpoint 继续训练示例：
-
-```bash
-RESUME_FROM=logs/single_arm_insert_sb3/best_c003_5m_64env_20260705_112735 \
-RUN_DIR=logs/single_arm_insert_sb3/resume_tail_safe_$(date +%Y%m%d_%H%M%S) \
-TOTAL_TIMESTEPS=1000000 \
-bash scripts/train_single_arm_insert_best_c003.sh
-```
-
-> 以上为 2026-07-05 的历史 argparse 接口。当前训练、评估和续训已迁移到 Hydra/OmegaConf 与 WandB，最新命令和原地续训约束见 `docs/single_arm_insert_hydra_wandb.md`。
+> 本节记录的是 2026-07-05 已废弃的 argparse/旧 checkpoint 流程，不再提供可执行命令。当前训练、评估和原地续训方式见 `docs/single_arm_insert_hydra_wandb.md`。

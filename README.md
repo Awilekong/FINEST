@@ -141,7 +141,7 @@ MUJOCO_GL=egl python scripts/test_headless_envs.py
 
 这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
 
-单臂 PPO 的 Hydra 配置、随机化、观测噪声、WandB 和续训方式见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)。
+单臂 PPO 只使用 `configs/single_arm_insert/environment.yaml`、`train.yaml` 和 `eval.yaml`；随机化、观测噪声、WandB 和续训方式见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)。
 
 ## 后续整理事项
 

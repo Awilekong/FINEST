@@ -1,14 +1,20 @@
 # 单臂插孔 Hydra 与 WandB 配置
 
-单臂 SB3 工作流统一使用 `configs/single_arm_insert/` 下的 Hydra YAML。正式配置由 `train.yaml` 组合 `environment/best_c003.yaml`、`eval_video/best_c003.yaml` 和 `wandb/offline.yaml`。
+单臂 SB3 工作流统一使用 `configs/single_arm_insert/` 下的三个 Hydra YAML：
+
+- `environment.yaml`：环境、控制器、reset/视觉/动力学随机化和观测噪声。
+- `train.yaml`：PPO、网络、归一化、checkpoint、评估视频、WandB 和续训。
+- `eval.yaml`：普通评估、矩阵评估、controller sweep、diagnostics 和 Phase E。
+
+`train.yaml` 和 `eval.yaml` 都通过 Hydra defaults 组合 `environment.yaml`，环境参数只维护一份。
 
 ## 训练与覆盖参数
 
 ```bash
-bash scripts/train_single_arm_insert_best_c003.sh
+bash scripts/train_single_arm_insert.sh
 
 # Hydra override 示例
-bash scripts/train_single_arm_insert_best_c003.sh \
+bash scripts/train_single_arm_insert.sh \
   training.total_timesteps=1000000 \
   training.max_total_timesteps=1000000 \
   environment.randomization.dynamics.enabled=true
@@ -55,10 +61,9 @@ python scripts/run_single_arm_insert_diagnostics.py diagnostics.phases='[A,B]'
 
 ```bash
 RESUME_FROM=logs/single_arm_insert_sb3/<run> \
-bash scripts/train_single_arm_insert_best_c003.sh \
+bash scripts/train_single_arm_insert.sh \
   training.total_timesteps=1000000 \
   training.max_total_timesteps=1000000
 ```
 
-追加步数、device、checkpoint 和评估配置可以覆盖。每次成功续训的配置保存在 `config_history/`。重构前没有 WandB ID 的旧 checkpoint 仍可评估，但不能续训。
-
+追加步数、device、checkpoint 和评估配置可以覆盖。每次成功续训的配置保存在 `config_history/`。训练、续训和评估只支持当前 Hydra 训练器生成的嵌套 `params.yaml`；旧 flat checkpoint 不再兼容。

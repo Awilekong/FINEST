@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Core Python code lives in `dexjoco/dexjoco/`. MuJoCo environments, controllers, rendering, and XML assets are under `sim/`; task registration and policy-facing adapters are under `tasks/`; reusable training configuration and logging helpers are under `training/`. Repository-level experiment YAML belongs in `configs/`, with the single-arm insertion workflow in `configs/single_arm_insert/`. Executable training, evaluation, diagnostics, conversion, and smoke-test scripts live in `scripts/`. Keep design notes and workflow documentation in `docs/`. The separate `dexjoco-data-converter/` package owns Zarr and LeRobot conversion code.
+Core Python code lives in `dexjoco/dexjoco/`. MuJoCo environments, controllers, rendering, and XML assets are under `sim/`; task registration and policy-facing adapters are under `tasks/`; reusable training configuration and logging helpers are under `training/`. The single-arm workflow has exactly three configs in `configs/single_arm_insert/`: `environment.yaml`, `train.yaml`, and `eval.yaml`. Executable training, evaluation, diagnostics, conversion, and smoke-test scripts live in `scripts/`. Keep design notes and workflow documentation in `docs/`. The separate `dexjoco-data-converter/` package owns Zarr and LeRobot conversion code.
 
 ## Build, Test, and Development Commands
 
@@ -13,6 +13,7 @@ Create the supported environment with `conda env create -f environment-dexjoco.y
 - `MUJOCO_GL=egl python scripts/test_headless_envs.py`: verify headless rendering.
 - `pytest -q scripts/test_single_arm_insert_*.py`: run the single-arm RL regression suite.
 - `python scripts/train_single_arm_insert_sb3.py --cfg job --resolve`: inspect the resolved Hydra training configuration without starting training.
+- `bash scripts/train_single_arm_insert.sh`: start the configured single-arm PPO training workflow.
 - `ruff check dexjoco/dexjoco scripts`: run Python static checks.
 
 ## Coding Style & Naming Conventions
