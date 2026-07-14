@@ -20,6 +20,7 @@ __all__ = [
     "OBSERVED_SOCKET_COLOR",
     "TRUE_SOCKET_COLOR",
     "PolicyVideoOverlay",
+    "add_socket_markers_to_scene",
     "close_writers",
     "metric_row",
     "open_writers",
@@ -201,6 +202,31 @@ def socket_markers(
             "rgba": np.asarray(OBSERVED_SOCKET_COLOR, dtype=np.float32) / 255.0,
         },
     )
+
+
+def add_socket_markers_to_scene(
+    scene: mujoco.MjvScene,
+    *,
+    true_position: np.ndarray,
+    observed_position: np.ndarray,
+) -> None:
+    """Append the shared socket marker descriptions to an MjvScene."""
+    markers = socket_markers(
+        true_position=true_position,
+        observed_position=observed_position,
+    )
+    if scene.ngeom + len(markers) > scene.maxgeom:
+        raise RuntimeError(f"Ran out of geoms. maxgeom: {scene.maxgeom}")
+    for marker in markers:
+        mujoco.mjv_initGeom(
+            scene.geoms[scene.ngeom],
+            marker["type"],
+            marker["size"],
+            np.asarray(marker["pos"], dtype=np.float64),
+            np.eye(3, dtype=np.float64).reshape(9),
+            marker["rgba"],
+        )
+        scene.ngeom += 1
 
 
 def metric_row(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import sys
 import inspect
 from pathlib import Path
@@ -21,12 +22,16 @@ from dexjoco.training.gpu_video import (  # noqa: E402
     ReplayState,
     _torch_device,
     _validate_observation_device,
+    _restore_replay_frame,
+    atomic_video_writer,
     episode_reset_keys,
     freeze_active_worlds,
     initial_recurrent_state,
+    render_gpu_video_artifacts,
     rollout_policy_on_gpu,
     select_render_trajectories,
     validate_gpu_video_task,
+    video_artifact_paths,
 )
 from dexjoco.sim.mjx.single_arm_insert import (  # noqa: E402
     GPU_XML_PATH,
@@ -44,6 +49,7 @@ from dexjoco.training.single_arm_insert_config import (  # noqa: E402
 )
 from dexjoco.training.single_arm_insert_visualization import (  # noqa: E402
     EVAL_METRIC_FIELDS,
+    add_socket_markers_to_scene,
 )
 
 
@@ -128,6 +134,166 @@ def test_keypoint_distance_is_zero_for_matching_local_z_axes():
     )
 
     assert distance == pytest.approx(0.0, abs=1.0e-12)
+
+
+def test_mjv_scene_marker_adapter_adds_true_and_observed_spheres():
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    scene = mujoco.MjvScene(model, maxgeom=2)
+
+    add_socket_markers_to_scene(
+        scene,
+        true_position=np.asarray([0.1, 0.2, 0.3]),
+        observed_position=np.asarray([0.4, 0.5, 0.6]),
+    )
+
+    assert scene.ngeom == 2
+    assert scene.geoms[0].type == mujoco.mjtGeom.mjGEOM_SPHERE
+    assert scene.geoms[1].type == mujoco.mjtGeom.mjGEOM_SPHERE
+    np.testing.assert_allclose(scene.geoms[0].pos, [0.1, 0.2, 0.3])
+    np.testing.assert_allclose(scene.geoms[1].pos, [0.4, 0.5, 0.6])
+
+
+def test_gpu_artifact_names_match_cpu_and_never_combine_policies(tmp_path):
+    paths = video_artifact_paths(
+        tmp_path,
+        policy_names=("trained", "random"),
+        cameras=("front", "wrist"),
+    )
+
+    assert {path.name for path in paths.values()} == {
+        "trained_front.mp4",
+        "trained_wrist.mp4",
+        "random_front.mp4",
+        "random_wrist.mp4",
+    }
+    assert all("combined" not in path.name for path in paths.values())
+    assert all("trained_vs_random" not in path.name for path in paths.values())
+
+
+class _RecordingVideoWriter:
+    def __init__(self, path, *, fail_close=False):
+        self.path = Path(path)
+        self.fail_close = fail_close
+        self.frames = []
+
+    def append_data(self, frame):
+        self.frames.append(np.asarray(frame))
+
+    def close(self):
+        self.path.write_bytes(b"encoded")
+        if self.fail_close:
+            raise RuntimeError("encode close failed")
+
+
+def test_atomic_video_writer_replaces_only_after_successful_close(
+    monkeypatch, tmp_path
+):
+    import imageio.v2 as imageio
+
+    opened = []
+
+    def open_writer(path, *, fps):
+        opened.append((Path(path), fps))
+        return _RecordingVideoWriter(path)
+
+    monkeypatch.setattr(imageio, "get_writer", open_writer)
+    final_path = tmp_path / "trained_front.mp4"
+
+    with atomic_video_writer(final_path, fps=50) as writer:
+        assert opened == [(tmp_path / "trained_front.tmp.mp4", 50)]
+        assert not final_path.exists()
+        writer.append_data(np.zeros((2, 2, 3), dtype=np.uint8))
+
+    assert final_path.read_bytes() == b"encoded"
+    assert not (tmp_path / "trained_front.tmp.mp4").exists()
+
+
+def test_atomic_video_writer_leaves_no_artifact_when_close_fails(
+    monkeypatch, tmp_path
+):
+    import imageio.v2 as imageio
+
+    monkeypatch.setattr(
+        imageio,
+        "get_writer",
+        lambda path, *, fps: _RecordingVideoWriter(path, fail_close=True),
+    )
+    final_path = tmp_path / "trained_front.mp4"
+
+    with pytest.raises(RuntimeError, match="encode close failed"):
+        with atomic_video_writer(final_path, fps=50):
+            pass
+
+    assert not final_path.exists()
+    assert not (tmp_path / "trained_front.tmp.mp4").exists()
+
+
+def test_atomic_video_writer_cleans_temporary_file_when_open_fails(
+    monkeypatch, tmp_path
+):
+    import imageio.v2 as imageio
+
+    def fail_open(path, *, fps):
+        Path(path).write_bytes(b"partial")
+        raise RuntimeError("encode open failed")
+
+    monkeypatch.setattr(imageio, "get_writer", fail_open)
+    final_path = tmp_path / "trained_front.mp4"
+
+    with pytest.raises(RuntimeError, match="encode open failed"):
+        with atomic_video_writer(final_path, fps=50):
+            pass
+
+    assert not final_path.exists()
+    assert not (tmp_path / "trained_front.tmp.mp4").exists()
+
+
+def test_replay_frame_restores_gpu_state_and_only_forwards_cpu_physics(
+    monkeypatch,
+):
+    model = mujoco.MjModel.from_xml_string(
+        """
+        <mujoco>
+          <worldbody>
+            <body mocap="true"/>
+            <body><freejoint/><geom type="sphere" size="0.01"/></body>
+          </worldbody>
+        </mujoco>
+        """
+    )
+    source = mujoco.MjData(model)
+    source.qpos[:] = [0.1, 0.2, 0.3, 1.0, 0.0, 0.0, 0.0]
+    source.qvel[:] = np.arange(model.nv)
+    source.mocap_pos[:] = [[0.4, 0.5, 0.6]]
+    source.mocap_quat[:] = [[1.0, 0.0, 0.0, 0.0]]
+    source.xfrc_applied[:] = np.arange(model.nbody * 6).reshape(model.nbody, 6)
+    states = ReplayState(
+        qpos=source.qpos[None].copy(),
+        qvel=source.qvel[None].copy(),
+        mocap_pos=source.mocap_pos[None].copy(),
+        mocap_quat=source.mocap_quat[None].copy(),
+        xfrc_applied=source.xfrc_applied[None].copy(),
+    )
+    target = mujoco.MjData(model)
+    original_forward = mujoco.mj_forward
+    forward_calls = []
+
+    def recording_forward(call_model, call_data):
+        forward_calls.append((call_model, call_data))
+        original_forward(call_model, call_data)
+
+    monkeypatch.setattr(mujoco, "mj_forward", recording_forward)
+    monkeypatch.setattr(
+        mujoco,
+        "mj_step",
+        lambda *_args, **_kwargs: pytest.fail("CPU replay must not step"),
+    )
+
+    _restore_replay_frame(model, target, states, 0)
+
+    assert forward_calls == [(model, target)]
+    for name in ReplayState.__dataclass_fields__:
+        np.testing.assert_array_equal(getattr(target, name), getattr(source, name))
 
 
 def test_shared_contact_pool_is_filtered_by_world_before_body_pairs():
@@ -357,6 +523,14 @@ def _rollout(inputs, policy_name):
     )
 
 
+@pytest.fixture(scope="module")
+def gpu_policy_rollouts(gpu_rollout_inputs):
+    return {
+        "trained": _rollout(gpu_rollout_inputs, "trained"),
+        "random": _rollout(gpu_rollout_inputs, "random"),
+    }
+
+
 def _numeric_rows(rows):
     return np.asarray(
         [
@@ -413,11 +587,11 @@ def _actor_field_slice(actor_fields, field):
 
 
 def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
-    gpu_rollout_inputs,
+    gpu_rollout_inputs, gpu_policy_rollouts
 ):
-    trained = _rollout(gpu_rollout_inputs, "trained")
+    trained = gpu_policy_rollouts["trained"]
     trained_repeat = _rollout(gpu_rollout_inputs, "trained")
-    random = _rollout(gpu_rollout_inputs, "random")
+    random = gpu_policy_rollouts["random"]
     random_repeat = _rollout(gpu_rollout_inputs, "random")
 
     assert set(trained.timings) == {
@@ -578,3 +752,67 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
     assert "scripts.train_single_arm_insert_sb3" not in source
     assert "_make_single_env" not in source
     assert source.count("jax.device_get(") == 1
+
+
+def test_real_gpu_artifacts_decode_with_overlay_and_cpu_compatible_outputs(
+    gpu_rollout_inputs, gpu_policy_rollouts, tmp_path
+):
+    import imageio.v2 as imageio
+
+    env, _, _, _ = gpu_rollout_inputs
+    model = env.mj_model
+    original_size = (
+        int(model.vis.global_.offwidth),
+        int(model.vis.global_.offheight),
+    )
+    model.vis.global_.offwidth = 320
+    model.vis.global_.offheight = 240
+    try:
+        result = render_gpu_video_artifacts(
+            gpu_policy_rollouts,
+            model,
+            tmp_path,
+            cameras=("front", "wrist"),
+            overlay_enabled=True,
+            clip_obs=5.0,
+            fps=50,
+        )
+    finally:
+        model.vis.global_.offwidth, model.vis.global_.offheight = original_size
+
+    expected_names = {
+        "trained_front.mp4",
+        "trained_wrist.mp4",
+        "random_front.mp4",
+        "random_wrist.mp4",
+    }
+    assert {Path(path).name for path in result["videos"]} == expected_names
+    assert not list(tmp_path.glob("*.tmp.mp4"))
+    assert not list(tmp_path.glob("*combined*.mp4"))
+    assert not list(tmp_path.glob("trained_vs_random_*.mp4"))
+    for name in expected_names:
+        reader = imageio.get_reader(tmp_path / name)
+        try:
+            frame = reader.get_data(0)
+        finally:
+            reader.close()
+        assert frame.shape == (240, 320, 3)
+        panel = frame[12:218, 82:308]
+        assert float(panel.mean()) < float(frame.mean())
+        assert panel.std() > 10.0
+
+    with (tmp_path / "eval_metrics.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == sum(len(rollout.rows) for rollout in gpu_policy_rollouts.values())
+    assert {row["policy"] for row in rows} == {"trained", "random"}
+    assert (tmp_path / "reward_curve.png").is_file()
+    assert set(result["timings"]) == {
+        "gpu_rollout_seconds",
+        "device_transfer_seconds",
+        "render_seconds",
+        "encode_seconds",
+    }
+    assert all(value >= 0.0 for value in result["timings"].values())
+    assert "mj_step(" not in inspect.getsource(render_gpu_video_artifacts)

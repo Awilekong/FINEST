@@ -1,16 +1,25 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+import os
+from pathlib import Path
 import time
-from typing import Any, Mapping, Sequence, TypeVar
+from typing import Any, Iterator, Mapping, Sequence, TypeVar
 
 import numpy as np
 import torch
 
 from dexjoco.sim.single_arm_insert_contract import ACTOR_FIELD_DIMS
 from dexjoco.training.gpu_evaluation import aggregate_episode_metrics
-from dexjoco.training.single_arm_insert_visualization import metric_row
+from dexjoco.training.single_arm_insert_visualization import (
+    PolicyVideoOverlay,
+    add_socket_markers_to_scene,
+    metric_row,
+    plot_reward_curve,
+    write_metrics,
+)
 
 
 GPU_VIDEO_TASK_VERSION = 2
@@ -32,6 +41,20 @@ class ReplayState:
     mocap_pos: Any
     mocap_quat: Any
     xfrc_applied: Any
+
+
+def _restore_replay_frame(
+    model: Any,
+    data: Any,
+    states: ReplayState,
+    frame_index: int,
+) -> None:
+    """Restore one GPU-produced state and update derived MuJoCo fields."""
+    import mujoco
+
+    for name in ReplayState.__dataclass_fields__:
+        getattr(data, name)[:] = getattr(states, name)[frame_index]
+    mujoco.mj_forward(model, data)
 
 
 @dataclass(frozen=True)
@@ -75,6 +98,51 @@ def select_render_trajectories(
     if not 0 < int(render_episodes) <= len(values):
         raise ValueError("0 < render_episodes <= episodes is required")
     return values[: int(render_episodes)]
+
+
+def video_artifact_paths(
+    output_dir: str | Path,
+    *,
+    policy_names: Sequence[str],
+    cameras: Sequence[str],
+) -> dict[tuple[str, str], Path]:
+    """Return independent CPU-compatible artifact paths per policy and camera."""
+    output_dir = Path(output_dir)
+    invalid = set(policy_names) - {"trained", "random"}
+    if invalid:
+        raise ValueError(f"Unsupported video policies: {sorted(invalid)}")
+    return {
+        (policy_name, camera): output_dir / f"{policy_name}_{camera}.mp4"
+        for policy_name in policy_names
+        for camera in cameras
+    }
+
+
+@contextmanager
+def atomic_video_writer(path: str | Path, *, fps: int) -> Iterator[Any]:
+    """Yield an MP4 writer and publish its output only after a clean close."""
+    import imageio.v2 as imageio
+
+    final_path = Path(path)
+    temporary_path = final_path.with_suffix(".tmp.mp4")
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    final_path.unlink(missing_ok=True)
+    temporary_path.unlink(missing_ok=True)
+    try:
+        writer = imageio.get_writer(temporary_path, fps=int(fps))
+        try:
+            yield writer
+        except BaseException:
+            try:
+                writer.close()
+            except BaseException:
+                pass
+            raise
+        else:
+            writer.close()
+            os.replace(temporary_path, final_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
 def episode_reset_keys(seed: int, episodes: int) -> Any:
@@ -407,3 +475,166 @@ def rollout_policy_on_gpu(
             "device_transfer_seconds": transfer_seconds,
         },
     )
+
+
+_REPLAY_CAMERA_NAMES = {
+    "ego": "front",
+    "random_camera": "front",
+    "top": "top0",
+    "wrist": "handcam_rgb",
+}
+
+
+def _render_policy_camera(
+    *,
+    model: Any,
+    rollout: PolicyRollout,
+    output_path: Path,
+    camera: str,
+    overlay_enabled: bool,
+    clip_obs: float,
+    fps: int,
+) -> tuple[float, float]:
+    import mujoco
+
+    height = int(model.vis.global_.offheight)
+    width = int(model.vis.global_.offwidth)
+    data = mujoco.MjData(model)
+    renderer = mujoco.Renderer(model, height=height, width=width)
+    overlay = (
+        PolicyVideoOverlay(
+            frame_shape=(height, width, 3),
+            clip_obs=float(clip_obs),
+            fps=int(fps),
+        )
+        if overlay_enabled
+        else None
+    )
+    render_seconds = 0.0
+    video_start = time.perf_counter()
+    try:
+        with atomic_video_writer(output_path, fps=int(fps)) as writer:
+            for episode in rollout.episodes:
+                frame_count = len(episode.normalized_wrenches)
+                lengths = {
+                    len(getattr(episode.states, name))
+                    for name in ReplayState.__dataclass_fields__
+                }
+                lengths.update(
+                    {
+                        len(episode.true_socket_positions),
+                        len(episode.observed_socket_positions),
+                        frame_count,
+                    }
+                )
+                if lengths != {frame_count}:
+                    raise ValueError("Captured replay fields must have equal lengths")
+                if overlay is not None:
+                    overlay.reset()
+                for frame_index in range(frame_count):
+                    render_start = time.perf_counter()
+                    _restore_replay_frame(
+                        model,
+                        data,
+                        episode.states,
+                        frame_index,
+                    )
+                    renderer.update_scene(
+                        data,
+                        camera=_REPLAY_CAMERA_NAMES.get(camera, camera),
+                    )
+                    if overlay is not None:
+                        add_socket_markers_to_scene(
+                            renderer.scene,
+                            true_position=episode.true_socket_positions[
+                                frame_index
+                            ],
+                            observed_position=episode.observed_socket_positions[
+                                frame_index
+                            ],
+                        )
+                    frame = renderer.render()
+                    if overlay is not None:
+                        overlay.append_wrench(
+                            episode.normalized_wrenches[frame_index]
+                        )
+                        frame = overlay.apply(frame)
+                    render_seconds += time.perf_counter() - render_start
+                    writer.append_data(frame)
+    finally:
+        renderer.close()
+    elapsed = time.perf_counter() - video_start
+    return render_seconds, max(0.0, elapsed - render_seconds)
+
+
+def render_gpu_video_artifacts(
+    rollouts: Mapping[str, PolicyRollout],
+    model: Any,
+    output_dir: str | Path,
+    *,
+    cameras: Sequence[str] = ("front", "wrist"),
+    overlay_enabled: bool = True,
+    clip_obs: float = 5.0,
+    fps: int = 50,
+) -> dict[str, Any]:
+    """Render captured GPU states without running CPU simulation steps."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    unexpected = set(rollouts) - {"trained", "random"}
+    if unexpected:
+        raise ValueError(f"Unsupported video policies: {sorted(unexpected)}")
+    policy_names = tuple(
+        policy_name
+        for policy_name in ("trained", "random")
+        if policy_name in rollouts
+    )
+    if not policy_names:
+        raise ValueError("At least one trained or random rollout is required")
+    paths = video_artifact_paths(
+        output_dir,
+        policy_names=policy_names,
+        cameras=cameras,
+    )
+
+    render_seconds = 0.0
+    encode_seconds = 0.0
+    for policy_name in policy_names:
+        rollout = rollouts[policy_name]
+        for camera in cameras:
+            rendered, encoded = _render_policy_camera(
+                model=model,
+                rollout=rollout,
+                output_path=paths[(policy_name, camera)],
+                camera=camera,
+                overlay_enabled=overlay_enabled,
+                clip_obs=clip_obs,
+                fps=fps,
+            )
+            render_seconds += rendered
+            encode_seconds += encoded
+
+    rows = [row for policy_name in policy_names for row in rollouts[policy_name].rows]
+    write_metrics(output_dir, rows)
+    plot_reward_curve(output_dir, rows)
+    timings = {
+        "gpu_rollout_seconds": sum(
+            float(rollouts[name].timings["gpu_rollout_seconds"])
+            for name in policy_names
+        ),
+        "device_transfer_seconds": sum(
+            float(rollouts[name].timings["device_transfer_seconds"])
+            for name in policy_names
+        ),
+        "render_seconds": render_seconds,
+        "encode_seconds": encode_seconds,
+    }
+    return {
+        "videos": [str(path) for path in paths.values()],
+        "metrics": str(output_dir / "eval_metrics.csv"),
+        "reward_curve": str(output_dir / "reward_curve.png"),
+        "aggregates": {
+            policy_name: rollouts[policy_name].aggregate
+            for policy_name in policy_names
+        },
+        "timings": timings,
+    }
