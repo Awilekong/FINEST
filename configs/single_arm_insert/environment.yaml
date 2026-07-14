@@ -11,8 +11,10 @@ simulation:
     kernel_cache_dir: /tmp/dexjoco_mjx_warp_cache
     physics:
       noslip_iterations: 0
-      naconmax: 1024
-      naccdmax: 256
+      # Aggregate Warp capacities for each 32 vectorized worlds.  The backend
+      # scales both values with num_envs_per_device.
+      naconmax: 2048
+      naccdmax: 1024
       njmax: 512
 environment:
   task_id: bimanual_assembly_single

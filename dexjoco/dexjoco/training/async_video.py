@@ -56,6 +56,7 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
         for camera in cameras
     }
     records = []
+    compare_random = bool(task["compare_random"])
     try:
         for episode in range(int(task["episodes"])):
             episode_seed = int(task["seed"]) + episode
@@ -67,7 +68,7 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                     environment_config=resolved["environment"],
                     policy_config=resolved["policy"],
                 )()
-                for _ in range(2)
+                for _ in range(2 if compare_random else 1)
             ]
             raw_envs = []
             for env in envs:
@@ -82,9 +83,9 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                 int(metadata["recurrent_hidden_size"]),
             )
             cell = torch.zeros_like(hidden)
-            returns = [0.0, 0.0]
-            finished = [False, False]
-            last_frames = [None, None]
+            returns = [0.0 for _ in envs]
+            finished = [False for _ in envs]
+            last_frames = [None for _ in envs]
             try:
                 for step in range(int(task["max_steps"])):
                     policy_observation = (
@@ -98,10 +99,11 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                             hidden,
                             cell,
                         )
-                    actions = [
-                        action.clamp(-1.0, 1.0).squeeze(0).numpy(),
-                        rng.uniform(-1.0, 1.0, size=6).astype(np.float32),
-                    ]
+                    actions = [action.clamp(-1.0, 1.0).squeeze(0).numpy()]
+                    if compare_random:
+                        actions.append(
+                            rng.uniform(-1.0, 1.0, size=6).astype(np.float32)
+                        )
                     frames_by_policy = []
                     for index, (env, raw_env) in enumerate(zip(envs, raw_envs)):
                         if not finished[index]:
@@ -118,10 +120,13 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                         frames_by_policy.append(last_frames[index])
                     for camera, writer in writers.items():
                         trained = frames_by_policy[0][camera].copy()
-                        random = frames_by_policy[1][camera].copy()
+                        random = (
+                            frames_by_policy[1][camera].copy()
+                            if compare_random
+                            else None
+                        )
                         if bool(task["overlay_enabled"]):
                             trained_image = Image.fromarray(trained)
-                            random_image = Image.fromarray(random)
                             ImageDraw.Draw(trained_image).text(
                                 (12, 12),
                                 f"trained step={step} return={returns[0]:.2f}",
@@ -129,25 +134,31 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                                 stroke_width=1,
                                 stroke_fill=(0, 0, 0),
                             )
-                            ImageDraw.Draw(random_image).text(
-                                (12, 12),
-                                f"random step={step} return={returns[1]:.2f}",
-                                fill=(255, 255, 255),
-                                stroke_width=1,
-                                stroke_fill=(0, 0, 0),
-                            )
                             trained = np.asarray(trained_image)
-                            random = np.asarray(random_image)
+                            if compare_random:
+                                random_image = Image.fromarray(random)
+                                ImageDraw.Draw(random_image).text(
+                                    (12, 12),
+                                    f"random step={step} return={returns[1]:.2f}",
+                                    fill=(255, 255, 255),
+                                    stroke_width=1,
+                                    stroke_fill=(0, 0, 0),
+                                )
+                                random = np.asarray(random_image)
                         combined = (
                             np.concatenate([trained, random], axis=1)
-                            if bool(task["compare_random"])
+                            if compare_random
                             else trained
                         )
                         writer.append_data(combined)
-                    if finished[0]:
+                    if all(finished):
                         break
                 records.append(
-                    {"episode": episode, "trained_return": returns[0], "random_return": returns[1]}
+                    {
+                        "episode": episode,
+                        "trained_return": returns[0],
+                        "random_return": returns[1] if compare_random else None,
+                    }
                 )
             finally:
                 for env in envs:

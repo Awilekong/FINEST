@@ -21,9 +21,37 @@ from dexjoco.sim.mjx.single_arm_insert import (  # noqa: E402
     tacinsert_reward,
     yaw_quaternion,
     combine_socket_noise,
+    default_config,
     select_arm_jacobian,
     select_ik_solution,
 )
+
+
+def test_warp_contact_capacities_scale_with_vectorized_world_count():
+    try:
+        one = default_config(
+            simulation={
+                "gpu": {
+                    "num_envs_per_device": 1,
+                    "physics": {"naconmax": 2048, "naccdmax": 1024},
+                }
+            }
+        )
+    except GpuDependencyError:
+        pytest.skip("GPU dependency environment is not installed")
+    thousand = default_config(
+        simulation={
+            "gpu": {
+                "num_envs_per_device": 1024,
+                "physics": {"naconmax": 2048, "naccdmax": 1024},
+            }
+        }
+    )
+
+    assert one.naconmax == 2048
+    assert one.naccdmax == 1024
+    assert thousand.naconmax == 65536
+    assert thousand.naccdmax == 32768
 
 
 def test_gpu_contract_dimensions_match_configured_cpu_task():

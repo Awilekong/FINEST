@@ -35,8 +35,8 @@ def test_gpu_backend_composes_with_warp_and_multi_gpu_defaults():
     assert cfg.simulation.gpu.num_devices == 4
     assert cfg.simulation.gpu.num_mini_batches == 8
     assert cfg.simulation.gpu.physics.noslip_iterations == 0
-    assert cfg.simulation.gpu.physics.naconmax >= 1024
-    assert cfg.simulation.gpu.physics.naccdmax >= 256
+    assert cfg.simulation.gpu.physics.naconmax >= 2048
+    assert cfg.simulation.gpu.physics.naccdmax >= 1024
 
 
 @pytest.mark.parametrize(

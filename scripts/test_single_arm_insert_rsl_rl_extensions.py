@@ -97,6 +97,10 @@ def test_reward_normalization_tracks_discounted_returns_and_done_reset():
     )
     restored.load_normalization_state_dict(state)
     assert torch.equal(restored.discounted_returns, env.discounted_returns)
+    restored.load_normalization_state_dict(
+        state, restore_discounted_returns=False
+    )
+    assert torch.equal(restored.discounted_returns, torch.zeros(2))
 
 
 def test_atomic_checkpoint_has_no_temporary_file(tmp_path):
@@ -208,3 +212,36 @@ def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
     assert runner.video_manager.restored == {
         "tasks": [{"status": "pending"}]
     }
+
+
+def test_runner_does_not_restore_optimizer_moments_for_legacy_scalar_std(
+    tmp_path,
+):
+    class _Policy:
+        def load_state_dict(self, state):
+            assert "std" in state
+            return True
+
+    class _Optimizer:
+        def load_state_dict(self, state):
+            raise AssertionError(f"legacy optimizer must be reset: {state}")
+
+    runner = DexJocoOnPolicyRunner.__new__(DexJocoOnPolicyRunner)
+    runner.alg = SimpleNamespace(policy=_Policy(), optimizer=_Optimizer())
+    runner.env = SimpleNamespace()
+    runner.video_manager = None
+    runner.logger = SimpleNamespace(last_global_environment_steps=0)
+    runner.cfg = {"global_rollout_size": 16}
+    checkpoint = tmp_path / "legacy.pt"
+    torch.save(
+        {
+            "model_state_dict": {"std": torch.ones(2)},
+            "optimizer_state_dict": {"state": "invalid-for-log-std"},
+            "iter": 0,
+        },
+        checkpoint,
+    )
+
+    runner.load(str(checkpoint))
+
+    assert runner.current_learning_iteration == 1

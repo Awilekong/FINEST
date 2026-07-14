@@ -541,6 +541,15 @@ class TrainingTelemetryCallback(BaseCallback):
         self._last_steps = int(self.num_timesteps)
 
     def _on_rollout_start(self) -> None:
+        self._record_completed_interval()
+
+    def _on_training_end(self) -> None:
+        # SB3 does not invoke another rollout-start hook after the final PPO
+        # update.  Record that interval so benchmark startup/JIT time is not
+        # inflated by one unreported iteration.
+        self._record_completed_interval()
+
+    def _record_completed_interval(self) -> None:
         now = time.monotonic()
         steps = int(self.num_timesteps)
         elapsed = now - self._last_time

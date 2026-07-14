@@ -110,7 +110,7 @@ CPU 验证不是加载 RSL-RL checkpoint。评估器先导出 deployable actor�
 - recurrent RSL-RL minibatch 按环境序列切分，`num_envs_per_device` 必须能被 `num_mini_batches` 整除。
 - 四 GPU 默认一次更新包含约 210 万环境步。改变 GPU 数量或环境数会改变更新次数和 batch 统计，比较实验时必须记录解析后的配置。
 - GPU 当前支持 release YAML 中启用的 reset randomization、socket position noise、wrist tare/EMA、recurrent LayerNorm、观测/奖励归一化、裁剪、W&B 和视频。视觉/动力学 randomization、非 opspace controller 和非 Warp 实现会在配置阶段被拒绝。
-- release profile 使用 `naconmax=1024`、`naccdmax=256`；较小容量在随机策略 smoke 中会触发 Warp broadphase/narrowphase/CCD overflow，不能作为质量或速度证据。
+- release profile 以每 32 个并行 world 的 `naconmax=2048`、`naccdmax=1024` 为基准，按 `num_envs_per_device` 自动扩容；Warp 计数是整个 batch 的聚合值，运行时同时把 active-contact 和 broadphase collision 容量饱和判为无效物理。固定小容量会在大 batch 中静默截断接触，不能作为质量或速度证据。
 
 ## Release 验证清单
 
@@ -124,7 +124,7 @@ python scripts/run_single_arm_insert_gpu_release_gate.py benchmark
 python scripts/run_single_arm_insert_gpu_release_gate.py report
 ```
 
-`contract` 会真实启动 CPU MuJoCo 和 A100 MJX-Warp，在关闭 reset/noise 随机性的固定状态上执行 zero、seeded-random、scripted 三组 50 步轨迹，并把 actor/critic schema、termination、reward RMSE、控制器方程误差和接触统计写入 `contract/cpu_gpu_differential.json`。缺少 GPU 依赖或差分超限会使硬门禁失败。
+`contract` 会真实启动 CPU MuJoCo 和 A100 MJX-Warp，在关闭 reset/noise 随机性的固定状态上执行 zero、seeded-random、scripted 三组 50 步轨迹。硬阈值覆盖 reset joint/末端位置/姿态（0.02 rad、2 mm、2°）、actor 末端位置/姿态（5 mm、5°）、实际施加力矩（5% relative-L2、2 Nm max-abs）、reward/termination、接触数量/穿透和 reset/step 的 Warp contact/collision 容量水位；另用 32+32 个真实随机 reset 样本比较相对孔位分布、可达率和向下姿态。证据写入 `contract/cpu_gpu_differential.json`，缺少 GPU 依赖或任一差分超限都会使硬门禁失败。
 
 quick 使用训练 seeds 0/1/2，并把 CPU/GPU 对齐到同一个约 3.15M 的 GPU rollout 边界。若 GPU 同时落后超过 15 个成功率百分点且 raw return 低于 CPU 的 80%，自动停止。full 续训同一批 runs 到约 30.41M，每个 policy 使用相同的 256 个 CPU-release episode seeds。95% 分层配对 bootstrap 要求 GPU−CPU 成功率下界高于 −5 个百分点、invalid-physics 上界低于 +1 个百分点。
 
@@ -137,4 +137,6 @@ quick 使用训练 seeds 0/1/2，并把 CPU/GPU 对齐到同一个约 3.15M 的 
 - steady-state environment steps/s；
 - GPU 利用率、显存峰值和 invalid-physics rate。
 
-benchmark 会独立运行 CPU 64-env、单 A100 和四 A100 core training，各做三次；每次丢弃前两个迭代并至少累计 300 秒 JSONL steady-state timing。5x 硬判定使用 quick+full 从零到约 30.41M 的完整服务墙钟时间（包括 checkpoint、W&B、全部视频和最终 queue drain），不会复用 core timing 冒充完整服务吞吐。报告中任何 contract、quick、full 或 benchmark 缺失/失败都会保持 `Release ready: no`，失败或中断也会刷新最终报告。短程 smoke test 不构成 5x 或质量无退化结论。
+benchmark 会独立运行 CPU 64-env、单 A100 和四 A100 core training，各做三次。每个 repeat 先用独立校准进程估计迭代时长，再启动一个全新进程，丢弃前两个迭代并连续测量至少 300 秒；启动/JIT 时间单列，失败重试使用新目录，绝不拼接多个进程的 JSONL。manifest 的复用同时绑定 Git revision、工作区差异和完整解析配置，不同 fingerprint 必须换输出目录。5x 硬判定使用 quick+full 从零到约 30.41M 的完整服务墙钟时间（包括 checkpoint、W&B、全部视频和最终 queue drain），不会复用 core timing 冒充完整服务吞吐。报告中任何 contract、quick、full 或 benchmark 缺失/失败都会保持 `Release ready: no`，失败或中断也会刷新最终报告。短程 smoke test 不构成 5x 或质量无退化结论。
+
+2026-07-14 A100 实现验证中，单 GPU 32-env checkpoint/resume 从 4096 续到 8192 global steps 成功；1024-env 单迭代 smoke 为约 6345 steps/s，对应同机 CPU release 64-env smoke 的约 2068 fps（约 3.1x）。离线 W&B、JSONL、TorchScript actor、持久化视频队列和 trained-vs-random MP4 已在同一真实训练进程产出。该数据只证明功能链和加速方向，正式 3-seed 30M non-inferiority 与 3×300 s CPU/1GPU/4GPU release gate 尚未执行，因此仍不得标记 release-ready。

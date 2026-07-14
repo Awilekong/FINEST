@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -38,14 +39,31 @@ class GpuReleaseRunner:
         self.output_dir = (ROOT / str(self.options.output_dir)).resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.manifest = ReleaseManifest(self.output_dir / "manifest.json")
-        self.manifest.data["git_revision"] = self._capture(["git", "rev-parse", "HEAD"])
-        self.manifest.data["hardware"] = {
+        revision = self._capture(["git", "rev-parse", "HEAD"])
+        resolved = resolved_config(cfg)
+        hardware = {
             "platform": platform.platform(),
             "gpus": self._capture(
                 ["nvidia-smi", "--query-gpu=name,uuid", "--format=csv,noheader"]
             ).splitlines(),
         }
-        self.manifest.data["resolved_gpu_release"] = resolved_config(cfg)["gpu_release"]
+        evidence_fingerprint = self._evidence_fingerprint(
+            revision, resolved, hardware
+        )
+        previous_fingerprint = self.manifest.data.get("evidence_fingerprint")
+        has_previous_evidence = bool(
+            self.manifest.data.get("commands") or self.manifest.data.get("stages")
+        )
+        if has_previous_evidence and previous_fingerprint != evidence_fingerprint:
+            raise RuntimeError(
+                "Release output contains evidence from a different Git/config "
+                "fingerprint; use a new gpu_release.output_dir"
+            )
+        self.evidence_fingerprint = evidence_fingerprint
+        self.manifest.data["git_revision"] = revision
+        self.manifest.data["evidence_fingerprint"] = evidence_fingerprint
+        self.manifest.data["hardware"] = hardware
+        self.manifest.data["resolved_config"] = resolved
         self.manifest.save()
 
     def _capture(self, command: list[str]) -> str:
@@ -54,11 +72,63 @@ class GpuReleaseRunner:
         except (OSError, subprocess.CalledProcessError):
             return "unavailable"
 
+    def _untracked_content_digest(self) -> str:
+        digest = hashlib.sha256()
+        try:
+            output = subprocess.check_output(
+                ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+                cwd=ROOT,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return "unavailable"
+        for raw_path in sorted(path for path in output.split(b"\0") if path):
+            digest.update(raw_path + b"\0")
+            path = ROOT / os.fsdecode(raw_path)
+            if path.is_file():
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    def _evidence_fingerprint(
+        self,
+        revision: str,
+        resolved: dict[str, Any],
+        hardware: dict[str, Any],
+    ) -> str:
+        repository_state = {
+            "status": self._capture(["git", "status", "--porcelain=v1"]),
+            "tracked_diff": self._capture(["git", "diff", "--binary", "HEAD"]),
+            "untracked_content_digest": self._untracked_content_digest(),
+        }
+        payload = json.dumps(
+            {
+                "git_revision": revision,
+                "hardware": hardware,
+                "repository_state": repository_state,
+                "resolved_config": resolved,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
     def _run(self, stage: str, command: list[str]) -> float:
         for previous in reversed(self.manifest.data["commands"]):
-            if previous.get("command") == command and previous.get("status") == "passed":
+            if (
+                previous.get("command") == command
+                and previous.get("status") == "passed"
+                and previous.get("evidence_fingerprint")
+                == self.evidence_fingerprint
+            ):
                 return float(previous["duration_seconds"])
-        entry = {"stage": stage, "command": command, "started_at": time.time()}
+        entry = {
+            "stage": stage,
+            "command": command,
+            "evidence_fingerprint": self.evidence_fingerprint,
+            "started_at": time.time(),
+        }
         self.manifest.data["commands"].append(entry)
         self.manifest.save()
         if bool(self.options.dry_run):
@@ -343,12 +413,28 @@ class GpuReleaseRunner:
     @staticmethod
     def _benchmark_metrics(path: Path, warmup_iterations: int) -> dict[str, float | int]:
         if not path.is_file():
-            return {"iterations": 0, "measured_seconds": 0.0, "steps": 0, "steps_per_second": 0.0}
+            return {
+                "iterations": 0,
+                "all_iteration_seconds": 0.0,
+                "measured_seconds": 0.0,
+                "steps": 0,
+                "steps_per_second": 0.0,
+            }
         rows = [
             json.loads(line)
             for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
+        all_iteration_seconds = sum(
+            float(
+                row.get(
+                    "performance/iteration_seconds",
+                    float(row.get("performance/collection_seconds", 0.0))
+                    + float(row.get("performance/learning_seconds", 0.0)),
+                )
+            )
+            for row in rows
+        )
         rows = rows[int(warmup_iterations) :]
         measured_seconds = 0.0
         measured_steps = 0.0
@@ -365,6 +451,7 @@ class GpuReleaseRunner:
             measured_steps += throughput * duration
         return {
             "iterations": len(rows),
+            "all_iteration_seconds": all_iteration_seconds,
             "measured_seconds": measured_seconds,
             "steps": int(round(measured_steps)),
             "steps_per_second": (
@@ -381,8 +468,7 @@ class GpuReleaseRunner:
         seed: int,
         repeat: int,
     ) -> dict[str, float | int]:
-        run_dir = self.output_dir / "benchmark" / label / f"repeat_{repeat}"
-        metrics_path = run_dir / "training_metrics.jsonl"
+        repeat_dir = self.output_dir / "benchmark" / label / f"repeat_{repeat}"
         warmup = int(self.options.benchmark.warmup_iterations)
         required_seconds = float(self.options.benchmark.measured_seconds)
         num_envs = (
@@ -391,53 +477,102 @@ class GpuReleaseRunner:
             else int(self.options.benchmark.gpu_num_envs_per_device) * devices
         )
         rollout_size = num_envs * int(self.cfg.algorithm.n_steps)
-        target_iterations = warmup + 4
-        measurements = self._benchmark_metrics(metrics_path, warmup)
-        for _ in range(6):
-            if float(measurements["measured_seconds"]) >= required_seconds:
-                return measurements
-            observed_iterations = int(measurements["iterations"])
-            observed_seconds = float(measurements["measured_seconds"])
-            if observed_iterations > 0 and observed_seconds > 0.0:
-                seconds_per_iteration = observed_seconds / observed_iterations
-                missing = required_seconds - observed_seconds
-                target_iterations = max(
-                    target_iterations + 1,
-                    warmup
-                    + observed_iterations
-                    + math.ceil(missing / seconds_per_iteration)
-                    + 1,
-                )
-            timesteps = target_iterations * rollout_size
-            has_checkpoint = (
-                (run_dir / "model.zip").is_file()
-                if backend == "cpu"
-                else any(run_dir.glob("model_*.pt"))
-            )
-            self._run(
-                "benchmark",
-                self._train_command(
-                    backend=backend,
-                    seed=seed,
-                    timesteps=timesteps,
-                    run_dir=run_dir,
-                    resume=has_checkpoint,
-                    devices=devices,
-                    services=False,
-                    gpu_envs_per_device=(
-                        int(self.options.benchmark.gpu_num_envs_per_device)
-                        if backend == "gpu"
-                        else None
-                    ),
-                ),
-            )
-            if self.options.dry_run:
-                return measurements
-            measurements = self._benchmark_metrics(metrics_path, warmup)
-        raise RuntimeError(
-            f"{label} repeat {repeat} did not accumulate {required_seconds:g}s "
-            "of post-warmup core timing"
+        calibration_dir = self._benchmark_attempt_dir(
+            repeat_dir / "calibration"
         )
+        calibration_iterations = warmup + 4
+        calibration_wall = self._run(
+            "benchmark",
+            self._train_command(
+                backend=backend,
+                seed=seed,
+                timesteps=calibration_iterations * rollout_size,
+                run_dir=calibration_dir,
+                resume=False,
+                devices=devices,
+                services=False,
+                gpu_envs_per_device=(
+                    int(self.options.benchmark.gpu_num_envs_per_device)
+                    if backend == "gpu"
+                    else None
+                ),
+            ),
+        )
+        calibration = self._benchmark_metrics(
+            calibration_dir / "training_metrics.jsonl", warmup
+        )
+        if self.options.dry_run:
+            return calibration
+        if int(calibration["iterations"]) < 1 or float(
+            calibration["measured_seconds"]
+        ) <= 0.0:
+            raise RuntimeError(f"{label} repeat {repeat} calibration produced no timing")
+        seconds_per_iteration = float(calibration["measured_seconds"]) / int(
+            calibration["iterations"]
+        )
+        measured_iterations = math.ceil(required_seconds / seconds_per_iteration) + 2
+        measurement_dir = self._benchmark_attempt_dir(
+            repeat_dir / "measurement"
+        )
+        measurement_wall = self._run(
+            "benchmark",
+            self._train_command(
+                backend=backend,
+                seed=seed,
+                timesteps=(warmup + measured_iterations) * rollout_size,
+                run_dir=measurement_dir,
+                resume=False,
+                devices=devices,
+                services=False,
+                gpu_envs_per_device=(
+                    int(self.options.benchmark.gpu_num_envs_per_device)
+                    if backend == "gpu"
+                    else None
+                ),
+            ),
+        )
+        measurements = self._benchmark_metrics(
+            measurement_dir / "training_metrics.jsonl", warmup
+        )
+        measurements.update(
+            calibration_wall_seconds=calibration_wall,
+            calibration_startup_compile_seconds=max(
+                0.0,
+                calibration_wall - float(calibration["all_iteration_seconds"]),
+            ),
+            measurement_wall_seconds=measurement_wall,
+            measurement_startup_compile_seconds=max(
+                0.0,
+                measurement_wall - float(measurements["all_iteration_seconds"]),
+            ),
+            continuous_process=True,
+        )
+        if float(measurements["measured_seconds"]) < required_seconds:
+            raise RuntimeError(
+                f"{label} repeat {repeat} continuous measurement lasted only "
+                f"{measurements['measured_seconds']:.1f}s; required {required_seconds:g}s"
+            )
+        return measurements
+
+    def _benchmark_attempt_dir(self, phase_dir: Path) -> Path:
+        """Reuse only a passed attempt; never append across benchmark processes."""
+        for previous in reversed(self.manifest.data["commands"]):
+            if (
+                previous.get("status") != "passed"
+                or previous.get("evidence_fingerprint")
+                != self.evidence_fingerprint
+            ):
+                continue
+            for argument in previous.get("command", []):
+                if not str(argument).startswith("run.dir="):
+                    continue
+                run_dir = Path(str(argument).split("=", 1)[1])
+                if run_dir.parent == phase_dir:
+                    return run_dir
+        attempt = 0
+        while (phase_dir / f"attempt_{attempt}").exists():
+            attempt += 1
+        return phase_dir / f"attempt_{attempt}"
 
     def benchmark(self) -> None:
         if self.manifest.data["stages"].get("benchmark", {}).get("status") == "passed":

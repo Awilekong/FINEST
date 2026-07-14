@@ -190,8 +190,8 @@ class CpuSimulationConfig:
 @dataclass
 class GpuPhysicsConfig:
     noslip_iterations: int = 0
-    naconmax: int = 1024
-    naccdmax: int = 256
+    naconmax: int = 2048
+    naccdmax: int = 1024
     njmax: int = 512
 
 

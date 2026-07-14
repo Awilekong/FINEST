@@ -140,7 +140,13 @@ def test_release_runner_skips_a_previously_passed_identical_command(
     runner = GpuReleaseRunner(cfg)
     command = ["python", "completed.py"]
     runner.manifest.data["commands"].append(
-        {"stage": "quick", "command": command, "status": "passed", "duration_seconds": 12.5}
+        {
+            "stage": "quick",
+            "command": command,
+            "status": "passed",
+            "duration_seconds": 12.5,
+            "evidence_fingerprint": runner.evidence_fingerprint,
+        }
     )
 
     monkeypatch.setattr(
@@ -149,6 +155,43 @@ def test_release_runner_skips_a_previously_passed_identical_command(
     )
 
     assert runner._run("quick", command) == 12.5
+
+
+def test_release_runner_rejects_evidence_from_another_fingerprint(tmp_path):
+    cfg = compose_single_arm_config(
+        "eval", overrides=[f"gpu_release.output_dir={tmp_path}"]
+    )
+    runner = GpuReleaseRunner(cfg)
+    runner.manifest.data["commands"].append(
+        {
+            "stage": "contract",
+            "command": ["python", "old.py"],
+            "status": "passed",
+            "evidence_fingerprint": runner.evidence_fingerprint,
+        }
+    )
+    runner.manifest.data["evidence_fingerprint"] = "stale"
+    runner.manifest.save()
+
+    with pytest.raises(RuntimeError, match="different Git/config fingerprint"):
+        GpuReleaseRunner(cfg)
+
+
+def test_release_fingerprint_changes_with_untracked_content(tmp_path, monkeypatch):
+    cfg = compose_single_arm_config(
+        "eval", overrides=[f"gpu_release.output_dir={tmp_path / 'release'}"]
+    )
+    runner = GpuReleaseRunner(cfg)
+    monkeypatch.setattr(runner, "_untracked_content_digest", lambda: "first")
+    first = runner._evidence_fingerprint(
+        "revision", {"value": 1}, {"gpus": ["A100"]}
+    )
+    monkeypatch.setattr(runner, "_untracked_content_digest", lambda: "second")
+    second = runner._evidence_fingerprint(
+        "revision", {"value": 1}, {"gpus": ["A100"]}
+    )
+
+    assert first != second
 
 
 def test_benchmark_metrics_drop_warmup_and_weight_throughput_by_time(tmp_path):
@@ -165,9 +208,32 @@ def test_benchmark_metrics_drop_warmup_and_weight_throughput_by_time(tmp_path):
     result = GpuReleaseRunner._benchmark_metrics(path, warmup_iterations=2)
 
     assert result["iterations"] == 2
+    assert result["all_iteration_seconds"] == 100
     assert result["measured_seconds"] == 70
     assert result["steps"] == 250
     assert np.isclose(result["steps_per_second"], 250 / 70)
+
+
+def test_benchmark_retry_uses_a_new_process_directory(tmp_path):
+    cfg = compose_single_arm_config(
+        "eval", overrides=[f"gpu_release.output_dir={tmp_path / 'release'}"]
+    )
+    runner = GpuReleaseRunner(cfg)
+    phase = tmp_path / "benchmark" / "measurement"
+    failed = phase / "attempt_0"
+    failed.mkdir(parents=True)
+
+    assert runner._benchmark_attempt_dir(phase) == phase / "attempt_1"
+
+    passed = phase / "attempt_1"
+    runner.manifest.data["commands"].append(
+        {
+            "command": ["python", f"run.dir={passed}"],
+            "status": "passed",
+            "evidence_fingerprint": runner.evidence_fingerprint,
+        }
+    )
+    assert runner._benchmark_attempt_dir(phase) == passed
 
 
 def test_release_runner_writes_failed_report_when_stage_raises(tmp_path, monkeypatch):

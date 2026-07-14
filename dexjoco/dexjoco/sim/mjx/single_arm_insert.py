@@ -208,14 +208,16 @@ def default_config(
     simulation = deepcopy(dict(simulation or {}))
     gpu = dict(simulation.get("gpu", {}))
     physics = dict(gpu.get("physics", {}))
+    num_worlds = max(1, int(gpu.get("num_envs_per_device", 1)))
+    capacity_scale = max(1, (num_worlds + 31) // 32)
     return config_dict.create(
         ctrl_dt=0.02,
         sim_dt=0.002,
         episode_length=500,
         action_repeat=1,
         impl="warp",
-        naconmax=int(physics.get("naconmax", 1024)),
-        naccdmax=int(physics.get("naccdmax", 256)),
+        naconmax=int(physics.get("naconmax", 2048)) * capacity_scale,
+        naccdmax=int(physics.get("naccdmax", 1024)) * capacity_scale,
         njmax=int(physics.get("njmax", 512)),
         environment=environment,
     )
@@ -402,8 +404,76 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
     def _reset_value(self, name: str, default: Mapping[str, Any]) -> Mapping[str, Any]:
         return self._randomization.get(name, default)
 
+    def _solve_ik_to_site_pose(
+        self, data: Any, target_pos: Any, target_quat: Any
+    ) -> tuple[Any, Any, Any]:
+        """Match the CPU reset's damped-least-squares IK branch from HOME_QPOS."""
+
+        def pose_error(current_data: Any) -> tuple[Any, Any]:
+            position_error = (
+                target_pos - current_data.site_xpos[self._pinch_site]
+            )
+            current_quat = _matrix_to_quat(
+                current_data.site_xmat[self._pinch_site]
+            )
+            error_quat = _quat_mul(
+                target_quat, _quat_inverse(current_quat)
+            )
+            error_quat = jp.where(error_quat[0] < 0, -error_quat, error_quat)
+            rotation_norm = jp.linalg.norm(error_quat[1:])
+            rotation_error = error_quat[1:] * (
+                2.0 * jp.arctan2(rotation_norm, error_quat[0])
+            ) / jp.maximum(rotation_norm, 1.0e-8)
+            return position_error, rotation_error
+
+        def body(carry: tuple[Any, Any], _: Any) -> tuple[tuple[Any, Any], None]:
+            current_data, iterations = carry
+            position_error, rotation_error = pose_error(current_data)
+            unconverged = (jp.linalg.norm(position_error) >= 1.0e-3) | (
+                jp.linalg.norm(rotation_error) >= 1.0e-3
+            )
+            jac_pos, jac_rot = mjx.jac(
+                self._mjx_model,
+                current_data,
+                current_data.site_xpos[self._pinch_site],
+                self._pinch_body,
+            )
+            jacobian = select_arm_jacobian(
+                jac_pos, jac_rot, self._arm_dofs
+            )
+            delta_pose = jp.concatenate([position_error, rotation_error])
+            lhs = jacobian @ jacobian.T + 0.01 * jp.eye(6)
+            delta_q = jacobian.T @ jp.linalg.solve(lhs, delta_pose)
+            delta_q = jp.where(unconverged, delta_q, jp.zeros_like(delta_q))
+            arm_q = jp.clip(
+                current_data.qpos[self._arm_qpos]
+                + jp.clip(delta_q, -0.05, 0.05),
+                self._arm_lower,
+                self._arm_upper,
+            )
+            qpos = current_data.qpos.at[self._arm_qpos].set(arm_q)
+            qvel = current_data.qvel.at[self._arm_dofs].set(0.0)
+            next_data = mjx.forward(
+                self._mjx_model,
+                current_data.replace(qpos=qpos, qvel=qvel),
+            )
+            iterations = iterations + unconverged.astype(jp.int32)
+            return (next_data, iterations), None
+
+        (data, iterations), _ = jax.lax.scan(
+            body,
+            (data, jp.asarray(0, dtype=jp.int32)),
+            None,
+            length=96,
+        )
+        position_error, rotation_error = pose_error(data)
+        success = (jp.linalg.norm(position_error) < 2.0e-3) & (
+            jp.linalg.norm(rotation_error) < 2.0e-3
+        )
+        return data, success, iterations
+
     def reset(self, rng: Any) -> Any:
-        keys = jax.random.split(rng, 9)
+        keys = jax.random.split(rng, 13)
         table_height = _uniform(
             keys[0], self._reset_value("table_height", {"enabled": True, "low": 0.0, "high": 0.05})
         )
@@ -430,37 +500,10 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         current_yaw = socket_yaw + hand_yaw
         target_quat = _down_quat(current_yaw)
 
-        target_transform = jp.eye(4).at[:3, :3].set(_quat_to_matrix(target_quat))
-        target_transform = target_transform.at[:3, 3].set(grasp_target - self._base_pos)
-        q7_candidates = jp.linspace(-2.8, 2.8, 29)
-        ik_solutions = jax.vmap(
-            lambda q7: panda_kinematics.compute_franka_ik(
-                target_transform, q7, jp.asarray(HOME_QPOS)
-            )
-        )(q7_candidates)
-        arm_q, ik_success = select_ik_solution(
-            ik_solutions,
-            lower=self._arm_lower,
-            upper=self._arm_upper,
-            reference=jp.asarray(HOME_QPOS),
-        )
-        qpos = self._init_q.at[self._arm_qpos].set(arm_q)
-        finger_qpos = jp.where(ik_success, PREGRASP_WIDTH_PER_FINGER, 0.04)
+        qpos = self._init_q.at[self._arm_qpos].set(jp.asarray(HOME_QPOS))
+        finger_qpos = jp.asarray(PREGRASP_WIDTH_PER_FINGER)
         qpos = qpos.at[7:9].set(finger_qpos)
         peg_quat = yaw_quaternion(current_yaw, jp)
-        peg_pos = grasp_target + held_offset - _quat_to_matrix(peg_quat) @ jp.asarray(
-            [0.0, 0.0, PEG_GRASP_LOCAL_Z]
-        )
-        qpos = qpos.at[self._peg_qadr : self._peg_qadr + 3].set(
-            jp.where(ik_success, peg_pos, self._init_q[self._peg_qadr : self._peg_qadr + 3])
-        )
-        qpos = qpos.at[self._peg_qadr + 3 : self._peg_qadr + 7].set(
-            jp.where(
-                ik_success,
-                peg_quat,
-                self._init_q[self._peg_qadr + 3 : self._peg_qadr + 7],
-            )
-        )
         ctrl = jp.zeros(self._mj_model.nu).at[self._gripper_actuator].set(finger_qpos)
         data = mjx_env.make_data(
             self._mj_model,
@@ -483,6 +526,111 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             self._mjx_model,
             data.replace(mocap_pos=mocap_pos, mocap_quat=mocap_quat),
         )
+        data, ik_success, ik_iterations = self._solve_ik_to_site_pose(
+            data, grasp_target, target_quat
+        )
+
+        def reset_failed_arm(current_data: Any, solved: Any) -> Any:
+            arm_q = jp.where(
+                solved,
+                current_data.qpos[self._arm_qpos],
+                jp.asarray(HOME_QPOS),
+            )
+            qpos_value = current_data.qpos.at[self._arm_qpos].set(arm_q)
+            arm_velocity = jp.where(
+                solved,
+                current_data.qvel[self._arm_dofs],
+                jp.zeros(7),
+            )
+            qvel_value = current_data.qvel.at[self._arm_dofs].set(
+                arm_velocity
+            )
+            return mjx.forward(
+                self._mjx_model,
+                current_data.replace(qpos=qpos_value, qvel=qvel_value),
+            )
+
+        # The CPU reset retries unreachable random hand targets.  Keep the
+        # fixed-shape GPU control flow by evaluating one random retry and the
+        # CPU's zero-position fallback; already solved worlds receive zero IK
+        # updates in both scans.
+        retry_hand_offset = _uniform(
+            keys[9],
+            self._reset_value(
+                "hand_position",
+                {
+                    "enabled": True,
+                    "low": [-0.02, -0.02, -0.01],
+                    "high": [0.02, 0.02, 0.01],
+                },
+            ),
+            3,
+        )
+        retry_hand_yaw = _uniform(
+            keys[10],
+            self._reset_value(
+                "hand_yaw", {"enabled": True, "low": -0.785, "high": 0.785}
+            ),
+        )
+        retry_target = fixed_tip + jp.asarray(HAND_INIT_POS) + retry_hand_offset
+        retry_yaw = socket_yaw + retry_hand_yaw
+        retry_quat = _down_quat(retry_yaw)
+        data = reset_failed_arm(data, ik_success)
+        retry_input_target = jp.where(ik_success, grasp_target, retry_target)
+        retry_input_quat = jp.where(ik_success, target_quat, retry_quat)
+        data, retry_success, retry_iterations = self._solve_ik_to_site_pose(
+            data, retry_input_target, retry_input_quat
+        )
+        use_retry = ~ik_success & retry_success
+        grasp_target = jp.where(use_retry, retry_target, grasp_target)
+        current_yaw = jp.where(use_retry, retry_yaw, current_yaw)
+        target_quat = jp.where(use_retry, retry_quat, target_quat)
+        ik_success = ik_success | retry_success
+        ik_iterations = ik_iterations + retry_iterations
+
+        fallback_hand_yaw = _uniform(
+            keys[11],
+            self._reset_value(
+                "hand_yaw", {"enabled": True, "low": -0.785, "high": 0.785}
+            ),
+        )
+        fallback_target = fixed_tip + jp.asarray(HAND_INIT_POS)
+        fallback_yaw = socket_yaw + fallback_hand_yaw
+        fallback_quat = _down_quat(fallback_yaw)
+        data = reset_failed_arm(data, ik_success)
+        fallback_input_target = jp.where(
+            ik_success, grasp_target, fallback_target
+        )
+        fallback_input_quat = jp.where(ik_success, target_quat, fallback_quat)
+        data, fallback_success, fallback_iterations = self._solve_ik_to_site_pose(
+            data, fallback_input_target, fallback_input_quat
+        )
+        use_fallback = ~ik_success
+        grasp_target = jp.where(use_fallback, fallback_target, grasp_target)
+        current_yaw = jp.where(use_fallback, fallback_yaw, current_yaw)
+        target_quat = jp.where(use_fallback, fallback_quat, target_quat)
+        ik_success = ik_success | fallback_success
+        ik_iterations = ik_iterations + fallback_iterations
+        peg_quat = yaw_quaternion(current_yaw, jp)
+        mocap_pos = data.mocap_pos.at[self._target_mocap].set(grasp_target)
+        mocap_quat = data.mocap_quat.at[self._target_mocap].set(target_quat)
+        data = mjx.forward(
+            self._mjx_model,
+            data.replace(mocap_pos=mocap_pos, mocap_quat=mocap_quat),
+        )
+        peg_pos = (
+            data.site_xpos[self._pinch_site]
+            + held_offset
+            - _quat_to_matrix(peg_quat)
+            @ jp.asarray([0.0, 0.0, PEG_GRASP_LOCAL_Z])
+        )
+        qpos = data.qpos.at[self._peg_qadr : self._peg_qadr + 3].set(
+            peg_pos
+        )
+        qpos = qpos.at[self._peg_qadr + 3 : self._peg_qadr + 7].set(
+            peg_quat
+        )
+        data = mjx.forward(self._mjx_model, data.replace(qpos=qpos))
 
         def settle_step(current_data: Any, _: Any) -> tuple[Any, None]:
             tau = self._arm_torque(
@@ -506,9 +654,13 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             None,
             length=reset_settle_steps(self._config.sim_dt),
         )
+        reset_contacts = data._impl
+        reset_capacity_saturated = (
+            reset_contacts.nacon[0] >= int(self._config.naconmax)
+        ) | (reset_contacts.ncollision[0] >= int(self._config.naccdmax))
         wrist_tare = self._raw_wrench(data)
         info = {
-            "rng": keys[8],
+            "rng": keys[12],
             INTERNAL_STEP_KEY: jp.asarray(0, dtype=jp.int32),
             "action": jp.zeros(ACTION_SIZE),
             "previous_action": jp.zeros(ACTION_SIZE),
@@ -522,13 +674,19 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             "socket_noise_bias": self._sample_socket_noise(keys[6], "episode_bias_std"),
             "socket_noise_step": self._sample_socket_noise(keys[7], "step_noise_std"),
             "ik_success": ik_success,
+            "ik_iterations": ik_iterations,
+            "reset_capacity_saturated": reset_capacity_saturated,
         }
         obs = self._observation(data, info)
         metrics = {name: jp.asarray(0.0) for name in (
-            "success", "invalid_physics", "reward_xy", "reward_z", "reward_action",
+            "success", "invalid_physics", "contact_capacity_saturated",
+            "reward_xy", "reward_z", "reward_action",
             "reward_action_gradient", "reward_engage_half", "reward_engage",
             "reward_success", "reward_force_limit",
         )}
+        metrics["contact_capacity_saturated"] = (
+            reset_capacity_saturated.astype(jp.float32)
+        )
         return mjx_env.State(data, obs, jp.asarray(0.0), jp.asarray(0.0), metrics, info)
 
     def _sample_socket_noise(self, rng: Any, key: str) -> Any:
@@ -706,13 +864,29 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             observation=observation_values,
             reward=reward_parts["reward"],
             array_module=jp,
-        ) | ~info["ik_success"]
+        )
+        contact_capacity_saturated = contacts.nacon[0] >= int(
+            self._config.naconmax
+        )
+        collision_capacity_saturated = contacts.ncollision[0] >= int(
+            self._config.naccdmax
+        )
+        contact_capacity_saturated = (
+            contact_capacity_saturated | collision_capacity_saturated
+        )
+        contact_capacity_saturated = (
+            contact_capacity_saturated | info["reset_capacity_saturated"]
+        )
+        invalid = invalid | contact_capacity_saturated
         truncated = invalid | (steps >= self._config.episode_length)
         info["truncation"] = truncated.astype(jp.float32)
         metrics = dict(state.metrics)
         metrics.update({name: reward_parts[name] for name in metrics if name in reward_parts})
         metrics["success"] = success.astype(jp.float32)
         metrics["invalid_physics"] = invalid.astype(jp.float32)
+        metrics["contact_capacity_saturated"] = (
+            contact_capacity_saturated.astype(jp.float32)
+        )
         return mjx_env.State(
             data,
             obs,

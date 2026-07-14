@@ -185,9 +185,17 @@ class NormalizedRewardEnv:
             "discounted_returns": self.discounted_returns,
         }
 
-    def load_normalization_state_dict(self, state: dict[str, Any]) -> None:
+    def load_normalization_state_dict(
+        self,
+        state: dict[str, Any],
+        *,
+        restore_discounted_returns: bool = True,
+    ) -> None:
         self.normalizer.load_state_dict(state["normalizer"])
-        self.discounted_returns.copy_(state["discounted_returns"])
+        if restore_discounted_returns:
+            self.discounted_returns.copy_(state["discounted_returns"])
+        else:
+            self.discounted_returns.zero_()
 
 
 def atomic_torch_save(payload: dict[str, Any], path: str | Path) -> None:
@@ -308,8 +316,15 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
         map_location: str | None = None,
     ) -> dict:
         payload = torch.load(path, weights_only=False, map_location=map_location)
+        legacy_scalar_std = (
+            "std" in payload["model_state_dict"]
+            and "log_std" not in payload["model_state_dict"]
+        )
         resumed = self.alg.policy.load_state_dict(payload["model_state_dict"])
-        if load_optimizer and resumed:
+        # Adam moments for a legacy linear std parameter are not valid for the
+        # migrated log-std parameterization.  Resume the policy and reset only
+        # the optimizer in that compatibility case.
+        if load_optimizer and resumed and not legacy_scalar_std:
             self.alg.optimizer.load_state_dict(payload["optimizer_state_dict"])
         if resumed:
             self.current_learning_iteration = int(payload["iter"]) + 1
@@ -324,7 +339,9 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
         if reward_state is not None and hasattr(
             self.env, "load_normalization_state_dict"
         ):
-            self.env.load_normalization_state_dict(reward_state)
+            self.env.load_normalization_state_dict(
+                reward_state, restore_discounted_returns=False
+            )
         queue_state = payload.get("evaluation_queue_state_dict")
         if (
             queue_state is not None
