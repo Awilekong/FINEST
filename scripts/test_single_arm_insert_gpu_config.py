@@ -124,6 +124,15 @@ def test_gpu_eval_video_rejects_explicit_cpu_rollout():
         validate_config("train", cfg)
 
 
+def test_disabled_gpu_eval_video_allows_explicit_cpu_device():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.update(cfg, "simulation.backend", "mjx_warp")
+    OmegaConf.update(cfg, "eval_video.enabled", False)
+    OmegaConf.update(cfg, "eval_video.device", "cpu")
+
+    validate_config("train", cfg)
+
+
 def test_eval_exposes_gpu_primary_and_cpu_verification_defaults():
     cfg = compose_single_arm_config(
         "eval",

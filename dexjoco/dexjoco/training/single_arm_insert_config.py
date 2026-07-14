@@ -493,6 +493,23 @@ _SCHEMAS = {
 }
 
 
+def resolve_eval_video_device(
+    simulation_backend: str, configured_device: str
+) -> str:
+    if configured_device != "auto":
+        return configured_device
+    resolved_devices = {
+        "mujoco_cpu": "cpu",
+        "mjx_warp": "cuda:0",
+    }
+    try:
+        return resolved_devices[simulation_backend]
+    except KeyError as exc:
+        raise ValueError(
+            f"Unknown simulation backend for eval video: {simulation_backend}"
+        ) from exc
+
+
 def compose_single_arm_config(config_name: str, overrides: list[str] | None = None) -> DictConfig:
     if config_name not in _SCHEMAS:
         raise ValueError(f"Unknown single-arm config: {config_name}")

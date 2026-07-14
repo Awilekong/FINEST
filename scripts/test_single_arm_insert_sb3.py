@@ -435,6 +435,27 @@ def test_train_eval_video_callback_writes_fractional_videos():
         assert params["eval_video"]["max_evaluations"] == 2
 
 
+def test_cpu_train_resolves_auto_eval_video_device_before_callback(monkeypatch, tmp_path):
+    captured = {}
+
+    class CapturingEvalVideoCallback(train_script.BaseCallback):
+        def __init__(self, **kwargs):
+            super().__init__()
+            captured.update(kwargs)
+
+        def _on_step(self):
+            return True
+
+    monkeypatch.setattr(train_script, "EvalVideoCallback", CapturingEvalVideoCallback)
+    cfg = _tiny_config(tmp_path / "run", total_timesteps=8)
+    cfg.eval_video.enabled = True
+    cfg.eval_video.device = "auto"
+
+    train(cfg)
+
+    assert captured["device"] == "cpu"
+
+
 def test_recurrent_ppo_model_can_be_constructed():
     env = make_vec_env(num_envs=1, seed=5, vec_env="dummy")
     try:

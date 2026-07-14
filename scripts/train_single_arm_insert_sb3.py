@@ -25,6 +25,7 @@ from dexjoco.sim.envs import panda_bimanual_assembly_env as assembly_env
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 from dexjoco.training.single_arm_insert_config import (
     core_training_config,
+    resolve_eval_video_device,
     resolved_config,
     structure_single_arm_config,
 )
@@ -407,7 +408,9 @@ def train(cfg) -> Path:
                     max_steps=int(cfg.eval_video.max_steps),
                     cameras=tuple(cfg.eval_video.cameras),
                     seed=int(cfg.eval_video.seed),
-                    device=str(cfg.eval_video.device),
+                    device=resolve_eval_video_device(
+                        str(cfg.simulation.backend), str(cfg.eval_video.device)
+                    ),
                     compare_random=bool(cfg.eval_video.compare_random),
                     overlay_enabled=bool(cfg.eval_video.overlay_enabled),
                     wandb_run=wandb_run,

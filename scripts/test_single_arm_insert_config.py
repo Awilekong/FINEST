@@ -13,12 +13,14 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training.single_arm_insert_config import (
     CONFIG_DIR,
+    EvalVideoConfig,
     TacInsertObservationConfig,
     compose_single_arm_config,
     core_training_config,
     resolved_config,
     validate_config,
 )
+import dexjoco.training.single_arm_insert_config as config_module
 
 
 def test_structured_tacinsert_observation_defaults_to_release_contract():
@@ -72,9 +74,32 @@ def test_train_composes_single_arm_ppo_defaults():
 
 def test_train_eval_video_defaults_define_backend_and_render_count():
     cfg = compose_single_arm_config("train")
+    defaults = EvalVideoConfig()
 
-    assert cfg.eval_video.device == "auto"
-    assert cfg.eval_video.render_episodes == 1
+    assert defaults.device == cfg.eval_video.device == "auto"
+    assert defaults.render_episodes == cfg.eval_video.render_episodes == 1
+
+
+@pytest.mark.parametrize(
+    ("simulation_backend", "expected"),
+    [("mujoco_cpu", "cpu"), ("mjx_warp", "cuda:0")],
+)
+def test_resolve_eval_video_auto_device_uses_simulation_backend(
+    simulation_backend, expected
+):
+    assert (
+        config_module.resolve_eval_video_device(simulation_backend, "auto")
+        == expected
+    )
+
+
+def test_resolve_eval_video_explicit_device_is_unchanged():
+    assert config_module.resolve_eval_video_device("mujoco_cpu", "cuda:0") == "cuda:0"
+
+
+def test_resolve_eval_video_device_rejects_unknown_backend():
+    with pytest.raises(ValueError, match="simulation backend"):
+        config_module.resolve_eval_video_device("unknown", "auto")
 
 
 def test_config_directory_contains_only_three_yaml_files():
@@ -186,3 +211,19 @@ def test_train_validation_rejects_more_render_episodes_than_eval_episodes():
 
     with pytest.raises(ValueError, match="render_episodes"):
         validate_config("train", cfg)
+
+
+def test_train_validation_allows_rendering_every_eval_episode():
+    cfg = compose_single_arm_config("train")
+    cfg.eval_video.episodes = 2
+    cfg.eval_video.render_episodes = 2
+
+    validate_config("train", cfg)
+
+
+def test_cpu_eval_video_allows_explicit_cpu_device():
+    cfg = compose_single_arm_config("train")
+    cfg.eval_video.enabled = True
+    cfg.eval_video.device = "cpu"
+
+    validate_config("train", cfg)
