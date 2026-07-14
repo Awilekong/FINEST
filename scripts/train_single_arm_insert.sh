@@ -27,6 +27,6 @@ if [[ -n "${RESUME_FROM}" ]]; then
   HYDRA_OVERRIDES+=("run.dir=${RESUME_FROM}" "run.resume=true")
 fi
 
-conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert_sb3.py \
+conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert.py \
   "${HYDRA_OVERRIDES[@]}" \
   "$@"

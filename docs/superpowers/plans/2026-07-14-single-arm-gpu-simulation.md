@@ -33,11 +33,11 @@
 - Modify: `scripts/train_single_arm_insert.sh`
 - Test: `scripts/test_single_arm_insert_gpu_backend.py`
 
-- [ ] Write failing tests for deterministic command construction for CPU, single-GPU Warp, and four-GPU `torchrun` execution.
-- [ ] Run the focused test and confirm imports/API are missing.
-- [ ] Implement a side-effect-free backend resolver and command builder with optional dependency diagnostics.
-- [ ] Implement the Hydra launcher and make the shell wrapper call it; preserve user Hydra overrides verbatim.
-- [ ] Re-run the focused tests and commit with `功能(训练): 添加统一仿真后端入口`.
+- [x] Write failing tests for deterministic command construction for CPU, single-GPU Warp, and four-GPU `torchrun` execution.
+- [x] Run the focused test and confirm imports/API are missing.
+- [x] Implement a side-effect-free backend resolver and command builder with optional dependency diagnostics.
+- [x] Implement the Hydra launcher and make the shell wrapper call it; preserve user Hydra overrides verbatim.
+- [x] Re-run the focused tests and commit with `功能(训练): 添加统一仿真后端入口`.
 
 ### Task 3: MJX-Warp environment contract
 
