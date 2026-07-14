@@ -7,8 +7,43 @@ from typing import Any
 import torch
 from torch import nn
 
+from rsl_rl.algorithms import PPO
 from rsl_rl.modules import ActorCriticRecurrent
 from rsl_rl.runners import OnPolicyRunner
+
+
+class DexJocoPPO(PPO):
+    """RSL-RL PPO with the adaptive learning-rate bounds from the shared YAML."""
+
+    def __init__(
+        self,
+        *args: Any,
+        min_learning_rate: float,
+        max_learning_rate: float,
+        **kwargs: Any,
+    ) -> None:
+        self.min_learning_rate = float(min_learning_rate)
+        self.max_learning_rate = float(max_learning_rate)
+        self._adaptive_learning_rate = (
+            str(kwargs.get("schedule", "adaptive")) == "adaptive"
+        )
+        super().__init__(*args, **kwargs)
+        for group in self.optimizer.param_groups:
+            group["lr"] = self.learning_rate
+
+    @property
+    def learning_rate(self) -> float:
+        return self._learning_rate
+
+    @learning_rate.setter
+    def learning_rate(self, value: float) -> None:
+        learning_rate = float(value)
+        if self._adaptive_learning_rate:
+            learning_rate = min(
+                self.max_learning_rate,
+                max(self.min_learning_rate, learning_rate),
+            )
+        self._learning_rate = learning_rate
 
 
 class DistributedRunningNormalizer(nn.Module):
@@ -241,15 +276,23 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
     def _construct_algorithm(self, obs):
         import rsl_rl.runners.on_policy_runner as runner_module
 
-        previous = getattr(runner_module, "DexJocoActorCriticRecurrent", None)
+        previous_policy = getattr(
+            runner_module, "DexJocoActorCriticRecurrent", None
+        )
+        previous_algorithm = getattr(runner_module, "DexJocoPPO", None)
         runner_module.DexJocoActorCriticRecurrent = DexJocoActorCriticRecurrent
+        runner_module.DexJocoPPO = DexJocoPPO
         try:
             return super()._construct_algorithm(obs)
         finally:
-            if previous is None:
+            if previous_policy is None:
                 del runner_module.DexJocoActorCriticRecurrent
             else:
-                runner_module.DexJocoActorCriticRecurrent = previous
+                runner_module.DexJocoActorCriticRecurrent = previous_policy
+            if previous_algorithm is None:
+                del runner_module.DexJocoPPO
+            else:
+                runner_module.DexJocoPPO = previous_algorithm
 
     @property
     def global_environment_steps(self) -> int:
@@ -326,6 +369,11 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
         # the optimizer in that compatibility case.
         if load_optimizer and resumed and not legacy_scalar_std:
             self.alg.optimizer.load_state_dict(payload["optimizer_state_dict"])
+            parameter_groups = self.alg.optimizer.param_groups
+            if parameter_groups:
+                self.alg.learning_rate = float(parameter_groups[0]["lr"])
+                for group in parameter_groups:
+                    group["lr"] = self.alg.learning_rate
         if resumed:
             self.current_learning_iteration = int(payload["iter"]) + 1
             self._restored_learning_iteration = self.current_learning_iteration

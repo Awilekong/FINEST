@@ -72,8 +72,10 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
             "clip_obs": float(cfg.normalization.clip_obs),
         },
         "algorithm": {
-            "class_name": "PPO",
+            "class_name": "DexJocoPPO",
             "learning_rate": float(cfg.algorithm.learning_rate),
+            "min_learning_rate": float(lr_schedule.min_learning_rate),
+            "max_learning_rate": float(lr_schedule.max_learning_rate),
             "num_learning_epochs": int(cfg.algorithm.n_epochs),
             "num_mini_batches": num_mini_batches,
             "schedule": "adaptive" if adaptive else "fixed",

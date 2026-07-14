@@ -50,6 +50,9 @@ def test_rsl_rl_config_maps_recurrent_asymmetric_ppo_settings():
     assert result["clip_reward"] == float("inf")
     assert result["algorithm"]["schedule"] == "adaptive"
     assert result["algorithm"]["desired_kl"] == 0.008
+    assert result["algorithm"]["class_name"] == "DexJocoPPO"
+    assert result["algorithm"]["min_learning_rate"] == 1.0e-5
+    assert result["algorithm"]["max_learning_rate"] == 3.0e-4
     assert result["algorithm"]["num_mini_batches"] == 8
     assert result["algorithm"]["gamma"] == 0.995
     assert result["algorithm"]["lam"] == 0.95

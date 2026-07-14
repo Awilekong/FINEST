@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dexjoco"))
 pytest.importorskip("rsl_rl")
 from tensordict import TensorDict  # noqa: E402
+from rsl_rl.storage import RolloutStorage  # noqa: E402
 
 from dexjoco.training.rsl_rl_extensions import (  # noqa: E402
     DexJocoActorCriticRecurrent,
     DexJocoOnPolicyRunner,
+    DexJocoPPO,
     DistributedRunningNormalizer,
     NormalizedRewardEnv,
     atomic_torch_save,
@@ -28,6 +30,87 @@ def test_rsl_config_optimizes_log_std_to_keep_distribution_positive():
     config = build_rsl_rl_config(compose_single_arm_config("train"))
 
     assert config["policy"]["noise_std_type"] == "log"
+
+
+def test_gpu_ppo_clamps_upstream_adaptive_learning_rate_to_yaml_bounds():
+    algorithm = DexJocoPPO.__new__(DexJocoPPO)
+    algorithm.min_learning_rate = 1.0e-5
+    algorithm.max_learning_rate = 3.0e-4
+    algorithm._adaptive_learning_rate = True
+
+    algorithm.learning_rate = 1.0e-2
+    assert algorithm.learning_rate == 3.0e-4
+
+    algorithm.learning_rate = 1.0e-8
+    assert algorithm.learning_rate == 1.0e-5
+
+
+def test_gpu_ppo_preserves_fixed_learning_rate_and_optimizer_value():
+    observations = TensorDict(
+        {
+            "state": torch.zeros(4, 3),
+            "privileged_state": torch.zeros(4, 5),
+        },
+        batch_size=[4],
+    )
+    policy = DexJocoActorCriticRecurrent(
+        observations,
+        {"policy": ["state"], "critic": ["privileged_state"]},
+        2,
+        actor_hidden_dims=[8],
+        critic_hidden_dims=[8],
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    storage = RolloutStorage("rl", 4, 2, observations, [2], "cpu")
+
+    algorithm = DexJocoPPO(
+        policy,
+        storage,
+        learning_rate=1.0e-3,
+        schedule="fixed",
+        min_learning_rate=1.0e-5,
+        max_learning_rate=3.0e-4,
+    )
+
+    assert algorithm.learning_rate == 1.0e-3
+    assert all(
+        group["lr"] == 1.0e-3 for group in algorithm.optimizer.param_groups
+    )
+
+
+def test_gpu_ppo_initializes_adaptive_optimizer_at_clamped_value():
+    observations = TensorDict(
+        {
+            "state": torch.zeros(4, 3),
+            "privileged_state": torch.zeros(4, 5),
+        },
+        batch_size=[4],
+    )
+    policy = DexJocoActorCriticRecurrent(
+        observations,
+        {"policy": ["state"], "critic": ["privileged_state"]},
+        2,
+        actor_hidden_dims=[8],
+        critic_hidden_dims=[8],
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    storage = RolloutStorage("rl", 4, 2, observations, [2], "cpu")
+
+    algorithm = DexJocoPPO(
+        policy,
+        storage,
+        learning_rate=1.0e-3,
+        schedule="adaptive",
+        min_learning_rate=1.0e-5,
+        max_learning_rate=3.0e-4,
+    )
+
+    assert algorithm.learning_rate == 3.0e-4
+    assert all(
+        group["lr"] == 3.0e-4 for group in algorithm.optimizer.param_groups
+    )
 
 
 def test_release_policy_applies_layer_norm_and_clipped_observation_normalizers():
@@ -178,6 +261,8 @@ def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
             return True
 
     class _Optimizer:
+        param_groups = [{"lr": 2.0e-4}]
+
         def load_state_dict(self, state):
             assert state == {"optimizer": 2}
 
@@ -207,6 +292,7 @@ def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
 
     assert runner.current_learning_iteration == 5
     assert runner.global_environment_steps == 123
+    assert runner.alg.learning_rate == 2.0e-4
     runner.logger.last_global_environment_steps = 139
     assert runner.global_environment_steps == 139
     assert runner.video_manager.restored == {
