@@ -37,13 +37,17 @@ def test_rsl_rl_config_maps_recurrent_asymmetric_ppo_settings():
         "policy": ["state"],
         "critic": ["privileged_state"],
     }
-    assert result["policy"]["class_name"] == "ActorCriticRecurrent"
+    assert result["policy"]["class_name"] == "DexJocoActorCriticRecurrent"
     assert result["policy"]["rnn_hidden_dim"] == 1024
     assert result["policy"]["rnn_num_layers"] == 2
     assert result["policy"]["actor_hidden_dims"] == [512, 128, 64]
     assert result["policy"]["critic_hidden_dims"] == [512, 128, 64]
     assert result["policy"]["actor_obs_normalization"] is True
     assert result["policy"]["critic_obs_normalization"] is True
+    assert result["policy"]["layer_norm"] is True
+    assert result["policy"]["clip_obs"] == 5.0
+    assert result["reward_normalization"] is True
+    assert result["clip_reward"] == float("inf")
     assert result["algorithm"]["schedule"] == "adaptive"
     assert result["algorithm"]["desired_kl"] == 0.008
     assert result["algorithm"]["num_mini_batches"] == 8
@@ -63,6 +67,10 @@ def test_iteration_and_checkpoint_intervals_use_global_rollout_size():
         1,
         math.ceil(500_000 / samples_per_iteration),
     )
+    assert result["global_rollout_size"] == samples_per_iteration
+    assert result["local_minibatch_size"] == 4096 * 128 // 8
+    assert result["global_minibatch_size"] == samples_per_iteration // 8
+    assert result["logger"] == "none"
 
 
 def test_recurrent_minibatches_must_divide_per_device_environment_count():

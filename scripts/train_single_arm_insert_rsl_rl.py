@@ -67,6 +67,8 @@ def _write_backend_metadata(
         "num_envs_per_device": int(cfg.simulation.gpu.num_envs_per_device),
         "actor_observation_key": "state",
         "critic_observation_key": "privileged_state",
+        "logging": "wandb_jsonl",
+        "tensorboard_enabled": False,
     }
     with (run_dir / "backend.json").open("w", encoding="utf-8") as stream:
         json.dump(metadata, stream, indent=2, sort_keys=True)
@@ -104,11 +106,15 @@ def train(cfg: DictConfig) -> Path:
     import torch
     import warp as wp
     from mujoco_playground import wrapper_torch
-    from rsl_rl.runners import OnPolicyRunner
-
     from dexjoco.sim.mjx.single_arm_insert import SingleArmInsertMjxEnv
+    from dexjoco.training.rsl_rl_extensions import (
+        DexJocoOnPolicyRunner,
+        NormalizedRewardEnv,
+    )
+    from dexjoco.training.async_video import AsyncVideoManager
+    from dexjoco.training.wandb_logging import init_wandb_run
 
-    class IsolatedGpuOnPolicyRunner(OnPolicyRunner):
+    class IsolatedGpuOnPolicyRunner(DexJocoOnPolicyRunner):
         """Keep torchrun ranks while every worker exposes logical cuda:0 only."""
 
         def _configure_multi_gpu(self) -> None:
@@ -162,18 +168,50 @@ def train(cfg: DictConfig) -> Path:
     env.device = "cuda:0"
     # Playground 0.2's wrapper predates RSL-RL 3.2's logger contract.
     env.cfg = resolved_config(cfg)["environment"]
+    env = NormalizedRewardEnv(
+        env,
+        enabled=bool(cfg.normalization.norm_reward),
+        gamma=float(cfg.algorithm.gamma),
+        clip_reward=float(cfg.normalization.clip_reward),
+    )
+    wandb_run = (
+        init_wandb_run(cfg, run_dir, resume=bool(cfg.run.resume))
+        if context.is_primary
+        else None
+    )
+    video_manager = (
+        AsyncVideoManager(
+            run_dir=run_dir,
+            repository_root=ROOT,
+            config=cfg.eval_video,
+            enabled=bool(cfg.eval_video.enabled),
+        )
+        if context.is_primary
+        else None
+    )
     try:
-        runner = IsolatedGpuOnPolicyRunner(env, train_cfg, str(run_dir), device="cuda:0")
+        runner = IsolatedGpuOnPolicyRunner(
+            env,
+            train_cfg,
+            str(run_dir),
+            device="cuda:0",
+            wandb_run=wandb_run,
+            video_manager=video_manager,
+        )
         if not context.is_primary:
             # RSL-RL 3.2 otherwise lets every rank write the same model file.
             runner.save = lambda *_args, **_kwargs: None
         if resume_checkpoint is not None:
             runner.load(str(resume_checkpoint), map_location="cuda:0")
-        completed = runner.current_learning_iteration + 1 if resume_checkpoint else 0
+        completed = runner.current_learning_iteration if resume_checkpoint else 0
         remaining = max(0, int(train_cfg["max_iterations"]) - completed)
         if remaining:
             runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
     finally:
+        if video_manager is not None:
+            video_manager.drain(wandb_run=wandb_run)
+        if wandb_run is not None:
+            wandb_run.finish()
         if torch.distributed.is_initialized():
             torch.distributed.destroy_process_group()
     return run_dir

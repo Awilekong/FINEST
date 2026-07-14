@@ -14,6 +14,7 @@ class RecurrentActorExport(nn.Module):
         super().__init__()
         self.normalizer = deepcopy(policy.actor_obs_normalizer)
         self.rnn = deepcopy(policy.memory_a.rnn)
+        self.layer_norm = deepcopy(getattr(policy, "actor_layer_norm", nn.Identity()))
         self.actor = deepcopy(policy.actor)
 
     def forward(
@@ -27,7 +28,7 @@ class RecurrentActorExport(nn.Module):
             normalized.unsqueeze(0),
             (hidden, cell),
         )
-        action = self.actor(encoded.squeeze(0))
+        action = self.actor(self.layer_norm(encoded.squeeze(0)))
         return action, next_hidden, next_cell
 
 
@@ -55,7 +56,7 @@ def export_recurrent_actor(
 
     actor_output = _last_linear(policy.actor).out_features
     metadata = {
-        "format": "dexjoco_rsl_rl_recurrent_actor_v1",
+        "format": "dexjoco_rsl_rl_recurrent_actor_v2",
         "checkpoint": Path(checkpoint_path).name,
         "observation_key": observation_key,
         "observation_size": int(policy.memory_a.rnn.input_size),
@@ -64,6 +65,9 @@ def export_recurrent_actor(
         "recurrent_hidden_size": int(policy.memory_a.rnn.hidden_size),
         "recurrent_num_layers": int(policy.memory_a.rnn.num_layers),
         "observation_normalization": bool(policy.actor_obs_normalization),
+        "layer_norm": isinstance(
+            getattr(policy, "actor_layer_norm", None), nn.LayerNorm
+        ),
         "action_clip": [-1.0, 1.0],
     }
     metadata_path = output_path.with_suffix(".metadata.json")

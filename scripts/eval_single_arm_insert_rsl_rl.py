@@ -144,9 +144,8 @@ def evaluate(cfg: DictConfig) -> Path:
     import jax
     import warp as wp
     from mujoco_playground import wrapper_torch
-    from rsl_rl.runners import OnPolicyRunner
-
     from dexjoco.sim.mjx.single_arm_insert import SingleArmInsertMjxEnv
+    from dexjoco.training.rsl_rl_extensions import DexJocoOnPolicyRunner
 
     wp.config.kernel_cache_dir = str(training_cfg.simulation.gpu.kernel_cache_dir)
     raw_env = SingleArmInsertMjxEnv(
@@ -166,7 +165,7 @@ def evaluate(cfg: DictConfig) -> Path:
     )
     env.cfg = resolved_config(training_cfg)["environment"]
     rsl_cfg = build_rsl_rl_config(training_cfg)
-    runner = OnPolicyRunner(env, rsl_cfg, log_dir=None, device="cuda:0")
+    runner = DexJocoOnPolicyRunner(env, rsl_cfg, log_dir=None, device="cuda:0")
     runner.load(str(checkpoint), load_optimizer=False, map_location="cuda:0")
     policy = runner.alg.policy
     policy.eval()

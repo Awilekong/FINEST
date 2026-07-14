@@ -56,7 +56,7 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
             "critic": ["privileged_state"],
         },
         "policy": {
-            "class_name": "ActorCriticRecurrent",
+            "class_name": "DexJocoActorCriticRecurrent",
             "activation": str(cfg.policy.activation).lower(),
             "actor_obs_normalization": bool(cfg.normalization.norm_obs),
             "critic_obs_normalization": bool(cfg.normalization.norm_obs),
@@ -68,6 +68,8 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
             "rnn_type": "lstm",
             "rnn_hidden_dim": int(cfg.policy.recurrent.hidden_size),
             "rnn_num_layers": int(cfg.policy.recurrent.num_layers),
+            "layer_norm": bool(cfg.policy.recurrent.layer_norm),
+            "clip_obs": float(cfg.normalization.clip_obs),
         },
         "algorithm": {
             "class_name": "PPO",
@@ -88,6 +90,11 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
             "symmetry_cfg": None,
         },
         "num_steps_per_env": int(cfg.algorithm.n_steps),
+        "global_rollout_size": rollout_size,
+        "local_minibatch_size": num_envs * int(cfg.algorithm.n_steps) // num_mini_batches,
+        "global_minibatch_size": rollout_size // num_mini_batches,
+        "reward_normalization": bool(cfg.normalization.norm_reward),
+        "clip_reward": float(cfg.normalization.clip_reward),
         "max_iterations": math.ceil(int(cfg.training.total_timesteps) / rollout_size),
         "save_interval": max(
             1,
@@ -95,7 +102,7 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
         ),
         "experiment_name": str(cfg.experiment.name),
         "run_name": str(cfg.experiment.name),
-        "logger": "tensorboard",
+        "logger": "none",
         "resume": bool(cfg.run.resume),
         "load_run": "-1",
         "checkpoint": -1,

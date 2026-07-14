@@ -20,19 +20,19 @@
 
 ### Task 2: RSL-RL semantic parity
 
-- [ ] Add failing tests for LayerNorm, observation clipping, distributed reward normalization, global minibatch metadata, and checkpoint round trips.
-- [ ] Add the DexJoco recurrent actor-critic and runner extensions required by the shared policy/normalization YAML.
-- [ ] Save and restore runner, optimizer, normalization, iteration, and global-step state while reading legacy checkpoints.
-- [ ] Update actor export so deployed CPU verification includes every trained normalization and LayerNorm operation.
-- [ ] Run focused tests plus single- and four-GPU tiny resume training; commit.
+- [x] Add failing tests for LayerNorm, observation clipping, distributed reward normalization, global minibatch metadata, and checkpoint round trips.
+- [x] Add the DexJoco recurrent actor-critic and runner extensions required by the shared policy/normalization YAML.
+- [x] Save and restore runner, optimizer, normalization, iteration, and global-step state while reading legacy checkpoints.
+- [x] Update actor export so deployed CPU verification includes every trained normalization and LayerNorm operation.
+- [x] Run focused tests plus single- and four-GPU tiny resume training; commit.
 
 ### Task 3: W&B and asynchronous training video
 
-- [ ] Add failing tests for rank-zero W&B initialization, JSONL metrics, run-ID resume, atomic checkpoints, video scheduling, queue recovery, deduplication, and failure propagation.
-- [ ] Replace the hard-coded TensorBoard writer with W&B plus local JSONL telemetry.
-- [ ] Generalize the existing CPU video evaluator to accept exported RSL-RL actors with trained/random overlays.
-- [ ] Implement the persistent one-worker CPU sidecar and poll/log/drain lifecycle.
-- [ ] Run offline W&B and real MP4 integration tests; assert no TensorBoard event files; commit.
+- [x] Add failing tests for rank-zero W&B initialization, JSONL metrics, run-ID resume, atomic checkpoints, video scheduling, queue recovery, deduplication, and failure propagation.
+- [x] Replace the hard-coded TensorBoard writer with W&B plus local JSONL telemetry.
+- [x] Generalize the existing CPU video evaluator to accept exported RSL-RL actors with trained/random overlays.
+- [x] Implement the persistent one-worker CPU sidecar and poll/log/drain lifecycle.
+- [x] Run offline W&B and real MP4 integration tests; assert no TensorBoard event files; commit.
 
 ### Task 4: Release-gate orchestration and statistics
 

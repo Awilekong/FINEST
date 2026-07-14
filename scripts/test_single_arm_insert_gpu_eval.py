@@ -64,6 +64,7 @@ class _FakeRecurrentPolicy(nn.Module):
         self.actor_obs_normalizer = nn.Identity()
         self.memory_a = nn.Module()
         self.memory_a.rnn = nn.LSTM(3, 5, 2)
+        self.actor_layer_norm = nn.LayerNorm(5)
         self.actor = nn.Linear(5, 2)
         self.actor_obs_normalization = False
 
@@ -85,10 +86,11 @@ def test_exported_actor_contains_explicit_recurrent_state_and_metadata(tmp_path)
     assert next_hidden.shape == (2, 1, 5)
     assert next_cell.shape == (2, 1, 5)
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    assert metadata["format"] == "dexjoco_rsl_rl_recurrent_actor_v1"
+    assert metadata["format"] == "dexjoco_rsl_rl_recurrent_actor_v2"
     assert metadata["observation_key"] == "state"
     assert metadata["observation_size"] == 3
     assert metadata["action_size"] == 2
     assert metadata["recurrent_hidden_size"] == 5
     assert metadata["recurrent_num_layers"] == 2
     assert metadata["checkpoint"] == "model_10.pt"
+    assert metadata["layer_norm"] is True
