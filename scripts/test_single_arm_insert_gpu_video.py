@@ -17,9 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training.gpu_video import (  # noqa: E402
+    CapturedEpisode,
     GPU_ACTOR_FORMAT,
     GPU_VIDEO_TASK_VERSION,
+    PolicyRollout,
     ReplayState,
+    _render_policy_camera,
     _torch_device,
     _validate_observation_device,
     _restore_replay_frame,
@@ -49,7 +52,10 @@ from dexjoco.training.single_arm_insert_config import (  # noqa: E402
 )
 from dexjoco.training.single_arm_insert_visualization import (  # noqa: E402
     EVAL_METRIC_FIELDS,
+    OBSERVED_SOCKET_COLOR,
+    TRUE_SOCKET_COLOR,
     add_socket_markers_to_scene,
+    metric_row,
 )
 
 
@@ -171,12 +177,16 @@ def test_gpu_artifact_names_match_cpu_and_never_combine_policies(tmp_path):
 
 
 class _RecordingVideoWriter:
-    def __init__(self, path, *, fail_close=False):
+    def __init__(self, path, *, fail_append=False, fail_close=False):
         self.path = Path(path)
+        self.fail_append = fail_append
         self.fail_close = fail_close
         self.frames = []
 
     def append_data(self, frame):
+        if self.fail_append:
+            self.path.write_bytes(b"partial")
+            raise RuntimeError("encode append failed")
         self.frames.append(np.asarray(frame))
 
     def close(self):
@@ -246,6 +256,161 @@ def test_atomic_video_writer_cleans_temporary_file_when_open_fails(
 
     assert not final_path.exists()
     assert not (tmp_path / "trained_front.tmp.mp4").exists()
+
+
+@pytest.mark.parametrize("failure", ["open", "append", "close"])
+def test_atomic_video_writer_preserves_existing_artifact_on_failure(
+    monkeypatch, tmp_path, failure
+):
+    import imageio.v2 as imageio
+
+    final_path = tmp_path / "trained_front.mp4"
+    final_path.write_bytes(b"previous-complete-video")
+
+    def open_writer(path, *, fps):
+        if failure == "open":
+            Path(path).write_bytes(b"partial")
+            raise RuntimeError("encode open failed")
+        return _RecordingVideoWriter(
+            path,
+            fail_append=failure == "append",
+            fail_close=failure == "close",
+        )
+
+    monkeypatch.setattr(imageio, "get_writer", open_writer)
+    with pytest.raises(RuntimeError, match=f"encode {failure} failed"):
+        with atomic_video_writer(final_path, fps=50) as writer:
+            writer.append_data(np.zeros((2, 2, 3), dtype=np.uint8))
+
+    assert final_path.read_bytes() == b"previous-complete-video"
+    assert not (tmp_path / "trained_front.tmp.mp4").exists()
+
+
+def _fake_policy_rollout(model):
+    data = mujoco.MjData(model)
+    states = ReplayState(
+        qpos=data.qpos[None].copy(),
+        qvel=data.qvel[None].copy(),
+        mocap_pos=data.mocap_pos[None].copy(),
+        mocap_quat=data.mocap_quat[None].copy(),
+        xfrc_applied=data.xfrc_applied[None].copy(),
+    )
+    episode = CapturedEpisode(
+        states=states,
+        normalized_wrenches=np.asarray([[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]]),
+        true_socket_positions=np.asarray([[0.1, 0.2, 0.3]]),
+        observed_socket_positions=np.asarray([[0.4, 0.5, 0.6]]),
+    )
+    return PolicyRollout(
+        rows=[metric_row("trained", 0, 0, 1.0, {})],
+        episodes=[episode],
+        aggregate={"episodes": 1},
+        timings={
+            "gpu_rollout_seconds": 1.0,
+            "device_transfer_seconds": 0.5,
+        },
+    )
+
+
+def test_render_policy_camera_injects_both_socket_markers_into_scene(
+    monkeypatch, tmp_path
+):
+    from contextlib import contextmanager
+
+    import dexjoco.training.gpu_video as gpu_video
+
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    observed_geoms = []
+
+    class SceneRecordingRenderer:
+        def __init__(self, call_model, *, height, width):
+            self.scene = mujoco.MjvScene(call_model, maxgeom=4)
+            self.height = height
+            self.width = width
+
+        def update_scene(self, data, *, camera):
+            self.scene.ngeom = 0
+
+        def render(self):
+            observed_geoms.extend(
+                (
+                    geom.type,
+                    geom.pos.copy(),
+                    geom.rgba.copy(),
+                )
+                for geom in self.scene.geoms[: self.scene.ngeom]
+            )
+            return np.zeros((self.height, self.width, 3), dtype=np.uint8)
+
+        def close(self):
+            pass
+
+    class FrameWriter:
+        def append_data(self, frame):
+            pass
+
+    @contextmanager
+    def fake_atomic_writer(path, *, fps):
+        yield FrameWriter()
+
+    monkeypatch.setattr(mujoco, "Renderer", SceneRecordingRenderer)
+    monkeypatch.setattr(gpu_video, "atomic_video_writer", fake_atomic_writer)
+
+    _render_policy_camera(
+        model=model,
+        rollout=_fake_policy_rollout(model),
+        output_path=tmp_path / "trained_front.mp4",
+        camera="front",
+        overlay_enabled=True,
+        clip_obs=5.0,
+        fps=50,
+    )
+
+    assert len(observed_geoms) == 2
+    assert all(
+        geom_type == mujoco.mjtGeom.mjGEOM_SPHERE
+        for geom_type, _, _ in observed_geoms
+    )
+    np.testing.assert_allclose(observed_geoms[0][1], [0.1, 0.2, 0.3])
+    np.testing.assert_allclose(observed_geoms[1][1], [0.4, 0.5, 0.6])
+    np.testing.assert_allclose(
+        observed_geoms[0][2], np.asarray(TRUE_SOCKET_COLOR) / 255.0
+    )
+    np.testing.assert_allclose(
+        observed_geoms[1][2], np.asarray(OBSERVED_SOCKET_COLOR) / 255.0
+    )
+
+
+def test_artifact_orchestrator_keeps_metrics_and_completed_video_on_failure(
+    monkeypatch, tmp_path
+):
+    import dexjoco.training.gpu_video as gpu_video
+
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    rollout = _fake_policy_rollout(model)
+    completed_path = tmp_path / "trained_front.mp4"
+
+    def fail_second_camera(*, output_path, **kwargs):
+        if Path(output_path).name == "trained_wrist.mp4":
+            raise RuntimeError("ffmpeg failed")
+        Path(output_path).write_bytes(b"completed-front")
+        return 0.1, 0.2
+
+    monkeypatch.setattr(
+        gpu_video, "_render_policy_camera", fail_second_camera
+    )
+
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        render_gpu_video_artifacts(
+            {"trained": rollout},
+            model,
+            tmp_path,
+            cameras=("front", "wrist"),
+        )
+
+    assert completed_path.read_bytes() == b"completed-front"
+    assert (tmp_path / "eval_metrics.csv").is_file()
+    assert (tmp_path / "reward_curve.png").is_file()
 
 
 def test_replay_frame_restores_gpu_state_and_only_forwards_cpu_physics(

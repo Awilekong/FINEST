@@ -126,7 +126,6 @@ def atomic_video_writer(path: str | Path, *, fps: int) -> Iterator[Any]:
     final_path = Path(path)
     temporary_path = final_path.with_suffix(".tmp.mp4")
     final_path.parent.mkdir(parents=True, exist_ok=True)
-    final_path.unlink(missing_ok=True)
     temporary_path.unlink(missing_ok=True)
     try:
         writer = imageio.get_writer(temporary_path, fps=int(fps))
@@ -595,6 +594,13 @@ def render_gpu_video_artifacts(
         policy_names=policy_names,
         cameras=cameras,
     )
+    rows = [
+        row
+        for policy_name in policy_names
+        for row in rollouts[policy_name].rows
+    ]
+    write_metrics(output_dir, rows)
+    plot_reward_curve(output_dir, rows)
 
     render_seconds = 0.0
     encode_seconds = 0.0
@@ -613,9 +619,6 @@ def render_gpu_video_artifacts(
             render_seconds += rendered
             encode_seconds += encoded
 
-    rows = [row for policy_name in policy_names for row in rollouts[policy_name].rows]
-    write_metrics(output_dir, rows)
-    plot_reward_curve(output_dir, rows)
     timings = {
         "gpu_rollout_seconds": sum(
             float(rollouts[name].timings["gpu_rollout_seconds"])
