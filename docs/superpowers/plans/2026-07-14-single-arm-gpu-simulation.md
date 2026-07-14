@@ -108,9 +108,18 @@
 **Files:**
 - Modify only files required by failures caused by this feature.
 
-- [ ] Run all new focused tests.
-- [ ] Run `python scripts/train_single_arm_insert.py --cfg job --resolve` for CPU and GPU backends.
-- [ ] Run the existing contract and single-arm regression suites; classify the three known stale noise-default failures separately.
-- [ ] Run `ruff check dexjoco/dexjoco scripts` and `git diff --check`.
-- [ ] If the GPU environment is available, run one jitted reset/step and a tiny RSL-RL iteration; record compile and steady-state throughput.
-- [ ] Do not claim the 5x performance gate without a measured four-GPU end-to-end training benchmark.
+- [x] Run all new focused tests.
+- [x] Run `python scripts/train_single_arm_insert.py --cfg job --resolve` for CPU and GPU backends.
+- [x] Run the existing contract and single-arm regression suites; classify the three known stale noise-default failures separately.
+- [x] Run `ruff check dexjoco/dexjoco scripts` and `git diff --check`.
+- [x] If the GPU environment is available, run one jitted reset/step and a tiny RSL-RL iteration; record compile and steady-state throughput.
+- [x] Do not claim the 5x performance gate without a measured four-GPU end-to-end training benchmark.
+
+Verification on 2026-07-14: 45 new focused tests passed; the full single-arm
+suite had 140 passes and only the three pre-existing assertions for the former
+`2mm_std_episode_noise` defaults failed. A four-A100, two-environment-per-rank
+smoke run completed JIT, DLPack transfer, NCCL synchronization, PPO update, and
+rank-zero checkpointing. On this deliberately tiny workload, iteration 0 took
+6.29 s (2 steps/s), while the next two iterations took 0.05 s (291 steps/s) and
+0.04 s (420 steps/s). These numbers validate the execution path only and are
+not the documented 5x end-to-end benchmark gate.

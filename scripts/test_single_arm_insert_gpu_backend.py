@@ -43,6 +43,7 @@ def test_single_gpu_launch_spec_runs_rsl_rl_directly():
         "DEXJOCO_SIM_BACKEND": "mjx_warp",
         "DEXJOCO_RUN_DIR": str(cfg.run.dir),
         "WARP_CACHE_PATH": "/tmp/dexjoco_mjx_warp_cache",
+        "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
     }
 
 

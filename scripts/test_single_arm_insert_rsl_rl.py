@@ -11,8 +11,10 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training.rsl_rl import (  # noqa: E402
     build_rsl_rl_config,
+    cuda_visible_device_for_rank,
     resolve_distributed_context,
     resolve_resume_checkpoint,
+    select_rank_device,
 )
 from dexjoco.training.single_arm_insert_config import (  # noqa: E402
     compose_single_arm_config,
@@ -95,6 +97,59 @@ def test_distributed_world_size_must_match_configured_devices():
             cfg,
             environ={"WORLD_SIZE": "2", "LOCAL_RANK": "0", "RANK": "0"},
         )
+
+
+def test_rank_device_selection_places_each_worker_on_its_own_jax_device():
+    cfg = _gpu_config()
+    context = resolve_distributed_context(
+        cfg,
+        environ={"WORLD_SIZE": "4", "LOCAL_RANK": "3", "RANK": "3"},
+    )
+
+    assert select_rank_device(context, ["gpu0", "gpu1", "gpu2", "gpu3"]) == "gpu3"
+
+
+def test_cuda_worker_selects_rank_from_parent_visible_device_list():
+    cfg = _gpu_config()
+    context = resolve_distributed_context(
+        cfg,
+        environ={"WORLD_SIZE": "4", "LOCAL_RANK": "2", "RANK": "2"},
+    )
+
+    assert cuda_visible_device_for_rank(context, "7,5,3,1") == "3"
+    assert cuda_visible_device_for_rank(context, None) == "2"
+
+
+def test_multi_gpu_worker_rejects_single_shared_visible_device():
+    cfg = _gpu_config()
+    context = resolve_distributed_context(
+        cfg,
+        environ={"WORLD_SIZE": "4", "LOCAL_RANK": "2", "RANK": "2"},
+    )
+
+    with pytest.raises(ValueError, match="only one CUDA_VISIBLE_DEVICES"):
+        cuda_visible_device_for_rank(context, "0")
+
+
+def test_rank_device_selection_accepts_a_single_isolated_jax_device():
+    cfg = _gpu_config()
+    context = resolve_distributed_context(
+        cfg,
+        environ={"WORLD_SIZE": "4", "LOCAL_RANK": "3", "RANK": "3"},
+    )
+
+    assert select_rank_device(context, ["isolated_gpu3"]) == "isolated_gpu3"
+
+
+def test_rank_device_selection_rejects_missing_visible_devices():
+    cfg = _gpu_config()
+    context = resolve_distributed_context(
+        cfg,
+        environ={"WORLD_SIZE": "4", "LOCAL_RANK": "3", "RANK": "3"},
+    )
+
+    with pytest.raises(RuntimeError, match="visible GPU"):
+        select_rank_device(context, [])
 
 
 def test_resume_selects_latest_numeric_checkpoint_inside_run_dir(tmp_path):

@@ -102,6 +102,7 @@ CPU 验证不是加载 RSL-RL checkpoint。评估器先导出 deployable actor�
 - GPU 路径只支持 `simulation.gpu.impl=warp`。当前精细插孔接触不提供 JAX 实现的备用路径。
 - MJX-Warp 不支持 MuJoCo noslip solver，GPU profile 强制 `noslip_iterations=0`，并使用软接触参数；这意味着 CPU/GPU 结果应做统计一致性检查，而不是逐步数值相等检查。
 - 首次运行会编译 Warp/JAX 内核，可能需要数分钟。后续运行复用 `simulation.gpu.kernel_cache_dir`；性能测量必须排除首次编译。
+- 多 GPU 启动时，父进程的 `CUDA_VISIBLE_DEVICES` 必须至少包含 `simulation.gpu.num_devices` 张卡；每个 `torchrun` worker 会在导入 JAX/PyTorch 前隔离到其中一张物理卡，并在进程内统一使用逻辑 `cuda:0`。
 - recurrent RSL-RL minibatch 按环境序列切分，`num_envs_per_device` 必须能被 `num_mini_batches` 整除。
 - 四 GPU 默认一次更新包含约 210 万环境步。改变 GPU 数量或环境数会改变更新次数和 batch 统计，比较实验时必须记录解析后的配置。
 
@@ -125,4 +126,4 @@ GPU 模型进入 release 候选前至少完成：
 - steady-state environment steps/s；
 - GPU 利用率、显存峰值和 invalid-physics rate。
 
-只有实测四 GPU 端到端 steady-state 吞吐达到 CPU 基线的 5 倍，才能宣称通过该门槛。当前实现和 smoke test不构成 5x 结论。
+只有实测四 GPU 端到端 steady-state 吞吐达到 CPU 基线的 5 倍，才能宣称通过该门槛。当前实现和 smoke test 不构成 5x 结论。

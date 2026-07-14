@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
-from typing import Mapping
+from typing import Any, Mapping, Sequence
 
 from omegaconf import DictConfig
 
@@ -130,6 +130,45 @@ def resolve_distributed_context(
         device_rank=local_rank,
         is_primary=global_rank == 0,
     )
+
+
+def select_rank_device(
+    context: DistributedContext,
+    visible_devices: Sequence[Any],
+) -> Any:
+    if len(visible_devices) == 1:
+        return visible_devices[0]
+    if context.device_rank >= len(visible_devices):
+        raise RuntimeError(
+            f"LOCAL_RANK={context.device_rank} has no corresponding visible GPU; "
+            f"only {len(visible_devices)} device(s) are visible"
+        )
+    return visible_devices[context.device_rank]
+
+
+def cuda_visible_device_for_rank(
+    context: DistributedContext,
+    visible_devices: str | None,
+) -> str:
+    """Select one physical GPU before importing JAX or PyTorch in a worker."""
+    if visible_devices is None:
+        return str(context.local_rank)
+    devices = [device.strip() for device in visible_devices.split(",") if device.strip()]
+    if not devices:
+        raise ValueError("CUDA_VISIBLE_DEVICES does not contain a usable GPU")
+    if len(devices) == 1:
+        if context.world_size != 1:
+            raise ValueError(
+                "Multi-GPU torchrun workers inherited only one CUDA_VISIBLE_DEVICES "
+                "entry; launch the parent with every configured GPU visible"
+            )
+        return devices[0]
+    if context.local_rank >= len(devices):
+        raise ValueError(
+            f"LOCAL_RANK={context.local_rank} has no corresponding entry in "
+            f"CUDA_VISIBLE_DEVICES={visible_devices!r}"
+        )
+    return devices[context.local_rank]
 
 
 def resolve_resume_checkpoint(cfg: DictConfig) -> Path | None:

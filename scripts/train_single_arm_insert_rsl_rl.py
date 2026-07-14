@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 os.environ.setdefault("MUJOCO_GL", "egl")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 os.environ["XLA_FLAGS"] = (
     os.environ.get("XLA_FLAGS", "") + " --xla_gpu_triton_gemm_any=True"
 ).strip()
@@ -19,8 +20,10 @@ import yaml  # noqa: E402
 
 from dexjoco.training.rsl_rl import (  # noqa: E402
     build_rsl_rl_config,
+    cuda_visible_device_for_rank,
     resolve_distributed_context,
     resolve_resume_checkpoint,
+    select_rank_device,
 )
 from dexjoco.training.single_arm_insert_config import (  # noqa: E402
     core_training_config,
@@ -91,12 +94,54 @@ def train(cfg: DictConfig) -> Path:
             world_size=context.world_size,
         )
 
+    os.environ["CUDA_VISIBLE_DEVICES"] = cuda_visible_device_for_rank(
+        context,
+        os.environ.get("CUDA_VISIBLE_DEVICES"),
+    )
+    os.environ["JAX_CUDA_VISIBLE_DEVICES"] = "0"
+
+    import jax
+    import torch
     import warp as wp
     from mujoco_playground import wrapper_torch
     from rsl_rl.runners import OnPolicyRunner
 
     from dexjoco.sim.mjx.single_arm_insert import SingleArmInsertMjxEnv
 
+    class IsolatedGpuOnPolicyRunner(OnPolicyRunner):
+        """Keep torchrun ranks while every worker exposes logical cuda:0 only."""
+
+        def _configure_multi_gpu(self) -> None:
+            self.gpu_world_size = int(os.environ.get("WORLD_SIZE", "1"))
+            self.is_distributed = self.gpu_world_size > 1
+            self.gpu_local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+            self.gpu_global_rank = int(os.environ.get("RANK", "0"))
+            if not self.is_distributed:
+                self.multi_gpu_cfg = None
+                return
+            if self.device != "cuda:0":
+                raise ValueError(
+                    "An isolated RSL-RL worker must use its logical cuda:0 device"
+                )
+            if not 0 <= self.gpu_local_rank < self.gpu_world_size:
+                raise ValueError("LOCAL_RANK must be within WORLD_SIZE")
+            if not 0 <= self.gpu_global_rank < self.gpu_world_size:
+                raise ValueError("RANK must be within WORLD_SIZE")
+            self.multi_gpu_cfg = {
+                "global_rank": self.gpu_global_rank,
+                "local_rank": self.gpu_local_rank,
+                "world_size": self.gpu_world_size,
+            }
+            torch.cuda.set_device(0)
+            torch.distributed.init_process_group(
+                backend="nccl",
+                rank=self.gpu_global_rank,
+                world_size=self.gpu_world_size,
+            )
+
+    rank_device = select_rank_device(context, jax.devices("gpu"))
+    jax.config.update("jax_default_device", rank_device)
+    torch.cuda.set_device(0)
     wp.config.kernel_cache_dir = str(cfg.simulation.gpu.kernel_cache_dir)
     environment_config = OmegaConf.to_container(cfg.environment, resolve=True)
     simulation_config = OmegaConf.to_container(cfg.simulation, resolve=True)
@@ -110,20 +155,26 @@ def train(cfg: DictConfig) -> Path:
         int(cfg.training.seed) + context.global_rank,
         raw_env._config.episode_length,
         raw_env._config.action_repeat,
-        device_rank=context.device_rank,
+        device_rank=0,
     )
+    # Both frameworks see the worker's selected physical GPU as logical cuda:0.
+    env.device = "cuda:0"
     # Playground 0.2's wrapper predates RSL-RL 3.2's logger contract.
     env.cfg = resolved_config(cfg)["environment"]
-    runner = OnPolicyRunner(env, train_cfg, str(run_dir), device=context.device)
-    if not context.is_primary:
-        # RSL-RL 3.2 otherwise lets every rank write the same model file.
-        runner.save = lambda *_args, **_kwargs: None
-    if resume_checkpoint is not None:
-        runner.load(str(resume_checkpoint), map_location=context.device)
-    completed = runner.current_learning_iteration + 1 if resume_checkpoint else 0
-    remaining = max(0, int(train_cfg["max_iterations"]) - completed)
-    if remaining:
-        runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
+    try:
+        runner = IsolatedGpuOnPolicyRunner(env, train_cfg, str(run_dir), device="cuda:0")
+        if not context.is_primary:
+            # RSL-RL 3.2 otherwise lets every rank write the same model file.
+            runner.save = lambda *_args, **_kwargs: None
+        if resume_checkpoint is not None:
+            runner.load(str(resume_checkpoint), map_location="cuda:0")
+        completed = runner.current_learning_iteration + 1 if resume_checkpoint else 0
+        remaining = max(0, int(train_cfg["max_iterations"]) - completed)
+        if remaining:
+            runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
+    finally:
+        if torch.distributed.is_initialized():
+            torch.distributed.destroy_process_group()
     return run_dir
 
 
