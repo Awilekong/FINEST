@@ -12,6 +12,8 @@
 - 增加 RSL-RL recurrent/asymmetric 单卡和多卡训练、`.pt` checkpoint 续训、GPU 批量评估和 host-rendered 视频。
 - 增加带观测归一化与显式 LSTM 状态的 TorchScript actor 导出，以及现有 CPU MuJoCo 环境中的统计交叉验证。
 - 增加经过 A100 smoke test 和依赖解析验证的独立 GPU 环境清单。
+- 增加 CPU/GPU 共享任务契约、RSL-RL LayerNorm/归一化语义、版本化原子 checkpoint、rank-zero W&B/JSONL 和可恢复异步 CPU 视频 sidecar。
+- 增加 contract、3M quick、30M full、CPU/1GPU/4GPU benchmark 和报告阶段组成的可恢复 GPU release runner，以及三训练种子、256 配对 episode 的分层 bootstrap 门禁。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。
 - 增加可配置的 reset、视觉、动力学随机化，以及按观测分组的回合级偏差和逐步噪声。
 - 单臂评估视频增加真实/观测孔位 MuJoCo 标记，以及归一化后六维 actor 腕力输入曲线。
@@ -21,6 +23,7 @@
 
 - CPU MuJoCo/SB3 继续作为默认 release 路径；GPU checkpoint 与 SB3 checkpoint 明确不兼容。
 - GPU 物理 profile 强制使用 Warp、关闭不支持的 noslip solver，并为精细插孔接触使用独立软接触和容量配置。
+- GPU active-release 行为对齐 opspace controller、reset settling、gripper、观测、奖励和 tail-safe termination；未支持的视觉/动力学随机化改为显式拒绝。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
 - 单臂 SB3 训练从 TensorBoard 迁移到 WandB，默认使用 offline 模式并记录周期评估汇总指标。

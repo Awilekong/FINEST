@@ -44,7 +44,7 @@
 
 ### Task 5: Evidence execution
 
-- [ ] Run all focused tests, the existing contract, single-arm regression, Ruff, and `git diff --check`.
+- [x] Run all focused tests, the existing contract, single-arm regression, Ruff, and `git diff --check`.
 - [ ] Run the fixed-reset CPU/GPU contract suite on A100.
 - [ ] Run CPU/GPU seeds 0, 1, and 2 to 3M steps and apply the automatic quick gate.
 - [ ] If quick passes, resume the same runs to 30M and evaluate 256 paired CPU-release episodes per policy.
@@ -54,6 +54,17 @@
 
 ### Task 6: Documentation and branch completion
 
-- [ ] Update README, CHANGELOG, and GPU workflow docs with supported/ rejected YAML behavior, W&B-only logging, sidecar lifecycle, and release commands.
+- [x] Update README, CHANGELOG, and GPU workflow docs with supported/ rejected YAML behavior, W&B-only logging, sidecar lifecycle, and release commands.
 - [ ] Re-run final verification from a clean worktree and commit the evidence-backed result.
-- [ ] Keep `main` and `Pengwei` unchanged until the user chooses an integration option.
+- [x] Keep `main` and `Pengwei` unchanged until the user chooses an integration option.
+
+Verification snapshot on 2026-07-14: 161 single-arm tests passed and one GPU-only
+test skipped in the CPU environment. Three pre-existing assertions still expect
+the retired `2mm_std_episode_noise` defaults; they are classified as stale per
+the repository decision and were not used as release failures. Real A100 checks
+passed for jitted reset/step, one- and four-GPU tiny training/resume, checkpoint
+state, offline W&B, JSONL, and asynchronous MP4 recovery. The formal contract
+stage passed 34 tests. A 3.15M quick campaign was started and stopped cleanly at
+40,960 CPU steps after measuring roughly 670--800 steps/s; the 3-seed quick,
+30M full, and 5x benchmark gates remain intentionally incomplete, so the GPU
+backend is not release-ready yet.

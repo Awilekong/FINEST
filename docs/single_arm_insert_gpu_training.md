@@ -5,7 +5,7 @@
 - `mujoco_cpu`（默认）：现有 MuJoCo Gym + SB3 路径，checkpoint 为 `.zip`。
 - `mjx_warp`：MuJoCo Playground + MJX-Warp + RSL-RL 路径，checkpoint 为 `.pt`。
 
-两条路径共享 `configs/single_arm_insert/` 中的环境、随机化、观测、奖励和 PPO 参数。GPU 路径会把共享参数转换为 RSL-RL 3.2 配置，并使用 `state` 作为 actor 观测、`privileged_state` 作为 critic 观测。
+两条路径共享 `configs/single_arm_insert/` 中的环境、观测、奖励和 PPO 参数。GPU 路径使用与 CPU release 相同的 opspace 控制器、reset settling、动作 EMA/阈值、gripper、观测顺序、TacInsert 奖励和 tail-safe 终止，并使用 `state` 作为 actor 观测、`privileged_state` 作为 critic 观测。当前 release 中关闭的视觉和动力学随机化尚不支持 GPU；在 GPU 配置中启用它们会直接报错，不会静默忽略。
 
 ## 安装
 
@@ -69,6 +69,10 @@ CUDA_VISIBLE_DEVICES=0 python scripts/train_single_arm_insert.py \
 
 `run.resume_checkpoint` 必须位于 `run.dir` 内；省略时自动选择数字编号最大的 `model_*.pt`。
 
+GPU rank 0 独占 W&B、JSONL、checkpoint 和视频 artifact 写入。训练不生成 TensorBoard；所有模式均保留 `training_metrics.jsonl`。版本 2 checkpoint 使用原子替换，包含 policy/optimizer、LayerNorm、观测与奖励归一化、iteration、global steps 和视频队列；旧 RSL-RL checkpoint 仍可读取。
+
+`eval_video` 使用一个持久化 CPU sidecar。触发时先导出包含观测归一化、LayerNorm 和 LSTM state 的 immutable actor，再异步生成 trained/random 对比、overlay 和多相机 MP4。队列写入 `video_queue.json`，resume 会去重并恢复未完成任务，训练退出时等待队列清空；sidecar 失败会使训练失败。
+
 ## 评估、导出与 CPU 交叉验证
 
 GPU 评估默认并行运行 256 个 episode，并在评估目录生成：
@@ -105,17 +109,21 @@ CPU 验证不是加载 RSL-RL checkpoint。评估器先导出 deployable actor�
 - 多 GPU 启动时，父进程的 `CUDA_VISIBLE_DEVICES` 必须至少包含 `simulation.gpu.num_devices` 张卡；每个 `torchrun` worker 会在导入 JAX/PyTorch 前隔离到其中一张物理卡，并在进程内统一使用逻辑 `cuda:0`。
 - recurrent RSL-RL minibatch 按环境序列切分，`num_envs_per_device` 必须能被 `num_mini_batches` 整除。
 - 四 GPU 默认一次更新包含约 210 万环境步。改变 GPU 数量或环境数会改变更新次数和 batch 统计，比较实验时必须记录解析后的配置。
+- GPU 当前支持 release YAML 中启用的 reset randomization、socket position noise、wrist tare/EMA、recurrent LayerNorm、观测/奖励归一化、裁剪、W&B 和视频。视觉/动力学 randomization、非 opspace controller 和非 Warp 实现会在配置阶段被拒绝。
 
 ## Release 验证清单
 
-GPU 模型进入 release 候选前至少完成：
+统一门禁命令如下；每个阶段写入可恢复 `manifest.json`，`all` 依次执行 contract、quick、full、benchmark 和 report：
 
-1. GPU 主评估不少于 256 个 episode；
-2. 导出的 actor 在 CPU MuJoCo 上不少于 20 个 episode；
-3. GPU/CPU 成功率绝对差不超过 10 个百分点；
-4. 两侧均报告 invalid-physics rate、平均 return 和 episode length；
-5. 保存 `params.yaml`、`rsl_rl_config.yaml`、`backend.json`、checkpoint 和评估 `metrics.json`；
-6. 保留 CPU SB3 release 路径的回归结果。
+```bash
+python scripts/run_single_arm_insert_gpu_release_gate.py contract
+python scripts/run_single_arm_insert_gpu_release_gate.py quick
+python scripts/run_single_arm_insert_gpu_release_gate.py full
+python scripts/run_single_arm_insert_gpu_release_gate.py benchmark
+python scripts/run_single_arm_insert_gpu_release_gate.py report
+```
+
+quick 使用训练 seeds 0/1/2，并把 CPU/GPU 对齐到同一个约 3.15M 的 GPU rollout 边界。若 GPU 同时落后超过 15 个成功率百分点且 raw return 低于 CPU 的 80%，自动停止。full 续训同一批 runs 到约 30.41M，每个 policy 使用相同的 256 个 CPU-release episode seeds。95% 分层配对 bootstrap 要求 GPU−CPU 成功率下界高于 −5 个百分点、invalid-physics 上界低于 +1 个百分点。
 
 ## 5x 性能门槛
 
@@ -126,4 +134,4 @@ GPU 模型进入 release 候选前至少完成：
 - steady-state environment steps/s；
 - GPU 利用率、显存峰值和 invalid-physics rate。
 
-只有实测四 GPU 端到端 steady-state 吞吐达到 CPU 基线的 5 倍，才能宣称通过该门槛。当前实现和 smoke test 不构成 5x 结论。
+只有三次实测中四 GPU 完整服务吞吐（包括 checkpoint、W&B、全部视频和最终 queue drain）达到 CPU 64-env 基线的 5 倍，才能宣称通过该门槛。报告中任何 contract、quick、full 或 benchmark 缺失/失败都会保持 `Release ready: no`。短程 smoke test 不构成 5x 或质量无退化结论。
