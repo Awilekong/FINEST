@@ -68,6 +68,17 @@ def select_render_trajectories(
     return values[: int(render_episodes)]
 
 
+def episode_reset_keys(seed: int, episodes: int) -> Any:
+    import jax
+    import jax.numpy as jp
+
+    if int(episodes) <= 0:
+        raise ValueError("episodes must be positive")
+    return jp.stack(
+        [jax.random.PRNGKey(int(seed) + index) for index in range(int(episodes))]
+    )
+
+
 def _actor_field_slice(actor_fields: Sequence[str], field: str) -> slice:
     offset = 0
     for name in actor_fields:
@@ -151,9 +162,7 @@ def rollout_policy_on_gpu(
     batched_reset, batched_step, batched_diagnostics = (
         _compiled_environment_functions(raw_env)
     )
-    reset_keys = jp.stack(
-        [jax.random.PRNGKey(int(seed) + index) for index in range(int(episodes))]
-    )
+    reset_keys = episode_reset_keys(int(seed), int(episodes))
     random_key = jax.random.PRNGKey(int(seed))
     rollout_start = time.perf_counter()
     state = batched_reset(reset_keys)
@@ -175,6 +184,7 @@ def rollout_policy_on_gpu(
     observed_socket_history: list[Any] = []
     diagnostic_history: list[dict[str, Any]] = []
     reward_history: list[Any] = []
+    action_history: list[Any] = []
     valid_history: list[Any] = []
 
     def select_state(mask: Any, new_state: Any, old_state: Any) -> Any:
@@ -238,7 +248,7 @@ def rollout_policy_on_gpu(
             success_seen = success_seen | (valid_step & success)
             invalid_seen = invalid_seen | (valid_step & invalid)
 
-            state_history.append(render_prefix(candidate))
+            state_history.append(render_prefix(state))
             wrench_history.append(
                 normalized[: int(render_episodes), wrench_slice]
             )
@@ -254,9 +264,16 @@ def rollout_policy_on_gpu(
             )
             diagnostic_history.append(diagnostics)
             reward_history.append(candidate.reward)
+            action_history.append(action)
             valid_history.append(valid_step)
 
-            active = valid_step & ~candidate.done.astype(jp.bool_)
+            truncation = candidate.info.get(
+                "truncation", jp.zeros_like(candidate.done)
+            )
+            finished = candidate.done.astype(jp.bool_) | truncation.astype(
+                jp.bool_
+            )
+            active = valid_step & ~finished
             state = select_state(active, candidate, state)
 
     stacked_states = jax.tree.map(lambda *values: jp.stack(values), *state_history)
@@ -269,6 +286,7 @@ def rollout_policy_on_gpu(
             lambda *values: jp.stack(values), *diagnostic_history
         ),
         "rewards": jp.stack(reward_history),
+        "actions": jp.stack(action_history),
         "valid": jp.stack(valid_history),
         "returns": returns,
         "lengths": lengths,
@@ -353,5 +371,6 @@ def rollout_policy_on_gpu(
             "backend": "mjx_warp",
             "gpu_rollout_seconds": rollout_seconds,
             "device_transfer_seconds": transfer_seconds,
+            "max_policy_action_abs": float(np.max(np.abs(host["actions"]))),
         },
     )

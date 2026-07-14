@@ -125,14 +125,14 @@ def _physics_geom_ids(model: mujoco.MjModel) -> list[int]:
     return geom_ids
 
 
-def prepare_mj_model(
+def _prepare_mj_model(
     *,
     sim_dt: float = 0.002,
     held_peg_mass: float = 0.064125,
     gripper_stiffness: float = 7500.0,
     gripper_damping: float = 250.0,
     gripper_force_limit: float = 40.0,
-) -> mujoco.MjModel:
+) -> tuple[mujoco.MjModel, float]:
     """Compile the shared scene into the Warp-compatible GPU physics profile."""
     spec = mujoco.MjSpec.from_file(str(GPU_XML_PATH))
     spec.body("table").mocap = True
@@ -145,7 +145,8 @@ def prepare_mj_model(
     model.geom_solimp[geom_ids] = SOFT_CONTACT_SOLIMP
 
     peg_body = model.body("industreal_round_peg_8mm").id
-    mass_scale = float(held_peg_mass) / float(model.body_mass[peg_body])
+    nominal_held_peg_mass = float(model.body_mass[peg_body])
+    mass_scale = float(held_peg_mass) / nominal_held_peg_mass
     model.body_mass[peg_body] *= mass_scale
     model.body_inertia[peg_body] *= mass_scale
     model.body_gravcomp[peg_body] = 1.0
@@ -161,6 +162,25 @@ def prepare_mj_model(
     # Body mass and inertia are changed after MjSpec compilation.  Refresh the
     # derived mass matrix constants before handing the model to MJX-Warp.
     mujoco.mj_setConst(model, mujoco.MjData(model))
+    return model, nominal_held_peg_mass
+
+
+def prepare_mj_model(
+    *,
+    sim_dt: float = 0.002,
+    held_peg_mass: float = 0.064125,
+    gripper_stiffness: float = 7500.0,
+    gripper_damping: float = 250.0,
+    gripper_force_limit: float = 40.0,
+) -> mujoco.MjModel:
+    """Compile the shared scene into the Warp-compatible GPU physics profile."""
+    model, _ = _prepare_mj_model(
+        sim_dt=sim_dt,
+        held_peg_mass=held_peg_mass,
+        gripper_stiffness=gripper_stiffness,
+        gripper_damping=gripper_damping,
+        gripper_force_limit=gripper_force_limit,
+    )
     return model
 
 
@@ -319,7 +339,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             )
         self._critic_order = self._task_contract.critic_fields
 
-        self._mj_model = prepare_mj_model(
+        self._mj_model, self._held_peg_xml_mass = _prepare_mj_model(
             sim_dt=config.sim_dt,
             held_peg_mass=float(env.get("held_peg_mass", 0.064125)),
             gripper_stiffness=float(env.get("gripper_stiffness", 7500.0)),
@@ -1058,7 +1078,10 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             "mujoco_warning": jp.asarray(False),
             "invalid_physics": metrics["invalid_physics"] > 0.0,
             "held_peg_mass": jp.asarray(self._mj_model.body_mass[self._peg_body]),
-            "held_peg_mass_scale": jp.asarray(1.0),
+            "held_peg_mass_scale": jp.asarray(
+                self._mj_model.body_mass[self._peg_body]
+                / self._held_peg_xml_mass
+            ),
             "gripper_hold_width": jp.asarray(
                 self._task_contract.gripper_hold_width
             ),

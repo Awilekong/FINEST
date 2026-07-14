@@ -4,6 +4,7 @@ import sys
 import inspect
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 import torch
@@ -16,12 +17,18 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 from dexjoco.training.gpu_video import (  # noqa: E402
     GPU_ACTOR_FORMAT,
     GPU_VIDEO_TASK_VERSION,
+    episode_reset_keys,
     initial_recurrent_state,
     rollout_policy_on_gpu,
     select_render_trajectories,
     validate_gpu_video_task,
 )
-from dexjoco.sim.mjx.single_arm_insert import SingleArmInsertMjxEnv  # noqa: E402
+from dexjoco.sim.mjx.single_arm_insert import (  # noqa: E402
+    GPU_XML_PATH,
+    SingleArmInsertMjxEnv,
+    default_config,
+)
+from dexjoco.sim.single_arm_insert_contract import ACTOR_FIELD_DIMS  # noqa: E402
 from dexjoco.training.policy_export import export_recurrent_actor  # noqa: E402
 from dexjoco.training.single_arm_insert_config import (  # noqa: E402
     compose_single_arm_config,
@@ -87,15 +94,29 @@ def test_select_render_trajectories_rejects_invalid_count(render_episodes):
         select_render_trajectories([1, 2, 3], render_episodes)
 
 
-class _IdentityNormalizer(nn.Module):
+def test_episode_reset_keys_use_explicit_seed_plus_lane_index():
+    import jax
+    import jax.numpy as jp
+
+    expected = jp.stack([jax.random.PRNGKey(70), jax.random.PRNGKey(71)])
+
+    np.testing.assert_array_equal(episode_reset_keys(70, 2), expected)
+
+
+class _NonUnitNormalizer(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mean", torch.linspace(-0.4, 0.4, 25))
+        self.register_buffer("variance", torch.linspace(0.5, 2.0, 25))
+
     def forward(self, observation):
-        return observation
+        return (observation - self.mean) / torch.sqrt(self.variance)
 
 
 class _GpuVideoPolicy(nn.Module):
     def __init__(self):
         super().__init__()
-        self.actor_obs_normalizer = _IdentityNormalizer()
+        self.actor_obs_normalizer = _NonUnitNormalizer()
         self.memory_a = nn.Module()
         self.memory_a.rnn = nn.LSTM(25, 8, 1)
         self.actor_layer_norm = nn.Identity()
@@ -115,16 +136,25 @@ def gpu_rollout_inputs(tmp_path_factory):
         ],
     )
     data = resolved_config(cfg)
+    nominal_model = mujoco.MjModel.from_xml_path(str(GPU_XML_PATH))
+    peg_body = nominal_model.body("industreal_round_peg_8mm").id
+    data["environment"]["held_peg_mass"] = float(
+        nominal_model.body_mass[peg_body] * 60.0
+    )
+    config = default_config(data["environment"], data["simulation"])
+    config.episode_length = 2
     env = SingleArmInsertMjxEnv(
-        environment_config=data["environment"],
-        simulation_config=data["simulation"],
         policy_config=data["policy"],
+        config=config,
     )
 
     torch.manual_seed(7)
     policy = _GpuVideoPolicy()
     with torch.no_grad():
-        policy.actor.bias.fill_(0.2)
+        policy.actor.weight[:2].zero_()
+        policy.actor.bias.copy_(
+            torch.tensor([2.5, -2.5, 0.2, 0.2, 0.2, 0.2])
+        )
     actor_path = tmp_path_factory.mktemp("gpu-video") / "actor.ts"
     export_recurrent_actor(
         policy,
@@ -203,6 +233,16 @@ def _assert_warp_repeat_is_stable(first, second, *, bitwise_seeded_action):
     )
 
 
+def _actor_field_slice(actor_fields, field):
+    offset = 0
+    for name in actor_fields:
+        width = ACTOR_FIELD_DIMS[name]
+        if name == field:
+            return slice(offset, offset + width)
+        offset += width
+    raise AssertionError(f"missing actor field: {field}")
+
+
 def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
     gpu_rollout_inputs,
 ):
@@ -214,7 +254,15 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
     assert trained.timings["backend"] == "mjx_warp"
     assert trained.timings["gpu_rollout_seconds"] >= 0.0
     assert trained.timings["device_transfer_seconds"] >= 0.0
+    assert trained.timings["max_policy_action_abs"] == 1.0
     assert trained.aggregate["episodes"] == 2
+    assert trained.aggregate["mean_episode_length"] == 2.0
+    assert len(trained.rows) == 4
+    assert all(
+        [row["step"] for row in trained.rows if row["episode"] == episode]
+        == [0, 1]
+        for episode in range(2)
+    )
     assert len(trained.episodes) == 1
     assert all(tuple(row) == EVAL_METRIC_FIELDS for row in trained.rows)
     _assert_warp_repeat_is_stable(
@@ -247,6 +295,76 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
         captured.true_socket_positions,
         captured.observed_socket_positions,
     )
+
+    env, actor, _ = gpu_rollout_inputs
+    np.testing.assert_allclose(
+        [row["held_peg_mass_scale"] for row in trained.rows],
+        60.0,
+        rtol=1.0e-6,
+    )
+    np.testing.assert_allclose(
+        [row["held_peg_mass"] for row in trained.rows],
+        env._env_config["held_peg_mass"],
+        rtol=1.0e-6,
+    )
+
+    actor_observations = np.array(captured.states.obs["state"], copy=True)
+    with torch.inference_mode():
+        expected_normalized = actor.normalizer(
+            torch.as_tensor(actor_observations, device="cuda:0")
+        ).cpu().numpy()
+    wrench_slice = _actor_field_slice(
+        env._task_contract.actor_fields, "wrist_wrench"
+    )
+    np.testing.assert_allclose(
+        captured.normalized_wrenches,
+        expected_normalized[:, wrench_slice],
+        rtol=0.0,
+        atol=0.0,
+    )
+    np.testing.assert_array_equal(
+        captured.true_socket_positions,
+        captured.states.info["fixed_tip"],
+    )
+    np.testing.assert_array_equal(
+        captured.observed_socket_positions,
+        captured.states.info["fixed_tip"]
+        + captured.states.info["socket_noise_bias"]
+        + captured.states.info["socket_noise_step"],
+    )
+
+    hidden, cell = initial_recurrent_state(1, 1, 8, "cuda:0")
+    previous_filtered = torch.zeros(6, device="cuda:0")
+    episode_rows = [row for row in trained.rows if row["episode"] == 0]
+    with torch.inference_mode():
+        first_observation = torch.as_tensor(
+            actor_observations[:1], device="cuda:0"
+        )
+        first_raw, first_hidden, first_cell, _ = actor.forward_with_normalized(
+            first_observation, hidden, cell
+        )
+        memory_raw, _, _, _ = actor.forward_with_normalized(
+            first_observation, first_hidden, first_cell
+        )
+        assert not torch.equal(first_raw[:, 2:], memory_raw[:, 2:])
+
+        for step, observation in enumerate(actor_observations):
+            raw_action, hidden, cell, _ = actor.forward_with_normalized(
+                torch.as_tensor(observation[None], device="cuda:0"),
+                hidden,
+                cell,
+            )
+            assert torch.max(torch.abs(raw_action)) > 1.0
+            clipped = torch.clip(raw_action[0], -1.0, 1.0)
+            filtered = 0.07 * clipped + 0.93 * previous_filtered
+            assert episode_rows[step]["action_norm"] == pytest.approx(
+                torch.linalg.norm(filtered).item(), abs=1.0e-6
+            )
+            assert episode_rows[step]["action_delta_norm"] == pytest.approx(
+                torch.linalg.norm(filtered - previous_filtered).item(),
+                abs=1.0e-6,
+            )
+            previous_filtered = filtered
 
     import dexjoco.training.gpu_video as gpu_video
 
