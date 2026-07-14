@@ -61,30 +61,63 @@ if [[ -n "${RESUME_FROM}" ]]; then
 fi
 
 LAUNCHER_PID=""
+LAUNCHER_PGID=""
+FORWARDED_SIGNAL=""
 FORWARDED_STATUS=0
+
+signal_launcher_group() {
+  local signal_name="$1"
+  if [[ -n "${LAUNCHER_PGID}" ]]; then
+    kill -s "${signal_name}" -- "-${LAUNCHER_PGID}" 2>/dev/null || true
+  fi
+}
 
 forward_signal() {
   local signal_name="$1"
   local signal_status="$2"
   if [[ "${FORWARDED_STATUS}" -eq 0 ]]; then
+    FORWARDED_SIGNAL="${signal_name}"
     FORWARDED_STATUS="${signal_status}"
   fi
-  trap '' INT TERM
-  if [[ -n "${LAUNCHER_PID}" ]] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
-    kill -s "${signal_name}" "${LAUNCHER_PID}" 2>/dev/null || true
-  fi
+  signal_launcher_group "${signal_name}"
 }
 
 trap 'forward_signal INT 130' INT
 trap 'forward_signal TERM 143' TERM
 
+if ! command -v setsid >/dev/null 2>&1; then
+  echo "setsid is required to isolate the GPU training process group." >&2
+  exit 1
+fi
+
 (
   trap - INT TERM
-  exec conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert.py \
+  exec setsid conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert.py \
     "$@" \
     "${HYDRA_OVERRIDES[@]}"
 ) &
 LAUNCHER_PID=$!
+
+for _ in {1..500}; do
+  if ! kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
+    break
+  fi
+  CURRENT_PGID="$(ps -o pgid= -p "${LAUNCHER_PID}" 2>/dev/null || true)"
+  CURRENT_PGID="${CURRENT_PGID//[[:space:]]/}"
+  if [[ "${CURRENT_PGID}" == "${LAUNCHER_PID}" ]]; then
+    LAUNCHER_PGID="${CURRENT_PGID}"
+    break
+  fi
+  sleep 0.01
+done
+
+if [[ -z "${LAUNCHER_PGID}" ]] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
+  echo "Failed to establish an isolated GPU training process group." >&2
+  kill "${LAUNCHER_PID}" 2>/dev/null || true
+fi
+if [[ -n "${FORWARDED_SIGNAL}" ]]; then
+  signal_launcher_group "${FORWARDED_SIGNAL}"
+fi
 
 set +e
 wait "${LAUNCHER_PID}"
