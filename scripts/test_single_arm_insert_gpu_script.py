@@ -66,6 +66,7 @@ def test_gpu_wrapper_keeps_validated_resume_directory_authoritative(tmp_path):
 
     assert completed.returncode == 0, completed.stderr
     arguments = _forwarded_arguments(completed.stdout)
+    assert arguments[:4] == ["run", "--no-capture-output", "-n", "insertjoco-gpu"]
     assert arguments[-2:] == [f"run.dir={run_dir}", "run.resume=true"]
 
 
