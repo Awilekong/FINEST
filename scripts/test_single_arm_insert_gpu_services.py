@@ -1,5 +1,6 @@
 import json
 import sys
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -71,34 +72,309 @@ class _ImmediateFuture:
 
 
 class _Executor:
+    instances = []
+
     def __init__(self, *args, **kwargs):
-        del args, kwargs
+        self.args = args
+        self.kwargs = kwargs
+        self.submitted = []
+        self.shutdown_calls = []
+        type(self).instances.append(self)
 
     def submit(self, function, task):
-        del function
-        return _ImmediateFuture(
-            {
-                "global_environment_steps": task["global_environment_steps"],
-                "videos": [],
-                "metrics": "metrics.json",
-            }
-        )
+        self.submitted.append((function, task))
+        future = Future()
+        future.set_result(_video_result(task))
+        return future
 
-    def shutdown(self, wait=True):
-        del wait
+    def shutdown(self, wait=True, cancel_futures=False):
+        self.shutdown_calls.append((wait, cancel_futures))
+
+
+def _video_result(task):
+    return {
+        "global_environment_steps": task["global_environment_steps"],
+        "videos": ["trained_front.mp4", "trained_wrist.mp4"],
+        "metrics": "eval_metrics.csv",
+        "reward_curve": "reward_curve.png",
+        "aggregates": {
+            "trained": {"success_rate": 0.75, "mean_return": 2.0},
+            "random": {"success_rate": 0.25, "mean_return": 0.5},
+        },
+        "timings": {
+            "gpu_rollout_seconds": 1.0,
+            "device_transfer_seconds": 0.1,
+            "render_seconds": 0.2,
+            "encode_seconds": 0.3,
+        },
+    }
 
 
 def _video_config():
     return SimpleNamespace(
         every_timesteps=10,
-        max_evaluations=2,
+        max_evaluations=3,
         episodes=1,
+        render_episodes=1,
         max_steps=3,
         cameras=["front"],
         seed=100,
         compare_random=True,
         overlay_enabled=True,
     )
+
+
+def test_video_executor_uses_single_spawn_worker(tmp_path, monkeypatch):
+    _Executor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+
+    AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+
+    executor = _Executor.instances[-1]
+    assert executor.kwargs["max_workers"] == 1
+    assert executor.kwargs["mp_context"].get_start_method() == "spawn"
+
+
+def test_video_queue_submits_only_one_pending_task(tmp_path, monkeypatch):
+    class _ControlledExecutor(_Executor):
+        def submit(self, function, task):
+            self.submitted.append((function, task))
+            return Future()
+
+    _ControlledExecutor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _ControlledExecutor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+
+    manager.schedule(
+        global_steps=30,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    assert [task["status"] for task in manager.tasks] == [
+        "running",
+        "pending",
+        "pending",
+    ]
+    executor = _ControlledExecutor.instances[-1]
+    assert len(executor.submitted) == 1
+    manager.futures[0].set_result(_video_result(manager.tasks[0]))
+    manager.poll()
+    assert [task["status"] for task in manager.tasks] == [
+        "completed",
+        "running",
+        "pending",
+    ]
+    assert len(executor.submitted) == 2
+
+
+def test_gpu_task_records_complete_versioned_provenance(tmp_path, monkeypatch):
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+
+    manager.schedule(
+        global_steps=10,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    task = manager.tasks[0]
+    assert task["task_version"] == 2
+    assert task["backend"] == "mjx_warp"
+    assert task["actor_format"] == "dexjoco_rsl_rl_recurrent_actor_v3"
+    assert task["episodes"] == 1
+    assert task["render_episodes"] == 1
+    assert task["cameras"] == ["front"]
+    assert task["overlay_enabled"] is True
+    assert task["compare_random"] is True
+
+
+def test_cancel_marks_pending_and_running_then_stops_executor(
+    tmp_path, monkeypatch
+):
+    class _ControlledExecutor(_Executor):
+        def submit(self, function, task):
+            self.submitted.append((function, task))
+            return Future()
+
+    _ControlledExecutor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _ControlledExecutor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=20,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    manager.cancel()
+
+    assert [task["status"] for task in manager.tasks] == [
+        "cancelled",
+        "cancelled",
+    ]
+    assert _ControlledExecutor.instances[-1].shutdown_calls == [(False, True)]
+    persisted = json.loads(manager.queue_path.read_text(encoding="utf-8"))
+    assert [task["status"] for task in persisted] == [
+        "cancelled",
+        "cancelled",
+    ]
+
+
+def test_resume_requeues_only_version_two_running_tasks(tmp_path):
+    tasks = [
+        {
+            "task_version": 2,
+            "status": "running",
+            "global_environment_steps": 10,
+        },
+        {
+            "task_version": 2,
+            "status": "failed",
+            "global_environment_steps": 20,
+            "error": "render failed",
+        },
+        {"status": "running", "global_environment_steps": 30},
+    ]
+    (tmp_path / "video_queue.json").write_text(
+        json.dumps(tasks), encoding="utf-8"
+    )
+
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=False,
+    )
+
+    assert manager.tasks[0]["status"] == "pending"
+    assert manager.tasks[1]["status"] == "failed"
+    assert manager.tasks[2]["status"] == "failed"
+    assert "incompatible legacy" in manager.tasks[2]["error"].lower()
+
+
+def test_poll_logs_all_videos_aggregates_and_progress(
+    tmp_path, monkeypatch, capsys
+):
+    videos = []
+
+    class _Video:
+        def __init__(self, path, *, format):
+            videos.append((path, format))
+
+    monkeypatch.setitem(sys.modules, "wandb", SimpleNamespace(Video=_Video))
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    run = _Run()
+    manager.schedule(
+        global_steps=10,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    manager.poll(wandb_run=run)
+
+    payload, step = run.logged[-1]
+    assert step == 10
+    assert videos == [
+        ("trained_front.mp4", "mp4"),
+        ("trained_wrist.mp4", "mp4"),
+    ]
+    assert payload["eval_video/trained/success_rate"] == 0.75
+    assert payload["eval_video/random/mean_return"] == 0.5
+    output = capsys.readouterr().out
+    assert "start step=10" in output
+    assert "complete step=10" in output
+    assert "gpu_rollout_seconds=1.000" in output
+
+
+def test_drain_waits_one_active_future_at_a_time(tmp_path, monkeypatch):
+    wait_widths = []
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    monkeypatch.setattr(
+        async_video,
+        "wait",
+        lambda futures: wait_widths.append(len(futures)),
+    )
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=20,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    manager.drain()
+
+    assert wait_widths == [1, 1]
+    assert [task["status"] for task in manager.tasks] == [
+        "completed",
+        "completed",
+    ]
+    assert _Executor.instances[-1].shutdown_calls[-1] == (True, False)
+
+
+def test_gpu_worker_lazily_dispatches_without_cpu_environment_path(monkeypatch):
+    observed = []
+    module = SimpleNamespace(
+        render_gpu_video_task=lambda task: observed.append(task) or {"ok": True}
+    )
+    monkeypatch.setitem(sys.modules, "dexjoco.training.gpu_video", module)
+
+    task = {
+        "task_version": 2,
+        "repository_root": str(ROOT),
+        "global_environment_steps": 10,
+    }
+    result = async_video.render_gpu_video_worker(task)
+
+    assert result == {"ok": True, "global_environment_steps": 10}
+    assert observed == [task]
+    source = Path(async_video.__file__).read_text(encoding="utf-8")
+    assert "_make_single_env" not in source
+    assert "train_single_arm_insert_sb3" not in source
+
+
+def test_gpu_worker_target_is_available_without_cpu_sidecar_imports():
+    import dexjoco.training.gpu_video as gpu_video
+
+    assert callable(gpu_video.render_gpu_video_task)
+    source = Path(gpu_video.__file__).read_text(encoding="utf-8")
+    assert "_make_single_env" not in source
+    assert "train_single_arm_insert_sb3" not in source
 
 
 def test_video_queue_is_persistent_deduplicated_and_resume_safe(tmp_path, monkeypatch):
@@ -151,6 +427,7 @@ def test_video_queue_checkpoint_restore_precedes_worker_start(tmp_path, monkeypa
         {
             "tasks": [
                 {
+                    "task_version": 2,
                     "status": "running",
                     "global_environment_steps": 10,
                     "videos": [],

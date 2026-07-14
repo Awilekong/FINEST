@@ -255,6 +255,8 @@ def test_policy_migrates_legacy_scalar_std_to_log_std():
 
 
 def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
+    events = []
+
     class _Policy:
         def load_state_dict(self, state):
             assert state == {"policy": 1}
@@ -268,7 +270,11 @@ def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
 
     class _VideoManager:
         def load_state_dict(self, state):
+            events.append("queue_restored")
             self.restored = state
+
+        def start(self):
+            raise AssertionError("runner.load must not start video workers")
 
     runner = DexJocoOnPolicyRunner.__new__(DexJocoOnPolicyRunner)
     runner.alg = SimpleNamespace(policy=_Policy(), optimizer=_Optimizer())
@@ -298,6 +304,7 @@ def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
     assert runner.video_manager.restored == {
         "tasks": [{"status": "pending"}]
     }
+    assert events == ["queue_restored"]
 
 
 def test_runner_does_not_restore_optimizer_moments_for_legacy_scalar_std(

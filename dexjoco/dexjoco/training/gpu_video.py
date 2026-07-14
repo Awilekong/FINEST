@@ -677,3 +677,87 @@ def render_gpu_video_artifacts(
         },
         "timings": timings,
     }
+
+
+def render_gpu_video_task(task: Mapping[str, Any]) -> dict[str, Any]:
+    """Run and render one complete versioned GPU evaluation task."""
+    import json
+
+    from omegaconf import OmegaConf
+    import torch
+
+    from dexjoco.sim.mjx.single_arm_insert import SingleArmInsertMjxEnv
+    from dexjoco.training.single_arm_insert_config import (
+        resolved_config,
+        structure_single_arm_config,
+    )
+
+    validated = validate_gpu_video_task(task)
+    cfg = structure_single_arm_config(
+        "train",
+        OmegaConf.load(str(validated["params_path"])),
+    )
+    resolved = resolved_config(cfg)
+    metadata = json.loads(
+        Path(validated["metadata_path"]).read_text(encoding="utf-8")
+    )
+    if metadata.get("format") != validated["actor_format"]:
+        raise ValueError("Actor metadata format does not match the video task")
+    metadata.update(
+        {
+            "backend": validated["backend"],
+            "task_version": validated["task_version"],
+            "actor_format": validated["actor_format"],
+        }
+    )
+    raw_env = SingleArmInsertMjxEnv(
+        environment_config=resolved["environment"],
+        simulation_config=resolved["simulation"],
+        policy_config=resolved["policy"],
+    )
+    actor = torch.jit.load(
+        str(validated["actor_path"]),
+        map_location="cuda:0",
+    ).eval()
+    rollout_kwargs = {
+        "raw_env": raw_env,
+        "actor": actor,
+        "metadata": metadata,
+        "episodes": int(validated["episodes"]),
+        "render_episodes": int(validated["render_episodes"]),
+        "max_steps": int(validated["max_steps"]),
+    }
+    rollouts = {
+        "trained": rollout_policy_on_gpu(
+            **rollout_kwargs,
+            seed=int(validated["seed"]),
+            policy_name="trained",
+        )
+    }
+    if bool(validated.get("compare_random", False)):
+        rollouts["random"] = rollout_policy_on_gpu(
+            **rollout_kwargs,
+            seed=int(validated["seed"]) + 10_000,
+            policy_name="random",
+        )
+    result = render_gpu_video_artifacts(
+        rollouts,
+        raw_env.mj_model,
+        validated["output_dir"],
+        cameras=tuple(validated["cameras"]),
+        overlay_enabled=bool(validated["overlay_enabled"]),
+        clip_obs=float(resolved["normalization"]["clip_obs"]),
+        fps=int(round(1.0 / float(raw_env._config.ctrl_dt))),
+    )
+    result.update(
+        {
+            "backend": validated["backend"],
+            "task_version": validated["task_version"],
+            "actor_format": validated["actor_format"],
+            "records": {
+                policy_name: rollout.rows
+                for policy_name, rollout in rollouts.items()
+            },
+        }
+    )
+    return result

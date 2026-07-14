@@ -396,5 +396,6 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
             and self.video_manager is not None
             and hasattr(self.video_manager, "load_state_dict")
         ):
+            # Worker start remains an entrypoint concern after checkpoint load.
             self.video_manager.load_state_dict(queue_state)
         return payload.get("infos") or {}
