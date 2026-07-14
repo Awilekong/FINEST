@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
+import warnings
 
 
 def _atomic_json(path: Path, payload: Any) -> None:
@@ -96,10 +97,17 @@ class AsyncVideoManager:
             if task["status"] != "pending":
                 continue
             task["status"] = "running"
-            self.futures[index] = self.executor.submit(
-                render_gpu_video_worker,
-                task,
-            )
+            try:
+                future = self.executor.submit(render_gpu_video_worker, task)
+            except Exception as exc:
+                task["status"] = "failed"
+                task["error"] = repr(exc)
+                self._persist()
+                raise RuntimeError(
+                    "Failed to submit GPU video task at step "
+                    f"{task['global_environment_steps']}"
+                ) from exc
+            self.futures[index] = future
             print(
                 f"[eval-video] start step={task['global_environment_steps']}",
                 flush=True,
@@ -191,39 +199,51 @@ class AsyncVideoManager:
                 f"progress={completed_count}/{len(self.tasks)} {timings}".rstrip(),
                 flush=True,
             )
-            if wandb_run is not None:
-                import wandb
-
-                payload = {
-                    f"eval_video/{Path(path).stem}": wandb.Video(
-                        path, format="mp4"
-                    )
-                    for path in result["videos"]
-                }
-                for policy_name, aggregate in result.get(
-                    "aggregates", {}
-                ).items():
-                    payload.update(
-                        {
-                            f"eval_video/{policy_name}/{name}": value
-                            for name, value in aggregate.items()
-                        }
-                    )
-                wandb_run.log(
-                    payload,
-                    step=int(result["global_environment_steps"]),
-                )
-            self._submit_next_pending()
+            try:
+                if wandb_run is not None:
+                    self._log_wandb_result(wandb_run, result)
+            finally:
+                self._submit_next_pending()
         return completed
 
+    @staticmethod
+    def _log_wandb_result(wandb_run: Any, result: dict[str, Any]) -> None:
+        try:
+            import wandb
+
+            payload = {
+                f"eval_video/{Path(path).stem}": wandb.Video(path, format="mp4")
+                for path in result["videos"]
+            }
+            for policy_name, aggregate in result.get("aggregates", {}).items():
+                payload.update(
+                    {
+                        f"eval_video/{policy_name}/{name}": value
+                        for name, value in aggregate.items()
+                    }
+                )
+            wandb_run.log(
+                payload,
+                step=int(result["global_environment_steps"]),
+            )
+        except Exception as exc:
+            warnings.warn(
+                f"W&B video logging failed: {exc!r}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     def drain(self, *, wandb_run: Any | None = None) -> None:
-        self._submit_next_pending()
-        while self.futures:
-            wait(list(self.futures.values()))
-            self.poll(wandb_run=wandb_run)
-        if self.executor is not None:
-            self.executor.shutdown(wait=True)
-            self.executor = None
+        try:
+            self._submit_next_pending()
+            while self.futures:
+                wait(list(self.futures.values()))
+                self.poll(wandb_run=wandb_run)
+        finally:
+            if self.executor is not None:
+                executor = self.executor
+                self.executor = None
+                executor.shutdown(wait=True)
 
     def cancel(self) -> None:
         for task in self.tasks:

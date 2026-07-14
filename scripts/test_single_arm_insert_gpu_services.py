@@ -1,3 +1,5 @@
+import builtins
+from copy import deepcopy
 import json
 import sys
 from concurrent.futures import Future
@@ -12,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training import async_video  # noqa: E402
+from dexjoco.training import gpu_video  # noqa: E402
 from dexjoco.training.async_video import AsyncVideoManager  # noqa: E402
 from dexjoco.training.rsl_rl_logging import JsonlWandbLogger, read_jsonl  # noqa: E402
 
@@ -55,20 +58,6 @@ def test_jsonl_wandb_logger_writes_rank_zero_without_tensorboard(tmp_path):
     assert rows[0]["loss/value"] == 1.25
     assert run.logged[0][1] == 16
     assert not list(tmp_path.glob("events.out.tfevents.*"))
-
-
-class _ImmediateFuture:
-    def __init__(self, result=None, error=None):
-        self._result = result
-        self._error = error
-
-    def done(self):
-        return True
-
-    def result(self):
-        if self._error is not None:
-            raise self._error
-        return self._result
 
 
 class _Executor:
@@ -177,6 +166,39 @@ def test_video_queue_submits_only_one_pending_task(tmp_path, monkeypatch):
         "pending",
     ]
     assert len(executor.submitted) == 2
+
+
+def test_submit_failure_marks_task_failed_and_persists_consistent_state(
+    tmp_path, monkeypatch
+):
+    class _BrokenExecutor(_Executor):
+        def submit(self, function, task):
+            del function, task
+            raise RuntimeError("executor unavailable")
+
+    _BrokenExecutor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _BrokenExecutor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+
+    with pytest.raises(RuntimeError, match="submit GPU video task"):
+        manager.schedule(
+            global_steps=10,
+            actor_path="actor.ts",
+            metadata_path="actor.metadata.json",
+            params_path="params.yaml",
+        )
+
+    assert not manager.futures
+    assert manager.tasks[0]["status"] == "failed"
+    assert "executor unavailable" in manager.tasks[0]["error"]
+    persisted = json.loads(manager.queue_path.read_text(encoding="utf-8"))
+    assert persisted[0]["status"] == "failed"
+    assert persisted[0]["error"] == manager.tasks[0]["error"]
 
 
 def test_gpu_task_records_complete_versioned_provenance(tmp_path, monkeypatch):
@@ -316,6 +338,65 @@ def test_poll_logs_all_videos_aggregates_and_progress(
     assert "gpu_rollout_seconds=1.000" in output
 
 
+@pytest.mark.parametrize("failure_stage", ["import", "video", "log"])
+def test_wandb_failures_warn_advance_queue_and_drain_closes_executor(
+    tmp_path, monkeypatch, failure_stage
+):
+    class _FailingVideo:
+        def __init__(self, path, *, format):
+            del path, format
+            raise RuntimeError("Video failed")
+
+    class _FailingRun(_Run):
+        def log(self, metrics, step):
+            del metrics, step
+            raise RuntimeError("log failed")
+
+    class _Video:
+        def __init__(self, path, *, format):
+            del path, format
+
+    run = _FailingRun() if failure_stage == "log" else _Run()
+    if failure_stage == "import":
+        monkeypatch.delitem(sys.modules, "wandb", raising=False)
+        original_import = builtins.__import__
+
+        def _failing_import(name, *args, **kwargs):
+            if name == "wandb":
+                raise ImportError("wandb import failed")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _failing_import)
+    else:
+        video = _FailingVideo if failure_stage == "video" else _Video
+        monkeypatch.setitem(sys.modules, "wandb", SimpleNamespace(Video=video))
+
+    _Executor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=20,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    with pytest.warns(RuntimeWarning, match="W&B video logging failed"):
+        manager.drain(wandb_run=run)
+
+    assert [task["status"] for task in manager.tasks] == [
+        "completed",
+        "completed",
+    ]
+    assert _Executor.instances[-1].shutdown_calls[-1] == (True, False)
+    assert manager.executor is None
+
+
 def test_drain_waits_one_active_future_at_a_time(tmp_path, monkeypatch):
     wait_widths = []
     monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
@@ -369,12 +450,77 @@ def test_gpu_worker_lazily_dispatches_without_cpu_environment_path(monkeypatch):
 
 
 def test_gpu_worker_target_is_available_without_cpu_sidecar_imports():
-    import dexjoco.training.gpu_video as gpu_video
-
     assert callable(gpu_video.render_gpu_video_task)
     source = Path(gpu_video.__file__).read_text(encoding="utf-8")
     assert "_make_single_env" not in source
     assert "train_single_arm_insert_sb3" not in source
+
+
+def _resolved_environment_config(*, episode_length=500):
+    return {
+        "environment": {"episode_length": episode_length, "held_peg_mass": 0.1},
+        "simulation": {"backend": "mjx_warp", "gpu": {"enabled": True}},
+        "policy": {"observation_keys": ["state"], "action_scale": 1.0},
+        "training": {"seed": 7},
+    }
+
+
+def test_worker_environment_cache_reuses_same_config_and_compilation(monkeypatch):
+    assert gpu_video._compiled_environment_functions.cache_info().maxsize == 1
+    environments = []
+    compiled = []
+
+    def _environment_factory(**kwargs):
+        environment = SimpleNamespace(construction=kwargs)
+        environments.append(environment)
+        return environment
+
+    def _compile_environment(environment):
+        compiled.append(environment)
+        return ("reset", "step", "diagnostics")
+
+    monkeypatch.setattr(gpu_video, "_WORKER_ENV_CACHE", None, raising=False)
+    resolved = _resolved_environment_config()
+
+    first = gpu_video._worker_environment_for_config(
+        resolved,
+        environment_factory=_environment_factory,
+        compile_environment=_compile_environment,
+    )
+    second = gpu_video._worker_environment_for_config(
+        deepcopy(resolved),
+        environment_factory=_environment_factory,
+        compile_environment=_compile_environment,
+    )
+
+    assert first is second
+    assert environments == [first]
+    assert compiled == [first]
+
+
+def test_worker_environment_cache_rejects_different_structural_config(monkeypatch):
+    environments = []
+
+    def _environment_factory(**kwargs):
+        environment = SimpleNamespace(construction=kwargs)
+        environments.append(environment)
+        return environment
+
+    monkeypatch.setattr(gpu_video, "_WORKER_ENV_CACHE", None, raising=False)
+    gpu_video._worker_environment_for_config(
+        _resolved_environment_config(episode_length=500),
+        environment_factory=_environment_factory,
+        compile_environment=lambda environment: environment,
+    )
+
+    with pytest.raises(RuntimeError, match="configuration changed"):
+        gpu_video._worker_environment_for_config(
+            _resolved_environment_config(episode_length=501),
+            environment_factory=_environment_factory,
+            compile_environment=lambda environment: environment,
+        )
+
+    assert len(environments) == 1
 
 
 def test_video_queue_is_persistent_deduplicated_and_resume_safe(tmp_path, monkeypatch):
@@ -444,7 +590,9 @@ def test_video_queue_propagates_worker_failure(tmp_path, monkeypatch):
     class _FailingExecutor(_Executor):
         def submit(self, function, task):
             del function, task
-            return _ImmediateFuture(error=ValueError("render failed"))
+            future = Future()
+            future.set_exception(ValueError("render failed"))
+            return future
 
     monkeypatch.setattr(async_video, "ProcessPoolExecutor", _FailingExecutor)
     manager = AsyncVideoManager(
@@ -463,3 +611,33 @@ def test_video_queue_propagates_worker_failure(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="video task failed"):
         manager.poll()
     assert manager.tasks[0]["status"] == "failed"
+
+
+def test_drain_closes_executor_when_poll_raises(tmp_path, monkeypatch):
+    class _FailingExecutor(_Executor):
+        def submit(self, function, task):
+            del function, task
+            future = Future()
+            future.set_exception(ValueError("render failed"))
+            return future
+
+    _FailingExecutor.instances.clear()
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _FailingExecutor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=10,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    with pytest.raises(RuntimeError, match="video task failed"):
+        manager.drain()
+
+    assert _FailingExecutor.instances[-1].shutdown_calls[-1] == (True, False)
+    assert manager.executor is None

@@ -3,6 +3,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
+import json
 import os
 from pathlib import Path
 import time
@@ -250,7 +252,7 @@ def _task_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=1)
 def _compiled_environment_functions(raw_env: Any) -> tuple[Any, Any, Any]:
     # Persistent video workers reuse one environment/config across jobs.
     import jax
@@ -260,6 +262,58 @@ def _compiled_environment_functions(raw_env: Any) -> tuple[Any, Any, Any]:
         jax.jit(jax.vmap(raw_env.step)),
         jax.jit(jax.vmap(raw_env.evaluation_diagnostics)),
     )
+
+
+@dataclass(frozen=True)
+class _WorkerEnvironment:
+    fingerprint: str
+    environment: Any
+
+
+_WORKER_ENV_CACHE: _WorkerEnvironment | None = None
+
+
+def _environment_configuration_fingerprint(resolved: Mapping[str, Any]) -> str:
+    payload = {
+        name: resolved[name]
+        for name in ("environment", "simulation", "policy")
+    }
+    canonical = json.dumps(
+        payload,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _worker_environment_for_config(
+    resolved: Mapping[str, Any],
+    *,
+    environment_factory: Any,
+    compile_environment: Any = None,
+) -> Any:
+    """Return the worker's sole environment or reject an unsafe config change."""
+    global _WORKER_ENV_CACHE
+
+    fingerprint = _environment_configuration_fingerprint(resolved)
+    if _WORKER_ENV_CACHE is not None:
+        if _WORKER_ENV_CACHE.fingerprint != fingerprint:
+            raise RuntimeError(
+                "GPU video environment configuration changed inside the persistent "
+                "worker; restart the worker before evaluating a different configuration"
+            )
+        return _WORKER_ENV_CACHE.environment
+
+    environment = environment_factory(
+        environment_config=resolved["environment"],
+        simulation_config=resolved["simulation"],
+        policy_config=resolved["policy"],
+    )
+    compiler = compile_environment or _compiled_environment_functions
+    compiler(environment)
+    _WORKER_ENV_CACHE = _WorkerEnvironment(fingerprint, environment)
+    return environment
 
 
 def rollout_policy_on_gpu(
@@ -681,8 +735,6 @@ def render_gpu_video_artifacts(
 
 def render_gpu_video_task(task: Mapping[str, Any]) -> dict[str, Any]:
     """Run and render one complete versioned GPU evaluation task."""
-    import json
-
     from omegaconf import OmegaConf
     import torch
 
@@ -710,10 +762,9 @@ def render_gpu_video_task(task: Mapping[str, Any]) -> dict[str, Any]:
             "actor_format": validated["actor_format"],
         }
     )
-    raw_env = SingleArmInsertMjxEnv(
-        environment_config=resolved["environment"],
-        simulation_config=resolved["simulation"],
-        policy_config=resolved["policy"],
+    raw_env = _worker_environment_for_config(
+        resolved,
+        environment_factory=SingleArmInsertMjxEnv,
     )
     actor = torch.jit.load(
         str(validated["actor_path"]),
