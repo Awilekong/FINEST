@@ -30,7 +30,7 @@ class PolicyRollout:
     rows: list[dict[str, Any]]
     episodes: list[CapturedEpisode]
     aggregate: dict[str, float | int]
-    timings: dict[str, float | str]
+    timings: dict[str, float]
 
 
 def validate_gpu_video_task(task: Mapping[str, Any]) -> dict[str, Any]:
@@ -184,7 +184,6 @@ def rollout_policy_on_gpu(
     observed_socket_history: list[Any] = []
     diagnostic_history: list[dict[str, Any]] = []
     reward_history: list[Any] = []
-    action_history: list[Any] = []
     valid_history: list[Any] = []
 
     def select_state(mask: Any, new_state: Any, old_state: Any) -> Any:
@@ -264,7 +263,6 @@ def rollout_policy_on_gpu(
             )
             diagnostic_history.append(diagnostics)
             reward_history.append(candidate.reward)
-            action_history.append(action)
             valid_history.append(valid_step)
 
             truncation = candidate.info.get(
@@ -286,7 +284,6 @@ def rollout_policy_on_gpu(
             lambda *values: jp.stack(values), *diagnostic_history
         ),
         "rewards": jp.stack(reward_history),
-        "actions": jp.stack(action_history),
         "valid": jp.stack(valid_history),
         "returns": returns,
         "lengths": lengths,
@@ -368,9 +365,7 @@ def rollout_policy_on_gpu(
         episodes=captured,
         aggregate=aggregate_episode_metrics(records),
         timings={
-            "backend": "mjx_warp",
             "gpu_rollout_seconds": rollout_seconds,
             "device_transfer_seconds": transfer_seconds,
-            "max_policy_action_abs": float(np.max(np.abs(host["actions"]))),
         },
     )

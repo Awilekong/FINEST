@@ -251,10 +251,12 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
     random = _rollout(gpu_rollout_inputs, "random")
     random_repeat = _rollout(gpu_rollout_inputs, "random")
 
-    assert trained.timings["backend"] == "mjx_warp"
+    assert set(trained.timings) == {
+        "gpu_rollout_seconds",
+        "device_transfer_seconds",
+    }
     assert trained.timings["gpu_rollout_seconds"] >= 0.0
     assert trained.timings["device_transfer_seconds"] >= 0.0
-    assert trained.timings["max_policy_action_abs"] == 1.0
     assert trained.aggregate["episodes"] == 2
     assert trained.aggregate["mean_episode_length"] == 2.0
     assert len(trained.rows) == 4
