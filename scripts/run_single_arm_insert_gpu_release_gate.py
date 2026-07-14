@@ -35,12 +35,18 @@ from dexjoco.training.single_arm_insert_config import (  # noqa: E402
 class GpuReleaseRunner:
     def __init__(self, cfg: Any) -> None:
         self.cfg = cfg
+        self.training_cfg = compose_single_arm_config("train")
         self.options = cfg.gpu_release
         self.output_dir = (ROOT / str(self.options.output_dir)).resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.manifest = ReleaseManifest(self.output_dir / "manifest.json")
         revision = self._capture(["git", "rev-parse", "HEAD"])
-        resolved = resolved_config(cfg)
+        training_resolved = resolved_config(self.training_cfg)
+        training_resolved["run"]["dir"] = "<release-run-dir>"
+        resolved = {
+            "release": resolved_config(cfg),
+            "training": training_resolved,
+        }
         hardware = {
             "platform": platform.platform(),
             "gpus": self._capture(
@@ -333,7 +339,7 @@ class GpuReleaseRunner:
         gpu_rollout = (
             int(self.options.quality_gpu_num_envs_per_device)
             * 4
-            * 128
+            * int(self.training_cfg.algorithm.n_steps)
         )
         effective_timesteps = math.ceil(timesteps / gpu_rollout) * gpu_rollout
         durations: dict[str, list[float]] = {"cpu": [], "gpu": []}
@@ -476,7 +482,7 @@ class GpuReleaseRunner:
             if backend == "cpu"
             else int(self.options.benchmark.gpu_num_envs_per_device) * devices
         )
-        rollout_size = num_envs * int(self.cfg.algorithm.n_steps)
+        rollout_size = num_envs * int(self.training_cfg.algorithm.n_steps)
         calibration_dir = self._benchmark_attempt_dir(
             repeat_dir / "calibration"
         )

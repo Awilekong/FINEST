@@ -131,6 +131,49 @@ def test_release_runner_dry_run_records_all_commands_without_launching(tmp_path)
     )
 
 
+def test_release_runner_dry_run_plans_every_release_stage(tmp_path, monkeypatch):
+    cfg = compose_single_arm_config(
+        "eval",
+        overrides=[
+            f"gpu_release.output_dir={tmp_path}",
+            "gpu_release.dry_run=true",
+        ],
+    )
+    training_cfg = compose_single_arm_config("train")
+    training_cfg.algorithm.n_steps = 32
+    monkeypatch.setattr(
+        "run_single_arm_insert_gpu_release_gate.compose_single_arm_config",
+        lambda name: training_cfg,
+    )
+    runner = GpuReleaseRunner(cfg)
+
+    runner.run("all")
+
+    assert {
+        stage: runner.manifest.data["stages"][stage]["status"]
+        for stage in ("contract", "quick", "full", "benchmark")
+    } == {
+        "contract": "planned",
+        "quick": "planned",
+        "full": "planned",
+        "benchmark": "planned",
+    }
+    assert runner.manifest.data["resolved_config"]["training"]["algorithm"][
+        "n_steps"
+    ] == 32
+    assert runner.manifest.data["stages"]["quick"]["effective_timesteps"] == 3_014_656
+    benchmark_commands = [
+        entry["command"]
+        for entry in runner.manifest.data["commands"]
+        if entry["stage"] == "benchmark"
+    ]
+    assert any(
+        "scripts/train_single_arm_insert_sb3.py" in command
+        and "training.total_timesteps=12288" in command
+        for command in benchmark_commands
+    )
+
+
 def test_release_runner_skips_a_previously_passed_identical_command(
     tmp_path, monkeypatch
 ):
@@ -192,6 +235,33 @@ def test_release_fingerprint_changes_with_untracked_content(tmp_path, monkeypatc
     )
 
     assert first != second
+
+
+def test_release_fingerprint_ignores_dynamic_default_training_run_dir(
+    tmp_path, monkeypatch
+):
+    cfg = compose_single_arm_config(
+        "eval",
+        overrides=[
+            f"gpu_release.output_dir={tmp_path}",
+            "gpu_release.dry_run=true",
+        ],
+    )
+    first_training = compose_single_arm_config("train")
+    first_training.run.dir = "logs/default_20000101_000000"
+    second_training = compose_single_arm_config("train")
+    second_training.run.dir = "logs/default_20000101_000001"
+    training_configs = iter((first_training, second_training))
+    monkeypatch.setattr(
+        "run_single_arm_insert_gpu_release_gate.compose_single_arm_config",
+        lambda name: next(training_configs),
+    )
+
+    first = GpuReleaseRunner(cfg)
+    first.run("contract")
+
+    second = GpuReleaseRunner(cfg)
+    assert second.evidence_fingerprint == first.evidence_fingerprint
 
 
 def test_benchmark_metrics_drop_warmup_and_weight_throughput_by_time(tmp_path):
