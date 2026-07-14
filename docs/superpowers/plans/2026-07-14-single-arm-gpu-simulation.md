@@ -46,12 +46,12 @@
 - Create: `dexjoco/dexjoco/sim/mjx/single_arm_insert.py`
 - Test: `scripts/test_single_arm_insert_mjx.py`
 
-- [ ] Write CPU-importable tests for constants, model preparation, observation dimensions, reward equations, and optional-dependency errors.
-- [ ] Run tests and confirm the MJX environment module/API is missing.
-- [ ] Load the existing XML, apply GPU physics changes in memory (`noslip_iterations=0`, calibrated soft contacts), cache MuJoCo IDs, and construct an `impl="warp"` MJX model.
-- [ ] Implement JAX reset randomization, action EMA, Cartesian Jacobian-transpose control, gripper control, reward, actor observation, privileged critic state, truncation, metrics, and host rendering.
-- [ ] Run focused unit tests; when GPU dependencies are installed, run one jitted reset/step smoke test.
-- [ ] Commit with `功能(仿真): 添加单臂插孔MJX-Warp环境`.
+- [x] Write CPU-importable tests for constants, model preparation, observation dimensions, reward equations, and optional-dependency errors.
+- [x] Run tests and confirm the MJX environment module/API is missing.
+- [x] Load the existing XML, apply GPU physics changes in memory (`noslip_iterations=0`, calibrated soft contacts), cache MuJoCo IDs, and construct an `impl="warp"` MJX model.
+- [x] Implement JAX reset randomization, action EMA, Cartesian Jacobian-transpose control, gripper control, reward, actor observation, privileged critic state, truncation, metrics, and host rendering.
+- [x] Run focused unit tests; when GPU dependencies are installed, run one jitted reset/step smoke test.
+- [x] Commit with `功能(仿真): 添加单臂插孔MJX-Warp环境`.
 
 ### Task 4: RSL-RL configuration and DLPack wrapper
 

@@ -11,7 +11,7 @@ simulation:
     kernel_cache_dir: /tmp/dexjoco_mjx_warp_cache
     physics:
       noslip_iterations: 0
-      naconmax: 128
+      naconmax: 256
       naccdmax: 128
       njmax: 512
 environment:
