@@ -114,6 +114,16 @@ def test_gpu_backend_rejects_unimplemented_nonzero_observation_noise():
         validate_config("train", cfg)
 
 
+def test_gpu_eval_video_rejects_explicit_cpu_rollout():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.update(cfg, "simulation.backend", "mjx_warp")
+    OmegaConf.update(cfg, "eval_video.enabled", True)
+    OmegaConf.update(cfg, "eval_video.device", "cpu")
+
+    with pytest.raises(ValueError, match="GPU eval video cannot use CPU rollout"):
+        validate_config("train", cfg)
+
+
 def test_eval_exposes_gpu_primary_and_cpu_verification_defaults():
     cfg = compose_single_arm_config(
         "eval",

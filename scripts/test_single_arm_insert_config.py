@@ -70,6 +70,13 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.wandb.mode == "offline"
 
 
+def test_train_eval_video_defaults_define_backend_and_render_count():
+    cfg = compose_single_arm_config("train")
+
+    assert cfg.eval_video.device == "auto"
+    assert cfg.eval_video.render_episodes == 1
+
+
 def test_config_directory_contains_only_three_yaml_files():
     yaml_files = sorted(path.relative_to(CONFIG_DIR).as_posix() for path in CONFIG_DIR.rglob("*.yaml"))
 
@@ -137,6 +144,9 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("environment.randomization.reset.table_height.high", -0.1, "table_height"),
         ("wandb.mode", "sometimes", "wandb.mode"),
         ("eval_video.every_timesteps", 0, "eval_video.every_timesteps"),
+        ("eval_video.episodes", 0, "eval_video.episodes"),
+        ("eval_video.render_episodes", 0, "eval_video.render_episodes"),
+        ("eval_video.device", "cuda", "eval_video.device"),
         ("policy.activation", "sigmoid", "policy.activation"),
         ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
         ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),
@@ -167,3 +177,12 @@ def test_constant_learning_rate_ignores_adaptive_only_bounds():
     cfg.algorithm.lr_schedule.kl_threshold = 0.0
     cfg.algorithm.lr_schedule.factor = 1.0
     validate_config("train", cfg)
+
+
+def test_train_validation_rejects_more_render_episodes_than_eval_episodes():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.update(cfg, "eval_video.episodes", 2)
+    OmegaConf.update(cfg, "eval_video.render_episodes", 3)
+
+    with pytest.raises(ValueError, match="render_episodes"):
+        validate_config("train", cfg)

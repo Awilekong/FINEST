@@ -306,10 +306,11 @@ class EvalVideoConfig:
     every_timesteps: int = 5_000
     max_evaluations: int = 10
     episodes: int = 1
+    render_episodes: int = 1
     max_steps: int = 500
     cameras: list[str] = field(default_factory=lambda: ["front", "wrist"])
     seed: int = 100_000
-    device: str = "cpu"
+    device: str = "auto"
     compare_random: bool = False
     overlay_enabled: bool = True
     asynchronous: bool = True
@@ -692,6 +693,20 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("eval_video.every_timesteps must be positive")
         if int(cfg.eval_video.max_evaluations) <= 0:
             raise ValueError("eval_video.max_evaluations must be positive")
+        if int(cfg.eval_video.episodes) <= 0:
+            raise ValueError("eval_video.episodes must be positive")
+        if int(cfg.eval_video.render_episodes) <= 0:
+            raise ValueError("eval_video.render_episodes must be positive")
+        if int(cfg.eval_video.render_episodes) > int(cfg.eval_video.episodes):
+            raise ValueError("eval_video.render_episodes must not exceed eval_video.episodes")
+        if str(cfg.eval_video.device) not in {"auto", "cpu", "cuda:0"}:
+            raise ValueError("eval_video.device must be auto, cpu, or cuda:0")
+        if (
+            cfg.eval_video.enabled
+            and str(cfg.simulation.backend) == "mjx_warp"
+            and str(cfg.eval_video.device) == "cpu"
+        ):
+            raise ValueError("GPU eval video cannot use CPU rollout")
         if cfg.eval_video.enabled and (
             not bool(cfg.eval_video.asynchronous)
             or int(cfg.eval_video.worker_count) != 1
