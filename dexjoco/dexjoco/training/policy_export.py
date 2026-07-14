@@ -23,13 +23,27 @@ class RecurrentActorExport(nn.Module):
         hidden: torch.Tensor,
         cell: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        action, next_hidden, next_cell, _ = self.forward_with_normalized(
+            observation,
+            hidden,
+            cell,
+        )
+        return action, next_hidden, next_cell
+
+    @torch.jit.export
+    def forward_with_normalized(
+        self,
+        observation: torch.Tensor,
+        hidden: torch.Tensor,
+        cell: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         normalized = self.normalizer(observation)
         encoded, (next_hidden, next_cell) = self.rnn(
             normalized.unsqueeze(0),
             (hidden, cell),
         )
         action = self.actor(self.layer_norm(encoded.squeeze(0)))
-        return action, next_hidden, next_cell
+        return action, next_hidden, next_cell, normalized
 
 
 def _last_linear(module: nn.Module) -> nn.Linear:
@@ -56,7 +70,7 @@ def export_recurrent_actor(
 
     actor_output = _last_linear(policy.actor).out_features
     metadata = {
-        "format": "dexjoco_rsl_rl_recurrent_actor_v2",
+        "format": "dexjoco_rsl_rl_recurrent_actor_v3",
         "checkpoint": Path(checkpoint_path).name,
         "observation_key": observation_key,
         "observation_size": int(policy.memory_a.rnn.input_size),
