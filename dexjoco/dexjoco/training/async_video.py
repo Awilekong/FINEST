@@ -29,6 +29,16 @@ GPU_VIDEO_BACKEND = "mjx_warp"
 GPU_ACTOR_FORMAT = "dexjoco_rsl_rl_recurrent_actor_v3"
 
 
+def _report_best_effort_error(message: str) -> None:
+    try:
+        warnings.warn(message, RuntimeWarning, stacklevel=3)
+    except Exception:
+        try:
+            print(f"[eval-video] warning: {message}", file=sys.stderr, flush=True)
+        except Exception:
+            pass
+
+
 def render_gpu_video_worker(task: dict[str, Any]) -> dict[str, Any]:
     """Dispatch one GPU video task after the spawned worker is isolated."""
     os.environ.setdefault("MUJOCO_GL", "egl")
@@ -227,10 +237,8 @@ class AsyncVideoManager:
                 step=int(result["global_environment_steps"]),
             )
         except Exception as exc:
-            warnings.warn(
-                f"W&B video logging failed: {exc!r}",
-                RuntimeWarning,
-                stacklevel=2,
+            _report_best_effort_error(
+                f"W&B video logging failed: {exc!r}"
             )
 
     def drain(self, *, wandb_run: Any | None = None) -> None:

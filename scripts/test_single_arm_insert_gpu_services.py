@@ -2,6 +2,7 @@ import builtins
 from copy import deepcopy
 import json
 import sys
+import warnings
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
@@ -395,6 +396,81 @@ def test_wandb_failures_warn_advance_queue_and_drain_closes_executor(
     ]
     assert _Executor.instances[-1].shutdown_calls[-1] == (True, False)
     assert manager.executor is None
+
+
+def test_poll_advances_queue_when_warning_filters_raise(tmp_path, monkeypatch):
+    class _FailingRun(_Run):
+        def log(self, metrics, step):
+            del metrics, step
+            raise RuntimeError("log failed")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wandb",
+        SimpleNamespace(Video=lambda *args, **kwargs: None),
+    )
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=20,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        manager.poll(wandb_run=_FailingRun())
+
+    assert [task["status"] for task in manager.tasks] == [
+        "completed",
+        "running",
+    ]
+    assert len(manager.futures) == 1
+
+
+def test_drain_completes_queue_when_warning_filters_raise(tmp_path, monkeypatch):
+    class _FailingRun(_Run):
+        def log(self, metrics, step):
+            del metrics, step
+            raise RuntimeError("log failed")
+
+    _Executor.instances.clear()
+    monkeypatch.setitem(
+        sys.modules,
+        "wandb",
+        SimpleNamespace(Video=lambda *args, **kwargs: None),
+    )
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.schedule(
+        global_steps=20,
+        actor_path="actor.ts",
+        metadata_path="actor.metadata.json",
+        params_path="params.yaml",
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        manager.drain(wandb_run=_FailingRun())
+
+    assert [task["status"] for task in manager.tasks] == [
+        "completed",
+        "completed",
+    ]
+    assert manager.executor is None
+    persisted = json.loads(manager.queue_path.read_text(encoding="utf-8"))
+    assert all(task["status"] == "completed" for task in persisted)
 
 
 def test_drain_waits_one_active_future_at_a_time(tmp_path, monkeypatch):
