@@ -6,14 +6,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import imageio.v2 as imageio
-import matplotlib
 import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 
 _FORCE_COLORS = ((230, 75, 75), (70, 190, 95), (85, 145, 245))
 _TORQUE_COLORS = ((245, 165, 55), (65, 205, 220), (225, 95, 220))
@@ -186,20 +181,23 @@ class PolicyVideoOverlay:
         return output
 
 
-def socket_markers(raw_env: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    positions = raw_env.diagnostic_socket_positions
+def socket_markers(
+    *,
+    true_position: np.ndarray,
+    observed_position: np.ndarray,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     size = np.full((3,), 0.0015, dtype=np.float64)
     return (
         {
             "type": mujoco.mjtGeom.mjGEOM_SPHERE,
             "size": size,
-            "pos": positions["true"],
+            "pos": true_position,
             "rgba": np.asarray(TRUE_SOCKET_COLOR, dtype=np.float32) / 255.0,
         },
         {
             "type": mujoco.mjtGeom.mjGEOM_SPHERE,
             "size": size,
-            "pos": positions["observed"],
+            "pos": observed_position,
             "rgba": np.asarray(OBSERVED_SOCKET_COLOR, dtype=np.float32) / 255.0,
         },
     )
@@ -272,6 +270,11 @@ def write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     plt.figure(figsize=(8, 4.5))
     for policy in sorted({row["policy"] for row in rows}):
         policy_rows = [row for row in rows if row["policy"] == policy]
@@ -293,12 +296,29 @@ def open_writers(
     cameras: Sequence[str],
     fps: int,
 ) -> dict[str, Any]:
-    return {
-        camera: imageio.get_writer(output_dir / f"{policy_name}_{camera}.mp4", fps=fps)
-        for camera in cameras
-    }
+    writers: dict[str, Any] = {}
+    try:
+        for camera in cameras:
+            writers[camera] = imageio.get_writer(
+                output_dir / f"{policy_name}_{camera}.mp4",
+                fps=fps,
+            )
+    except BaseException:
+        try:
+            close_writers(writers)
+        except BaseException:
+            pass
+        raise
+    return writers
 
 
 def close_writers(writers: dict[str, Any]) -> None:
+    first_error: BaseException | None = None
     for writer in writers.values():
-        writer.close()
+        try:
+            writer.close()
+        except BaseException as exc:
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error

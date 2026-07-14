@@ -209,7 +209,14 @@ def _rollout_trained(
                 info = infos[0]
                 if overlay is not None:
                     overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
-                markers = socket_markers(raw_env) if overlay is not None else None
+                if overlay is not None:
+                    socket_positions = raw_env.diagnostic_socket_positions
+                    markers = socket_markers(
+                        true_position=socket_positions["true"],
+                        observed_position=socket_positions["observed"],
+                    )
+                else:
+                    markers = None
                 for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
                     if overlay is not None:
                         frame = overlay.apply(frame)
@@ -282,7 +289,14 @@ def _rollout_random(
                 info = infos[0]
                 if overlay is not None:
                     overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
-                markers = socket_markers(raw_env) if overlay is not None else None
+                if overlay is not None:
+                    socket_positions = raw_env.diagnostic_socket_positions
+                    markers = socket_markers(
+                        true_position=socket_positions["true"],
+                        observed_position=socket_positions["observed"],
+                    )
+                else:
+                    markers = None
                 for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
                     if overlay is not None:
                         frame = overlay.apply(frame)

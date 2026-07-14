@@ -2,6 +2,7 @@ import os
 import csv
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,6 +19,7 @@ import yaml
 from omegaconf import OmegaConf
 
 from dexjoco.tasks.mappings import CONFIG_MAPPING
+from dexjoco.sim.rendering import _add_marker_to_scene
 from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 from dexjoco.training.adaptive_learning_rate import (
     KLAdaptiveLearningRateCallback,
@@ -33,9 +35,12 @@ from dexjoco.training.single_arm_insert_visualization import (
     OBSERVED_SOCKET_COLOR,
     TRUE_SOCKET_COLOR,
     PolicyVideoOverlay,
+    close_writers,
     metric_row,
+    open_writers,
     socket_markers,
 )
+import dexjoco.training.single_arm_insert_visualization as visualization_module
 
 import train_single_arm_insert_sb3 as train_script
 import eval_single_arm_insert_sb3 as eval_script
@@ -191,17 +196,27 @@ def test_policy_video_overlay_keeps_two_seconds_and_preserves_frame_shape():
     assert overlay.wrench_history.shape == (0, 6)
 
 
+def test_policy_video_overlay_copies_read_only_frame():
+    overlay = PolicyVideoOverlay(frame_shape=(240, 320, 3), clip_obs=5.0, fps=50)
+    frame = np.full((240, 320, 3), 128, dtype=np.uint8)
+    frame.setflags(write=False)
+    original = frame.copy()
+
+    formatted = overlay.apply(frame)
+
+    assert np.array_equal(frame, original)
+    assert formatted.flags.writeable
+    assert not np.shares_memory(formatted, frame)
+    assert np.any(formatted != original)
+
+
 def test_socket_markers_match_cpu_positions_size_and_colors():
     true_position = np.asarray([0.1, 0.2, 0.3], dtype=np.float64)
     observed_position = np.asarray([0.4, 0.5, 0.6], dtype=np.float64)
-    raw_env = SimpleNamespace(
-        diagnostic_socket_positions={
-            "true": true_position,
-            "observed": observed_position,
-        }
+    true_marker, observed_marker = socket_markers(
+        true_position=true_position,
+        observed_position=observed_position,
     )
-
-    true_marker, observed_marker = socket_markers(raw_env)
 
     assert true_marker["type"] == mujoco.mjtGeom.mjGEOM_SPHERE
     assert observed_marker["type"] == mujoco.mjtGeom.mjGEOM_SPHERE
@@ -211,6 +226,104 @@ def test_socket_markers_match_cpu_positions_size_and_colors():
     assert np.array_equal(observed_marker["size"], [0.0015, 0.0015, 0.0015])
     assert np.array_equal(true_marker["rgba"] * 255.0, TRUE_SOCKET_COLOR)
     assert np.array_equal(observed_marker["rgba"] * 255.0, OBSERVED_SOCKET_COLOR)
+
+
+def test_visualization_import_does_not_load_matplotlib():
+    package_root = Path(__file__).resolve().parents[1] / "dexjoco"
+    code = (
+        "import sys; "
+        f"sys.path.insert(0, {str(package_root)!r}); "
+        "import dexjoco.training.single_arm_insert_visualization; "
+        "assert 'matplotlib' not in sys.modules"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_open_writers_closes_opened_writers_when_later_open_fails(monkeypatch, tmp_path):
+    class Writer:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    opened = Writer()
+    calls = 0
+
+    def get_writer(path, *, fps):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("open failed")
+        return opened
+
+    monkeypatch.setattr(visualization_module.imageio, "get_writer", get_writer)
+
+    with pytest.raises(RuntimeError, match="open failed"):
+        open_writers(tmp_path, "trained", ("front", "wrist"), fps=30)
+
+    assert opened.closed is True
+
+
+def test_close_writers_closes_all_before_raising_first_error():
+    class Writer:
+        def __init__(self, error=None):
+            self.error = error
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            if self.error is not None:
+                raise self.error
+
+    first = Writer(RuntimeError("first close failed"))
+    second = Writer(RuntimeError("second close failed"))
+    third = Writer()
+
+    with pytest.raises(RuntimeError, match="first close failed"):
+        close_writers({"first": first, "second": second, "third": third})
+
+    assert first.close_calls == 1
+    assert second.close_calls == 1
+    assert third.close_calls == 1
+
+
+def test_marker_scene_capacity_error_is_clear():
+    viewer = SimpleNamespace(scn=SimpleNamespace(ngeom=2, maxgeom=2))
+
+    with pytest.raises(RuntimeError, match=r"Ran out of geoms\. maxgeom: 2"):
+        _add_marker_to_scene(viewer, {})
+
+
+def test_render_markers_do_not_accumulate_across_frames():
+    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=24,
+    )
+    try:
+        env.reset(seed=24)
+        positions = env.diagnostic_socket_positions
+        markers = socket_markers(
+            true_position=positions["true"],
+            observed_position=positions["observed"],
+        )
+
+        env.render(markers=markers)
+        viewer = env._viewer._get_viewer("rgb_array")
+        assert viewer._markers == []
+
+        env.render(markers=markers)
+        assert viewer._markers == []
+    finally:
+        env.close()
 
 
 def test_metric_row_matches_field_order_and_policy_success_values():

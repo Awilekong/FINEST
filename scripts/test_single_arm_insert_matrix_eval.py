@@ -11,12 +11,17 @@ from omegaconf import OmegaConf
 
 from dexjoco.training.single_arm_insert_config import compose_single_arm_config
 import eval_single_arm_insert_matrix as matrix_module
+from dexjoco.training.single_arm_insert_visualization import metric_row
 import eval_single_arm_insert_sb3 as eval_module
 from eval_single_arm_insert_matrix import (
     _add_wrist_wrench_to_row,
     _format_frame_with_wrist_plot,
     _wrist_plot_limits,
 )
+
+
+def test_matrix_eval_uses_shared_metric_row():
+    assert matrix_module.metric_row is metric_row
 
 
 def test_matrix_eval_hydra_config_caps_episodes_to_grid(monkeypatch, tmp_path):

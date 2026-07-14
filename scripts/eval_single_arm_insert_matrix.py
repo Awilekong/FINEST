@@ -23,9 +23,9 @@ from eval_single_arm_insert_sb3 import (
     _environment_config,
     _import_recurrent_ppo,
     _load_params,
-    _metric_row,
 )
 from dexjoco.training.single_arm_insert_config import structure_single_arm_config
+from dexjoco.training.single_arm_insert_visualization import metric_row
 from train_single_arm_insert_sb3 import make_vec_env
 
 
@@ -447,7 +447,7 @@ def _rollout_one(
                 info = infos[0]
                 success = success or bool(info.get("is_success", info.get("succeed", False)))
                 invalid = invalid or bool(info.get("invalid_physics", False))
-                row = _metric_row("trained", episode, step, float(reward[0]), info)
+                row = metric_row("trained", episode, step, float(reward[0]), info)
                 _add_wrist_wrench_to_row(row, _read_wrist_wrench(raw_env))
                 rows.append(row)
                 episode_start = done
