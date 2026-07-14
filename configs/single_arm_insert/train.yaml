@@ -3,7 +3,7 @@ defaults:
   - _self_
 
 experiment:
-  name: single_arm_insert_ppo
+  name: 4mm_std_step_noise
 run:
   dir: logs/single_arm_insert_sb3/${experiment.name}_${now:%Y%m%d_%H%M%S}
   resume: false
@@ -24,7 +24,17 @@ algorithm:
   gamma: 0.995
   gae_lambda: 0.95
   clip_range: 0.2
-  target_kl: 0.008
+  clip_range_vf: 0.2
+  ent_coef: 0.0
+  vf_coef: 1.0
+  max_grad_norm: 1.0
+  target_kl: null
+  lr_schedule:
+    type: kl_adaptive
+    kl_threshold: 0.008
+    factor: 1.5
+    min_learning_rate: 0.00001
+    max_learning_rate: 0.0003
 policy:
   activation: elu
   actor_layers: [512, 128, 64]
@@ -70,12 +80,13 @@ eval_video:
   enabled: true
   every_timesteps: 1000000
   max_evaluations: 30
-  episodes: 1
+  episodes: 10
   max_steps: 500
   cameras: [front, wrist]
   seed: 100000
   device: cpu
-  compare_random: false
+  compare_random: true
+  overlay_enabled: true
 wandb:
   mode: offline
   project: insertjoco-single-arm

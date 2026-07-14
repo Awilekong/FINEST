@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 import mujoco
 from gymnasium.envs.mujoco.mujoco_rendering import (
@@ -23,7 +23,12 @@ class MujocoRenderer(GymnasiumMujocoRenderer):
         render_mode: Optional[str],
         camera_id: Optional[int] = None,
         camera_name: Optional[str] = None,
+        markers: Sequence[dict[str, Any]] | None = None,
     ):
+        if markers and render_mode == "rgb_array":
+            viewer = self._get_viewer(render_mode)
+            for marker in markers:
+                viewer.add_marker(**marker)
         try:
             return super().render(
                 render_mode=render_mode,

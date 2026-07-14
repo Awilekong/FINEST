@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 
 from dexjoco.training.single_arm_insert_config import (
     CONFIG_DIR,
+    TacInsertObservationConfig,
     compose_single_arm_config,
     core_training_config,
     resolved_config,
@@ -20,21 +21,37 @@ from dexjoco.training.single_arm_insert_config import (
 )
 
 
+def test_structured_tacinsert_observation_defaults_to_release_contract():
+    assert TacInsertObservationConfig().relative_quaternion_enabled is False
+
+
 def test_train_composes_single_arm_ppo_defaults():
     cfg = compose_single_arm_config("train")
 
-    assert cfg.experiment.name == "single_arm_insert_ppo"
+    assert cfg.experiment.name == "2mm_std_episode_noise"
     assert cfg.training.total_timesteps == 30_000_000
     assert cfg.training.num_envs == 64
+    assert cfg.algorithm.batch_size == 512
     assert cfg.algorithm.learning_rate == 1.0e-4
+    assert cfg.algorithm.target_kl is None
+    assert cfg.algorithm.clip_range_vf == 0.2
+    assert cfg.algorithm.vf_coef == 1.0
+    assert cfg.algorithm.ent_coef == 0.0
+    assert cfg.algorithm.max_grad_norm == 1.0
+    assert cfg.algorithm.lr_schedule.type == "kl_adaptive"
+    assert cfg.algorithm.lr_schedule.kl_threshold == 0.008
+    assert cfg.algorithm.lr_schedule.factor == 1.5
+    assert cfg.algorithm.lr_schedule.min_learning_rate == 1.0e-5
+    assert cfg.algorithm.lr_schedule.max_learning_rate == 3.0e-4
     assert cfg.environment.physics_profile == "soft_contact"
     assert cfg.environment.safety_profile == "tail_safe"
     assert cfg.environment.held_peg_mass == 0.064125
-    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.001, 0.001, 0.001]
+    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.002, 0.002, 0.002]
     assert cfg.environment.observation_noise.socket_position.step_noise_std == [0.0, 0.0, 0.0]
     assert cfg.environment.wrist_wrench.actor_observation_enabled is True
     assert cfg.environment.wrist_wrench.critic_state_enabled is True
     assert cfg.environment.wrist_wrench.ema_alpha == 0.25
+    assert cfg.environment.tacinsert_observation.relative_quaternion_enabled is False
     assert cfg.environment.reward.tacinsert.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.threshold_n == 30.0
@@ -49,6 +66,7 @@ def test_train_composes_single_arm_ppo_defaults():
     assert "algo" not in cfg.training
     assert cfg.eval_video.every_timesteps == 1_000_000
     assert cfg.eval_video.max_evaluations == 30
+    assert cfg.eval_video.overlay_enabled is True
     assert cfg.wandb.mode == "offline"
 
 
@@ -69,6 +87,7 @@ def test_eval_config_contains_all_non_training_workflows():
     cfg = compose_single_arm_config("eval")
 
     assert cfg.environment.task_id == "bimanual_assembly_single"
+    assert cfg.eval.overlay_enabled is True
     assert cfg.matrix_eval.rows == 3
     assert cfg.sweep.episodes == 1
     assert cfg.diagnostics.phases == ["A", "B", "C", "D"]
@@ -126,6 +145,10 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("policy.actor_layers", [], "actor_layers"),
         ("policy.critic_layers", [64, 0], "critic_layers"),
         ("policy.asymmetric.critic_state_order", ["fingertip_pos", "fingertip_pos"], "critic_state_order"),
+        ("algorithm.lr_schedule.type", "cosine", "lr_schedule.type"),
+        ("algorithm.lr_schedule.kl_threshold", 0.0, "kl_threshold"),
+        ("algorithm.lr_schedule.factor", 1.0, "factor"),
+        ("algorithm.lr_schedule.min_learning_rate", 0.001, "learning-rate bounds"),
     ],
 )
 def test_train_validation_rejects_invalid_config_values(path, value, message):
@@ -134,3 +157,13 @@ def test_train_validation_rejects_invalid_config_values(path, value, message):
 
     with pytest.raises(ValueError, match=message):
         validate_config("train", cfg)
+
+
+def test_constant_learning_rate_ignores_adaptive_only_bounds():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_readonly(cfg, False)
+    cfg.algorithm.learning_rate = 1.0e-3
+    cfg.algorithm.lr_schedule.type = "constant"
+    cfg.algorithm.lr_schedule.kl_threshold = 0.0
+    cfg.algorithm.lr_schedule.factor = 1.0
+    validate_config("train", cfg)

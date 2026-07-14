@@ -33,8 +33,7 @@ scripts/serve_pi05.bash
 ├── configs/
 │   ├── multi_task/
 │   ├── rand_full/
-│   ├── rand_obj/
-│   └── ipad_reasoning/
+│   └── rand_obj/
 ├── dexjoco/
 │   ├── dexjoco/
 │   │   ├── data/
@@ -88,7 +87,6 @@ scripts/serve_pi05.bash
 - `multi_task/`：多任务配置集合。
 - `rand_obj/`：对象随机化相关配置。
 - `rand_full/`：更完整的随机化配置。
-- `ipad_reasoning/`：原 DexJoCo reasoning 配置，当前不是 InsertJoco 的核心入口。
 
 ### `scripts/`
 

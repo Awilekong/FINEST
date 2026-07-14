@@ -1,6 +1,7 @@
 import csv
 import os
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -12,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
 import imageio.v2 as imageio
 import matplotlib
+import mujoco
 import numpy as np
 import yaml
+from PIL import Image, ImageDraw
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -23,6 +26,143 @@ from stable_baselines3.common.vec_env import VecNormalize
 
 from dexjoco.training.single_arm_insert_config import resolved_config, structure_single_arm_config
 from train_single_arm_insert_sb3 import make_vec_env
+
+
+_FORCE_COLORS = ((230, 75, 75), (70, 190, 95), (85, 145, 245))
+_TORQUE_COLORS = ((245, 165, 55), (65, 205, 220), (225, 95, 220))
+_TRUE_SOCKET_COLOR = (35, 235, 85, 255)
+_OBSERVED_SOCKET_COLOR = (245, 55, 210, 255)
+
+
+class PolicyVideoOverlay:
+    """Draw a bounded history of the exact normalized actor wrench input."""
+
+    def __init__(self, *, frame_shape: tuple[int, int, int], clip_obs: float, fps: int):
+        height, width, _ = frame_shape
+        self._clip_obs = max(float(clip_obs), 1.0e-6)
+        self._history = deque(maxlen=max(1, int(round(2.0 * fps))))
+        self._panel_width = min(226, max(180, width - 24))
+        self._panel_height = min(206, max(160, height - 24))
+        self._left = width - self._panel_width - 12
+        self._top = 12
+        self._panel = self._make_panel()
+
+    @property
+    def wrench_history(self) -> np.ndarray:
+        if not self._history:
+            return np.zeros((0, 6), dtype=np.float32)
+        return np.stack(self._history).astype(np.float32, copy=False)
+
+    def reset(self) -> None:
+        self._history.clear()
+
+    def append_wrench(self, wrench: np.ndarray | None) -> None:
+        if wrench is None:
+            return
+        values = np.asarray(wrench, dtype=np.float32).reshape(6)
+        self._history.append(values.copy())
+
+    def _make_panel(self) -> np.ndarray:
+        image = Image.new("RGB", (self._panel_width, self._panel_height), (18, 18, 18))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, self._panel_width - 1, self._panel_height - 1), outline=(90, 90, 90))
+        split = self._panel_height // 2
+        draw.line((0, split, self._panel_width, split), fill=(90, 90, 90))
+        draw.text((6, 4), "actor force (normalized)", fill=(225, 225, 225))
+        draw.text((6, split + 4), "actor torque (normalized)", fill=(225, 225, 225))
+        for index, (label, color) in enumerate(zip(("Fx", "Fy", "Fz"), _FORCE_COLORS)):
+            draw.text((self._panel_width - 68 + index * 22, 4), label, fill=color)
+        for index, (label, color) in enumerate(zip(("Tx", "Ty", "Tz"), _TORQUE_COLORS)):
+            draw.text((self._panel_width - 68 + index * 22, split + 4), label, fill=color)
+        draw.ellipse((6, 20, 12, 26), fill=_TRUE_SOCKET_COLOR[:3])
+        draw.text((15, 18), "true", fill=_TRUE_SOCKET_COLOR[:3])
+        draw.ellipse((48, 20, 54, 26), fill=_OBSERVED_SOCKET_COLOR[:3])
+        draw.text((57, 18), "observed", fill=_OBSERVED_SOCKET_COLOR[:3])
+        for top, bottom in self._plot_boxes():
+            zero = (top + bottom) // 2
+            draw.line((6, zero, self._panel_width - 7, zero), fill=(80, 80, 80))
+        return np.asarray(image)
+
+    def _plot_boxes(self) -> tuple[tuple[int, int], tuple[int, int]]:
+        split = self._panel_height // 2
+        return ((31, split - 7), (split + 22, self._panel_height - 7))
+
+    def _draw_series(
+        self,
+        frame: np.ndarray,
+        values: np.ndarray,
+        colors: tuple[tuple[int, int, int], ...],
+        top: int,
+        bottom: int,
+    ) -> None:
+        if values.shape[0] == 0:
+            return
+        plot_left = self._left + 6
+        plot_right = self._left + self._panel_width - 7
+        xs = np.arange(plot_left, plot_right + 1, dtype=np.int32)
+        sample_xs = np.linspace(plot_left, plot_right, values.shape[0])
+        for index, color in enumerate(colors):
+            normalized = np.clip(values[:, index], -self._clip_obs, self._clip_obs)
+            sample_ys = bottom - (normalized + self._clip_obs) / (2.0 * self._clip_obs) * (bottom - top)
+            ys = np.rint(np.interp(xs, sample_xs, sample_ys)).astype(np.int32)
+            ys = np.clip(ys, top, bottom)
+            frame[ys, xs] = color
+            frame[np.clip(ys + 1, top, bottom), xs] = color
+
+    def apply(self, frame: np.ndarray) -> np.ndarray:
+        output = np.asarray(frame)
+        if not output.flags.writeable:
+            output = output.copy()
+        bottom = self._top + self._panel_height
+        right = self._left + self._panel_width
+        output[self._top : bottom, self._left : right] = self._panel
+        history = self.wrench_history
+        force_box, torque_box = self._plot_boxes()
+        self._draw_series(
+            output,
+            history[:, :3],
+            _FORCE_COLORS,
+            self._top + force_box[0],
+            self._top + force_box[1],
+        )
+        self._draw_series(
+            output,
+            history[:, 3:],
+            _TORQUE_COLORS,
+            self._top + torque_box[0],
+            self._top + torque_box[1],
+        )
+        return output
+
+
+def _extract_policy_wrench(observation, raw_env) -> np.ndarray | None:
+    slices = raw_env.policy_observation_slices
+    if "wrist_wrench" not in slices:
+        return None
+    policy = observation["policy"] if isinstance(observation, dict) else observation
+    values = np.asarray(policy)
+    if values.ndim > 1:
+        values = values[0]
+    return values[slices["wrist_wrench"]].astype(np.float32, copy=True)
+
+
+def _socket_markers(raw_env) -> tuple[dict[str, Any], dict[str, Any]]:
+    positions = raw_env.diagnostic_socket_positions
+    size = np.full((3,), 0.0015, dtype=np.float64)
+    return (
+        {
+            "type": mujoco.mjtGeom.mjGEOM_SPHERE,
+            "size": size,
+            "pos": positions["true"],
+            "rgba": np.asarray(_TRUE_SOCKET_COLOR, dtype=np.float32) / 255.0,
+        },
+        {
+            "type": mujoco.mjtGeom.mjGEOM_SPHERE,
+            "size": size,
+            "pos": positions["observed"],
+            "rgba": np.asarray(_OBSERVED_SOCKET_COLOR, dtype=np.float32) / 255.0,
+        },
+    )
 
 
 def _parse_cameras(value: str | Sequence[str]) -> tuple[str, ...]:
@@ -57,6 +197,7 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "held_peg_mass": environment["held_peg_mass"],
         "randomization_config": environment["randomization"],
         "observation_noise_config": environment["observation_noise"],
+        "tacinsert_observation_config": environment["tacinsert_observation"],
         "wrist_wrench_config": environment["wrist_wrench"],
         "reward_config": environment["reward"],
     }
@@ -90,8 +231,12 @@ def _unwrap_env(vec_env) -> Any:
     return env
 
 
-def _render_frames(env, cameras: Sequence[str]) -> dict[str, np.ndarray]:
-    frames = env.render()
+def _render_frames(
+    env,
+    cameras: Sequence[str],
+    markers: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, np.ndarray]:
+    frames = env.render() if markers is None else env.render(markers=markers)
     by_camera = {key: frame for key, frame in zip(env.camera_keys, frames)}
     if "front" not in by_camera and "random_camera" in by_camera:
         by_camera["front"] = by_camera["random_camera"]
@@ -254,6 +399,7 @@ def _rollout_trained(
     cameras: Sequence[str],
     seed: int,
     device: str,
+    overlay_enabled: bool,
 ) -> list[dict[str, Any]]:
     params = _load_params(run_dir)
     environment_config = _environment_config(params)
@@ -277,11 +423,26 @@ def _rollout_trained(
     model = _load_model(run_dir, params, vec, device)
     raw_env = _unwrap_env(vec)
     horizon = max_steps or int(getattr(raw_env, "_max_episode_steps", 500))
+    overlay = (
+        PolicyVideoOverlay(
+            frame_shape=(
+                int(raw_env._model.vis.global_.offheight),
+                int(raw_env._model.vis.global_.offwidth),
+                3,
+            ),
+            clip_obs=float(getattr(vec, "clip_obs", params["normalization"]["clip_obs"])),
+            fps=int(raw_env.metadata.get("render_fps", 50)),
+        )
+        if overlay_enabled
+        else None
+    )
     rows: list[dict[str, Any]] = []
     writers = _open_writers(output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
     try:
         for episode in range(episodes):
             obs = vec.reset()
+            if overlay is not None:
+                overlay.reset()
             state = None
             episode_start = np.ones((1,), dtype=bool)
             for step in range(horizon):
@@ -293,7 +454,12 @@ def _rollout_trained(
                 )
                 obs, reward, done, infos = vec.step(action)
                 info = infos[0]
-                for camera, frame in _render_frames(raw_env, cameras).items():
+                if overlay is not None:
+                    overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
+                markers = _socket_markers(raw_env) if overlay is not None else None
+                for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
+                    if overlay is not None:
+                        frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
                 rows.append(_metric_row("trained", episode, step, float(reward[0]), info))
                 episode_start = done
@@ -306,6 +472,7 @@ def _rollout_trained(
 
 
 def _rollout_random(
+    run_dir: Path,
     output_dir: Path,
     episodes: int,
     max_steps: int | None,
@@ -314,8 +481,9 @@ def _rollout_random(
     controller_kwargs: dict[str, Any] | None = None,
     environment_config: dict[str, Any] | None = None,
     policy_config: dict[str, Any] | None = None,
+    overlay_enabled: bool = True,
 ) -> list[dict[str, Any]]:
-    vec = make_vec_env(
+    raw_vec = make_vec_env(
         num_envs=1,
         seed=seed,
         vec_env="dummy",
@@ -325,21 +493,49 @@ def _rollout_random(
         policy_config=policy_config,
         **({} if environment_config is not None else (controller_kwargs or {})),
     )
-    env = vec.envs[0]
-    raw_env = _unwrap_env(env)
+    vec_path = run_dir / "vecnormalize.pkl"
+    if vec_path.is_file():
+        vec = VecNormalize.load(vec_path, raw_vec)
+        vec.training = False
+        vec.norm_reward = False
+    else:
+        vec = raw_vec
+    raw_env = _unwrap_env(vec)
     horizon = max_steps or int(getattr(raw_env, "_max_episode_steps", 500))
+    overlay = (
+        PolicyVideoOverlay(
+            frame_shape=(
+                int(raw_env._model.vis.global_.offheight),
+                int(raw_env._model.vis.global_.offwidth),
+                3,
+            ),
+            clip_obs=float(getattr(vec, "clip_obs", 5.0)),
+            fps=int(raw_env.metadata.get("render_fps", 50)),
+        )
+        if overlay_enabled
+        else None
+    )
     rows: list[dict[str, Any]] = []
     writers = _open_writers(output_dir, "random", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
     try:
         for episode in range(episodes):
-            raw_env.reset(seed=seed + episode)
+            vec.seed(seed + episode)
+            obs = vec.reset()
+            if overlay is not None:
+                overlay.reset()
             for step in range(horizon):
                 action = raw_env.action_space.sample()
-                _, reward, terminated, truncated, info = raw_env.step(action)
-                for camera, frame in _render_frames(raw_env, cameras).items():
+                obs, reward, done, infos = vec.step(action[None, :])
+                info = infos[0]
+                if overlay is not None:
+                    overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
+                markers = _socket_markers(raw_env) if overlay is not None else None
+                for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
+                    if overlay is not None:
+                        frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
-                rows.append(_metric_row("random", episode, step, float(reward), info))
-                if terminated or truncated:
+                rows.append(_metric_row("random", episode, step, float(reward[0]), info))
+                if bool(done[0]):
                     break
     finally:
         _close_writers(writers)
@@ -356,6 +552,7 @@ def evaluate_checkpoint(
     cameras: Sequence[str] = ("front", "wrist"),
     seed: int = 0,
     device: str = "cpu",
+    overlay_enabled: bool = True,
 ) -> Path:
     run_dir = Path(run_dir)
     output_dir = Path(output_dir) if output_dir is not None else run_dir / "eval"
@@ -371,10 +568,12 @@ def evaluate_checkpoint(
         cameras=cameras,
         seed=seed,
         device=device,
+        overlay_enabled=overlay_enabled,
     )
     if compare_random:
         rows.extend(
             _rollout_random(
+                run_dir=run_dir,
                 output_dir=output_dir,
                 episodes=episodes,
                 max_steps=max_steps,
@@ -383,6 +582,7 @@ def evaluate_checkpoint(
                 controller_kwargs=_controller_kwargs(params),
                 environment_config=_environment_config(params),
                 policy_config=params["policy"],
+                overlay_enabled=overlay_enabled,
             )
         )
     _write_metrics(output_dir, rows)
@@ -405,6 +605,7 @@ def evaluate_from_config(cfg: DictConfig) -> Path:
         cameras=tuple(options.cameras),
         seed=int(options.seed),
         device=str(options.device),
+        overlay_enabled=bool(options.overlay_enabled),
     )
 
 

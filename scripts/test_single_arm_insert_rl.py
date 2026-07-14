@@ -29,6 +29,9 @@ def _configured_env(seed=0, mutate=None, asymmetric=False):
         seed=seed,
         randomization_config=OmegaConf.to_container(cfg.randomization, resolve=True),
         observation_noise_config=OmegaConf.to_container(cfg.observation_noise, resolve=True),
+        tacinsert_observation_config=OmegaConf.to_container(
+            cfg.tacinsert_observation, resolve=True
+        ),
         wrist_wrench_config=OmegaConf.to_container(cfg.wrist_wrench, resolve=True),
         reward_config=OmegaConf.to_container(cfg.reward, resolve=True),
         asymmetric_enabled=asymmetric,
@@ -639,11 +642,75 @@ def test_grouped_observation_noise_targets_only_its_observation_slice():
 
         noisy = base._compute_observation()
         assert np.isclose(noisy[0] - clean[0], 0.01)
-        assert np.isclose(noisy[7] - clean[7], 0.03)
-        assert np.isclose(noisy[10] - clean[10], 0.04)
-        assert np.allclose(noisy[19:25] - clean[19:25], 0.05)
+        slices = base.policy_observation_slices
+        assert np.isclose(noisy[slices["linear_velocity"]][0] - clean[slices["linear_velocity"]][0], 0.03)
+        assert np.isclose(noisy[slices["angular_velocity"]][0] - clean[slices["angular_velocity"]][0], 0.04)
+        assert np.allclose(noisy[slices["previous_action"]] - clean[slices["previous_action"]], 0.05)
         assert np.isclose(np.linalg.norm(noisy[3:7]), 1.0)
         assert not np.allclose(noisy[3:7], clean[3:7])
+    finally:
+        env.close()
+
+
+def test_policy_observation_slices_follow_optional_fields():
+    env = _configured_env(seed=68)
+    try:
+        base = _base(env)
+        slices = base.policy_observation_slices
+        assert slices["fingertip_position"] == slice(0, 3)
+        assert slices["fingertip_orientation"] == slice(3, 7)
+        assert ("relative_orientation" in slices) is bool(
+            base._tacinsert_observation_config["relative_quaternion_enabled"]
+        )
+        assert slices["wrist_wrench"].stop - slices["wrist_wrench"].start == 6
+        assert slices["previous_action"].stop == base.observation_space.shape[0]
+    finally:
+        env.close()
+
+
+def test_diagnostic_socket_positions_return_true_and_actor_observed_targets():
+    env = _configured_env(seed=69)
+    try:
+        env.reset(seed=69)
+        base = _base(env)
+        base._observation_episode_bias["socket_position"][:] = [0.002, -0.001, 0.003]
+        base._observation_step_noise["socket_position"][:] = [0.0005, 0.0, -0.0005]
+        base._fixed_pos_obs_noise = base._observation_noise_value("socket_position").copy()
+
+        positions = base.diagnostic_socket_positions
+
+        assert np.allclose(positions["true"], base._fixed_pos_obs_frame)
+        assert np.allclose(positions["observed"], base._noisy_fixed_pos_obs_frame())
+        assert np.allclose(positions["observed"] - positions["true"], [0.0025, -0.001, 0.0025])
+    finally:
+        env.close()
+
+
+def test_render_submits_diagnostic_markers_to_every_camera():
+    class FakeViewer:
+        def __init__(self):
+            self.calls = []
+
+        def render(self, *, render_mode, camera_id, markers=None):
+            self.calls.append((render_mode, camera_id, markers))
+            return np.full((2, 2, 3), camera_id, dtype=np.uint8)
+
+        def close(self):
+            pass
+
+    env = _configured_env(seed=70)
+    try:
+        base = _base(env)
+        viewer = FakeViewer()
+        base._viewer = viewer
+        base.camera_id = (3, 5)
+        markers = ({"pos": np.ones(3), "rgba": np.ones(4)},)
+
+        frames = base.render(markers=markers)
+
+        assert [call[1] for call in viewer.calls] == [3, 5]
+        assert all(call[2] is markers for call in viewer.calls)
+        assert [int(frame[0, 0, 0]) for frame in frames] == [3, 5]
     finally:
         env.close()
 
@@ -653,8 +720,9 @@ def test_yaml_defaults_add_tared_wrist_wrench_to_actor_observation():
     try:
         obs, _ = env.reset(seed=71)
         base = _base(env)
-        assert obs.shape == (25,)
-        assert base.observation_space.shape == (25,)
+        expected_size = base.policy_observation_slices["previous_action"].stop
+        assert obs.shape == (expected_size,)
+        assert base.observation_space.shape == (expected_size,)
         assert np.allclose(base._wrist_wrench_tare, base._raw_wrist_wrench())
         assert np.allclose(base._processed_wrist_wrench, 0.0)
         assert np.isfinite(obs).all()
@@ -662,18 +730,59 @@ def test_yaml_defaults_add_tared_wrist_wrench_to_actor_observation():
         env.close()
 
 
-def test_asymmetric_observation_has_25d_policy_and_71d_clean_critic_state():
+def test_tacinsert_relative_quaternion_is_inserted_after_absolute_quaternion():
+    def enable_relative_quaternion(cfg):
+        cfg.tacinsert_observation.relative_quaternion_enabled = True
+
+    env = _configured_env(seed=72, mutate=enable_relative_quaternion)
+    try:
+        obs, _ = env.reset(seed=72)
+        base = _base(env)
+        fingertip_rot = base._quat_to_rot(base._site_quat(base.pinch_site_id))
+        fixed_rot = base._body_rot(base._socket_body_id)
+        expected = base._rot_to_quat(fingertip_rot.inv() * fixed_rot)
+        assert np.allclose(obs[7:11], expected, atol=1.0e-6)
+        assert np.allclose(obs[11:14], base._ee_linvel)
+        assert np.allclose(obs[14:17], base._ee_angvel)
+    finally:
+        env.close()
+
+
+def test_orientation_noise_updates_absolute_and_relative_actor_quaternions():
+    def enable_relative_quaternion(cfg):
+        cfg.tacinsert_observation.relative_quaternion_enabled = True
+
+    env = _configured_env(seed=74, mutate=enable_relative_quaternion)
+    try:
+        env.reset(seed=74)
+        base = _base(env)
+        base._observation_episode_bias["fingertip_orientation"][:] = [0.0, 0.0, 0.2]
+        base._observation_step_noise["fingertip_orientation"][:] = 0.0
+        obs = base._compute_policy_observation()
+        noisy_fingertip_rot = base._quat_to_rot(obs[3:7])
+        expected_relative = base._rot_to_quat(
+            noisy_fingertip_rot.inv() * base._body_rot(base._socket_body_id)
+        )
+        assert np.allclose(obs[7:11], expected_relative, atol=1.0e-6)
+    finally:
+        env.close()
+
+
+def test_asymmetric_observation_has_deployable_policy_and_clean_critic_state():
     env = _configured_env(seed=73, asymmetric=True)
     try:
         obs, _ = env.reset(seed=73)
         base = _base(env)
         assert set(obs) == {"policy", "critic"}
-        assert obs["policy"].shape == (25,)
+        assert obs["policy"].shape == (base.policy_observation_slices["previous_action"].stop,)
         assert obs["critic"].shape == (71,)
         critic_before = obs["critic"].copy()
         base._observation_episode_bias["wrist_wrench"][:] = 100.0
         policy_noisy = base._compute_observation()
-        assert not np.allclose(policy_noisy["policy"][13:19], 0.0)
+        assert not np.allclose(
+            policy_noisy["policy"][base.policy_observation_slices["wrist_wrench"]],
+            0.0,
+        )
         assert np.allclose(policy_noisy["critic"], critic_before)
     finally:
         env.close()
@@ -681,6 +790,7 @@ def test_asymmetric_observation_has_25d_policy_and_71d_clean_critic_state():
 
 def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_reward():
     def disable(cfg):
+        cfg.tacinsert_observation.relative_quaternion_enabled = False
         cfg.wrist_wrench.actor_observation_enabled = False
         cfg.wrist_wrench.critic_state_enabled = False
         cfg.reward.tacinsert.enabled = False
@@ -702,6 +812,19 @@ def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_re
         expected += float(base._compute_success_metrics())
         assert obs.shape == (19,)
         assert np.isclose(base._compute_reward(), expected)
+    finally:
+        env.close()
+
+
+def test_disabling_only_relative_quaternion_restores_previous_25d_actor_observation():
+    def disable_relative_quaternion(cfg):
+        cfg.tacinsert_observation.relative_quaternion_enabled = False
+
+    env = _configured_env(seed=80, mutate=disable_relative_quaternion)
+    try:
+        obs, _ = env.reset(seed=80)
+        assert obs.shape == (25,)
+        assert env.observation_space.shape == (25,)
     finally:
         env.close()
 

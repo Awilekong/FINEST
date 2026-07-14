@@ -82,6 +82,11 @@ class WristWrenchConfig:
 
 
 @dataclass
+class TacInsertObservationConfig:
+    relative_quaternion_enabled: bool = False
+
+
+@dataclass
 class ForceLimitRewardConfig:
     enabled: bool = True
     threshold_n: float = 30.0
@@ -171,6 +176,9 @@ class EnvironmentConfig:
     randomization: RandomizationConfig = field(default_factory=RandomizationConfig)
     observation_noise: ObservationNoiseConfig = field(default_factory=ObservationNoiseConfig)
     wrist_wrench: WristWrenchConfig = field(default_factory=WristWrenchConfig)
+    tacinsert_observation: TacInsertObservationConfig = field(
+        default_factory=TacInsertObservationConfig
+    )
     reward: RewardConfig = field(default_factory=RewardConfig)
 
 
@@ -198,6 +206,15 @@ class TrainingConfig:
 
 
 @dataclass
+class LearningRateScheduleConfig:
+    type: str = "kl_adaptive"
+    kl_threshold: float = 0.008
+    factor: float = 1.5
+    min_learning_rate: float = 1.0e-5
+    max_learning_rate: float = 3.0e-4
+
+
+@dataclass
 class AlgorithmConfig:
     n_steps: int = 128
     batch_size: int = 512
@@ -206,7 +223,12 @@ class AlgorithmConfig:
     gamma: float = 0.995
     gae_lambda: float = 0.95
     clip_range: float = 0.2
-    target_kl: float = 0.008
+    clip_range_vf: float | None = 0.2
+    ent_coef: float = 0.0
+    vf_coef: float = 1.0
+    max_grad_norm: float = 1.0
+    target_kl: float | None = None
+    lr_schedule: LearningRateScheduleConfig = field(default_factory=LearningRateScheduleConfig)
 
 
 @dataclass
@@ -258,6 +280,7 @@ class EvalVideoConfig:
     seed: int = 100_000
     device: str = "cpu"
     compare_random: bool = False
+    overlay_enabled: bool = True
 
 
 @dataclass
@@ -295,6 +318,7 @@ class EvaluationOptions:
     seed: int = 0
     device: str = "cpu"
     compare_random: bool = True
+    overlay_enabled: bool = True
 
 
 @dataclass
@@ -468,6 +492,30 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("algorithm.batch_size must divide num_envs * n_steps")
         if cfg.training.total_timesteps <= 0 or cfg.training.total_timesteps > cfg.training.max_total_timesteps:
             raise ValueError("training.total_timesteps must be positive and not exceed max_total_timesteps")
+        lr_schedule = cfg.algorithm.lr_schedule
+        if str(lr_schedule.type) not in {"constant", "kl_adaptive"}:
+            raise ValueError("algorithm.lr_schedule.type must be constant or kl_adaptive")
+        if float(cfg.algorithm.learning_rate) <= 0.0:
+            raise ValueError("algorithm.learning_rate must be positive")
+        if str(lr_schedule.type) == "kl_adaptive":
+            if float(lr_schedule.kl_threshold) <= 0.0:
+                raise ValueError("algorithm.lr_schedule.kl_threshold must be positive")
+            if float(lr_schedule.factor) <= 1.0:
+                raise ValueError("algorithm.lr_schedule.factor must exceed 1")
+            if not 0.0 < float(lr_schedule.min_learning_rate) <= float(
+                cfg.algorithm.learning_rate
+            ) <= float(lr_schedule.max_learning_rate):
+                raise ValueError(
+                    "algorithm.lr_schedule learning-rate bounds must contain learning_rate"
+                )
+        if cfg.algorithm.target_kl is not None and float(cfg.algorithm.target_kl) <= 0.0:
+            raise ValueError("algorithm.target_kl must be positive or null")
+        if cfg.algorithm.clip_range_vf is not None and float(cfg.algorithm.clip_range_vf) <= 0.0:
+            raise ValueError("algorithm.clip_range_vf must be positive or null")
+        if float(cfg.algorithm.ent_coef) < 0.0 or float(cfg.algorithm.vf_coef) < 0.0:
+            raise ValueError("algorithm loss coefficients must be non-negative")
+        if float(cfg.algorithm.max_grad_norm) <= 0.0:
+            raise ValueError("algorithm.max_grad_norm must be positive")
         if str(cfg.policy.activation).lower() not in {"elu", "relu", "tanh"}:
             raise ValueError("policy.activation must be elu, relu, or tanh")
         for name in ("actor_layers", "critic_layers"):

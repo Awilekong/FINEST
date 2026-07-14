@@ -27,6 +27,11 @@ from dexjoco.training.single_arm_insert_config import (
     resolved_config,
     structure_single_arm_config,
 )
+from dexjoco.training.adaptive_learning_rate import (
+    KLAdaptiveLearningRateCallback,
+    KLAdaptiveSchedule,
+    get_kl_adaptive_schedule,
+)
 from dexjoco.training.single_arm_insert_policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
@@ -80,6 +85,7 @@ def _make_single_env(
                 "held_peg_mass": environment_config["held_peg_mass"],
                 "randomization_config": environment_config["randomization"],
                 "observation_noise_config": environment_config["observation_noise"],
+                "tacinsert_observation_config": environment_config["tacinsert_observation"],
                 "wrist_wrench_config": environment_config["wrist_wrench"],
                 "reward_config": environment_config["reward"],
                 "asymmetric_enabled": bool(
@@ -181,7 +187,12 @@ def build_model(
     gamma: float = 0.995,
     gae_lambda: float = 0.95,
     clip_range: float = 0.2,
-    target_kl: float | None = 0.008,
+    clip_range_vf: float | None = 0.2,
+    ent_coef: float = 0.0,
+    vf_coef: float = 1.0,
+    max_grad_norm: float = 1.0,
+    target_kl: float | None = None,
+    lr_schedule_config=None,
     policy_config=None,
 ):
     policy_config = policy_config or {
@@ -219,16 +230,39 @@ def build_model(
                 "layer_norm_enabled": bool(recurrent_config.get("layer_norm", True)),
             }
         )
+    if lr_schedule_config is None:
+        lr_schedule_config = {
+            "type": "kl_adaptive",
+            "kl_threshold": 0.008,
+            "factor": 1.5,
+            "min_learning_rate": 1.0e-5,
+            "max_learning_rate": 3.0e-4,
+        }
+    if isinstance(lr_schedule_config, DictConfig):
+        lr_schedule_config = OmegaConf.to_container(lr_schedule_config, resolve=True)
+    learning_rate_schedule = learning_rate
+    if lr_schedule_config and str(lr_schedule_config.get("type")) == "kl_adaptive":
+        learning_rate_schedule = KLAdaptiveSchedule(
+            initial_learning_rate=learning_rate,
+            kl_threshold=float(lr_schedule_config["kl_threshold"]),
+            factor=float(lr_schedule_config["factor"]),
+            min_learning_rate=float(lr_schedule_config["min_learning_rate"]),
+            max_learning_rate=float(lr_schedule_config["max_learning_rate"]),
+        )
     common_kwargs = dict(
         env=env,
         device=device,
         n_steps=n_steps,
         batch_size=batch_size,
         n_epochs=n_epochs,
-        learning_rate=learning_rate,
+        learning_rate=learning_rate_schedule,
         gamma=gamma,
         gae_lambda=gae_lambda,
         clip_range=clip_range,
+        clip_range_vf=clip_range_vf,
+        ent_coef=ent_coef,
+        vf_coef=vf_coef,
+        max_grad_norm=max_grad_norm,
         normalize_advantage=True,
         policy_kwargs=policy_kwargs,
         seed=seed,
@@ -331,7 +365,18 @@ def train(cfg) -> Path:
                 gamma=float(cfg.algorithm.gamma),
                 gae_lambda=float(cfg.algorithm.gae_lambda),
                 clip_range=float(cfg.algorithm.clip_range),
-                target_kl=float(cfg.algorithm.target_kl),
+                clip_range_vf=(
+                    None
+                    if cfg.algorithm.clip_range_vf is None
+                    else float(cfg.algorithm.clip_range_vf)
+                ),
+                ent_coef=float(cfg.algorithm.ent_coef),
+                vf_coef=float(cfg.algorithm.vf_coef),
+                max_grad_norm=float(cfg.algorithm.max_grad_norm),
+                target_kl=(
+                    None if cfg.algorithm.target_kl is None else float(cfg.algorithm.target_kl)
+                ),
+                lr_schedule_config=cfg.algorithm.lr_schedule,
                 policy_config=cfg.policy,
             )
         logger = configure(folder=None, format_strings=["stdout"])
@@ -347,6 +392,8 @@ def train(cfg) -> Path:
             ),
             RewardComponentLoggingCallback(),
         ]
+        if get_kl_adaptive_schedule(model.lr_schedule) is not None:
+            callbacks.append(KLAdaptiveLearningRateCallback())
         if cfg.eval_video.enabled:
             callbacks.append(
                 EvalVideoCallback(
@@ -360,6 +407,7 @@ def train(cfg) -> Path:
                     seed=int(cfg.eval_video.seed),
                     device=str(cfg.eval_video.device),
                     compare_random=bool(cfg.eval_video.compare_random),
+                    overlay_enabled=bool(cfg.eval_video.overlay_enabled),
                     wandb_run=wandb_run,
                 )
             )
@@ -484,6 +532,7 @@ class EvalVideoCallback(BaseCallback):
         seed: int,
         device: str,
         compare_random: bool = False,
+        overlay_enabled: bool = True,
         wandb_run=None,
         verbose: int = 1,
     ):
@@ -498,6 +547,7 @@ class EvalVideoCallback(BaseCallback):
         self.seed = int(seed)
         self.device = device
         self.compare_random = bool(compare_random)
+        self.overlay_enabled = bool(overlay_enabled)
         self.wandb_run = wandb_run
         self._next_eval_timestep = self.eval_freq_timesteps
         self._eval_index = 1
@@ -544,6 +594,7 @@ class EvalVideoCallback(BaseCallback):
             cameras=self.cameras,
             seed=self.seed + self._eval_index,
             device=self.device,
+            overlay_enabled=self.overlay_enabled,
         )
         metrics_path = eval_dir / "eval_metrics.csv"
         if self.wandb_run is not None and metrics_path.is_file():

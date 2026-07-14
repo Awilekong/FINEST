@@ -236,57 +236,15 @@ prompt: "Grasp the watering can and apply water to the plant."
 robot_type: single_arm
 ```
 
-### iPad Reasoning
-
-This setting evaluates language-conditioned iPad unlock behavior with digit,
-word, and arithmetic password instructions.
-
-**serve policy**:
-
-Use the same `serve_policy` command structure with an iPad unlock policy
-checkpoint.
-
-**evaluate policy**:
-
-Use `--output` to keep results from different prompt and password configs in
-separate directories.
-
-```bash
-dexjoco-openpi-eval \
-  --config=./configs/ipad_reasoning/2+2.yaml \
-  --seed=0 \
-  --port=8000 \
-  --output=./outputs/ipad_reasoning_2_plus_2_seed0
-```
-
-**config file**:
-
-iPad reasoning configs target `bimanual_unlock_ipad` with prompt variants such
-as digits, words, and arithmetic expressions. The optional `password` list sets
-the target iPad password and is used only by the iPad unlock environment.
-
-```yaml
-env_name: bimanual_unlock_ipad
-camera_mapping:
-  base: ego
-  wrist_left: wrist_left
-  wrist_right: wrist_right
-prompt:
-  "Grasp the iPad and enter the result of 2+2 as the password to unlock the
-  device."
-password: [4]
-robot_type: dual_arm
-```
-
 Evaluation videos and success-rate marker files are written under `outputs/` by
 default. Use `--output` to select a different output directory.
 
 Evaluation configs live under `configs/rand_obj/`, `configs/rand_full/`,
-`configs/multi_task/`, and `configs/ipad_reasoning/`. Each config defines the
-DexJoCo task, camera mapping, language prompt, and robot layout. Single-arm
-configs set `robot_type` to `single_arm` and use a `base` camera with one wrist
-camera. Dual-arm configs set `robot_type` to `dual_arm` and use `base`,
-`wrist_left`, and `wrist_right` cameras.
+and `configs/multi_task/`. Each config defines the DexJoCo task, camera mapping,
+language prompt, and robot layout. Single-arm configs set `robot_type` to
+`single_arm` and use a `base` camera with one wrist camera. Dual-arm configs set
+`robot_type` to `dual_arm` and use `base`, `wrist_left`, and `wrist_right`
+cameras.
 
 `dexjoco-openpi-eval` supports the following options:
 

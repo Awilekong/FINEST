@@ -68,7 +68,7 @@ def test_evaluation_extracts_complete_nested_training_environment():
 
     assert environment["randomization"]["visual"]["enabled"] is False
     assert environment["randomization"]["dynamics"]["mass_scale_range"] == [0.75, 1.25]
-    assert environment["observation_noise"]["socket_position"]["episode_bias_std"] == [0.001, 0.001, 0.001]
+    assert environment["observation_noise"]["socket_position"]["episode_bias_std"] == [0.002, 0.002, 0.002]
 
 
 def test_eval_hydra_config_forwards_yaml_options(monkeypatch, tmp_path):
@@ -103,7 +103,7 @@ def test_tiny_hydra_training_saves_resolved_config_without_legacy_event_files():
         assert (run_dir / "model.zip").is_file()
         assert (run_dir / "vecnormalize.pkl").is_file()
         params = OmegaConf.load(run_dir / "params.yaml")
-        assert params.environment.observation_noise.socket_position.episode_bias_std == [0.001, 0.001, 0.001]
+        assert params.environment.observation_noise.socket_position.episode_bias_std == [0.002, 0.002, 0.002]
         assert params.wandb.mode == "disabled"
         assert not (run_dir / "tb").exists()
         assert not list(run_dir.rglob("events.out.tfevents.*"))

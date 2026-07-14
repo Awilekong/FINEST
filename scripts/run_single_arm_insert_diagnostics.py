@@ -148,6 +148,7 @@ def _make_env(config: dict[str, Any], seed: int):
         held_peg_mass=config.get("held_peg_mass"),
         randomization_config=config.get("randomization_config"),
         observation_noise_config=config.get("observation_noise_config"),
+        tacinsert_observation_config=config.get("tacinsert_observation_config"),
         wrist_wrench_config=config.get("wrist_wrench_config"),
         reward_config=config.get("reward_config"),
     )
@@ -823,6 +824,7 @@ def _run_diagnostics(args: SimpleNamespace) -> Path:
                 held_peg_mass=args.environment_config["held_peg_mass"],
                 randomization_config=args.environment_config["randomization"],
                 observation_noise_config=args.environment_config["observation_noise"],
+                tacinsert_observation_config=args.environment_config["tacinsert_observation"],
                 wrist_wrench_config=args.environment_config["wrist_wrench"],
                 reward_config=args.environment_config["reward"],
             )

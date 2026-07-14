@@ -11,6 +11,7 @@ eval:
   seed: 0
   device: cpu
   compare_random: true
+  overlay_enabled: true
 matrix_eval:
   run_dir: ""
   checkpoint: null

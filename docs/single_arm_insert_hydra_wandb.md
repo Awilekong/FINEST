@@ -36,15 +36,21 @@ wandb sync logs/single_arm_insert_sb3/<run>/wandb/offline-run-*
 observation_noise:
   socket_position:
     enabled: true
-    episode_bias_std: [0.001, 0.001, 0.001]
-    step_noise_std: [0.0, 0.0, 0.0]
+    episode_bias_std: [0.0, 0.0, 0.0]
+    step_noise_std: [0.004, 0.004, 0.004]
 ```
 
-可用分组为 `socket_position`、`fingertip_position`、`fingertip_orientation`、`linear_velocity`、`angular_velocity` 和 `previous_action`。`episode_bias_std` 每次 reset 采样一次；`step_noise_std` 每个控制步采样。姿态标准差单位为弧度，并通过旋转向量扰动四元数。插孔位置噪声同时作为策略观测和动作工作空间裁剪中心。
+当前默认实验名为 `4mm_std_step_noise`：插孔位置不使用回合级固定偏差，而是在每个控制步为三个坐标轴独立采样标准差为 4 mm 的噪声。可用分组为 `socket_position`、`fingertip_position`、`fingertip_orientation`、`linear_velocity`、`angular_velocity` 和 `previous_action`。`episode_bias_std` 每次 reset 采样一次；`step_noise_std` 每个控制步采样。姿态标准差单位为弧度，并通过旋转向量扰动四元数。插孔位置噪声同时作为策略观测和动作工作空间裁剪中心。
+
+## TacInsert 观测与 PPO 优化器
+
+`environment.tacinsert_observation.relative_quaternion_enabled` 控制 actor 是否额外接收末端相对目标插孔的四元数。当前 release 默认关闭该字段，以保持现有 actor 观测契约；启用后，相对四元数位于末端绝对四元数之后。critic 仍可通过非对称状态使用完整环境信息。
+
+PPO 默认使用 KL 自适应学习率，不再通过 SB3 的 `target_kl` 提前停止一次更新。初始学习率为 `1e-4`；每次 PPO 更新完成后，将平均 KL 与阈值 `0.008` 比较：低于半阈值时乘以 `1.5`，高于两倍阈值时除以 `1.5`，并限制在 `[1e-5, 3e-4]`。将 `algorithm.lr_schedule.type` 设为 `constant` 可恢复固定学习率。
 
 ## 评估视频
 
-`eval_video` 配置是否启用、全局步间隔、最多次数、episode 数、最大步数、相机、seed、device 和 `compare_random`。评估严格复用训练环境随机化与噪声配置。视频、CSV 和曲线保存在本地；WandB 只记录评估汇总指标。
+`eval_video` 配置是否启用、全局步间隔、最多次数、episode 数、最大步数、相机、seed、device、`compare_random` 和 `overlay_enabled`。评估严格复用训练环境随机化与噪声配置。启用叠加时，视频中的绿色点表示真实孔位、洋红色点表示 actor 观测孔位，右上角显示最近两秒、经过 VecNormalize 后的六维腕力输入。视频、CSV 和曲线保存在本地；WandB 只记录评估汇总指标。
 
 独立入口也使用 Hydra：
 

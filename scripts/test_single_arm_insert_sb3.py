@@ -5,6 +5,7 @@ import io
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
@@ -17,12 +18,18 @@ from omegaconf import OmegaConf
 
 from dexjoco.tasks.mappings import CONFIG_MAPPING
 from dexjoco.training.single_arm_insert_config import compose_single_arm_config
+from dexjoco.training.adaptive_learning_rate import (
+    KLAdaptiveLearningRateCallback,
+    KLAdaptiveSchedule,
+    get_kl_adaptive_schedule,
+)
 from dexjoco.training.single_arm_insert_policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
 )
 
 import train_single_arm_insert_sb3 as train_script
+import eval_single_arm_insert_sb3 as eval_script
 from train_single_arm_insert_sb3 import build_model, make_vec_env, train
 from eval_single_arm_insert_sb3 import _load_params, evaluate_checkpoint
 
@@ -131,6 +138,48 @@ def test_training_vec_env_disables_rendering_by_default():
         assert raw_env._viewer is None
     finally:
         env.close()
+
+
+def test_extract_policy_wrench_uses_environment_declared_slice():
+    cfg = compose_single_arm_config("train")
+    env = make_vec_env(
+        num_envs=1,
+        seed=32,
+        vec_env="dummy",
+        environment_config=OmegaConf.to_container(cfg.environment, resolve=True),
+        policy_config=OmegaConf.to_container(cfg.policy, resolve=True),
+    )
+    try:
+        raw_env = _raw_env_from_dummy_vec(env)
+        policy = np.zeros((1, raw_env.observation_space["policy"].shape[0]), dtype=np.float32)
+        wrench_slice = raw_env.policy_observation_slices["wrist_wrench"]
+        policy[0, wrench_slice] = [1.0, -2.0, 3.0, -4.0, 5.0, -5.0]
+
+        wrench = eval_script._extract_policy_wrench(policy, raw_env)
+
+        assert np.array_equal(wrench, [1.0, -2.0, 3.0, -4.0, 5.0, -5.0])
+    finally:
+        env.close()
+
+
+def test_policy_video_overlay_keeps_two_seconds_and_preserves_frame_shape():
+    overlay = eval_script.PolicyVideoOverlay(frame_shape=(640, 640, 3), clip_obs=5.0, fps=50)
+    for step in range(105):
+        overlay.append_wrench(np.full((6,), step / 100.0, dtype=np.float32))
+
+    assert overlay.wrench_history.shape == (100, 6)
+    assert np.allclose(overlay.wrench_history[0], 0.05)
+
+    frame = np.full((640, 640, 3), 128, dtype=np.uint8)
+    formatted = overlay.apply(frame.copy())
+
+    assert formatted.shape == frame.shape
+    assert formatted.dtype == np.uint8
+    assert np.any(formatted[:240, 390:] != frame[:240, 390:])
+    assert np.array_equal(formatted[300:, :300], frame[300:, :300])
+
+    overlay.reset()
+    assert overlay.wrench_history.shape == (0, 6)
 
 
 def test_resume_from_run_dir_loads_model_and_vecnormalize():
@@ -256,6 +305,103 @@ def test_recurrent_ppo_model_can_be_constructed():
         assert model.policy.lstm_actor.hidden_size == 32
         assert model.policy.lstm_actor.num_layers == 2
         assert isinstance(model.policy.actor_layer_norm, nn.LayerNorm)
+    finally:
+        env.close()
+
+
+def test_kl_adaptive_schedule_uses_tacinsert_dead_band_and_clamps():
+    schedule = KLAdaptiveSchedule(
+        initial_learning_rate=1.0e-4,
+        kl_threshold=0.008,
+        factor=1.5,
+        min_learning_rate=5.0e-5,
+        max_learning_rate=1.5e-4,
+    )
+
+    assert schedule(1.0) == 1.0e-4
+    assert schedule.update(0.003) == 1.5e-4
+    assert schedule.update(0.003) == 1.5e-4
+    assert schedule.update(0.008) == 1.5e-4
+    assert schedule.update(0.017) == pytest.approx(1.0e-4)
+    assert schedule.update(0.1) == pytest.approx(1.0e-4 / 1.5)
+    assert schedule.update(0.1) == 5.0e-5
+
+
+def test_kl_adaptive_callback_updates_only_once_per_completed_ppo_update():
+    schedule = KLAdaptiveSchedule(
+        initial_learning_rate=1.0e-4,
+        kl_threshold=0.008,
+        factor=1.5,
+        min_learning_rate=1.0e-5,
+        max_learning_rate=3.0e-4,
+    )
+
+    class Logger:
+        def __init__(self):
+            self.name_to_value = {}
+
+        def record(self, key, value):
+            self.name_to_value[key] = value
+
+    model = SimpleNamespace(_n_updates=0, lr_schedule=schedule, logger=Logger())
+    callback = KLAdaptiveLearningRateCallback()
+    callback.model = model
+    callback._on_training_start()
+    model.logger.record("train/approx_kl", 0.02)
+    model._n_updates = 4
+
+    callback._on_rollout_start()
+    assert schedule.current_learning_rate == pytest.approx(1.0e-4 / 1.5)
+    callback._on_rollout_start()
+    assert schedule.current_learning_rate == pytest.approx(1.0e-4 / 1.5)
+    model.logger.record("train/approx_kl", 0.001)
+    model._n_updates = 8
+    callback._on_training_end()
+    assert schedule.current_learning_rate == pytest.approx(1.0e-4)
+
+
+def test_tacinsert_ppo_optimizer_coefficients_and_schedule_are_applied(tmp_path):
+    cfg = compose_single_arm_config("train")
+    environment_config = OmegaConf.to_container(cfg.environment, resolve=True)
+    policy_config = OmegaConf.to_container(cfg.policy, resolve=True)
+    env = make_vec_env(
+        num_envs=1,
+        seed=7,
+        vec_env="dummy",
+        environment_config=environment_config,
+        policy_config=policy_config,
+    )
+    try:
+        model = build_model(
+            env=env,
+            device="cpu",
+            n_steps=4,
+            batch_size=4,
+            n_epochs=1,
+            learning_rate=float(cfg.algorithm.learning_rate),
+            clip_range_vf=float(cfg.algorithm.clip_range_vf),
+            ent_coef=float(cfg.algorithm.ent_coef),
+            vf_coef=float(cfg.algorithm.vf_coef),
+            max_grad_norm=float(cfg.algorithm.max_grad_norm),
+            target_kl=cfg.algorithm.target_kl,
+            lr_schedule_config=OmegaConf.to_container(cfg.algorithm.lr_schedule, resolve=True),
+            policy_config=policy_config,
+        )
+        assert isinstance(get_kl_adaptive_schedule(model.lr_schedule), KLAdaptiveSchedule)
+        assert model.target_kl is None
+        assert model.clip_range_vf(1.0) == 0.2
+        assert model.ent_coef == 0.0
+        assert model.vf_coef == 1.0
+        assert model.max_grad_norm == 1.0
+        schedule = get_kl_adaptive_schedule(model.lr_schedule)
+        schedule.update(0.1)
+        model.save(tmp_path / "adaptive_model")
+        loaded = train_script._import_recurrent_ppo().load(
+            tmp_path / "adaptive_model.zip", device="cpu"
+        )
+        loaded_schedule = get_kl_adaptive_schedule(loaded.lr_schedule)
+        assert isinstance(loaded_schedule, KLAdaptiveSchedule)
+        assert loaded_schedule.current_learning_rate == pytest.approx(1.0e-4 / 1.5)
     finally:
         env.close()
 

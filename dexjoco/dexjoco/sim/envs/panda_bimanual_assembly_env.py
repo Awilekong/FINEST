@@ -2,7 +2,7 @@ import random
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, Literal, Tuple
+from typing import Any, Dict, Literal, Sequence, Tuple
 
 import mujoco
 import numpy as np
@@ -160,6 +160,9 @@ _RL_DEFAULT_WRIST_WRENCH = {
     "critic_state_enabled": False,
     "tare_enabled": True,
     "ema_alpha": 0.25,
+}
+_RL_DEFAULT_TACINSERT_OBSERVATION = {
+    "relative_quaternion_enabled": False,
 }
 _RL_DEFAULT_TACINSERT_REWARD = {
     "enabled": False,
@@ -751,10 +754,10 @@ class _PandaAssemblyBase(MujocoGymEnv):
     def _compute_success(self) -> bool:
         return bool(self._compute_success_metrics())
 
-    def render(self):
+    def render(self, markers: Sequence[dict[str, Any]] | None = None):
         viewer = self._ensure_viewer()
         return [
-            viewer.render(render_mode="rgb_array", camera_id=cam_id)
+            viewer.render(render_mode="rgb_array", camera_id=cam_id, markers=markers)
             for cam_id in self.camera_id
         ]
 
@@ -833,6 +836,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def __init__(self, *args, **kwargs):
         randomization_config = kwargs.pop("randomization_config", None)
         observation_noise_config = kwargs.pop("observation_noise_config", None)
+        tacinsert_observation_config = kwargs.pop("tacinsert_observation_config", None)
         wrist_wrench_config = kwargs.pop("wrist_wrench_config", None)
         reward_config = kwargs.pop("reward_config", None)
         asymmetric_enabled = bool(kwargs.pop("asymmetric_enabled", False))
@@ -865,6 +869,11 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         )
         self._wrist_wrench_config = deepcopy(
             _RL_DEFAULT_WRIST_WRENCH if wrist_wrench_config is None else wrist_wrench_config
+        )
+        self._tacinsert_observation_config = deepcopy(
+            _RL_DEFAULT_TACINSERT_OBSERVATION
+            if tacinsert_observation_config is None
+            else tacinsert_observation_config
         )
         reward_config = {} if reward_config is None else dict(reward_config)
         self._reward_config = {
@@ -943,11 +952,8 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             high=np.ones((_RL_ACTION_DIM,), dtype=np.float32),
             dtype=np.float32,
         )
-        policy_obs_dim = _RL_OBS_DIM + (
-            _RL_WRIST_WRENCH_DIM
-            if bool(self._wrist_wrench_config.get("actor_observation_enabled", False))
-            else 0
-        )
+        self._policy_observation_slices = self._build_policy_observation_slices()
+        policy_obs_dim = self._policy_observation_slices["previous_action"].stop
         policy_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
@@ -1150,6 +1156,36 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _noisy_fixed_pos_obs_frame(self) -> np.ndarray:
         return self._fixed_pos_obs_frame + self._fixed_pos_obs_noise
+
+    @property
+    def diagnostic_socket_positions(self) -> dict[str, np.ndarray]:
+        return {
+            "true": self._fixed_pos_obs_frame.copy(),
+            "observed": self._noisy_fixed_pos_obs_frame().copy(),
+        }
+
+    def _build_policy_observation_slices(self) -> dict[str, slice]:
+        fields = [
+            ("fingertip_position", 3),
+            ("fingertip_orientation", 4),
+        ]
+        if bool(self._tacinsert_observation_config.get("relative_quaternion_enabled", False)):
+            fields.append(("relative_orientation", 4))
+        fields.extend((("linear_velocity", 3), ("angular_velocity", 3)))
+        if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
+            fields.append(("wrist_wrench", _RL_WRIST_WRENCH_DIM))
+        fields.append(("previous_action", _RL_ACTION_DIM))
+
+        slices = {}
+        start = 0
+        for name, size in fields:
+            slices[name] = slice(start, start + size)
+            start += size
+        return slices
+
+    @property
+    def policy_observation_slices(self) -> dict[str, slice]:
+        return dict(self._policy_observation_slices)
 
     def _sample_observation_noise(self, key: str) -> None:
         target = self._observation_episode_bias if key == "episode_bias_std" else self._observation_step_noise
@@ -1438,9 +1474,12 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         fields = [
             fingertip_pos - self._fixed_pos_obs_frame,
             fingertip_quat,
-            self._ee_linvel,
-            self._ee_angvel,
         ]
+        if bool(self._tacinsert_observation_config.get("relative_quaternion_enabled", False)):
+            fingertip_rot = self._quat_to_rot(fingertip_quat)
+            fixed_rot = self._body_rot(self._socket_body_id)
+            fields.append(self._rot_to_quat(fingertip_rot.inv() * fixed_rot))
+        fields.extend((self._ee_linvel, self._ee_angvel))
         if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
             fields.append(self._processed_wrist_wrench)
         fields.append(self._prev_actions)
@@ -1449,23 +1488,30 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _compute_policy_observation(self) -> np.ndarray:
         clean = self._clean_observation().astype(np.float64)
+        slices = self._policy_observation_slices
         socket_noise = self._observation_noise_value("socket_position")
         fingertip_noise = self._observation_noise_value("fingertip_position")
-        clean[:3] += fingertip_noise - socket_noise
+        clean[slices["fingertip_position"]] += fingertip_noise - socket_noise
 
         orientation_noise = self._observation_noise_value("fingertip_orientation")
         if np.any(orientation_noise):
-            clean[3:7] = (R.from_rotvec(orientation_noise) * self._quat_to_rot(clean[3:7])).as_quat(
-                scalar_first=True
+            orientation_slice = slices["fingertip_orientation"]
+            clean[orientation_slice] = (
+                R.from_rotvec(orientation_noise) * self._quat_to_rot(clean[orientation_slice])
+            ).as_quat(scalar_first=True)
+        if "relative_orientation" in slices:
+            noisy_fingertip_rot = self._quat_to_rot(clean[slices["fingertip_orientation"]])
+            fixed_rot = self._body_rot(self._socket_body_id)
+            clean[slices["relative_orientation"]] = self._rot_to_quat(
+                noisy_fingertip_rot.inv() * fixed_rot
             )
-        clean[7:10] += self._observation_noise_value("linear_velocity")
-        clean[10:13] += self._observation_noise_value("angular_velocity")
-        action_start = 13
-        if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
-            clean[13:19] += self._observation_noise_value("wrist_wrench")
-            action_start = 19
-        clean[action_start : action_start + 6] = np.clip(
-            clean[action_start : action_start + 6] + self._observation_noise_value("previous_action"),
+        clean[slices["linear_velocity"]] += self._observation_noise_value("linear_velocity")
+        clean[slices["angular_velocity"]] += self._observation_noise_value("angular_velocity")
+        if "wrist_wrench" in slices:
+            clean[slices["wrist_wrench"]] += self._observation_noise_value("wrist_wrench")
+        previous_action_slice = slices["previous_action"]
+        clean[previous_action_slice] = np.clip(
+            clean[previous_action_slice] + self._observation_noise_value("previous_action"),
             -1.0,
             1.0,
         )
