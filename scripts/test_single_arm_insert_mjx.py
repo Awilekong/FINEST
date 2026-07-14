@@ -54,6 +54,16 @@ def test_prepare_model_disables_unsupported_noslip_and_applies_soft_contacts():
         model.geom_solimp[[peg, wall]],
         [[0.95, 0.99, 0.001, 0.5, 2.0]] * 2,
     )
+    finger_body_ids = {model.body("left_finger").id, model.body("right_finger").id}
+    finger_geom_ids = [
+        geom_id
+        for geom_id in range(model.ngeom)
+        if int(model.geom_bodyid[geom_id]) in finger_body_ids
+    ]
+    np.testing.assert_allclose(
+        model.geom_solref[finger_geom_ids],
+        np.tile([0.003, 1.0], (len(finger_geom_ids), 1)),
+    )
 
 
 def test_prepare_model_refreshes_mass_dependent_constants():
@@ -63,6 +73,20 @@ def test_prepare_model_refreshes_mass_dependent_constants():
     mujoco.mj_setConst(model, mujoco.MjData(model))
 
     np.testing.assert_allclose(model.dof_M0, mass_matrix_diagonal)
+
+
+def test_prepare_model_uses_configured_gripper_parameters():
+    model = prepare_mj_model(
+        gripper_stiffness=1234.0,
+        gripper_damping=56.0,
+        gripper_force_limit=7.0,
+    )
+    gripper = model.actuator("gripper_actuator").id
+
+    assert model.actuator_gainprm[gripper, 0] == 1234.0
+    assert model.actuator_biasprm[gripper, 1] == -1234.0
+    assert model.actuator_biasprm[gripper, 2] == -56.0
+    np.testing.assert_allclose(model.actuator_forcerange[gripper], [-7.0, 7.0])
 
 
 def test_socket_yaw_quaternion_uses_wxyz_convention():

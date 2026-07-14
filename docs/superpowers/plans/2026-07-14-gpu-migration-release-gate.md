@@ -12,11 +12,11 @@
 
 ### Task 1: Shared active-release contract
 
-- [ ] Add failing tests for controller parameters, reset settling, active observation fields/noise, critic order, gripper parameters, reward, and termination parity.
-- [ ] Extract backend-neutral constants and pure reward/action/observation helpers without changing CPU release output.
-- [ ] Port the configured operational-space controller and active reset/safety behavior to MJX-Warp.
-- [ ] Reject GPU visual/dynamics randomization and unsupported active combinations during configuration validation.
-- [ ] Run contract, CPU regression, and a jitted GPU parity smoke; commit.
+- [x] Add failing tests for controller parameters, reset settling, active observation fields/noise, critic order, gripper parameters, reward, and termination parity.
+- [x] Extract backend-neutral constants and pure reward/action/observation helpers without changing CPU release output.
+- [x] Port the configured operational-space controller and active reset/safety behavior to MJX-Warp.
+- [x] Reject GPU visual/dynamics randomization and unsupported active combinations during configuration validation.
+- [x] Run contract, CPU regression, and a jitted GPU parity smoke; commit.
 
 ### Task 2: RSL-RL semantic parity
 

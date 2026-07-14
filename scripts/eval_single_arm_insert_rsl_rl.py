@@ -152,6 +152,7 @@ def evaluate(cfg: DictConfig) -> Path:
     raw_env = SingleArmInsertMjxEnv(
         environment_config=OmegaConf.to_container(training_cfg.environment, resolve=True),
         simulation_config=OmegaConf.to_container(training_cfg.simulation, resolve=True),
+        policy_config=OmegaConf.to_container(training_cfg.policy, resolve=True),
     )
     num_envs = int(cfg.gpu_eval.num_envs)
     max_steps = int(cfg.gpu_eval.max_steps)

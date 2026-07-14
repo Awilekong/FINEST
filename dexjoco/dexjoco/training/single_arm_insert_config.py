@@ -558,6 +558,19 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
     for name in ("naconmax", "naccdmax", "njmax"):
         if int(gpu.physics[name]) <= 0:
             raise ValueError(f"simulation.gpu.physics.{name} must be positive")
+    if str(cfg.simulation.backend) == "mjx_warp":
+        if str(cfg.environment.controller_mode) != "mujoco_opspace":
+            raise ValueError(
+                "environment.controller_mode must be mujoco_opspace for the MJX-Warp release contract"
+            )
+        if bool(cfg.environment.randomization.visual.enabled):
+            raise ValueError(
+                "environment.randomization.visual is not supported by the MJX-Warp release contract"
+            )
+        if bool(cfg.environment.randomization.dynamics.enabled):
+            raise ValueError(
+                "environment.randomization.dynamics is not supported by the MJX-Warp release contract"
+            )
     if config_name == "train":
         rollout_size = int(cfg.training.num_envs) * int(cfg.algorithm.n_steps)
         if rollout_size <= 0 or rollout_size % int(cfg.algorithm.batch_size) != 0:

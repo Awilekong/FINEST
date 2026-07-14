@@ -148,6 +148,7 @@ def train(cfg: DictConfig) -> Path:
     raw_env = SingleArmInsertMjxEnv(
         environment_config=environment_config,
         simulation_config=simulation_config,
+        policy_config=OmegaConf.to_container(cfg.policy, resolve=True),
     )
     env = wrapper_torch.RSLRLBraxWrapper(
         raw_env,

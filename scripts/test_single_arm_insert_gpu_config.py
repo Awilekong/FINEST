@@ -65,6 +65,18 @@ def test_gpu_rollout_must_split_evenly_across_minibatches():
         validate_config("train", cfg)
 
 
+@pytest.mark.parametrize("field", ["visual", "dynamics"])
+def test_gpu_backend_rejects_randomization_not_supported_by_release_contract(field):
+    cfg = compose_single_arm_config(
+        "train",
+        overrides=["simulation.backend=mjx_warp"],
+    )
+    OmegaConf.update(cfg, f"environment.randomization.{field}.enabled", True)
+
+    with pytest.raises(ValueError, match=f"randomization.{field}"):
+        validate_config("train", cfg)
+
+
 def test_eval_exposes_gpu_primary_and_cpu_verification_defaults():
     cfg = compose_single_arm_config(
         "eval",

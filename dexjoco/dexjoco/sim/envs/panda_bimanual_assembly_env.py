@@ -12,6 +12,20 @@ from scipy.spatial.transform import Rotation as R
 from ..controllers import opspace
 from ..mujoco_gym_env import GymRenderingSpec, MujocoGymEnv
 from ..rendering import MujocoRenderer
+from ..single_arm_insert_contract import (
+    ACTION_EMA as CONTRACT_ACTION_EMA,
+    CONTROLLER_PRESETS as CONTRACT_CONTROLLER_PRESETS,
+    CRITIC_FIELD_DIMS as CONTRACT_CRITIC_FIELD_DIMS,
+    INVALID_FINGER_PEG_PENETRATION as CONTRACT_INVALID_FINGER_PEG_PENETRATION,
+    INVALID_PEG_QACC as CONTRACT_INVALID_PEG_QACC,
+    INVALID_PEG_SOCKET_PENETRATION as CONTRACT_INVALID_PEG_SOCKET_PENETRATION,
+    INVALID_PEG_TILT_DEG as CONTRACT_INVALID_PEG_TILT_DEG,
+    INVALID_PINCH_TO_GRASP as CONTRACT_INVALID_PINCH_TO_GRASP,
+    POSITION_BOUNDS as CONTRACT_POSITION_BOUNDS,
+    POSITION_THRESHOLD as CONTRACT_POSITION_THRESHOLD,
+    ROTATION_THRESHOLD as CONTRACT_ROTATION_THRESHOLD,
+    tacinsert_reward,
+)
 
 
 _HERE = Path(__file__).parent
@@ -71,26 +85,22 @@ _RL_PHYSICS_PROFILES = ("current", "noslip10", "soft_contact")
 _RL_SOFT_CONTACT_SOLREF = np.asarray([0.003, 1.0], dtype=np.float64)
 _RL_SOFT_CONTACT_SOLIMP = np.asarray([0.95, 0.99, 0.001, 0.5, 2.0], dtype=np.float64)
 _RL_SAFETY_PROFILES = ("current", "tail_safe")
-_RL_TAIL_SAFE_POS_ACTION_THRESHOLD = np.asarray([0.010, 0.010, 0.007], dtype=np.float64)
-_RL_TAIL_SAFE_ROT_ACTION_THRESHOLD = np.asarray([0.097, 0.097, 0.035], dtype=np.float64)
-_RL_TAIL_SAFE_POS_ACTION_BOUNDS = np.asarray([0.045, 0.045, 0.095], dtype=np.float64)
-_RL_TAIL_SAFE_EMA_FACTOR = 0.07
-_RL_TAIL_SAFE_INVALID_QACC_THRESHOLD = 5000.0
-_RL_TAIL_SAFE_INVALID_FINGER_PEG_PENETRATION = 0.018
-_RL_TAIL_SAFE_INVALID_PEG_SOCKET_PENETRATION = 0.006
-_RL_TAIL_SAFE_INVALID_PEG_TILT_DEG = 120.0
-_RL_TAIL_SAFE_INVALID_PINCH_TO_GRASP = 0.08
+_RL_TAIL_SAFE_POS_ACTION_THRESHOLD = CONTRACT_POSITION_THRESHOLD
+_RL_TAIL_SAFE_ROT_ACTION_THRESHOLD = CONTRACT_ROTATION_THRESHOLD
+_RL_TAIL_SAFE_POS_ACTION_BOUNDS = CONTRACT_POSITION_BOUNDS
+_RL_TAIL_SAFE_EMA_FACTOR = CONTRACT_ACTION_EMA
+_RL_TAIL_SAFE_INVALID_QACC_THRESHOLD = CONTRACT_INVALID_PEG_QACC
+_RL_TAIL_SAFE_INVALID_FINGER_PEG_PENETRATION = CONTRACT_INVALID_FINGER_PEG_PENETRATION
+_RL_TAIL_SAFE_INVALID_PEG_SOCKET_PENETRATION = CONTRACT_INVALID_PEG_SOCKET_PENETRATION
+_RL_TAIL_SAFE_INVALID_PEG_TILT_DEG = CONTRACT_INVALID_PEG_TILT_DEG
+_RL_TAIL_SAFE_INVALID_PINCH_TO_GRASP = CONTRACT_INVALID_PINCH_TO_GRASP
 _RL_RESET_POS_GAINS = (300.0, 300.0, 300.0)
 _RL_RESET_ORI_GAINS = (20.0, 20.0, 20.0)
 _RL_ROLLOUT_POS_GAINS = (200.0, 200.0, 200.0)
 _RL_ROLLOUT_ORI_GAINS = (60.0, 60.0, 60.0)
 _RL_OPSPACE_DAMPING_RATIO = 1.0
 _RL_CONTROLLER_MODES = ("mujoco_opspace", "isaaclab_jt")
-_RL_CONTROLLER_PRESETS = {
-    "current": (_RL_ROLLOUT_POS_GAINS, _RL_ROLLOUT_ORI_GAINS),
-    "isaaclab_default": ((100.0, 100.0, 100.0), (30.0, 30.0, 30.0)),
-    "soft": ((75.0, 75.0, 75.0), (20.0, 20.0, 20.0)),
-}
+_RL_CONTROLLER_PRESETS = CONTRACT_CONTROLLER_PRESETS
 _RL_ISAACLAB_RESET_PROP_GAINS = np.asarray(
     [300.0, 300.0, 300.0, 20.0, 20.0, 20.0],
     dtype=np.float64,
@@ -186,28 +196,7 @@ _RL_DEFAULT_TACINSERT_REWARD = {
         "excess_squared_scale": 0.01,
     },
 }
-_RL_CRITIC_STATE_DIMS = {
-    "fingertip_pos": 3,
-    "fingertip_pos_rel_fixed": 3,
-    "fingertip_quat": 4,
-    "fingertip_quat_rel_fixed": 4,
-    "ee_linvel": 3,
-    "ee_angvel": 3,
-    "wrist_wrench": 6,
-    "joint_pos": 7,
-    "held_pos": 3,
-    "held_pos_rel_fixed": 3,
-    "held_quat": 4,
-    "fixed_pos": 3,
-    "fixed_quat": 4,
-    "task_prop_gains": 6,
-    "ema_factor": 1,
-    "pos_threshold": 3,
-    "rot_threshold": 3,
-    "held_peg_mass": 1,
-    "socket_mass": 1,
-    "previous_action": 6,
-}
+_RL_CRITIC_STATE_DIMS = CONTRACT_CRITIC_FIELD_DIMS
 
 
 class _PandaAssemblyBase(MujocoGymEnv):
@@ -1721,44 +1710,18 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             return reward
 
         xy_dist, z_disp = self._root_to_socket_metrics()
-        xy_reward = float(config["xy_dist_scale"]) * self._tacinsert_squashing_fn(
-            xy_dist, *config["xy_dist_coef"]
-        )
-        z_reward = (
-            float(config["z_dist_scale"])
-            * self._tacinsert_squashing_fn(abs(z_disp), *config["z_dist_coef"])
-            * float(np.exp(-float(config["z_gate_sharpness"]) * xy_dist))
-        )
-        action_reward = -float(config["action_penalty_scale"]) * float(
-            np.linalg.norm(self._actions)
-        )
-        action_gradient_reward = -float(config["action_gradient_penalty_scale"]) * float(
-            np.linalg.norm(self._actions - self._prev_actions)
-        )
-        xy_threshold = float(config["milestone_xy_threshold_m"])
-        engage_half_reward = float(config["engage_half_scale"]) * float(
-            self._success_mask_for_threshold(float(config["engage_half_fraction"]), xy_threshold)
-        )
-        engage_reward = float(config["engage_scale"]) * float(
-            self._success_mask_for_threshold(float(config["engage_fraction"]), xy_threshold)
-        )
-        success_reward = float(config["success_scale"]) * float(
-            self._success_mask_for_threshold(float(config["success_fraction"]), xy_threshold)
-        )
-        force_limit_reward = self._force_limit_reward(
-            float(np.linalg.norm(self._processed_wrist_wrench[:3]))
+        components = tacinsert_reward(
+            xy_dist=xy_dist,
+            z_disp=z_disp,
+            action=self._actions,
+            previous_action=self._prev_actions,
+            force_norm=np.linalg.norm(self._processed_wrist_wrench[:3]),
+            config=config,
         )
         self._last_reward_components = {
-            "reward_xy": xy_reward,
-            "reward_z": z_reward,
-            "reward_action": action_reward,
-            "reward_action_gradient": action_gradient_reward,
-            "reward_engage_half": engage_half_reward,
-            "reward_engage": engage_reward,
-            "reward_success": success_reward,
-            "reward_force_limit": force_limit_reward,
+            name: float(value) for name, value in components.items() if name != "reward"
         }
-        return float(sum(self._last_reward_components.values()))
+        return float(components["reward"])
 
     def _compute_info(self, success: bool, reward: float, invalid_physics_reason: str = "") -> Dict[str, Any]:
         tip_to_socket_xy, tip_to_socket_z = self._tip_to_socket_metrics()

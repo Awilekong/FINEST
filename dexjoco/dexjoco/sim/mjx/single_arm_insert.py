@@ -7,6 +7,20 @@ from typing import Any, Mapping
 import mujoco
 import numpy as np
 
+from ..single_arm_insert_contract import (
+    ACTION_EMA as RELEASE_ACTION_EMA,
+    POSITION_BOUNDS as RELEASE_POSITION_BOUNDS,
+    POSITION_THRESHOLD as RELEASE_POSITION_THRESHOLD,
+    ROTATION_THRESHOLD as RELEASE_ROTATION_THRESHOLD,
+    SOCKET_HEIGHT,
+    build_task_contract,
+    max_contact_penetration,
+    operational_space_torque,
+    reset_settle_steps,
+    tacinsert_reward,
+    tail_safe_invalid,
+)
+
 
 try:
     import jax
@@ -35,15 +49,14 @@ GPU_XML_PATH = HERE.parents[0] / "envs" / "xmls" / "arena_insertjoco_single.xml"
 ACTION_SIZE = 6
 ACTOR_OBSERVATION_SIZE = 25
 CRITIC_OBSERVATION_SIZE = 71
-SOCKET_HEIGHT = 0.0375
 SOCKET_TOP_LOCAL_Z = 0.042
 PEG_GRASP_LOCAL_Z = 0.0645
 HAND_INIT_POS = np.asarray([0.0, 0.0, 0.081], dtype=np.float64)
 HOME_QPOS = np.asarray([0.0, -0.785, 0.0, -2.35, 0.0, 1.57, np.pi / 4])
-POSITION_THRESHOLD = np.asarray([0.010, 0.010, 0.007], dtype=np.float64)
-ROTATION_THRESHOLD = np.asarray([0.097, 0.097, 0.035], dtype=np.float64)
-POSITION_BOUNDS = np.asarray([0.045, 0.045, 0.095], dtype=np.float64)
-ACTION_EMA = 0.07
+POSITION_THRESHOLD = RELEASE_POSITION_THRESHOLD
+ROTATION_THRESHOLD = RELEASE_ROTATION_THRESHOLD
+POSITION_BOUNDS = RELEASE_POSITION_BOUNDS
+ACTION_EMA = RELEASE_ACTION_EMA
 INTERNAL_STEP_KEY = "env_steps"
 PREGRASP_WIDTH_PER_FINGER = 0.0119 * 1.25 * 0.5
 SOFT_CONTACT_SOLREF = np.asarray([0.003, 1.0], dtype=np.float64)
@@ -96,13 +109,23 @@ def _physics_geom_ids(model: mujoco.MjModel) -> list[int]:
         "industreal_tray_insert_round_peg_8mm_wall_neg_x",
         "industreal_tray_insert_round_peg_8mm_bottom_contact",
     ]
-    return [model.geom(name).id for name in names]
+    geom_ids = [model.geom(name).id for name in names]
+    finger_body_ids = {model.body("left_finger").id, model.body("right_finger").id}
+    geom_ids.extend(
+        geom_id
+        for geom_id in range(model.ngeom)
+        if int(model.geom_bodyid[geom_id]) in finger_body_ids
+    )
+    return geom_ids
 
 
 def prepare_mj_model(
     *,
     sim_dt: float = 0.002,
     held_peg_mass: float = 0.064125,
+    gripper_stiffness: float = 7500.0,
+    gripper_damping: float = 250.0,
+    gripper_force_limit: float = 40.0,
 ) -> mujoco.MjModel:
     """Compile the shared scene into the Warp-compatible GPU physics profile."""
     spec = mujoco.MjSpec.from_file(str(GPU_XML_PATH))
@@ -122,74 +145,17 @@ def prepare_mj_model(
     model.body_gravcomp[peg_body] = 1.0
 
     gripper = model.actuator("gripper_actuator").id
-    model.actuator_gainprm[gripper, 0] = 7500.0
-    model.actuator_biasprm[gripper, 1] = -7500.0
-    model.actuator_biasprm[gripper, 2] = -250.0
-    model.actuator_forcerange[gripper] = [-40.0, 40.0]
+    model.actuator_gainprm[gripper, 0] = float(gripper_stiffness)
+    model.actuator_biasprm[gripper, 1] = -float(gripper_stiffness)
+    model.actuator_biasprm[gripper, 2] = -float(gripper_damping)
+    model.actuator_forcerange[gripper] = [
+        -float(gripper_force_limit),
+        float(gripper_force_limit),
+    ]
     # Body mass and inertia are changed after MjSpec compilation.  Refresh the
     # derived mass matrix constants before handing the model to MJX-Warp.
     mujoco.mj_setConst(model, mujoco.MjData(model))
     return model
-
-
-def _squashing(x: Any, a: float, b: float, xp: Any) -> Any:
-    ax = float(a) * x
-    return 1.0 / (xp.exp(ax) + float(b) + xp.exp(-ax))
-
-
-def tacinsert_reward(
-    *,
-    xy_dist: Any,
-    z_disp: Any,
-    action: Any,
-    previous_action: Any,
-    force_norm: Any,
-    config: Mapping[str, Any],
-    array_module: Any = np,
-) -> dict[str, Any]:
-    """Compute the TacInsert reward with NumPy or JAX array semantics."""
-    xp = array_module
-    xy_reward = float(config["xy_dist_scale"]) * _squashing(
-        xy_dist, *config["xy_dist_coef"], xp
-    )
-    z_reward = (
-        float(config["z_dist_scale"])
-        * _squashing(xp.abs(z_disp), *config["z_dist_coef"], xp)
-        * xp.exp(-float(config["z_gate_sharpness"]) * xy_dist)
-    )
-    action_reward = -float(config["action_penalty_scale"]) * xp.linalg.norm(action)
-    gradient_reward = -float(config["action_gradient_penalty_scale"]) * xp.linalg.norm(
-        action - previous_action
-    )
-    threshold = float(config["milestone_xy_threshold_m"])
-
-    def milestone(fraction: float) -> Any:
-        return (xy_dist < threshold) & (z_disp < SOCKET_HEIGHT * float(fraction))
-
-    engage_half = float(config["engage_half_scale"]) * milestone(
-        config["engage_half_fraction"]
-    )
-    engage = float(config["engage_scale"]) * milestone(config["engage_fraction"])
-    success = float(config["success_scale"]) * milestone(config["success_fraction"])
-    force_config = config["force_limit"]
-    force_excess = xp.maximum(force_norm - float(force_config["threshold_n"]), 0.0)
-    force_limit = xp.where(
-        bool(force_config.get("enabled", True)),
-        -float(force_config["excess_squared_scale"]) * force_excess**2,
-        0.0,
-    )
-    components = {
-        "reward_xy": xy_reward,
-        "reward_z": z_reward,
-        "reward_action": action_reward,
-        "reward_action_gradient": gradient_reward,
-        "reward_engage_half": engage_half,
-        "reward_engage": engage,
-        "reward_success": success,
-        "reward_force_limit": force_limit,
-    }
-    components["reward"] = sum(components.values())
-    return components
 
 
 def yaw_quaternion(yaw: Any, array_module: Any = np) -> Any:
@@ -320,6 +286,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         *,
         environment_config: Mapping[str, Any] | None = None,
         simulation_config: Mapping[str, Any] | None = None,
+        policy_config: Mapping[str, Any] | None = None,
         config: Any | None = None,
     ):
         _require_gpu_dependencies()
@@ -331,13 +298,25 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         self._noise = dict(env.get("observation_noise", {}))
         self._wrench_config = dict(env.get("wrist_wrench", {}))
         self._reward_config = dict(env.get("reward", {})).get("tacinsert", {})
-        self._critic_order = tuple(
-            env.get("critic_state_order", CRITIC_FIELD_ORDER)
+        policy = deepcopy(dict(policy_config or {}))
+        policy.setdefault(
+            "asymmetric",
+            {"critic_state_order": list(CRITIC_FIELD_ORDER)},
         )
+        self._task_contract = build_task_contract(env, policy)
+        if self._task_contract.controller_mode != "mujoco_opspace":
+            raise ValueError(
+                "MJX-Warp release contract currently supports only "
+                "environment.controller_mode=mujoco_opspace"
+            )
+        self._critic_order = self._task_contract.critic_fields
 
         self._mj_model = prepare_mj_model(
             sim_dt=config.sim_dt,
             held_peg_mass=float(env.get("held_peg_mass", 0.064125)),
+            gripper_stiffness=float(env.get("gripper_stiffness", 7500.0)),
+            gripper_damping=float(env.get("gripper_damping", 250.0)),
+            gripper_force_limit=float(env.get("gripper_force_limit", 40.0)),
         )
         self._mjx_model = mjx.put_model(self._mj_model, impl="warp")
         self._init_q = jp.asarray(self._mj_model.key("home").qpos)
@@ -357,10 +336,26 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         self._peg_qadr = self._mj_model.jnt_qposadr[
             self._mj_model.joint("industreal_round_peg_8mm_joint").id
         ]
+        self._peg_qvel_adr = self._mj_model.jnt_dofadr[
+            self._mj_model.joint("industreal_round_peg_8mm_joint").id
+        ]
         self._pinch_site = self._mj_model.site("pinch").id
         self._pinch_body = self._mj_model.site_bodyid[self._pinch_site]
+        self._peg_grasp_site = self._mj_model.site(
+            "industreal_round_peg_8mm_rl_grasp_site"
+        ).id
+        self._peg_tip_site = self._mj_model.site(
+            "industreal_round_peg_8mm_insert_tip_site"
+        ).id
         self._peg_body = self._mj_model.body("industreal_round_peg_8mm").id
         self._socket_body = self._mj_model.body("industreal_tray_insert_round_peg_8mm").id
+        self._finger_bodies = jp.asarray(
+            [
+                self._mj_model.body("left_finger").id,
+                self._mj_model.body("right_finger").id,
+            ]
+        )
+        self._geom_body_ids = jp.asarray(self._mj_model.geom_bodyid)
         self._table_body = self._mj_model.body("table").id
         self._target_mocap = self._mj_model.body_mocapid[self._mj_model.body("target").id]
         self._socket_mocap = self._mj_model.body_mocapid[self._socket_body]
@@ -482,6 +477,24 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             self._mjx_model,
             data.replace(mocap_pos=mocap_pos, mocap_quat=mocap_quat),
         )
+
+        def settle_step(current_data: Any, _: Any) -> tuple[Any, None]:
+            tau = self._arm_torque(current_data, grasp_target, target_quat)
+            settled_ctrl = current_data.ctrl.at[self._arm_actuators].set(tau)
+            settled_ctrl = settled_ctrl.at[self._gripper_actuator].set(
+                self._task_contract.gripper_hold_width * 0.5
+            )
+            return mjx.step(
+                self._mjx_model,
+                current_data.replace(ctrl=settled_ctrl),
+            ), None
+
+        data, _ = jax.lax.scan(
+            settle_step,
+            data,
+            None,
+            length=reset_settle_steps(self._config.sim_dt),
+        )
         wrist_tare = self._raw_wrench(data)
         info = {
             "rng": keys[8],
@@ -532,36 +545,59 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         rot_error = error_quat[1:] * (2.0 * jp.arctan2(rot_norm, error_quat[0])) / jp.maximum(
             rot_norm, 1.0e-8
         )
-        pose_error = jp.concatenate([target_pos - data.site_xpos[self._pinch_site], rot_error])
-        velocity = jacobian @ data.qvel[self._arm_dofs]
-        prop = jp.asarray([100.0, 100.0, 100.0, 30.0, 30.0, 30.0])
-        derivative = 2.0 * jp.sqrt(prop)
-        tau = jacobian.T @ (prop * pose_error - derivative * velocity)
-        tau = tau + data.qfrc_bias[self._arm_dofs]
-        limits = jp.asarray([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])
+        full_mass = mjx.full_m(self._mjx_model, data)
+        joint_mass = full_mass[jp.ix_(self._arm_dofs, self._arm_dofs)]
+        tau = operational_space_torque(
+            jacobian=jacobian,
+            joint_mass=joint_mass,
+            joint_position=data.qpos[self._arm_qpos],
+            joint_velocity=data.qvel[self._arm_dofs],
+            joint_target=jp.asarray(HOME_QPOS),
+            position_error=target_pos - data.site_xpos[self._pinch_site],
+            orientation_error=rot_error,
+            task_prop_gains=jp.asarray(self._task_contract.task_prop_gains),
+            bias_force=data.qfrc_bias[self._arm_dofs],
+            array_module=jp,
+        )
+        control_ranges = jp.asarray(
+            self._mj_model.actuator_ctrlrange[self._arm_actuators]
+        )
+        limits = jp.max(jp.abs(control_ranges), axis=1)
         return jp.clip(tau, -limits, limits)
 
     def step(self, state: Any, action: Any) -> Any:
         action = jp.clip(action, -1.0, 1.0)
         info = dict(state.info)
         previous_action = info["action"]
-        filtered_action = ACTION_EMA * action + (1.0 - ACTION_EMA) * previous_action
+        filtered_action = (
+            self._task_contract.action_ema * action
+            + (1.0 - self._task_contract.action_ema) * previous_action
+        )
         fingertip_pos = state.data.site_xpos[self._pinch_site]
-        target_pos = fingertip_pos + filtered_action[:3] * jp.asarray(POSITION_THRESHOLD)
+        target_pos = fingertip_pos + filtered_action[:3] * jp.asarray(
+            self._task_contract.position_threshold
+        )
         socket_noise = combine_socket_noise(
             info["socket_noise_bias"], info["socket_noise_step"]
         )
         noisy_fixed_tip = info["fixed_tip"] + socket_noise
         target_pos = noisy_fixed_tip + jp.clip(
-            target_pos - noisy_fixed_tip, -jp.asarray(POSITION_BOUNDS), jp.asarray(POSITION_BOUNDS)
+            target_pos - noisy_fixed_tip,
+            -jp.asarray(self._task_contract.position_bounds),
+            jp.asarray(self._task_contract.position_bounds),
         )
-        current_yaw = info["current_yaw"] + filtered_action[5] * ROTATION_THRESHOLD[2]
+        current_yaw = (
+            info["current_yaw"]
+            + filtered_action[5] * self._task_contract.rotation_threshold[2]
+        )
         target_quat = _down_quat(current_yaw)
 
         def physics_step(data: Any, _: Any) -> tuple[Any, None]:
             tau = self._arm_torque(data, target_pos, target_quat)
             ctrl = data.ctrl.at[self._arm_actuators].set(tau)
-            ctrl = ctrl.at[self._gripper_actuator].set(0.0)
+            ctrl = ctrl.at[self._gripper_actuator].set(
+                self._task_contract.gripper_hold_width * 0.5
+            )
             return mjx.step(self._mjx_model, data.replace(ctrl=ctrl)), None
 
         data, _ = jax.lax.scan(physics_step, state.data, None, length=self.n_substeps)
@@ -588,13 +624,6 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             array_module=jp,
         )
         steps = info[INTERNAL_STEP_KEY] + 1
-        invalid = (
-            ~jp.isfinite(data.qpos).all()
-            | ~jp.isfinite(data.qvel).all()
-            | (jp.max(jp.abs(data.qacc)) > 5000.0)
-            | ~info["ik_success"]
-        )
-        truncated = invalid | (steps >= self._config.episode_length)
         success = (xy_dist < float(self._reward_config["milestone_xy_threshold_m"])) & (
             z_disp < SOCKET_HEIGHT * float(self._reward_config["success_fraction"])
         )
@@ -610,9 +639,55 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             ee_angvel=ee_angvel,
             wrist_wrench=wrist_wrench,
             socket_noise_step=self._sample_socket_noise(noise_rng, "step_noise_std"),
-            truncation=truncated.astype(jp.float32),
         )
         obs = self._observation(data, info)
+        contacts = data._impl
+        finger_peg_penetration = max_contact_penetration(
+            contact_dist=contacts.contact__dist,
+            contact_geom=contacts.contact__geom,
+            ncontact=contacts.nacon[0],
+            geom_body_ids=self._geom_body_ids,
+            body_ids_a=self._finger_bodies,
+            body_ids_b=jp.asarray([self._peg_body]),
+            array_module=jp,
+        )
+        peg_socket_penetration = max_contact_penetration(
+            contact_dist=contacts.contact__dist,
+            contact_geom=contacts.contact__geom,
+            ncontact=contacts.nacon[0],
+            geom_body_ids=self._geom_body_ids,
+            body_ids_a=jp.asarray([self._peg_body]),
+            body_ids_b=jp.asarray([self._socket_body]),
+            array_module=jp,
+        )
+        peg_axis = (
+            data.site_xpos[self._peg_tip_site]
+            - data.site_xpos[self._peg_grasp_site]
+        )
+        peg_axis = peg_axis / jp.maximum(jp.linalg.norm(peg_axis), 1.0e-8)
+        peg_tilt_deg = jp.rad2deg(
+            jp.arccos(jp.clip(jp.dot(peg_axis, jp.asarray([0.0, 0.0, -1.0])), -1.0, 1.0))
+        )
+        pinch_to_grasp = jp.linalg.norm(
+            data.site_xpos[self._pinch_site]
+            - data.site_xpos[self._peg_grasp_site]
+        )
+        observation_values = jp.concatenate([obs["state"], obs["privileged_state"]])
+        peg_qacc = data.qacc[self._peg_qvel_adr : self._peg_qvel_adr + 6]
+        invalid = tail_safe_invalid(
+            qpos=data.qpos,
+            qvel=data.qvel,
+            peg_qacc=peg_qacc,
+            finger_peg_penetration=finger_peg_penetration,
+            peg_socket_penetration=peg_socket_penetration,
+            peg_tilt_deg=peg_tilt_deg,
+            pinch_to_grasp=pinch_to_grasp,
+            observation=observation_values,
+            reward=reward_parts["reward"],
+            array_module=jp,
+        ) | ~info["ik_success"]
+        truncated = invalid | (steps >= self._config.episode_length)
+        info["truncation"] = truncated.astype(jp.float32)
         metrics = dict(state.metrics)
         metrics.update({name: reward_parts[name] for name in metrics if name in reward_parts})
         metrics["success"] = success.astype(jp.float32)
@@ -631,17 +706,23 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         fingertip_quat = _matrix_to_quat(data.site_xmat[self._pinch_site])
         fixed_quat = _matrix_to_quat(data.xmat[self._socket_body])
         held_quat = _matrix_to_quat(data.xmat[self._peg_body])
+        actor_values = {
+            "fingertip_position": fingertip_pos
+            - info["fixed_tip"]
+            - combine_socket_noise(
+                info["socket_noise_bias"], info["socket_noise_step"]
+            ),
+            "fingertip_orientation": fingertip_quat,
+            "relative_orientation": _quat_mul(
+                _quat_inverse(fingertip_quat), fixed_quat
+            ),
+            "linear_velocity": info["ee_linvel"],
+            "angular_velocity": info["ee_angvel"],
+            "wrist_wrench": info["wrist_wrench"],
+            "previous_action": info["previous_action"],
+        }
         actor = jp.concatenate(
-            [
-                fingertip_pos
-                - info["fixed_tip"]
-                - combine_socket_noise(info["socket_noise_bias"], info["socket_noise_step"]),
-                fingertip_quat,
-                info["ee_linvel"],
-                info["ee_angvel"],
-                info["wrist_wrench"],
-                info["previous_action"],
-            ]
+            [actor_values[name] for name in self._task_contract.actor_fields]
         ).astype(jp.float32)
         fixed_pos = data.xpos[self._socket_body]
         held_pos = data.xpos[self._peg_body]
@@ -659,10 +740,10 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             "held_quat": held_quat,
             "fixed_pos": fixed_pos,
             "fixed_quat": fixed_quat,
-            "task_prop_gains": jp.asarray([100.0, 100.0, 100.0, 30.0, 30.0, 30.0]),
-            "ema_factor": jp.asarray([ACTION_EMA]),
-            "pos_threshold": jp.asarray(POSITION_THRESHOLD),
-            "rot_threshold": jp.asarray(ROTATION_THRESHOLD),
+            "task_prop_gains": jp.asarray(self._task_contract.task_prop_gains),
+            "ema_factor": jp.asarray([self._task_contract.action_ema]),
+            "pos_threshold": jp.asarray(self._task_contract.position_threshold),
+            "rot_threshold": jp.asarray(self._task_contract.rotation_threshold),
             "held_peg_mass": jp.asarray([self._mj_model.body_mass[self._peg_body]]),
             "socket_mass": jp.asarray([self._mj_model.body_mass[self._socket_body]]),
             "previous_action": info["previous_action"],
