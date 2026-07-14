@@ -118,27 +118,60 @@ def video_artifact_paths(
     }
 
 
+@dataclass
+class _EncodeTiming:
+    seconds: float = 0.0
+
+    def call(self, function: Any, *args: Any, **kwargs: Any) -> Any:
+        start = time.perf_counter()
+        try:
+            return function(*args, **kwargs)
+        finally:
+            self.seconds += time.perf_counter() - start
+
+
+class _TimedVideoWriter:
+    def __init__(self, writer: Any, timing: _EncodeTiming):
+        self._writer = writer
+        self._timing = timing
+
+    def append_data(self, frame: Any) -> Any:
+        return self._timing.call(self._writer.append_data, frame)
+
+
 @contextmanager
-def atomic_video_writer(path: str | Path, *, fps: int) -> Iterator[Any]:
+def atomic_video_writer(
+    path: str | Path,
+    *,
+    fps: int,
+    encode_timing: _EncodeTiming | None = None,
+) -> Iterator[Any]:
     """Yield an MP4 writer and publish its output only after a clean close."""
     import imageio.v2 as imageio
 
+    timing = encode_timing if encode_timing is not None else _EncodeTiming()
     final_path = Path(path)
     temporary_path = final_path.with_suffix(".tmp.mp4")
     final_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path.unlink(missing_ok=True)
+    os.environ["IMAGEIO_FFMPEG_NO_PREVENT_SIGINT"] = "1"
     try:
-        writer = imageio.get_writer(temporary_path, fps=int(fps))
+        writer = timing.call(
+            imageio.get_writer,
+            temporary_path,
+            fps=int(fps),
+        )
+        timed_writer = _TimedVideoWriter(writer, timing)
         try:
-            yield writer
+            yield timed_writer
         except BaseException:
             try:
-                writer.close()
+                timing.call(writer.close)
             except BaseException:
                 pass
             raise
         else:
-            writer.close()
+            timing.call(writer.close)
             os.replace(temporary_path, final_path)
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -500,19 +533,23 @@ def _render_policy_camera(
     width = int(model.vis.global_.offwidth)
     data = mujoco.MjData(model)
     renderer = mujoco.Renderer(model, height=height, width=width)
-    overlay = (
-        PolicyVideoOverlay(
-            frame_shape=(height, width, 3),
-            clip_obs=float(clip_obs),
-            fps=int(fps),
-        )
-        if overlay_enabled
-        else None
-    )
+    encode_timing = _EncodeTiming()
     render_seconds = 0.0
-    video_start = time.perf_counter()
     try:
-        with atomic_video_writer(output_path, fps=int(fps)) as writer:
+        overlay = (
+            PolicyVideoOverlay(
+                frame_shape=(height, width, 3),
+                clip_obs=float(clip_obs),
+                fps=int(fps),
+            )
+            if overlay_enabled
+            else None
+        )
+        with atomic_video_writer(
+            output_path,
+            fps=int(fps),
+            encode_timing=encode_timing,
+        ) as writer:
             for episode in rollout.episodes:
                 frame_count = len(episode.normalized_wrenches)
                 lengths = {
@@ -531,13 +568,13 @@ def _render_policy_camera(
                 if overlay is not None:
                     overlay.reset()
                 for frame_index in range(frame_count):
-                    render_start = time.perf_counter()
                     _restore_replay_frame(
                         model,
                         data,
                         episode.states,
                         frame_index,
                     )
+                    render_start = time.perf_counter()
                     renderer.update_scene(
                         data,
                         camera=_REPLAY_CAMERA_NAMES.get(camera, camera),
@@ -562,8 +599,7 @@ def _render_policy_camera(
                     writer.append_data(frame)
     finally:
         renderer.close()
-    elapsed = time.perf_counter() - video_start
-    return render_seconds, max(0.0, elapsed - render_seconds)
+    return render_seconds, encode_timing.seconds
 
 
 def render_gpu_video_artifacts(

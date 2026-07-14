@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import sys
 import inspect
 from pathlib import Path
@@ -67,6 +68,20 @@ def _task(**overrides):
     }
     task.update(overrides)
     return task
+
+
+@pytest.fixture(autouse=True)
+def isolate_imageio_ffmpeg_sigint_environment():
+    name = "IMAGEIO_FFMPEG_NO_PREVENT_SIGINT"
+    missing = object()
+    previous = os.environ.get(name, missing)
+    try:
+        yield
+    finally:
+        if previous is missing:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
 
 
 def test_gpu_video_task_constants_and_valid_contract():
@@ -218,6 +233,32 @@ def test_atomic_video_writer_replaces_only_after_successful_close(
     assert not (tmp_path / "trained_front.tmp.mp4").exists()
 
 
+def test_atomic_video_writer_forces_imageio_ffmpeg_sigint_inheritance(
+    monkeypatch, tmp_path
+):
+    import imageio.v2 as imageio
+    from imageio_ffmpeg._utils import _popen_kwargs
+
+    observed = []
+
+    def open_writer(path, *, fps):
+        observed.append(
+            (
+                os.environ["IMAGEIO_FFMPEG_NO_PREVENT_SIGINT"],
+                _popen_kwargs(prevent_sigint=True)["preexec_fn"],
+            )
+        )
+        return _RecordingVideoWriter(path)
+
+    monkeypatch.setenv("IMAGEIO_FFMPEG_NO_PREVENT_SIGINT", "0")
+    monkeypatch.setattr(imageio, "get_writer", open_writer)
+
+    with atomic_video_writer(tmp_path / "trained_front.mp4", fps=50):
+        pass
+
+    assert observed == [("1", None)]
+
+
 def test_atomic_video_writer_leaves_no_artifact_when_close_fails(
     monkeypatch, tmp_path
 ):
@@ -350,7 +391,7 @@ def test_render_policy_camera_injects_both_socket_markers_into_scene(
             pass
 
     @contextmanager
-    def fake_atomic_writer(path, *, fps):
+    def fake_atomic_writer(path, *, fps, encode_timing):
         yield FrameWriter()
 
     monkeypatch.setattr(mujoco, "Renderer", SceneRecordingRenderer)
@@ -379,6 +420,105 @@ def test_render_policy_camera_injects_both_socket_markers_into_scene(
     np.testing.assert_allclose(
         observed_geoms[1][2], np.asarray(OBSERVED_SOCKET_COLOR) / 255.0
     )
+
+
+def test_render_policy_camera_closes_renderer_when_overlay_creation_fails(
+    monkeypatch, tmp_path
+):
+    import dexjoco.training.gpu_video as gpu_video
+
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    renderers = []
+
+    class CloseRecordingRenderer:
+        def __init__(self, call_model, *, height, width):
+            self.closed = False
+            renderers.append(self)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(mujoco, "Renderer", CloseRecordingRenderer)
+    monkeypatch.setattr(
+        gpu_video,
+        "PolicyVideoOverlay",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("overlay failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="overlay failed"):
+        _render_policy_camera(
+            model=model,
+            rollout=_fake_policy_rollout(model),
+            output_path=tmp_path / "trained_front.mp4",
+            camera="front",
+            overlay_enabled=True,
+            clip_obs=5.0,
+            fps=50,
+        )
+
+    assert len(renderers) == 1
+    assert renderers[0].closed is True
+
+
+def test_render_and_encode_timings_only_measure_owned_operations(
+    monkeypatch, tmp_path
+):
+    import imageio.v2 as imageio
+    import dexjoco.training.gpu_video as gpu_video
+
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    clock = [0.0]
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    class TimingRenderer:
+        def __init__(self, call_model, *, height, width):
+            self.height = height
+            self.width = width
+
+        def update_scene(self, data, *, camera):
+            advance(7.0)
+
+        def render(self):
+            advance(11.0)
+            return np.zeros((self.height, self.width, 3), dtype=np.uint8)
+
+        def close(self):
+            advance(13.0)
+
+    class TimingWriter:
+        def __init__(self, path):
+            self.path = Path(path)
+
+        def append_data(self, frame):
+            advance(3.0)
+
+        def close(self):
+            advance(5.0)
+            self.path.write_bytes(b"encoded")
+
+    def open_writer(path, *, fps):
+        advance(2.0)
+        return TimingWriter(path)
+
+    monkeypatch.setattr(gpu_video.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(mujoco, "Renderer", TimingRenderer)
+    monkeypatch.setattr(imageio, "get_writer", open_writer)
+
+    render_seconds, encode_seconds = _render_policy_camera(
+        model=model,
+        rollout=_fake_policy_rollout(model),
+        output_path=tmp_path / "trained_front.mp4",
+        camera="front",
+        overlay_enabled=False,
+        clip_obs=5.0,
+        fps=50,
+    )
+
+    assert render_seconds == pytest.approx(18.0)
+    assert encode_seconds == pytest.approx(10.0)
+    assert clock[0] == pytest.approx(41.0)
 
 
 def test_artifact_orchestrator_keeps_metrics_and_completed_video_on_failure(
