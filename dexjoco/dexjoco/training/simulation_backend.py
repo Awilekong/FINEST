@@ -77,6 +77,7 @@ def build_training_launch_spec(
         command=command,
         environment={
             "DEXJOCO_SIM_BACKEND": backend,
+            "DEXJOCO_RUN_DIR": str(cfg.run.dir),
             "WARP_CACHE_PATH": str(cfg.simulation.gpu.kernel_cache_dir),
         },
     )

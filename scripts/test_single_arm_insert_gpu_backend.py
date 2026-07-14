@@ -41,6 +41,7 @@ def test_single_gpu_launch_spec_runs_rsl_rl_directly():
     )
     assert spec.environment == {
         "DEXJOCO_SIM_BACKEND": "mjx_warp",
+        "DEXJOCO_RUN_DIR": str(cfg.run.dir),
         "WARP_CACHE_PATH": "/tmp/dexjoco_mjx_warp_cache",
     }
 

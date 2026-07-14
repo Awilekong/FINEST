@@ -60,11 +60,11 @@
 - Create: `scripts/train_single_arm_insert_rsl_rl.py`
 - Test: `scripts/test_single_arm_insert_rsl_rl.py`
 
-- [ ] Write failing tests for recurrent/asymmetric RSL-RL config mapping, minibatch divisibility, iteration derivation, rank/device resolution, and resume path validation.
-- [ ] Run the focused tests and confirm the module/API is missing.
-- [ ] Map shared Hydra policy/PPO settings to RSL-RL 3.2 (`ActorCriticRecurrent`, adaptive KL, policy/critic observation groups).
-- [ ] Wrap the batched Playground environment with `RSLRLBraxWrapper`, initialize one process per GPU, save resolved config/backend metadata, and support checkpoint resume.
-- [ ] Run the focused tests and a `--resolve` dry run; commit with `功能(训练): 接入RSL-RL多GPU训练`.
+- [x] Write failing tests for recurrent/asymmetric RSL-RL config mapping, minibatch divisibility, iteration derivation, rank/device resolution, and resume path validation.
+- [x] Run the focused tests and confirm the module/API is missing.
+- [x] Map shared Hydra policy/PPO settings to RSL-RL 3.2 (`ActorCriticRecurrent`, adaptive KL, policy/critic observation groups).
+- [x] Wrap the batched Playground environment with `RSLRLBraxWrapper`, initialize one process per GPU, save resolved config/backend metadata, and support checkpoint resume.
+- [x] Run the focused tests and a `--resolve` dry run; commit with `功能(训练): 接入RSL-RL多GPU训练`.
 
 ### Task 5: GPU-native evaluation and CPU verification
 
