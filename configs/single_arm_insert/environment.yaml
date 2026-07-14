@@ -1,3 +1,19 @@
+simulation:
+  backend: mujoco_cpu
+  cpu:
+    trainer: sb3
+  gpu:
+    impl: warp
+    trainer: rsl_rl
+    num_envs_per_device: 4096
+    num_devices: 4
+    num_mini_batches: 8
+    kernel_cache_dir: /tmp/dexjoco_mjx_warp_cache
+    physics:
+      noslip_iterations: 0
+      naconmax: 128
+      naccdmax: 128
+      njmax: 512
 environment:
   task_id: bimanual_assembly_single
   cameras: [front]

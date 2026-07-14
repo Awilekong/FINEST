@@ -183,6 +183,37 @@ class EnvironmentConfig:
 
 
 @dataclass
+class CpuSimulationConfig:
+    trainer: str = "sb3"
+
+
+@dataclass
+class GpuPhysicsConfig:
+    noslip_iterations: int = 0
+    naconmax: int = 128
+    naccdmax: int = 128
+    njmax: int = 512
+
+
+@dataclass
+class GpuSimulationConfig:
+    impl: str = "warp"
+    trainer: str = "rsl_rl"
+    num_envs_per_device: int = 4096
+    num_devices: int = 4
+    num_mini_batches: int = 8
+    kernel_cache_dir: str = "/tmp/dexjoco_mjx_warp_cache"
+    physics: GpuPhysicsConfig = field(default_factory=GpuPhysicsConfig)
+
+
+@dataclass
+class SimulationConfig:
+    backend: str = "mujoco_cpu"
+    cpu: CpuSimulationConfig = field(default_factory=CpuSimulationConfig)
+    gpu: GpuSimulationConfig = field(default_factory=GpuSimulationConfig)
+
+
+@dataclass
 class ExperimentConfig:
     name: str = "default"
 
@@ -303,6 +334,7 @@ class TrainRootConfig:
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
+    simulation: SimulationConfig = field(default_factory=SimulationConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     eval_video: EvalVideoConfig = field(default_factory=EvalVideoConfig)
     wandb: WandbConfig = field(default_factory=WandbConfig)
@@ -381,9 +413,32 @@ class PhaseETrainOptions:
 
 
 @dataclass
+class CpuVerificationOptions:
+    enabled: bool = True
+    episodes: int = 20
+    max_success_gap_percentage_points: float = 10.0
+
+
+@dataclass
+class GpuEvaluationOptions:
+    run_dir: str = ""
+    checkpoint: str | None = None
+    output_dir: str | None = None
+    episodes: int = 256
+    num_envs: int = 256
+    max_steps: int = 500
+    seed: int = 300_000
+    render_episodes: int = 1
+    cameras: list[str] = field(default_factory=lambda: ["front", "wrist"])
+    cpu_verification: CpuVerificationOptions = field(default_factory=CpuVerificationOptions)
+
+
+@dataclass
 class EvalRootConfig:
+    simulation: SimulationConfig = field(default_factory=SimulationConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     eval: EvaluationOptions = field(default_factory=EvaluationOptions)
+    gpu_eval: GpuEvaluationOptions = field(default_factory=GpuEvaluationOptions)
     matrix_eval: MatrixOptions = field(default_factory=MatrixOptions)
     sweep: SweepOptions = field(default_factory=SweepOptions)
     diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
@@ -486,6 +541,23 @@ def _validate_environment(cfg: DictConfig) -> None:
 
 def validate_config(config_name: str, cfg: DictConfig) -> None:
     _validate_environment(cfg.environment)
+    if str(cfg.simulation.backend) not in {"mujoco_cpu", "mjx_warp"}:
+        raise ValueError("simulation.backend must be mujoco_cpu or mjx_warp")
+    if str(cfg.simulation.cpu.trainer) != "sb3":
+        raise ValueError("simulation.cpu.trainer must be sb3")
+    gpu = cfg.simulation.gpu
+    if str(gpu.impl) != "warp":
+        raise ValueError("simulation.gpu.impl must be warp for the current contact geometry")
+    if str(gpu.trainer) != "rsl_rl":
+        raise ValueError("simulation.gpu.trainer must be rsl_rl")
+    for name in ("num_envs_per_device", "num_devices", "num_mini_batches"):
+        if int(gpu[name]) <= 0:
+            raise ValueError(f"simulation.gpu.{name} must be positive")
+    if int(gpu.physics.noslip_iterations) != 0:
+        raise ValueError("simulation.gpu.physics.noslip_iterations must be 0 because MJX-Warp has no noslip solver")
+    for name in ("naconmax", "naccdmax", "njmax"):
+        if int(gpu.physics[name]) <= 0:
+            raise ValueError(f"simulation.gpu.physics.{name} must be positive")
     if config_name == "train":
         rollout_size = int(cfg.training.num_envs) * int(cfg.algorithm.n_steps)
         if rollout_size <= 0 or rollout_size % int(cfg.algorithm.batch_size) != 0:
@@ -538,6 +610,21 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("eval_video.every_timesteps must be positive")
         if int(cfg.eval_video.max_evaluations) <= 0:
             raise ValueError("eval_video.max_evaluations must be positive")
+        gpu_rollout_size = int(gpu.num_envs_per_device) * int(cfg.algorithm.n_steps)
+        if gpu_rollout_size % int(gpu.num_mini_batches) != 0:
+            raise ValueError("simulation.gpu per-device rollout must divide evenly across num_mini_batches")
+    else:
+        if int(cfg.gpu_eval.episodes) <= 0 or int(cfg.gpu_eval.num_envs) <= 0:
+            raise ValueError("gpu_eval episodes and num_envs must be positive")
+        if int(cfg.gpu_eval.max_steps) <= 0:
+            raise ValueError("gpu_eval.max_steps must be positive")
+        verification = cfg.gpu_eval.cpu_verification
+        if int(verification.episodes) <= 0:
+            raise ValueError("gpu_eval.cpu_verification.episodes must be positive")
+        if not 0.0 <= float(verification.max_success_gap_percentage_points) <= 100.0:
+            raise ValueError(
+                "gpu_eval.cpu_verification.max_success_gap_percentage_points must be in [0, 100]"
+            )
 
 
 def core_training_config(cfg: DictConfig) -> dict[str, Any]:
@@ -547,6 +634,7 @@ def core_training_config(cfg: DictConfig) -> dict[str, Any]:
         training.pop(key, None)
     return {
         "experiment": data["experiment"],
+        "simulation": data["simulation"],
         "training": training,
         "algorithm": data["algorithm"],
         "policy": data["policy"],

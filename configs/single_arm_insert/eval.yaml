@@ -12,6 +12,20 @@ eval:
   device: cpu
   compare_random: true
   overlay_enabled: true
+gpu_eval:
+  run_dir: ""
+  checkpoint: null
+  output_dir: null
+  episodes: 256
+  num_envs: 256
+  max_steps: 500
+  seed: 300000
+  render_episodes: 1
+  cameras: [front, wrist]
+  cpu_verification:
+    enabled: true
+    episodes: 20
+    max_success_gap_percentage_points: 10.0
 matrix_eval:
   run_dir: ""
   checkpoint: null

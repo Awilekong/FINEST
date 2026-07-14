@@ -1,0 +1,116 @@
+# Single-Arm GPU Simulation Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add a configurable MJX-Warp/RSL-RL GPU training and evaluation path for single-arm peg insertion while preserving the existing MuJoCo/SB3 CPU release path.
+
+**Architecture:** `simulation.backend` is the public switch. `mujoco_cpu` dispatches to the unchanged SB3 workflow; `mjx_warp` builds a pure-JAX MuJoCo Playground environment and wraps it for RSL-RL through DLPack. GPU checkpoints are native RSL-RL `.pt` artifacts and intentionally do not interoperate with SB3 `.zip` checkpoints.
+
+**Tech Stack:** Hydra/OmegaConf, MuJoCo 3.6, MuJoCo Playground 0.2, MJX-Warp, JAX CUDA 12, Warp 1.11, PyTorch, RSL-RL 3.2, pytest.
+
+---
+
+### Task 1: Typed backend configuration
+
+**Files:**
+- Modify: `configs/single_arm_insert/environment.yaml`
+- Modify: `configs/single_arm_insert/train.yaml`
+- Modify: `configs/single_arm_insert/eval.yaml`
+- Modify: `dexjoco/dexjoco/training/single_arm_insert_config.py`
+- Test: `scripts/test_single_arm_insert_gpu_config.py`
+
+- [x] Write failing tests that compose both backends, reject unsupported backends/implementations, validate per-rank environment counts, and preserve exactly three YAML config files.
+- [x] Run `pytest -q scripts/test_single_arm_insert_gpu_config.py` and confirm failure on missing `simulation` schema.
+- [x] Add `SimulationConfig`, `CpuSimulationConfig`, `GpuSimulationConfig`, GPU evaluation options, and backend-aware validation.
+- [x] Add defaults for `mujoco_cpu`; add `mjx_warp` overrides without duplicating task/reward/randomization configuration.
+- [x] Re-run the focused tests and commit with `功能(配置): 添加CPU与GPU仿真后端配置`.
+
+### Task 2: Backend resolution and unified launcher
+
+**Files:**
+- Create: `dexjoco/dexjoco/training/simulation_backend.py`
+- Create: `scripts/train_single_arm_insert.py`
+- Modify: `scripts/train_single_arm_insert.sh`
+- Test: `scripts/test_single_arm_insert_gpu_backend.py`
+
+- [ ] Write failing tests for deterministic command construction for CPU, single-GPU Warp, and four-GPU `torchrun` execution.
+- [ ] Run the focused test and confirm imports/API are missing.
+- [ ] Implement a side-effect-free backend resolver and command builder with optional dependency diagnostics.
+- [ ] Implement the Hydra launcher and make the shell wrapper call it; preserve user Hydra overrides verbatim.
+- [ ] Re-run the focused tests and commit with `功能(训练): 添加统一仿真后端入口`.
+
+### Task 3: MJX-Warp environment contract
+
+**Files:**
+- Create: `dexjoco/dexjoco/sim/mjx/__init__.py`
+- Create: `dexjoco/dexjoco/sim/mjx/single_arm_insert.py`
+- Test: `scripts/test_single_arm_insert_mjx.py`
+
+- [ ] Write CPU-importable tests for constants, model preparation, observation dimensions, reward equations, and optional-dependency errors.
+- [ ] Run tests and confirm the MJX environment module/API is missing.
+- [ ] Load the existing XML, apply GPU physics changes in memory (`noslip_iterations=0`, calibrated soft contacts), cache MuJoCo IDs, and construct an `impl="warp"` MJX model.
+- [ ] Implement JAX reset randomization, action EMA, Cartesian Jacobian-transpose control, gripper control, reward, actor observation, privileged critic state, truncation, metrics, and host rendering.
+- [ ] Run focused unit tests; when GPU dependencies are installed, run one jitted reset/step smoke test.
+- [ ] Commit with `功能(仿真): 添加单臂插孔MJX-Warp环境`.
+
+### Task 4: RSL-RL configuration and DLPack wrapper
+
+**Files:**
+- Create: `dexjoco/dexjoco/training/rsl_rl.py`
+- Create: `scripts/train_single_arm_insert_rsl_rl.py`
+- Test: `scripts/test_single_arm_insert_rsl_rl.py`
+
+- [ ] Write failing tests for recurrent/asymmetric RSL-RL config mapping, minibatch divisibility, iteration derivation, rank/device resolution, and resume path validation.
+- [ ] Run the focused tests and confirm the module/API is missing.
+- [ ] Map shared Hydra policy/PPO settings to RSL-RL 3.2 (`ActorCriticRecurrent`, adaptive KL, policy/critic observation groups).
+- [ ] Wrap the batched Playground environment with `RSLRLBraxWrapper`, initialize one process per GPU, save resolved config/backend metadata, and support checkpoint resume.
+- [ ] Run the focused tests and a `--resolve` dry run; commit with `功能(训练): 接入RSL-RL多GPU训练`.
+
+### Task 5: GPU-native evaluation and CPU verification
+
+**Files:**
+- Create: `scripts/eval_single_arm_insert_rsl_rl.py`
+- Create: `dexjoco/dexjoco/training/policy_export.py`
+- Test: `scripts/test_single_arm_insert_gpu_eval.py`
+
+- [ ] Write failing tests for deterministic episode seed allocation, aggregate success metrics, checkpoint selection, and exported actor metadata.
+- [ ] Run focused tests and confirm failure on missing evaluator/exporter.
+- [ ] Implement batched MJX-Warp evaluation, rank-zero metrics/JSON output, optional host-rendered video, and TorchScript actor export including normalization/recurrent state.
+- [ ] Implement CPU verification loading the exported actor into the existing Gym environment without claiming checkpoint compatibility.
+- [ ] Re-run tests and commit with `功能(评估): 添加GPU评估与CPU交叉验证`.
+
+### Task 6: Reproducible GPU dependencies
+
+**Files:**
+- Create: `environment-dexjoco-gpu.yaml`
+- Modify: `dexjoco/pyproject.toml`
+- Test: `scripts/test_single_arm_insert_gpu_dependencies.py`
+
+- [ ] Write a failing manifest test asserting exact compatible pins and a CPU-only base install.
+- [ ] Run it and confirm the GPU manifest/extra is absent.
+- [ ] Add a GPU conda environment and optional dependency extra pinned to Playground 0.2, MuJoCo/MJX 3.6, Warp 1.11, JAX CUDA 12, and RSL-RL 3.2.
+- [ ] Run manifest tests and `conda env create --dry-run` or the available dependency resolver.
+- [ ] Commit with `构建(依赖): 添加GPU训练锁定环境`.
+
+### Task 7: Documentation and release contract
+
+**Files:**
+- Create: `docs/single_arm_insert_gpu_training.md`
+- Modify: `README.md`
+- Modify: `CHANGELOG.md`
+
+- [ ] Document environment creation, one-line backend switching, single/four-GPU commands, resume/evaluation, checkpoint incompatibility, first-compile cost, Warp-only/no-noslip constraints, and the 5x go/no-go benchmark.
+- [ ] Add a release checklist describing GPU primary evaluation plus CPU statistical verification (GPU ≥256 episodes, CPU ≥20, success gap ≤10 percentage points).
+- [ ] Verify every documented command has a corresponding parser/config field and commit with `文档(GPU): 添加仿真训练与评估指南`.
+
+### Task 8: Final verification and benchmark gate
+
+**Files:**
+- Modify only files required by failures caused by this feature.
+
+- [ ] Run all new focused tests.
+- [ ] Run `python scripts/train_single_arm_insert.py --cfg job --resolve` for CPU and GPU backends.
+- [ ] Run the existing contract and single-arm regression suites; classify the three known stale noise-default failures separately.
+- [ ] Run `ruff check dexjoco/dexjoco scripts` and `git diff --check`.
+- [ ] If the GPU environment is available, run one jitted reset/step and a tiny RSL-RL iteration; record compile and steady-state throughput.
+- [ ] Do not claim the 5x performance gate without a measured four-GPU end-to-end training benchmark.
