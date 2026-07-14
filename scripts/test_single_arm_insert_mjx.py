@@ -14,6 +14,7 @@ from dexjoco.sim.mjx.single_arm_insert import (  # noqa: E402
     ACTOR_OBSERVATION_SIZE,
     CRITIC_OBSERVATION_SIZE,
     GPU_XML_PATH,
+    INTERNAL_STEP_KEY,
     GpuDependencyError,
     SingleArmInsertMjxEnv,
     prepare_mj_model,
@@ -29,6 +30,7 @@ def test_gpu_contract_dimensions_match_configured_cpu_task():
     assert ACTION_SIZE == 6
     assert ACTOR_OBSERVATION_SIZE == 25
     assert CRITIC_OBSERVATION_SIZE == 71
+    assert INTERNAL_STEP_KEY != "steps"
 
 
 def test_gpu_xml_uses_data_driven_table_and_socket_poses():

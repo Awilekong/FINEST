@@ -44,6 +44,7 @@ POSITION_THRESHOLD = np.asarray([0.010, 0.010, 0.007], dtype=np.float64)
 ROTATION_THRESHOLD = np.asarray([0.097, 0.097, 0.035], dtype=np.float64)
 POSITION_BOUNDS = np.asarray([0.045, 0.045, 0.095], dtype=np.float64)
 ACTION_EMA = 0.07
+INTERNAL_STEP_KEY = "env_steps"
 PREGRASP_WIDTH_PER_FINGER = 0.0119 * 1.25 * 0.5
 SOFT_CONTACT_SOLREF = np.asarray([0.003, 1.0], dtype=np.float64)
 SOFT_CONTACT_SOLIMP = np.asarray([0.95, 0.99, 0.001, 0.5, 2.0], dtype=np.float64)
@@ -484,7 +485,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         wrist_tare = self._raw_wrench(data)
         info = {
             "rng": keys[8],
-            "steps": jp.asarray(0, dtype=jp.int32),
+            INTERNAL_STEP_KEY: jp.asarray(0, dtype=jp.int32),
             "action": jp.zeros(ACTION_SIZE),
             "previous_action": jp.zeros(ACTION_SIZE),
             "current_yaw": current_yaw,
@@ -586,7 +587,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             config=self._reward_config,
             array_module=jp,
         )
-        steps = info["steps"] + 1
+        steps = info[INTERNAL_STEP_KEY] + 1
         invalid = (
             ~jp.isfinite(data.qpos).all()
             | ~jp.isfinite(data.qvel).all()
@@ -600,7 +601,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         next_rng, noise_rng = jax.random.split(info["rng"])
         info.update(
             rng=next_rng,
-            steps=steps,
+            **{INTERNAL_STEP_KEY: steps},
             previous_action=previous_action,
             action=filtered_action,
             current_yaw=current_yaw,

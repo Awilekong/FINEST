@@ -73,11 +73,11 @@
 - Create: `dexjoco/dexjoco/training/policy_export.py`
 - Test: `scripts/test_single_arm_insert_gpu_eval.py`
 
-- [ ] Write failing tests for deterministic episode seed allocation, aggregate success metrics, checkpoint selection, and exported actor metadata.
-- [ ] Run focused tests and confirm failure on missing evaluator/exporter.
-- [ ] Implement batched MJX-Warp evaluation, rank-zero metrics/JSON output, optional host-rendered video, and TorchScript actor export including normalization/recurrent state.
-- [ ] Implement CPU verification loading the exported actor into the existing Gym environment without claiming checkpoint compatibility.
-- [ ] Re-run tests and commit with `功能(评估): 添加GPU评估与CPU交叉验证`.
+- [x] Write failing tests for deterministic episode seed allocation, aggregate success metrics, checkpoint selection, and exported actor metadata.
+- [x] Run focused tests and confirm failure on missing evaluator/exporter.
+- [x] Implement batched MJX-Warp evaluation, rank-zero metrics/JSON output, optional host-rendered video, and TorchScript actor export including normalization/recurrent state.
+- [x] Implement CPU verification loading the exported actor into the existing Gym environment without claiming checkpoint compatibility.
+- [x] Re-run tests and commit with `功能(评估): 添加GPU评估与CPU交叉验证`.
 
 ### Task 6: Reproducible GPU dependencies
 
