@@ -10,6 +10,7 @@ from types import SimpleNamespace
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
 
+import mujoco
 import numpy as np
 import pytest
 import torch.nn as nn
@@ -26,6 +27,14 @@ from dexjoco.training.adaptive_learning_rate import (
 from dexjoco.training.single_arm_insert_policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
+)
+from dexjoco.training.single_arm_insert_visualization import (
+    EVAL_METRIC_FIELDS,
+    OBSERVED_SOCKET_COLOR,
+    TRUE_SOCKET_COLOR,
+    PolicyVideoOverlay,
+    metric_row,
+    socket_markers,
 )
 
 import train_single_arm_insert_sb3 as train_script
@@ -163,7 +172,7 @@ def test_extract_policy_wrench_uses_environment_declared_slice():
 
 
 def test_policy_video_overlay_keeps_two_seconds_and_preserves_frame_shape():
-    overlay = eval_script.PolicyVideoOverlay(frame_shape=(640, 640, 3), clip_obs=5.0, fps=50)
+    overlay = PolicyVideoOverlay(frame_shape=(640, 640, 3), clip_obs=5.0, fps=50)
     for step in range(105):
         overlay.append_wrench(np.full((6,), step / 100.0, dtype=np.float32))
 
@@ -180,6 +189,43 @@ def test_policy_video_overlay_keeps_two_seconds_and_preserves_frame_shape():
 
     overlay.reset()
     assert overlay.wrench_history.shape == (0, 6)
+
+
+def test_socket_markers_match_cpu_positions_size_and_colors():
+    true_position = np.asarray([0.1, 0.2, 0.3], dtype=np.float64)
+    observed_position = np.asarray([0.4, 0.5, 0.6], dtype=np.float64)
+    raw_env = SimpleNamespace(
+        diagnostic_socket_positions={
+            "true": true_position,
+            "observed": observed_position,
+        }
+    )
+
+    true_marker, observed_marker = socket_markers(raw_env)
+
+    assert true_marker["type"] == mujoco.mjtGeom.mjGEOM_SPHERE
+    assert observed_marker["type"] == mujoco.mjtGeom.mjGEOM_SPHERE
+    assert np.array_equal(true_marker["pos"], true_position)
+    assert np.array_equal(observed_marker["pos"], observed_position)
+    assert np.array_equal(true_marker["size"], [0.0015, 0.0015, 0.0015])
+    assert np.array_equal(observed_marker["size"], [0.0015, 0.0015, 0.0015])
+    assert np.array_equal(true_marker["rgba"] * 255.0, TRUE_SOCKET_COLOR)
+    assert np.array_equal(observed_marker["rgba"] * 255.0, OBSERVED_SOCKET_COLOR)
+
+
+def test_metric_row_matches_field_order_and_policy_success_values():
+    row = metric_row(
+        policy="trained",
+        episode=2,
+        step=3,
+        reward=4,
+        info={"succeed": True},
+    )
+
+    assert tuple(row) == EVAL_METRIC_FIELDS
+    assert row["policy"] == "trained"
+    assert row["succeed"] is True
+    assert row["is_success"] is True
 
 
 def test_resume_from_run_dir_loads_model_and_vecnormalize():
