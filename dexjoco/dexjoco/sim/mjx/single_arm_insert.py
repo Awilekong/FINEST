@@ -194,6 +194,83 @@ def combine_socket_noise(episode_bias: Any, step_noise: Any) -> Any:
     return episode_bias + step_noise
 
 
+def keypoint_distance(
+    *,
+    peg_position: Any,
+    peg_rotation: Any,
+    socket_position: Any,
+    socket_rotation: Any,
+    array_module: Any = np,
+) -> Any:
+    """Match the CPU metric using each body's positive local Z axis."""
+    xp = array_module
+    local_z = xp.asarray([0.0, 0.0, 1.0])
+    peg_axis = xp.asarray(peg_rotation).reshape(3, 3) @ local_z
+    socket_axis = xp.asarray(socket_rotation).reshape(3, 3) @ local_z
+    offsets = (xp.linspace(0.0, 1.0, 4) - 0.5) * 0.15
+    peg_keypoints = xp.asarray(peg_position) + offsets[:, None] * peg_axis
+    socket_keypoints = (
+        xp.asarray(socket_position) + offsets[:, None] * socket_axis
+    )
+    return xp.linalg.norm(peg_keypoints - socket_keypoints, axis=1).mean()
+
+
+def world_contact_diagnostics(
+    *,
+    contact_dist: Any,
+    contact_geom: Any,
+    contact_worldid: Any,
+    ncontact: Any,
+    world_id: Any,
+    geom_body_ids: Any,
+    finger_body_ids: Any,
+    hand_body_ids: Any,
+    peg_body_id: int,
+    socket_body_id: int,
+    array_module: Any = np,
+) -> dict[str, Any]:
+    """Reduce MuJoCo-Warp's shared contact pool for one world only."""
+    xp = array_module
+    distances = xp.asarray(contact_dist)
+    geoms = xp.asarray(contact_geom)
+    body_map = xp.asarray(geom_body_ids)
+    safe_geoms = xp.clip(geoms, 0, body_map.shape[0] - 1)
+    body1 = body_map[safe_geoms[:, 0]]
+    body2 = body_map[safe_geoms[:, 1]]
+    populated = xp.arange(distances.shape[0]) < xp.asarray(ncontact)
+    valid = populated & (xp.asarray(contact_worldid) == xp.asarray(world_id))
+
+    def pair_penetration(body_ids_a: Any, body_ids_b: Any) -> Any:
+        ids_a = xp.atleast_1d(xp.asarray(body_ids_a))
+        ids_b = xp.atleast_1d(xp.asarray(body_ids_b))
+        forward = xp.any(body1[:, None] == ids_a[None, :], axis=1) & xp.any(
+            body2[:, None] == ids_b[None, :], axis=1
+        )
+        reverse = xp.any(body2[:, None] == ids_a[None, :], axis=1) & xp.any(
+            body1[:, None] == ids_b[None, :], axis=1
+        )
+        return xp.max(
+            xp.where(
+                valid & (forward | reverse),
+                xp.maximum(-distances, 0.0),
+                0.0,
+            )
+        )
+
+    return {
+        "contact_count": xp.sum(valid.astype(xp.int32)),
+        "finger_peg_max_penetration": pair_penetration(
+            finger_body_ids, xp.asarray([peg_body_id])
+        ),
+        "hand_socket_max_penetration": pair_penetration(
+            hand_body_ids, xp.asarray([socket_body_id])
+        ),
+        "peg_socket_max_penetration": pair_penetration(
+            xp.asarray([peg_body_id]), xp.asarray([socket_body_id])
+        ),
+    }
+
+
 def select_arm_jacobian(jac_pos: Any, jac_rot: Any, dof_ids: Any) -> Any:
     """Convert MJX's (nv, 3) Jacobians into the controller's (6, ndof) form."""
     return np.concatenate([jac_pos[dof_ids].T, jac_rot[dof_ids].T], axis=0) if isinstance(
@@ -976,7 +1053,9 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         critic = jp.concatenate([fields[name] for name in self._critic_order]).astype(jp.float32)
         return {"state": actor, "privileged_state": critic}
 
-    def evaluation_diagnostics(self, state: Any) -> dict[str, Any]:
+    def evaluation_diagnostics(
+        self, state: Any, world_id: Any
+    ) -> dict[str, Any]:
         """Return evaluation-only metrics without adding work to training steps."""
         data = state.data
         info = state.info
@@ -987,36 +1066,17 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         socket_tip = data.site_xpos[self._socket_tip_site]
         peg_axis = peg_tip - data.site_xpos[self._peg_grasp_site]
         peg_axis = peg_axis / jp.maximum(jp.linalg.norm(peg_axis), 1.0e-8)
-        socket_axis = data.xmat[self._socket_body] @ jp.asarray([0.0, 0.0, 1.0])
-        offsets = (jp.linspace(0.0, 1.0, 4) - 0.5) * 0.15
-        peg_keypoints = peg_pos + offsets[:, None] * peg_axis[None, :]
-        socket_keypoints = socket_pos + offsets[:, None] * socket_axis[None, :]
-
-        finger_peg_penetration = max_contact_penetration(
+        contact_diagnostics = world_contact_diagnostics(
             contact_dist=contacts.contact__dist,
             contact_geom=contacts.contact__geom,
+            contact_worldid=contacts.contact__worldid,
             ncontact=contacts.nacon[0],
+            world_id=world_id,
             geom_body_ids=self._geom_body_ids,
-            body_ids_a=self._finger_bodies,
-            body_ids_b=jp.asarray([self._peg_body]),
-            array_module=jp,
-        )
-        hand_socket_penetration = max_contact_penetration(
-            contact_dist=contacts.contact__dist,
-            contact_geom=contacts.contact__geom,
-            ncontact=contacts.nacon[0],
-            geom_body_ids=self._geom_body_ids,
-            body_ids_a=self._hand_bodies,
-            body_ids_b=jp.asarray([self._socket_body]),
-            array_module=jp,
-        )
-        peg_socket_penetration = max_contact_penetration(
-            contact_dist=contacts.contact__dist,
-            contact_geom=contacts.contact__geom,
-            ncontact=contacts.nacon[0],
-            geom_body_ids=self._geom_body_ids,
-            body_ids_a=jp.asarray([self._peg_body]),
-            body_ids_b=jp.asarray([self._socket_body]),
+            finger_body_ids=self._finger_bodies,
+            hand_body_ids=self._hand_bodies,
+            peg_body_id=self._peg_body,
+            socket_body_id=self._socket_body,
             array_module=jp,
         )
         peg_tilt_deg = jp.rad2deg(
@@ -1047,9 +1107,13 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         diagnostics = {
             "succeed": metrics["success"] > 0.0,
             "is_success": metrics["success"] > 0.0,
-            "keypoint_dist": jp.linalg.norm(
-                peg_keypoints - socket_keypoints, axis=1
-            ).mean(),
+            "keypoint_dist": keypoint_distance(
+                peg_position=peg_pos,
+                peg_rotation=data.xmat[self._peg_body],
+                socket_position=socket_pos,
+                socket_rotation=data.xmat[self._socket_body],
+                array_module=jp,
+            ),
             "tip_to_socket_xy": jp.linalg.norm(peg_tip[:2] - socket_tip[:2]),
             "tip_to_socket_z": peg_tip[2] - socket_tip[2],
             "root_to_socket_xy": jp.linalg.norm(peg_pos[:2] - socket_pos[:2]),
@@ -1065,10 +1129,7 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
                 data.site_xpos[self._pinch_site]
                 - data.site_xpos[self._peg_grasp_site]
             ),
-            "finger_peg_max_penetration": finger_peg_penetration,
-            "hand_socket_max_penetration": hand_socket_penetration,
-            "peg_socket_max_penetration": peg_socket_penetration,
-            "contact_count": contacts.nacon[0],
+            **contact_diagnostics,
             "arm_tau_norm": jp.linalg.norm(arm_tau),
             "arm_tau_max_abs": jp.max(jp.abs(arm_tau)),
             "arm_tau_saturation_frac": jp.mean(saturation.astype(jp.float32)),

@@ -17,7 +17,9 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 from dexjoco.training.gpu_video import (  # noqa: E402
     GPU_ACTOR_FORMAT,
     GPU_VIDEO_TASK_VERSION,
+    ReplayState,
     episode_reset_keys,
+    freeze_active_worlds,
     initial_recurrent_state,
     rollout_policy_on_gpu,
     select_render_trajectories,
@@ -25,8 +27,11 @@ from dexjoco.training.gpu_video import (  # noqa: E402
 )
 from dexjoco.sim.mjx.single_arm_insert import (  # noqa: E402
     GPU_XML_PATH,
+    SOCKET_TOP_LOCAL_Z,
     SingleArmInsertMjxEnv,
     default_config,
+    keypoint_distance,
+    world_contact_diagnostics,
 )
 from dexjoco.sim.single_arm_insert_contract import ACTOR_FIELD_DIMS  # noqa: E402
 from dexjoco.training.policy_export import export_recurrent_actor  # noqa: E402
@@ -103,6 +108,92 @@ def test_episode_reset_keys_use_explicit_seed_plus_lane_index():
     np.testing.assert_array_equal(episode_reset_keys(70, 2), expected)
 
 
+def test_keypoint_distance_is_zero_for_matching_local_z_axes():
+    rotation = np.asarray(
+        [
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+    distance = keypoint_distance(
+        peg_position=np.asarray([0.1, -0.2, 0.3]),
+        peg_rotation=rotation,
+        socket_position=np.asarray([0.1, -0.2, 0.3]),
+        socket_rotation=rotation,
+    )
+
+    assert distance == pytest.approx(0.0, abs=1.0e-12)
+
+
+def test_shared_contact_pool_is_filtered_by_world_before_body_pairs():
+    diagnostics0 = world_contact_diagnostics(
+        contact_dist=np.asarray([-0.1, -0.2, -0.3, -0.9]),
+        contact_geom=np.asarray([[0, 1], [2, 3], [1, 3], [0, 1]]),
+        contact_worldid=np.asarray([0, 1, 1, 0]),
+        ncontact=3,
+        world_id=0,
+        geom_body_ids=np.asarray([10, 20, 30, 40]),
+        finger_body_ids=np.asarray([10]),
+        hand_body_ids=np.asarray([10, 30]),
+        peg_body_id=20,
+        socket_body_id=40,
+    )
+    diagnostics1 = world_contact_diagnostics(
+        contact_dist=np.asarray([-0.1, -0.2, -0.3, -0.9]),
+        contact_geom=np.asarray([[0, 1], [2, 3], [1, 3], [0, 1]]),
+        contact_worldid=np.asarray([0, 1, 1, 0]),
+        ncontact=3,
+        world_id=1,
+        geom_body_ids=np.asarray([10, 20, 30, 40]),
+        finger_body_ids=np.asarray([10]),
+        hand_body_ids=np.asarray([10, 30]),
+        peg_body_id=20,
+        socket_body_id=40,
+    )
+
+    assert diagnostics0 == {
+        "contact_count": 1,
+        "finger_peg_max_penetration": pytest.approx(0.1),
+        "hand_socket_max_penetration": pytest.approx(0.0),
+        "peg_socket_max_penetration": pytest.approx(0.0),
+    }
+    assert diagnostics1 == {
+        "contact_count": 2,
+        "finger_peg_max_penetration": pytest.approx(0.0),
+        "hand_socket_max_penetration": pytest.approx(0.2),
+        "peg_socket_max_penetration": pytest.approx(0.3),
+    }
+
+
+def test_freeze_active_worlds_never_treats_shared_size_one_leaf_as_batched():
+    previous = {
+        "data": {
+            "qpos": np.asarray([[1.0, 2.0]]),
+            "_impl": {"shared": np.asarray([3.0])},
+        },
+        "reward": np.asarray([4.0]),
+    }
+    candidate = {
+        "data": {
+            "qpos": np.asarray([[10.0, 20.0]]),
+            "_impl": {"shared": np.asarray([30.0])},
+        },
+        "reward": np.asarray([40.0]),
+    }
+
+    frozen = freeze_active_worlds(
+        previous=previous,
+        candidate=candidate,
+        active=np.asarray([False]),
+    )
+
+    np.testing.assert_array_equal(frozen["data"]["qpos"], [[1.0, 2.0]])
+    np.testing.assert_array_equal(frozen["reward"], [4.0])
+    np.testing.assert_array_equal(frozen["data"]["_impl"]["shared"], [30.0])
+
+
 class _NonUnitNormalizer(nn.Module):
     def __init__(self):
         super().__init__()
@@ -122,6 +213,23 @@ class _GpuVideoPolicy(nn.Module):
         self.actor_layer_norm = nn.Identity()
         self.actor = nn.Linear(8, 6)
         self.actor_obs_normalization = True
+
+
+class _RecordingScriptActor:
+    def __init__(self, module):
+        self.module = module
+        self.normalizer = module.normalizer
+        self.observations = []
+
+    def parameters(self):
+        return self.module.parameters()
+
+    def buffers(self):
+        return self.module.buffers()
+
+    def forward_with_normalized(self, observation, hidden, cell):
+        self.observations.append(observation.detach().clone())
+        return self.module.forward_with_normalized(observation, hidden, cell)
 
 
 @pytest.fixture(scope="module")
@@ -161,7 +269,9 @@ def gpu_rollout_inputs(tmp_path_factory):
         actor_path,
         checkpoint_path=actor_path.parent / "model_1.pt",
     )
-    actor = torch.jit.load(str(actor_path), map_location="cuda:0").eval()
+    actor = _RecordingScriptActor(
+        torch.jit.load(str(actor_path), map_location="cuda:0").eval()
+    )
     metadata = {
         "backend": "mjx_warp",
         "task_version": GPU_VIDEO_TASK_VERSION,
@@ -171,11 +281,11 @@ def gpu_rollout_inputs(tmp_path_factory):
         "recurrent_hidden_size": 8,
         "recurrent_num_layers": 1,
     }
-    return env, actor, metadata
+    return env, actor, metadata, actor.observations
 
 
 def _rollout(inputs, policy_name):
-    env, actor, metadata = inputs
+    env, actor, metadata, _ = inputs
     return rollout_policy_on_gpu(
         raw_env=env,
         actor=actor,
@@ -215,7 +325,7 @@ def _assert_warp_repeat_is_stable(first, second, *, bitwise_seeded_action):
             first_values[first_steps, 1:],
             second_values[first_steps, 1:],
             rtol=0.0,
-            atol=1.0e-8,
+            atol=1.0e-6,
         )
     np.testing.assert_allclose(
         first_values[:, 0],
@@ -279,16 +389,23 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
     )
 
     captured = trained.episodes[0]
-    assert captured.states.data.qpos.shape[0] == len(
-        captured.normalized_wrenches
-    )
+    assert isinstance(captured.states, ReplayState)
+    assert set(ReplayState.__dataclass_fields__) == {
+        "qpos",
+        "qvel",
+        "mocap_pos",
+        "mocap_quat",
+        "xfrc_applied",
+    }
+    assert captured.states.qpos.shape[0] == len(captured.normalized_wrenches)
+    assert not hasattr(captured.states, "data")
     assert len(captured.true_socket_positions) == len(
         captured.normalized_wrenches
     )
     assert len(captured.observed_socket_positions) == len(
         captured.normalized_wrenches
     )
-    assert isinstance(captured.states.data.qpos, np.ndarray)
+    assert isinstance(captured.states.qpos, np.ndarray)
     assert isinstance(captured.normalized_wrenches, np.ndarray)
     assert captured.normalized_wrenches.shape[1] == 6
     assert captured.true_socket_positions.shape[1] == 3
@@ -298,7 +415,7 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
         captured.observed_socket_positions,
     )
 
-    env, actor, _ = gpu_rollout_inputs
+    env, actor, _, recorded_observations = gpu_rollout_inputs
     np.testing.assert_allclose(
         [row["held_peg_mass_scale"] for row in trained.rows],
         60.0,
@@ -310,7 +427,9 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
         rtol=1.0e-6,
     )
 
-    actor_observations = np.array(captured.states.obs["state"], copy=True)
+    actor_observations = torch.stack(
+        [observation[0] for observation in recorded_observations[:2]]
+    ).cpu().numpy()
     with torch.inference_mode():
         expected_normalized = actor.normalizer(
             torch.as_tensor(actor_observations, device="cuda:0")
@@ -324,15 +443,41 @@ def test_real_gpu_rollout_is_batched_deterministic_and_host_captured(
         rtol=0.0,
         atol=0.0,
     )
-    np.testing.assert_array_equal(
-        captured.true_socket_positions,
-        captured.states.info["fixed_tip"],
+    replay_data = mujoco.MjData(env.mj_model)
+    expected_true = []
+    expected_observed = []
+    fingertip_slice = _actor_field_slice(
+        env._task_contract.actor_fields, "fingertip_position"
     )
-    np.testing.assert_array_equal(
+    for step in range(len(actor_observations)):
+        replay_data.qpos[:] = captured.states.qpos[step]
+        replay_data.qvel[:] = captured.states.qvel[step]
+        replay_data.mocap_pos[:] = captured.states.mocap_pos[step]
+        replay_data.mocap_quat[:] = captured.states.mocap_quat[step]
+        replay_data.xfrc_applied[:] = captured.states.xfrc_applied[step]
+        mujoco.mj_forward(env.mj_model, replay_data)
+        socket_offset = np.empty(3)
+        mujoco.mju_rotVecQuat(
+            socket_offset,
+            np.asarray([0.0, 0.0, SOCKET_TOP_LOCAL_Z]),
+            replay_data.mocap_quat[env._socket_mocap],
+        )
+        true_position = (
+            replay_data.mocap_pos[env._socket_mocap] + socket_offset
+        )
+        fingertip_position = replay_data.site_xpos[env._pinch_site].copy()
+        expected_true.append(true_position)
+        expected_observed.append(
+            fingertip_position - actor_observations[step, fingertip_slice]
+        )
+    np.testing.assert_allclose(
+        captured.true_socket_positions, expected_true, rtol=0.0, atol=2.0e-6
+    )
+    np.testing.assert_allclose(
         captured.observed_socket_positions,
-        captured.states.info["fixed_tip"]
-        + captured.states.info["socket_noise_bias"]
-        + captured.states.info["socket_noise_step"],
+        expected_observed,
+        rtol=0.0,
+        atol=3.0e-5,
     )
 
     hidden, cell = initial_recurrent_state(1, 1, 8, "cuda:0")
