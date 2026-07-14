@@ -87,6 +87,9 @@ eval_video:
   device: cpu
   compare_random: true
   overlay_enabled: true
+  asynchronous: true
+  worker_count: 1
+  drain_on_exit: true
 wandb:
   mode: offline
   project: insertjoco-single-arm

@@ -73,6 +73,29 @@ phase_e_train:
   batch_size: 512
   vec_env: subproc
   device: cpu
+gpu_release:
+  output_dir: logs/single_arm_insert_gpu_release
+  seeds: [0, 1, 2]
+  quick_timesteps: 3000000
+  full_timesteps: 30000000
+  evaluation_episodes: 256
+  evaluation_seed: 300000
+  dry_run: false
+  quality:
+    quick_success_gap_percentage_points: 15.0
+    quick_return_fraction: 0.80
+    success_noninferiority_percentage_points: 5.0
+    invalid_physics_increase_percentage_points: 1.0
+    confidence: 0.95
+    bootstrap_resamples: 10000
+  benchmark:
+    cpu_num_envs: 64
+    gpu_num_envs_per_device: 4096
+    gpu_device_counts: [1, 4]
+    warmup_iterations: 2
+    measured_seconds: 300
+    repeats: 3
+    four_gpu_full_service_min_speedup: 5.0
 hydra:
   job:
     chdir: false

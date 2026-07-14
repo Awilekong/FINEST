@@ -67,7 +67,7 @@ def _cpu_verification(
     episodes: int,
     max_steps: int,
     seed: int,
-) -> dict[str, float | int]:
+) -> tuple[dict[str, float | int], list[dict[str, object]]]:
     from train_single_arm_insert_sb3 import _make_single_env
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -123,7 +123,7 @@ def _cpu_verification(
             )
         finally:
             env.close()
-    return aggregate_episode_metrics(records)
+    return aggregate_episode_metrics(records), records
 
 
 def evaluate(cfg: DictConfig) -> Path:
@@ -235,7 +235,7 @@ def evaluate(cfg: DictConfig) -> Path:
     }
     verification = cfg.gpu_eval.cpu_verification
     if bool(verification.enabled):
-        cpu_metrics = _cpu_verification(
+        cpu_metrics, cpu_records = _cpu_verification(
             training_cfg=training_cfg,
             actor_path=actor_path,
             metadata_path=metadata_path,
@@ -245,6 +245,7 @@ def evaluate(cfg: DictConfig) -> Path:
         )
         gap = abs(float(gpu_metrics["success_rate"]) - float(cpu_metrics["success_rate"])) * 100.0
         result["cpu_verification"] = cpu_metrics
+        result["cpu_release_records"] = cpu_records
         result["success_gap_percentage_points"] = gap
         result["cpu_verification_passed"] = gap <= float(
             verification.max_success_gap_percentage_points

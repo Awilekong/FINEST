@@ -36,11 +36,11 @@
 
 ### Task 4: Release-gate orchestration and statistics
 
-- [ ] Add typed `gpu_release` and asynchronous video fields to the existing three YAML files, with validation tests.
-- [ ] Add failing synthetic tests for paired episode records, hierarchical bootstrap bounds, quick-stop decisions, speed ratios, manifests, and report rendering.
-- [ ] Implement one resumable release runner with `contract`, `quick`, `full`, `benchmark`, `report`, and `all` stages.
-- [ ] Store resolved commands, hardware, git revision, run directories, W&B IDs, checkpoints, videos, per-episode records, and gate decisions.
-- [ ] Run the release runner against synthetic/tiny runs and commit.
+- [x] Add typed `gpu_release` and asynchronous video fields to the existing three YAML files, with validation tests.
+- [x] Add failing synthetic tests for paired episode records, hierarchical bootstrap bounds, quick-stop decisions, speed ratios, manifests, and report rendering.
+- [x] Implement one resumable release runner with `contract`, `quick`, `full`, `benchmark`, `report`, and `all` stages.
+- [x] Store resolved commands, hardware, git revision, run directories, W&B IDs, checkpoints, videos, per-episode records, and gate decisions.
+- [x] Run the release runner against synthetic/tiny runs and commit.
 
 ### Task 5: Evidence execution
 

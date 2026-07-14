@@ -312,6 +312,9 @@ class EvalVideoConfig:
     device: str = "cpu"
     compare_random: bool = False
     overlay_enabled: bool = True
+    asynchronous: bool = True
+    worker_count: int = 1
+    drain_on_exit: bool = True
 
 
 @dataclass
@@ -434,6 +437,42 @@ class GpuEvaluationOptions:
 
 
 @dataclass
+class GpuReleaseQualityGates:
+    quick_success_gap_percentage_points: float = 15.0
+    quick_return_fraction: float = 0.80
+    success_noninferiority_percentage_points: float = 5.0
+    invalid_physics_increase_percentage_points: float = 1.0
+    confidence: float = 0.95
+    bootstrap_resamples: int = 10_000
+
+
+@dataclass
+class GpuReleaseBenchmarkOptions:
+    cpu_num_envs: int = 64
+    gpu_num_envs_per_device: int = 4096
+    gpu_device_counts: list[int] = field(default_factory=lambda: [1, 4])
+    warmup_iterations: int = 2
+    measured_seconds: int = 300
+    repeats: int = 3
+    four_gpu_full_service_min_speedup: float = 5.0
+
+
+@dataclass
+class GpuReleaseOptions:
+    output_dir: str = "logs/single_arm_insert_gpu_release"
+    seeds: list[int] = field(default_factory=lambda: [0, 1, 2])
+    quick_timesteps: int = 3_000_000
+    full_timesteps: int = 30_000_000
+    evaluation_episodes: int = 256
+    evaluation_seed: int = 300_000
+    dry_run: bool = False
+    quality: GpuReleaseQualityGates = field(default_factory=GpuReleaseQualityGates)
+    benchmark: GpuReleaseBenchmarkOptions = field(
+        default_factory=GpuReleaseBenchmarkOptions
+    )
+
+
+@dataclass
 class EvalRootConfig:
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
@@ -443,6 +482,7 @@ class EvalRootConfig:
     sweep: SweepOptions = field(default_factory=SweepOptions)
     diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
     phase_e_train: PhaseETrainOptions = field(default_factory=PhaseETrainOptions)
+    gpu_release: GpuReleaseOptions = field(default_factory=GpuReleaseOptions)
 
 
 _SCHEMAS = {
@@ -623,6 +663,14 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("eval_video.every_timesteps must be positive")
         if int(cfg.eval_video.max_evaluations) <= 0:
             raise ValueError("eval_video.max_evaluations must be positive")
+        if cfg.eval_video.enabled and (
+            not bool(cfg.eval_video.asynchronous)
+            or int(cfg.eval_video.worker_count) != 1
+            or not bool(cfg.eval_video.drain_on_exit)
+        ):
+            raise ValueError(
+                "GPU training videos require one asynchronous worker and drain_on_exit"
+            )
         gpu_rollout_size = int(gpu.num_envs_per_device) * int(cfg.algorithm.n_steps)
         if gpu_rollout_size % int(gpu.num_mini_batches) != 0:
             raise ValueError("simulation.gpu per-device rollout must divide evenly across num_mini_batches")
@@ -638,6 +686,24 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError(
                 "gpu_eval.cpu_verification.max_success_gap_percentage_points must be in [0, 100]"
             )
+        release = cfg.gpu_release
+        if len(release.seeds) != 3 or len(set(release.seeds)) != 3:
+            raise ValueError("gpu_release.seeds must contain three unique seeds")
+        if int(release.quick_timesteps) <= 0 or int(release.full_timesteps) < int(
+            release.quick_timesteps
+        ):
+            raise ValueError("gpu_release timestep stages must be positive and ordered")
+        if int(release.evaluation_episodes) <= 0:
+            raise ValueError("gpu_release.evaluation_episodes must be positive")
+        if int(release.quality.bootstrap_resamples) <= 0:
+            raise ValueError("gpu_release.quality.bootstrap_resamples must be positive")
+        if not 0.0 < float(release.quality.confidence) < 1.0:
+            raise ValueError("gpu_release.quality.confidence must be in (0, 1)")
+        benchmark = release.benchmark
+        if list(benchmark.gpu_device_counts) != [1, 4]:
+            raise ValueError("gpu_release.benchmark.gpu_device_counts must be [1, 4]")
+        if int(benchmark.repeats) < 3 or int(benchmark.measured_seconds) < 300:
+            raise ValueError("gpu_release benchmark requires three five-minute repeats")
 
 
 def core_training_config(cfg: DictConfig) -> dict[str, Any]:
