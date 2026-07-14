@@ -60,6 +60,43 @@ if [[ -n "${RESUME_FROM}" ]]; then
   HYDRA_OVERRIDES+=("run.dir=${RESUME_FROM}" "run.resume=true")
 fi
 
-conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert.py \
-  "$@" \
-  "${HYDRA_OVERRIDES[@]}"
+LAUNCHER_PID=""
+FORWARDED_STATUS=0
+
+forward_signal() {
+  local signal_name="$1"
+  local signal_status="$2"
+  if [[ "${FORWARDED_STATUS}" -eq 0 ]]; then
+    FORWARDED_STATUS="${signal_status}"
+  fi
+  trap '' INT TERM
+  if [[ -n "${LAUNCHER_PID}" ]] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
+    kill -s "${signal_name}" "${LAUNCHER_PID}" 2>/dev/null || true
+  fi
+}
+
+trap 'forward_signal INT 130' INT
+trap 'forward_signal TERM 143' TERM
+
+(
+  trap - INT TERM
+  exec conda run --no-capture-output -n "${CONDA_ENV}" python scripts/train_single_arm_insert.py \
+    "$@" \
+    "${HYDRA_OVERRIDES[@]}"
+) &
+LAUNCHER_PID=$!
+
+set +e
+wait "${LAUNCHER_PID}"
+CHILD_STATUS=$?
+while kill -0 "${LAUNCHER_PID}" 2>/dev/null; do
+  wait "${LAUNCHER_PID}"
+  CHILD_STATUS=$?
+done
+set -e
+trap - INT TERM
+
+if [[ "${FORWARDED_STATUS}" -ne 0 ]]; then
+  exit "${FORWARDED_STATUS}"
+fi
+exit "${CHILD_STATUS}"

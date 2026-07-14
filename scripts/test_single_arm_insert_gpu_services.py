@@ -18,6 +18,7 @@ from dexjoco.training import async_video  # noqa: E402
 from dexjoco.training import gpu_video  # noqa: E402
 from dexjoco.training.async_video import AsyncVideoManager  # noqa: E402
 from dexjoco.training.rsl_rl_logging import JsonlWandbLogger, read_jsonl  # noqa: E402
+import train_single_arm_insert_rsl_rl as rsl_training  # noqa: E402
 
 
 class _Run:
@@ -26,6 +27,80 @@ class _Run:
 
     def log(self, metrics, step):
         self.logged.append((metrics, step))
+
+
+def test_interrupted_training_cancels_video_without_draining():
+    events = []
+
+    class _VideoManager:
+        def cancel(self):
+            events.append("video.cancel")
+
+        def drain(self, *, wandb_run):
+            del wandb_run
+            events.append("video.drain")
+
+    class _WandbRun:
+        def finish(self):
+            events.append("wandb.finish")
+
+    class _Distributed:
+        @staticmethod
+        def is_initialized():
+            return True
+
+        @staticmethod
+        def destroy_process_group():
+            events.append("distributed.destroy")
+
+    def _interrupt():
+        events.append("train")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        rsl_training._run_training_body(
+            _interrupt,
+            video_manager=_VideoManager(),
+            wandb_run=_WandbRun(),
+            distributed=_Distributed(),
+            drain_video_on_exit=True,
+        )
+
+    assert events == [
+        "train",
+        "video.cancel",
+        "wandb.finish",
+        "distributed.destroy",
+    ]
+
+
+@pytest.mark.parametrize("drain_video_on_exit", [False, True])
+def test_normal_training_honors_video_drain_setting(drain_video_on_exit):
+    events = []
+
+    class _VideoManager:
+        def cancel(self):
+            events.append("video.cancel")
+
+        def drain(self, *, wandb_run):
+            del wandb_run
+            events.append("video.drain")
+
+    class _Distributed:
+        @staticmethod
+        def is_initialized():
+            return False
+
+    rsl_training._run_training_body(
+        lambda: events.append("train"),
+        video_manager=_VideoManager(),
+        wandb_run=None,
+        distributed=_Distributed(),
+        drain_video_on_exit=drain_video_on_exit,
+    )
+
+    expected = ["train", "video.drain"] if drain_video_on_exit else ["train"]
+    assert events == expected
 
 
 def test_jsonl_wandb_logger_writes_rank_zero_without_tensorboard(tmp_path):

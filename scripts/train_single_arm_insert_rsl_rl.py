@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import Any, Callable
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -30,6 +31,36 @@ from dexjoco.training.single_arm_insert_config import (  # noqa: E402
     resolved_config,
     structure_single_arm_config,
 )
+
+
+def _run_training_body(
+    operation: Callable[[], None],
+    *,
+    video_manager: Any | None,
+    wandb_run: Any | None,
+    distributed: Any,
+    drain_video_on_exit: bool,
+) -> None:
+    interrupted = False
+    try:
+        operation()
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
+    finally:
+        try:
+            if video_manager is not None:
+                if interrupted:
+                    video_manager.cancel()
+                elif drain_video_on_exit:
+                    video_manager.drain(wandb_run=wandb_run)
+        finally:
+            try:
+                if wandb_run is not None:
+                    wandb_run.finish()
+            finally:
+                if distributed.is_initialized():
+                    distributed.destroy_process_group()
 
 
 def _prepare_run(cfg: DictConfig, run_dir: Path, *, is_primary: bool) -> None:
@@ -189,7 +220,7 @@ def train(cfg: DictConfig) -> Path:
         if context.is_primary
         else None
     )
-    try:
+    def _train_runner() -> None:
         runner = IsolatedGpuOnPolicyRunner(
             env,
             train_cfg,
@@ -209,13 +240,14 @@ def train(cfg: DictConfig) -> Path:
         remaining = max(0, int(train_cfg["max_iterations"]) - completed)
         if remaining:
             runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
-    finally:
-        if video_manager is not None:
-            video_manager.drain(wandb_run=wandb_run)
-        if wandb_run is not None:
-            wandb_run.finish()
-        if torch.distributed.is_initialized():
-            torch.distributed.destroy_process_group()
+
+    _run_training_body(
+        _train_runner,
+        video_manager=video_manager,
+        wandb_run=wandb_run,
+        distributed=torch.distributed,
+        drain_video_on_exit=bool(cfg.eval_video.drain_on_exit),
+    )
     return run_dir
 
 
