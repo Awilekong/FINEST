@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import inspect
 from pathlib import Path
+from types import SimpleNamespace
 
 import mujoco
 import numpy as np
@@ -18,6 +19,8 @@ from dexjoco.training.gpu_video import (  # noqa: E402
     GPU_ACTOR_FORMAT,
     GPU_VIDEO_TASK_VERSION,
     ReplayState,
+    _torch_device,
+    _validate_observation_device,
     episode_reset_keys,
     freeze_active_worlds,
     initial_recurrent_state,
@@ -167,31 +170,87 @@ def test_shared_contact_pool_is_filtered_by_world_before_body_pairs():
     }
 
 
-def test_freeze_active_worlds_never_treats_shared_size_one_leaf_as_batched():
+def test_freeze_active_worlds_only_adopts_shared_warp_leaves_whole():
     previous = {
         "data": {
-            "qpos": np.asarray([[1.0, 2.0]]),
-            "_impl": {"shared": np.asarray([3.0])},
+            "qpos": np.asarray([[1.0], [2.0], [3.0]]),
+            "_impl": {
+                "nacon": np.asarray([1]),
+                "contact__dist": np.asarray([-0.1, 1.0, 1.0, 1.0]),
+                "qM": np.asarray([[10.0], [20.0], [30.0]]),
+                "cacc": np.asarray([[[11.0]], [[21.0]], [[31.0]]]),
+            },
         },
-        "reward": np.asarray([4.0]),
+        "reward": np.asarray([4.0, 5.0, 6.0]),
     }
     candidate = {
         "data": {
-            "qpos": np.asarray([[10.0, 20.0]]),
-            "_impl": {"shared": np.asarray([30.0])},
+            "qpos": np.asarray([[101.0], [102.0], [103.0]]),
+            "_impl": {
+                "nacon": np.asarray([3]),
+                "contact__dist": np.asarray([-1.1, -1.2, -1.3, 1.0]),
+                "qM": np.asarray([[110.0], [120.0], [130.0]]),
+                "cacc": np.asarray([[[111.0]], [[121.0]], [[131.0]]]),
+            },
         },
-        "reward": np.asarray([40.0]),
+        "reward": np.asarray([104.0, 105.0, 106.0]),
     }
 
     frozen = freeze_active_worlds(
         previous=previous,
         candidate=candidate,
-        active=np.asarray([False]),
+        active=np.asarray([True, False, True]),
     )
 
-    np.testing.assert_array_equal(frozen["data"]["qpos"], [[1.0, 2.0]])
-    np.testing.assert_array_equal(frozen["reward"], [4.0])
-    np.testing.assert_array_equal(frozen["data"]["_impl"]["shared"], [30.0])
+    np.testing.assert_array_equal(
+        frozen["data"]["qpos"], [[101.0], [2.0], [103.0]]
+    )
+    np.testing.assert_array_equal(frozen["reward"], [104.0, 5.0, 106.0])
+    np.testing.assert_array_equal(frozen["data"]["_impl"]["nacon"], [3])
+    np.testing.assert_array_equal(
+        frozen["data"]["_impl"]["contact__dist"],
+        [-1.1, -1.2, -1.3, 1.0],
+    )
+    np.testing.assert_array_equal(
+        frozen["data"]["_impl"]["qM"], [[110.0], [20.0], [130.0]]
+    )
+    np.testing.assert_array_equal(
+        frozen["data"]["_impl"]["cacc"],
+        [[[111.0]], [[21.0]], [[131.0]]],
+    )
+
+
+class _DeviceOnlyActor:
+    def __init__(self, parameter_devices, buffer_devices):
+        self._parameters = [
+            SimpleNamespace(device=device) for device in parameter_devices
+        ]
+        self._buffers = [
+            SimpleNamespace(device=device) for device in buffer_devices
+        ]
+
+    def parameters(self):
+        return iter(self._parameters)
+
+    def buffers(self):
+        return iter(self._buffers)
+
+
+def test_actor_rejects_mixed_cuda_device_ordinals():
+    actor = _DeviceOnlyActor(
+        [torch.device("cuda:0")],
+        [torch.device("cuda:1")],
+    )
+
+    with pytest.raises(ValueError, match="one CUDA device"):
+        _torch_device(actor)
+
+
+def test_observation_rejects_actor_cuda_ordinal_mismatch():
+    with pytest.raises(ValueError, match="same CUDA device ordinal"):
+        _validate_observation_device(
+            torch.device("cuda:0"), torch.device("cuda:1")
+        )
 
 
 class _NonUnitNormalizer(nn.Module):

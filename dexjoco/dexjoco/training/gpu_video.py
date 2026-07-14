@@ -89,21 +89,18 @@ def episode_reset_keys(seed: int, episodes: int) -> Any:
 
 
 def freeze_active_worlds(*, previous: Any, candidate: Any, active: Any) -> Any:
-    """Freeze ordinary vmapped leaves while adopting the shared Warp pool."""
+    """Freeze inactive vmapped leaves while adopting shared Warp leaves."""
     import jax
     import jax.numpy as jp
 
-    if hasattr(previous, "data") and hasattr(candidate.data, "_impl"):
-        previous = previous.replace(
-            data=previous.data.replace(_impl=candidate.data._impl)
-        )
+    # This is the source used by MuJoCo's own DataWarp vmap registration.
+    from mujoco.mjx.warp.types import DATA_NON_VMAP
 
     def select(path: Any, new: Any, old: Any) -> Any:
-        under_shared_impl = any(
-            getattr(key, "name", getattr(key, "key", None)) == "_impl"
-            for key in path
+        components = tuple(
+            getattr(key, "name", getattr(key, "key", None)) for key in path
         )
-        if under_shared_impl:
+        if "_impl" in components and components[-1] in DATA_NON_VMAP:
             return new
         mask = jp.asarray(active)
         shaped = mask.reshape(mask.shape + (1,) * (new.ndim - 1))
