@@ -355,10 +355,20 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         self._peg_tip_site = self._mj_model.site(
             "industreal_round_peg_8mm_insert_tip_site"
         ).id
+        self._socket_tip_site = self._mj_model.site(
+            "industreal_tray_insert_round_peg_8mm_socket_site"
+        ).id
         self._peg_body = self._mj_model.body("industreal_round_peg_8mm").id
         self._socket_body = self._mj_model.body("industreal_tray_insert_round_peg_8mm").id
         self._finger_bodies = jp.asarray(
             [
+                self._mj_model.body("left_finger").id,
+                self._mj_model.body("right_finger").id,
+            ]
+        )
+        self._hand_bodies = jp.asarray(
+            [
+                self._mj_model.body("panda_hand").id,
                 self._mj_model.body("left_finger").id,
                 self._mj_model.body("right_finger").id,
             ]
@@ -945,3 +955,136 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         }
         critic = jp.concatenate([fields[name] for name in self._critic_order]).astype(jp.float32)
         return {"state": actor, "privileged_state": critic}
+
+    def evaluation_diagnostics(self, state: Any) -> dict[str, Any]:
+        """Return evaluation-only metrics without adding work to training steps."""
+        data = state.data
+        info = state.info
+        contacts = data._impl
+        peg_pos = data.xpos[self._peg_body]
+        socket_pos = data.xpos[self._socket_body]
+        peg_tip = data.site_xpos[self._peg_tip_site]
+        socket_tip = data.site_xpos[self._socket_tip_site]
+        peg_axis = peg_tip - data.site_xpos[self._peg_grasp_site]
+        peg_axis = peg_axis / jp.maximum(jp.linalg.norm(peg_axis), 1.0e-8)
+        socket_axis = data.xmat[self._socket_body] @ jp.asarray([0.0, 0.0, 1.0])
+        offsets = (jp.linspace(0.0, 1.0, 4) - 0.5) * 0.15
+        peg_keypoints = peg_pos + offsets[:, None] * peg_axis[None, :]
+        socket_keypoints = socket_pos + offsets[:, None] * socket_axis[None, :]
+
+        finger_peg_penetration = max_contact_penetration(
+            contact_dist=contacts.contact__dist,
+            contact_geom=contacts.contact__geom,
+            ncontact=contacts.nacon[0],
+            geom_body_ids=self._geom_body_ids,
+            body_ids_a=self._finger_bodies,
+            body_ids_b=jp.asarray([self._peg_body]),
+            array_module=jp,
+        )
+        hand_socket_penetration = max_contact_penetration(
+            contact_dist=contacts.contact__dist,
+            contact_geom=contacts.contact__geom,
+            ncontact=contacts.nacon[0],
+            geom_body_ids=self._geom_body_ids,
+            body_ids_a=self._hand_bodies,
+            body_ids_b=jp.asarray([self._socket_body]),
+            array_module=jp,
+        )
+        peg_socket_penetration = max_contact_penetration(
+            contact_dist=contacts.contact__dist,
+            contact_geom=contacts.contact__geom,
+            ncontact=contacts.nacon[0],
+            geom_body_ids=self._geom_body_ids,
+            body_ids_a=jp.asarray([self._peg_body]),
+            body_ids_b=jp.asarray([self._socket_body]),
+            array_module=jp,
+        )
+        peg_tilt_deg = jp.rad2deg(
+            jp.arccos(
+                jp.clip(
+                    jp.dot(peg_axis, jp.asarray([0.0, 0.0, -1.0])),
+                    -1.0,
+                    1.0,
+                )
+            )
+        )
+        arm_tau = data.ctrl[self._arm_actuators]
+        control_ranges = jp.asarray(
+            self._mj_model.actuator_ctrlrange[self._arm_actuators]
+        )
+        limits = jp.max(jp.abs(control_ranges), axis=1)
+        finite_limits = jp.isfinite(limits) & (limits > 0.0)
+        saturation = jp.where(
+            finite_limits,
+            jp.abs(arm_tau) >= 0.98 * limits,
+            False,
+        )
+        action = info["action"]
+        previous_action = info["previous_action"]
+        wrist_wrench = info["wrist_wrench"]
+        metrics = state.metrics
+        nan = jp.asarray(jp.nan, dtype=jp.float32)
+        diagnostics = {
+            "succeed": metrics["success"] > 0.0,
+            "is_success": metrics["success"] > 0.0,
+            "keypoint_dist": jp.linalg.norm(
+                peg_keypoints - socket_keypoints, axis=1
+            ).mean(),
+            "tip_to_socket_xy": jp.linalg.norm(peg_tip[:2] - socket_tip[:2]),
+            "tip_to_socket_z": peg_tip[2] - socket_tip[2],
+            "root_to_socket_xy": jp.linalg.norm(peg_pos[:2] - socket_pos[:2]),
+            "root_to_socket_z": peg_pos[2] - socket_pos[2],
+            "peg_tilt_deg": peg_tilt_deg,
+            "peg_angvel_norm": jp.linalg.norm(
+                data.qvel[self._peg_qvel_adr + 3 : self._peg_qvel_adr + 6]
+            ),
+            "peg_qacc_max": jp.max(
+                jp.abs(data.qacc[self._peg_qvel_adr : self._peg_qvel_adr + 6])
+            ),
+            "pinch_to_grasp_dist": jp.linalg.norm(
+                data.site_xpos[self._pinch_site]
+                - data.site_xpos[self._peg_grasp_site]
+            ),
+            "finger_peg_max_penetration": finger_peg_penetration,
+            "hand_socket_max_penetration": hand_socket_penetration,
+            "peg_socket_max_penetration": peg_socket_penetration,
+            "contact_count": contacts.nacon[0],
+            "arm_tau_norm": jp.linalg.norm(arm_tau),
+            "arm_tau_max_abs": jp.max(jp.abs(arm_tau)),
+            "arm_tau_saturation_frac": jp.mean(saturation.astype(jp.float32)),
+            "action_norm": jp.linalg.norm(action),
+            "action_delta_norm": jp.linalg.norm(action - previous_action),
+            "step_wall_time": nan,
+            "mujoco_warning": jp.asarray(False),
+            "invalid_physics": metrics["invalid_physics"] > 0.0,
+            "held_peg_mass": jp.asarray(self._mj_model.body_mass[self._peg_body]),
+            "held_peg_mass_scale": jp.asarray(1.0),
+            "gripper_hold_width": jp.asarray(
+                self._task_contract.gripper_hold_width
+            ),
+            "gripper_stiffness": jp.asarray(
+                self._task_contract.gripper_stiffness
+            ),
+            "gripper_damping": jp.asarray(self._task_contract.gripper_damping),
+            "gripper_force_limit": jp.asarray(
+                self._task_contract.gripper_force_limit
+            ),
+            "wrist_force_norm": jp.linalg.norm(wrist_wrench[:3]),
+            "wrist_torque_norm": jp.linalg.norm(wrist_wrench[3:]),
+        }
+        diagnostics.update(
+            {
+                name: metrics[name]
+                for name in (
+                    "reward_xy",
+                    "reward_z",
+                    "reward_action",
+                    "reward_action_gradient",
+                    "reward_engage_half",
+                    "reward_engage",
+                    "reward_success",
+                    "reward_force_limit",
+                )
+            }
+        )
+        return diagnostics
