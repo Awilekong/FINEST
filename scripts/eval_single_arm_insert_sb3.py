@@ -440,6 +440,7 @@ def _rollout_trained(
     writers = _open_writers(output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
     try:
         for episode in range(episodes):
+            vec.seed(seed + episode)
             obs = vec.reset()
             if overlay is not None:
                 overlay.reset()

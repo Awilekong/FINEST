@@ -134,8 +134,33 @@ def test_video_queue_is_persistent_deduplicated_and_resume_safe(tmp_path, monkey
         config=_video_config(),
         enabled=True,
     )
+    resumed.start()
     resumed.poll()
     assert resumed.tasks[0]["status"] == "completed"
+
+
+def test_video_queue_checkpoint_restore_precedes_worker_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(async_video, "ProcessPoolExecutor", _Executor)
+    manager = AsyncVideoManager(
+        run_dir=tmp_path,
+        repository_root=ROOT,
+        config=_video_config(),
+        enabled=True,
+    )
+    manager.load_state_dict(
+        {
+            "tasks": [
+                {
+                    "status": "running",
+                    "global_environment_steps": 10,
+                    "videos": [],
+                }
+            ]
+        }
+    )
+
+    assert manager.tasks[0]["status"] == "pending"
+    assert not manager.futures
 
 
 def test_video_queue_propagates_worker_failure(tmp_path, monkeypatch):

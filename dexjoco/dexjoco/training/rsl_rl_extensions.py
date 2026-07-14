@@ -123,6 +123,8 @@ class DexJocoActorCriticRecurrent(ActorCriticRecurrent):
     def load_state_dict(self, state_dict: dict, strict: bool = True) -> bool:
         state_dict = dict(state_dict)
         current = self.state_dict()
+        if "std" in state_dict and "log_std" in current:
+            state_dict["log_std"] = torch.log(state_dict.pop("std").clamp_min(1.0e-8))
         for name, value in current.items():
             if "layer_norm" in name and name not in state_dict:
                 state_dict[name] = value
@@ -243,6 +245,19 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
 
     @property
     def global_environment_steps(self) -> int:
+        if hasattr(self, "_restored_global_environment_steps"):
+            advanced_iterations = max(
+                0,
+                int(self.current_learning_iteration)
+                - int(self._restored_learning_iteration),
+            )
+            restored_steps = int(self._restored_global_environment_steps) + (
+                advanced_iterations * int(self.cfg["global_rollout_size"])
+            )
+            logged_steps = int(
+                getattr(self.logger, "last_global_environment_steps", 0)
+            )
+            return max(restored_steps, logged_steps)
         completed_iterations = max(0, int(self.current_learning_iteration) + 1)
         return completed_iterations * int(self.cfg["global_rollout_size"])
 
@@ -298,9 +313,23 @@ class DexJocoOnPolicyRunner(OnPolicyRunner):
             self.alg.optimizer.load_state_dict(payload["optimizer_state_dict"])
         if resumed:
             self.current_learning_iteration = int(payload["iter"]) + 1
+            self._restored_learning_iteration = self.current_learning_iteration
+            self._restored_global_environment_steps = int(
+                payload.get(
+                    "global_environment_steps",
+                    self.current_learning_iteration * int(self.cfg["global_rollout_size"]),
+                )
+            )
         reward_state = payload.get("reward_normalization_state_dict")
         if reward_state is not None and hasattr(
             self.env, "load_normalization_state_dict"
         ):
             self.env.load_normalization_state_dict(reward_state)
+        queue_state = payload.get("evaluation_queue_state_dict")
+        if (
+            queue_state is not None
+            and self.video_manager is not None
+            and hasattr(self.video_manager, "load_state_dict")
+        ):
+            self.video_manager.load_state_dict(queue_state)
         return payload.get("infos") or {}

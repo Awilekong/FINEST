@@ -156,6 +156,8 @@ def test_resume_loads_model_and_keeps_global_timestep_continuity():
         (run_dir / "wandb_run_id.txt").write_text("test-run-id\n", encoding="utf-8")
 
         cfg.run.resume = True
+        cfg.training.total_timesteps = 16
+        cfg.training.max_total_timesteps = 16
         train(cfg)
 
         model = PPO.load(run_dir / "model.zip", device="cpu")

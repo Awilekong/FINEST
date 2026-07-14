@@ -110,6 +110,7 @@ CPU 验证不是加载 RSL-RL checkpoint。评估器先导出 deployable actor�
 - recurrent RSL-RL minibatch 按环境序列切分，`num_envs_per_device` 必须能被 `num_mini_batches` 整除。
 - 四 GPU 默认一次更新包含约 210 万环境步。改变 GPU 数量或环境数会改变更新次数和 batch 统计，比较实验时必须记录解析后的配置。
 - GPU 当前支持 release YAML 中启用的 reset randomization、socket position noise、wrist tare/EMA、recurrent LayerNorm、观测/奖励归一化、裁剪、W&B 和视频。视觉/动力学 randomization、非 opspace controller 和非 Warp 实现会在配置阶段被拒绝。
+- release profile 使用 `naconmax=1024`、`naccdmax=256`；较小容量在随机策略 smoke 中会触发 Warp broadphase/narrowphase/CCD overflow，不能作为质量或速度证据。
 
 ## Release 验证清单
 
@@ -123,6 +124,8 @@ python scripts/run_single_arm_insert_gpu_release_gate.py benchmark
 python scripts/run_single_arm_insert_gpu_release_gate.py report
 ```
 
+`contract` 会真实启动 CPU MuJoCo 和 A100 MJX-Warp，在关闭 reset/noise 随机性的固定状态上执行 zero、seeded-random、scripted 三组 50 步轨迹，并把 actor/critic schema、termination、reward RMSE、控制器方程误差和接触统计写入 `contract/cpu_gpu_differential.json`。缺少 GPU 依赖或差分超限会使硬门禁失败。
+
 quick 使用训练 seeds 0/1/2，并把 CPU/GPU 对齐到同一个约 3.15M 的 GPU rollout 边界。若 GPU 同时落后超过 15 个成功率百分点且 raw return 低于 CPU 的 80%，自动停止。full 续训同一批 runs 到约 30.41M，每个 policy 使用相同的 256 个 CPU-release episode seeds。95% 分层配对 bootstrap 要求 GPU−CPU 成功率下界高于 −5 个百分点、invalid-physics 上界低于 +1 个百分点。
 
 ## 5x 性能门槛
@@ -134,4 +137,4 @@ quick 使用训练 seeds 0/1/2，并把 CPU/GPU 对齐到同一个约 3.15M 的 
 - steady-state environment steps/s；
 - GPU 利用率、显存峰值和 invalid-physics rate。
 
-只有三次实测中四 GPU 完整服务吞吐（包括 checkpoint、W&B、全部视频和最终 queue drain）达到 CPU 64-env 基线的 5 倍，才能宣称通过该门槛。报告中任何 contract、quick、full 或 benchmark 缺失/失败都会保持 `Release ready: no`。短程 smoke test 不构成 5x 或质量无退化结论。
+benchmark 会独立运行 CPU 64-env、单 A100 和四 A100 core training，各做三次；每次丢弃前两个迭代并至少累计 300 秒 JSONL steady-state timing。5x 硬判定使用 quick+full 从零到约 30.41M 的完整服务墙钟时间（包括 checkpoint、W&B、全部视频和最终 queue drain），不会复用 core timing 冒充完整服务吞吐。报告中任何 contract、quick、full 或 benchmark 缺失/失败都会保持 `Release ready: no`，失败或中断也会刷新最终报告。短程 smoke test 不构成 5x 或质量无退化结论。

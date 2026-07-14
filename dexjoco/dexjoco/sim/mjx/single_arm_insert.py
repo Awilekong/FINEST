@@ -7,11 +7,17 @@ from typing import Any, Mapping
 import mujoco
 import numpy as np
 
+# MuJoCo 3.6's Warp bridge still references the alias removed by NumPy 1.24.
+# Keep the compatibility local to the backend until upstream no longer needs it.
+if "bool" not in np.__dict__:
+    np.bool = np.bool_  # type: ignore[attr-defined]
+
 from ..single_arm_insert_contract import (
     ACTION_EMA as RELEASE_ACTION_EMA,
     POSITION_BOUNDS as RELEASE_POSITION_BOUNDS,
     POSITION_THRESHOLD as RELEASE_POSITION_THRESHOLD,
     ROTATION_THRESHOLD as RELEASE_ROTATION_THRESHOLD,
+    RESET_TASK_PROP_GAINS,
     SOCKET_HEIGHT,
     build_task_contract,
     max_contact_penetration,
@@ -208,8 +214,8 @@ def default_config(
         episode_length=500,
         action_repeat=1,
         impl="warp",
-        naconmax=int(physics.get("naconmax", 256)),
-        naccdmax=int(physics.get("naccdmax", 128)),
+        naconmax=int(physics.get("naconmax", 1024)),
+        naccdmax=int(physics.get("naccdmax", 256)),
         njmax=int(physics.get("njmax", 512)),
         environment=environment,
     )
@@ -479,7 +485,12 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
         )
 
         def settle_step(current_data: Any, _: Any) -> tuple[Any, None]:
-            tau = self._arm_torque(current_data, grasp_target, target_quat)
+            tau = self._arm_torque(
+                current_data,
+                grasp_target,
+                target_quat,
+                task_prop_gains=jp.asarray(RESET_TASK_PROP_GAINS),
+            )
             settled_ctrl = current_data.ctrl.at[self._arm_actuators].set(tau)
             settled_ctrl = settled_ctrl.at[self._gripper_actuator].set(
                 self._task_contract.gripper_hold_width * 0.5
@@ -530,7 +541,13 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
     def _raw_wrench(self, data: Any) -> Any:
         return jp.concatenate([data.sensordata[self._force_slice], data.sensordata[self._torque_slice]])
 
-    def _arm_torque(self, data: Any, target_pos: Any, target_quat: Any) -> Any:
+    def _arm_torque(
+        self,
+        data: Any,
+        target_pos: Any,
+        target_quat: Any,
+        task_prop_gains: Any | None = None,
+    ) -> Any:
         jac_pos, jac_rot = mjx.jac(
             self._mjx_model,
             data,
@@ -555,7 +572,11 @@ class SingleArmInsertMjxEnv(_MjxEnvBase):
             joint_target=jp.asarray(HOME_QPOS),
             position_error=target_pos - data.site_xpos[self._pinch_site],
             orientation_error=rot_error,
-            task_prop_gains=jp.asarray(self._task_contract.task_prop_gains),
+            task_prop_gains=(
+                jp.asarray(self._task_contract.task_prop_gains)
+                if task_prop_gains is None
+                else task_prop_gains
+            ),
             bias_force=data.qfrc_bias[self._arm_dofs],
             array_module=jp,
         )

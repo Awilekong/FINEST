@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ProcessPoolExecutor, wait
+from copy import deepcopy
 import json
 import multiprocessing
 import os
@@ -82,6 +83,8 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
             )
             cell = torch.zeros_like(hidden)
             returns = [0.0, 0.0]
+            finished = [False, False]
+            last_frames = [None, None]
             try:
                 for step in range(int(task["max_steps"])):
                     policy_observation = (
@@ -100,20 +103,19 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                         rng.uniform(-1.0, 1.0, size=6).astype(np.float32),
                     ]
                     frames_by_policy = []
-                    done = False
                     for index, (env, raw_env) in enumerate(zip(envs, raw_envs)):
-                        observations[index], reward, terminated, truncated, info = env.step(
-                            actions[index]
-                        )
-                        returns[index] += float(reward)
-                        done = done or bool(terminated or truncated)
+                        if not finished[index]:
+                            observations[index], reward, terminated, truncated, info = env.step(
+                                actions[index]
+                            )
+                            returns[index] += float(reward)
+                            finished[index] = bool(terminated or truncated)
                         frames = env.render()
-                        frames_by_policy.append(
-                            {
-                                key: np.asarray(frame)
-                                for key, frame in zip(raw_env.camera_keys, frames)
-                            }
-                        )
+                        last_frames[index] = {
+                            key: np.asarray(frame)
+                            for key, frame in zip(raw_env.camera_keys, frames)
+                        }
+                        frames_by_policy.append(last_frames[index])
                     for camera, writer in writers.items():
                         trained = frames_by_policy[0][camera].copy()
                         random = frames_by_policy[1][camera].copy()
@@ -142,7 +144,7 @@ def render_exported_actor_task(task: dict[str, Any]) -> dict[str, Any]:
                             else trained
                         )
                         writer.append_data(combined)
-                    if done:
+                    if finished[0]:
                         break
                 records.append(
                     {"episode": episode, "trained_return": returns[0], "random_return": returns[1]}
@@ -194,6 +196,9 @@ class AsyncVideoManager:
         )
         self.futures: dict[int, Future] = {}
         self._persist()
+
+    def start(self) -> None:
+        """Start recovered work after an optional checkpoint restore."""
         self._submit_pending()
 
     def _persist(self) -> None:
@@ -299,4 +304,15 @@ class AsyncVideoManager:
             self.executor.shutdown(wait=True)
 
     def state_dict(self) -> dict[str, Any]:
-        return {"tasks": self.tasks}
+        return {"tasks": deepcopy(self.tasks)}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Restore the queue captured by a checkpoint before workers start."""
+        if self.futures:
+            raise RuntimeError("Video queue state must be restored before workers start")
+        self.tasks = deepcopy(list(state.get("tasks", [])))
+        for task in self.tasks:
+            if task["status"] in {"running", "failed"}:
+                task["status"] = "pending"
+                task.pop("error", None)
+        self._persist()

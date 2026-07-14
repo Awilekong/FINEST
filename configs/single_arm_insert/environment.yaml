@@ -11,8 +11,8 @@ simulation:
     kernel_cache_dir: /tmp/dexjoco_mjx_warp_cache
     physics:
       noslip_iterations: 0
-      naconmax: 256
-      naccdmax: 128
+      naconmax: 1024
+      naccdmax: 256
       njmax: 512
 environment:
   task_id: bimanual_assembly_single

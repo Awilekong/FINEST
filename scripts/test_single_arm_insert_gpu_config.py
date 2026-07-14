@@ -35,7 +35,8 @@ def test_gpu_backend_composes_with_warp_and_multi_gpu_defaults():
     assert cfg.simulation.gpu.num_devices == 4
     assert cfg.simulation.gpu.num_mini_batches == 8
     assert cfg.simulation.gpu.physics.noslip_iterations == 0
-    assert cfg.simulation.gpu.physics.naconmax >= 256
+    assert cfg.simulation.gpu.physics.naconmax >= 1024
+    assert cfg.simulation.gpu.physics.naccdmax >= 256
 
 
 @pytest.mark.parametrize(
@@ -74,6 +75,42 @@ def test_gpu_backend_rejects_randomization_not_supported_by_release_contract(fie
     OmegaConf.update(cfg, f"environment.randomization.{field}.enabled", True)
 
     with pytest.raises(ValueError, match=f"randomization.{field}"):
+        validate_config("train", cfg)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        ("environment.physics_profile", "current", "physics_profile"),
+        ("environment.safety_profile", "current", "safety_profile"),
+        ("environment.reward.tacinsert.enabled", False, "TacInsert reward"),
+        ("environment.wrist_wrench.tare_enabled", False, "wrist tare"),
+    ],
+)
+def test_gpu_backend_rejects_combinations_outside_active_release_contract(
+    path, value, message
+):
+    cfg = compose_single_arm_config(
+        "train", overrides=["simulation.backend=mjx_warp"]
+    )
+    OmegaConf.update(cfg, path, value)
+
+    with pytest.raises(ValueError, match=message):
+        validate_config("train", cfg)
+
+
+def test_gpu_backend_rejects_unimplemented_nonzero_observation_noise():
+    cfg = compose_single_arm_config(
+        "train", overrides=["simulation.backend=mjx_warp"]
+    )
+    cfg.environment.observation_noise.fingertip_position.enabled = True
+    cfg.environment.observation_noise.fingertip_position.step_noise_std = [
+        0.001,
+        0.0,
+        0.0,
+    ]
+
+    with pytest.raises(ValueError, match="observation noise"):
         validate_config("train", cfg)
 
 

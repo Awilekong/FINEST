@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -12,10 +13,21 @@ from tensordict import TensorDict  # noqa: E402
 
 from dexjoco.training.rsl_rl_extensions import (  # noqa: E402
     DexJocoActorCriticRecurrent,
+    DexJocoOnPolicyRunner,
     DistributedRunningNormalizer,
     NormalizedRewardEnv,
     atomic_torch_save,
 )
+from dexjoco.training.rsl_rl import build_rsl_rl_config  # noqa: E402
+from dexjoco.training.single_arm_insert_config import (  # noqa: E402
+    compose_single_arm_config,
+)
+
+
+def test_rsl_config_optimizes_log_std_to_keep_distribution_positive():
+    config = build_rsl_rl_config(compose_single_arm_config("train"))
+
+    assert config["policy"]["noise_std_type"] == "log"
 
 
 def test_release_policy_applies_layer_norm_and_clipped_observation_normalizers():
@@ -128,3 +140,71 @@ def test_policy_reads_legacy_rsl_normalizers_without_layer_norm():
     assert policy.load_state_dict(legacy)
     assert torch.equal(policy.actor_obs_normalizer.mean, torch.ones(3))
     assert torch.equal(policy.actor_obs_normalizer.variance, torch.full((3,), 4.0))
+
+
+def test_policy_migrates_legacy_scalar_std_to_log_std():
+    observations = TensorDict(
+        {
+            "state": torch.zeros(2, 3),
+            "privileged_state": torch.zeros(2, 5),
+        },
+        batch_size=[2],
+    )
+    policy = DexJocoActorCriticRecurrent(
+        observations,
+        {"policy": ["state"], "critic": ["privileged_state"]},
+        2,
+        actor_hidden_dims=[8],
+        critic_hidden_dims=[8],
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        noise_std_type="log",
+    )
+    legacy = dict(policy.state_dict())
+    legacy["std"] = legacy.pop("log_std").exp()
+
+    assert policy.load_state_dict(legacy)
+    assert torch.all(policy.log_std.exp() > 0.0)
+
+
+def test_runner_load_restores_explicit_global_steps_and_video_queue(tmp_path):
+    class _Policy:
+        def load_state_dict(self, state):
+            assert state == {"policy": 1}
+            return True
+
+    class _Optimizer:
+        def load_state_dict(self, state):
+            assert state == {"optimizer": 2}
+
+    class _VideoManager:
+        def load_state_dict(self, state):
+            self.restored = state
+
+    runner = DexJocoOnPolicyRunner.__new__(DexJocoOnPolicyRunner)
+    runner.alg = SimpleNamespace(policy=_Policy(), optimizer=_Optimizer())
+    runner.env = SimpleNamespace()
+    runner.video_manager = _VideoManager()
+    runner.logger = SimpleNamespace(last_global_environment_steps=0)
+    runner.cfg = {"global_rollout_size": 16}
+    checkpoint = tmp_path / "model.pt"
+    torch.save(
+        {
+            "model_state_dict": {"policy": 1},
+            "optimizer_state_dict": {"optimizer": 2},
+            "iter": 4,
+            "global_environment_steps": 123,
+            "evaluation_queue_state_dict": {"tasks": [{"status": "pending"}]},
+        },
+        checkpoint,
+    )
+
+    runner.load(str(checkpoint))
+
+    assert runner.current_learning_iteration == 5
+    assert runner.global_environment_steps == 123
+    runner.logger.last_global_environment_steps = 139
+    assert runner.global_environment_steps == 139
+    assert runner.video_manager.restored == {
+        "tasks": [{"status": "pending"}]
+    }

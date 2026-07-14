@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import shutil
 import sys
@@ -391,6 +392,7 @@ def train(cfg) -> Path:
                 save_vecnormalize=True,
             ),
             RewardComponentLoggingCallback(),
+            TrainingTelemetryCallback(run_dir / "training_metrics.jsonl"),
         ]
         if get_kl_adaptive_schedule(model.lr_schedule) is not None:
             callbacks.append(KLAdaptiveLearningRateCallback())
@@ -412,12 +414,19 @@ def train(cfg) -> Path:
                 )
             )
         callback = CallbackList(callbacks)
-        model.learn(
-            total_timesteps=int(cfg.training.total_timesteps),
-            callback=callback,
-            progress_bar=bool(cfg.training.progress_bar),
-            reset_num_timesteps=not bool(cfg.run.resume),
+        target_timesteps = int(cfg.training.total_timesteps)
+        remaining_timesteps = (
+            max(0, target_timesteps - int(model.num_timesteps))
+            if cfg.run.resume
+            else target_timesteps
         )
+        if remaining_timesteps:
+            model.learn(
+                total_timesteps=remaining_timesteps,
+                callback=callback,
+                progress_bar=bool(cfg.training.progress_bar),
+                reset_num_timesteps=not bool(cfg.run.resume),
+            )
         model.save(run_dir / "model")
         env.save(run_dir / "vecnormalize.pkl")
         if cfg.run.resume:
@@ -516,6 +525,40 @@ class RewardComponentLoggingCallback(BaseCallback):
             if values:
                 self.logger.record(f"rollout/{key}_mean", float(np.mean(values)))
                 values.clear()
+
+
+class TrainingTelemetryCallback(BaseCallback):
+    """Write backend-neutral iteration timing for the release benchmark."""
+
+    def __init__(self, path: Path):
+        super().__init__(verbose=0)
+        self.path = Path(path)
+        self._last_time = 0.0
+        self._last_steps = 0
+
+    def _on_training_start(self) -> None:
+        self._last_time = time.monotonic()
+        self._last_steps = int(self.num_timesteps)
+
+    def _on_rollout_start(self) -> None:
+        now = time.monotonic()
+        steps = int(self.num_timesteps)
+        elapsed = now - self._last_time
+        completed_steps = steps - self._last_steps
+        if completed_steps > 0 and elapsed > 0.0:
+            row = {
+                "global_environment_steps": steps,
+                "performance/iteration_seconds": elapsed,
+                "performance/throughput_steps_per_second": completed_steps / elapsed,
+            }
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row, sort_keys=True) + "\n")
+        self._last_time = now
+        self._last_steps = steps
+
+    def _on_step(self) -> bool:
+        return True
 
 
 class EvalVideoCallback(BaseCallback):

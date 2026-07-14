@@ -203,6 +203,8 @@ def train(cfg: DictConfig) -> Path:
             runner.save = lambda *_args, **_kwargs: None
         if resume_checkpoint is not None:
             runner.load(str(resume_checkpoint), map_location="cuda:0")
+        if video_manager is not None:
+            video_manager.start()
         completed = runner.current_learning_iteration if resume_checkpoint else 0
         remaining = max(0, int(train_cfg["max_iterations"]) - completed)
         if remaining:

@@ -190,8 +190,8 @@ class CpuSimulationConfig:
 @dataclass
 class GpuPhysicsConfig:
     noslip_iterations: int = 0
-    naconmax: int = 256
-    naccdmax: int = 128
+    naconmax: int = 1024
+    naccdmax: int = 256
     njmax: int = 512
 
 
@@ -612,6 +612,34 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError(
                 "environment.randomization.dynamics is not supported by the MJX-Warp release contract"
             )
+        if str(cfg.environment.physics_profile) != "soft_contact":
+            raise ValueError(
+                "environment.physics_profile must be soft_contact for the MJX-Warp release contract"
+            )
+        if str(cfg.environment.safety_profile) != "tail_safe":
+            raise ValueError(
+                "environment.safety_profile must be tail_safe for the MJX-Warp release contract"
+            )
+        if not bool(cfg.environment.reward.tacinsert.enabled):
+            raise ValueError(
+                "TacInsert reward must be enabled for the MJX-Warp release contract"
+            )
+        if not bool(cfg.environment.wrist_wrench.tare_enabled):
+            raise ValueError(
+                "wrist tare must be enabled for the MJX-Warp release contract"
+            )
+        supported_noise = {"socket_position"}
+        for name, noise in cfg.environment.observation_noise.items():
+            if name == "enabled":
+                continue
+            if name in supported_noise or not bool(noise.enabled):
+                continue
+            values = (*noise.episode_bias_std, *noise.step_noise_std)
+            if any(float(value) != 0.0 for value in values):
+                raise ValueError(
+                    f"environment observation noise {name} is not supported by "
+                    "the MJX-Warp release contract"
+                )
     if config_name == "train":
         rollout_size = int(cfg.training.num_envs) * int(cfg.algorithm.n_steps)
         if rollout_size <= 0 or rollout_size % int(cfg.algorithm.batch_size) != 0:

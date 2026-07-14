@@ -40,6 +40,7 @@ class JsonlWandbLogger:
             None if log_dir is None else Path(log_dir) / "training_metrics.jsonl"
         )
         self.total_time = 0.0
+        self.last_global_environment_steps = 0
 
     def process_env_step(
         self,
@@ -79,6 +80,7 @@ class JsonlWandbLogger:
         iteration_time = float(collect_time + learn_time)
         self.total_time += iteration_time
         global_steps = (int(it) + 1) * int(self.cfg["global_rollout_size"])
+        self.last_global_environment_steps = global_steps
         metrics: dict[str, float | int] = {
             "iteration": int(it),
             "global_environment_steps": global_steps,

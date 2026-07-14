@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,3 +123,67 @@ def test_release_runner_dry_run_records_all_commands_without_launching(tmp_path)
 
     assert runner.manifest.data["stages"]["contract"]["status"] == "planned"
     assert runner.manifest.data["commands"]
+    assert any(
+        "validate_single_arm_insert_backend_contract.py" in command["command"]
+        or "validate_single_arm_insert_backend_contract.py"
+        in " ".join(command["command"])
+        for command in runner.manifest.data["commands"]
+    )
+
+
+def test_release_runner_skips_a_previously_passed_identical_command(
+    tmp_path, monkeypatch
+):
+    cfg = compose_single_arm_config(
+        "eval", overrides=[f"gpu_release.output_dir={tmp_path}"]
+    )
+    runner = GpuReleaseRunner(cfg)
+    command = ["python", "completed.py"]
+    runner.manifest.data["commands"].append(
+        {"stage": "quick", "command": command, "status": "passed", "duration_seconds": 12.5}
+    )
+
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must skip")),
+    )
+
+    assert runner._run("quick", command) == 12.5
+
+
+def test_benchmark_metrics_drop_warmup_and_weight_throughput_by_time(tmp_path):
+    path = tmp_path / "training_metrics.jsonl"
+    rows = [
+        {
+            "performance/iteration_seconds": duration,
+            "performance/throughput_steps_per_second": throughput,
+        }
+        for duration, throughput in ((10, 1), (20, 2), (30, 3), (40, 4))
+    ]
+    path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+
+    result = GpuReleaseRunner._benchmark_metrics(path, warmup_iterations=2)
+
+    assert result["iterations"] == 2
+    assert result["measured_seconds"] == 70
+    assert result["steps"] == 250
+    assert np.isclose(result["steps_per_second"], 250 / 70)
+
+
+def test_release_runner_writes_failed_report_when_stage_raises(tmp_path, monkeypatch):
+    cfg = compose_single_arm_config(
+        "eval", overrides=[f"gpu_release.output_dir={tmp_path}"]
+    )
+    runner = GpuReleaseRunner(cfg)
+    monkeypatch.setattr(
+        runner,
+        "contract",
+        lambda: (_ for _ in ()).throw(RuntimeError("contract failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="contract failed"):
+        runner.run("contract")
+
+    assert runner.manifest.data["stages"]["contract"]["status"] == "failed"
+    assert (tmp_path / "report.json").is_file()
+    assert "Release ready: **no**" in (tmp_path / "report.md").read_text()

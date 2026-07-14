@@ -55,6 +55,9 @@ class GpuReleaseRunner:
             return "unavailable"
 
     def _run(self, stage: str, command: list[str]) -> float:
+        for previous in reversed(self.manifest.data["commands"]):
+            if previous.get("command") == command and previous.get("status") == "passed":
+                return float(previous["duration_seconds"])
         entry = {"stage": stage, "command": command, "started_at": time.time()}
         self.manifest.data["commands"].append(entry)
         self.manifest.save()
@@ -63,7 +66,17 @@ class GpuReleaseRunner:
             self.manifest.save()
             return 0.0
         started = time.monotonic()
-        completed = subprocess.run(command, cwd=ROOT, env=os.environ.copy(), check=False)
+        try:
+            completed = subprocess.run(
+                command, cwd=ROOT, env=os.environ.copy(), check=False
+            )
+        except KeyboardInterrupt:
+            entry.update(
+                status="interrupted",
+                duration_seconds=time.monotonic() - started,
+            )
+            self.manifest.save()
+            raise
         duration = time.monotonic() - started
         entry.update(
             status="passed" if completed.returncode == 0 else "failed",
@@ -89,6 +102,12 @@ class GpuReleaseRunner:
                 "scripts/test_single_arm_insert_mjx.py",
             ],
             [sys.executable, "scripts/test_insertjoco_contract.py"],
+            [
+                sys.executable,
+                "scripts/validate_single_arm_insert_backend_contract.py",
+                "--output",
+                str(self.output_dir / "contract" / "cpu_gpu_differential.json"),
+            ],
         ]
         for command in commands:
             self._run("contract", command)
@@ -96,6 +115,9 @@ class GpuReleaseRunner:
             "contract",
             status="planned" if self.options.dry_run else "passed",
             commands=len(commands),
+            differential_evidence=str(
+                self.output_dir / "contract" / "cpu_gpu_differential.json"
+            ),
         )
 
     def _train_command(
@@ -120,6 +142,10 @@ class GpuReleaseRunner:
             f"wandb.mode={'offline' if services else 'disabled'}",
         ]
         if backend == "cpu":
+            if not services:
+                common.append(
+                    f"training.num_envs={int(self.options.benchmark.cpu_num_envs)}"
+                )
             return [sys.executable, "scripts/train_single_arm_insert_sb3.py", *common]
         launcher = (
             [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={devices}"]
@@ -314,53 +340,183 @@ class GpuReleaseRunner:
         if not decision["passed"]:
             raise RuntimeError(f"{stage} quality gate failed")
 
+    @staticmethod
+    def _benchmark_metrics(path: Path, warmup_iterations: int) -> dict[str, float | int]:
+        if not path.is_file():
+            return {"iterations": 0, "measured_seconds": 0.0, "steps": 0, "steps_per_second": 0.0}
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        rows = rows[int(warmup_iterations) :]
+        measured_seconds = 0.0
+        measured_steps = 0.0
+        for row in rows:
+            duration = float(
+                row.get(
+                    "performance/iteration_seconds",
+                    float(row.get("performance/collection_seconds", 0.0))
+                    + float(row.get("performance/learning_seconds", 0.0)),
+                )
+            )
+            throughput = float(row["performance/throughput_steps_per_second"])
+            measured_seconds += duration
+            measured_steps += throughput * duration
+        return {
+            "iterations": len(rows),
+            "measured_seconds": measured_seconds,
+            "steps": int(round(measured_steps)),
+            "steps_per_second": (
+                measured_steps / measured_seconds if measured_seconds > 0.0 else 0.0
+            ),
+        }
+
+    def _benchmark_repeat(
+        self,
+        *,
+        label: str,
+        backend: str,
+        devices: int,
+        seed: int,
+        repeat: int,
+    ) -> dict[str, float | int]:
+        run_dir = self.output_dir / "benchmark" / label / f"repeat_{repeat}"
+        metrics_path = run_dir / "training_metrics.jsonl"
+        warmup = int(self.options.benchmark.warmup_iterations)
+        required_seconds = float(self.options.benchmark.measured_seconds)
+        num_envs = (
+            int(self.options.benchmark.cpu_num_envs)
+            if backend == "cpu"
+            else int(self.options.benchmark.gpu_num_envs_per_device) * devices
+        )
+        rollout_size = num_envs * int(self.cfg.algorithm.n_steps)
+        target_iterations = warmup + 4
+        measurements = self._benchmark_metrics(metrics_path, warmup)
+        for _ in range(6):
+            if float(measurements["measured_seconds"]) >= required_seconds:
+                return measurements
+            observed_iterations = int(measurements["iterations"])
+            observed_seconds = float(measurements["measured_seconds"])
+            if observed_iterations > 0 and observed_seconds > 0.0:
+                seconds_per_iteration = observed_seconds / observed_iterations
+                missing = required_seconds - observed_seconds
+                target_iterations = max(
+                    target_iterations + 1,
+                    warmup
+                    + observed_iterations
+                    + math.ceil(missing / seconds_per_iteration)
+                    + 1,
+                )
+            timesteps = target_iterations * rollout_size
+            has_checkpoint = (
+                (run_dir / "model.zip").is_file()
+                if backend == "cpu"
+                else any(run_dir.glob("model_*.pt"))
+            )
+            self._run(
+                "benchmark",
+                self._train_command(
+                    backend=backend,
+                    seed=seed,
+                    timesteps=timesteps,
+                    run_dir=run_dir,
+                    resume=has_checkpoint,
+                    devices=devices,
+                    services=False,
+                    gpu_envs_per_device=(
+                        int(self.options.benchmark.gpu_num_envs_per_device)
+                        if backend == "gpu"
+                        else None
+                    ),
+                ),
+            )
+            if self.options.dry_run:
+                return measurements
+            measurements = self._benchmark_metrics(metrics_path, warmup)
+        raise RuntimeError(
+            f"{label} repeat {repeat} did not accumulate {required_seconds:g}s "
+            "of post-warmup core timing"
+        )
+
     def benchmark(self) -> None:
+        if self.manifest.data["stages"].get("benchmark", {}).get("status") == "passed":
+            return
         full = self.manifest.data["stages"].get("full", {})
         allowed_full_status = {"passed", "planned"} if self.options.dry_run else {"passed"}
         if full.get("status") not in allowed_full_status:
             raise RuntimeError("Benchmark requires a completed full stage")
-        cpu_durations = full["durations"]["cpu"]
-        gpu_four_durations = full["durations"]["gpu"]
-        gpu_one_durations = []
-        for repeat, seed in enumerate(self.options.seeds):
-            run_dir = self.output_dir / "benchmark" / "gpu_one" / f"repeat_{repeat}"
-            gpu_one_durations.append(
-                self._run(
-                    "benchmark",
-                    self._train_command(
-                        backend="gpu",
-                        seed=seed,
-                        timesteps=int(self.options.full_timesteps),
-                        run_dir=run_dir,
-                        resume=False,
-                        devices=1,
-                        services=False,
-                        gpu_envs_per_device=int(
-                            self.options.benchmark.gpu_num_envs_per_device
-                        ),
-                    ),
+        quick = self.manifest.data["stages"].get("quick", {})
+        if quick.get("status") not in allowed_full_status:
+            raise RuntimeError("Benchmark requires a completed quick stage")
+        repeat_count = int(self.options.benchmark.repeats)
+        seeds = list(self.options.seeds)
+        core: dict[str, list[dict[str, float | int]]] = {
+            "cpu": [],
+            "gpu_one": [],
+            "gpu_four": [],
+        }
+        variants = (
+            ("cpu", "cpu", 1),
+            ("gpu_one", "gpu", 1),
+            ("gpu_four", "gpu", 4),
+        )
+        for repeat in range(repeat_count):
+            for label, backend, devices in variants:
+                core[label].append(
+                    self._benchmark_repeat(
+                        label=label,
+                        backend=backend,
+                        devices=devices,
+                        seed=int(seeds[repeat % len(seeds)]),
+                        repeat=repeat,
+                    )
                 )
-            )
         if self.options.dry_run:
-            self.manifest.record("benchmark", status="planned")
+            self.manifest.record("benchmark", status="planned", core=core)
             return
-        if min(cpu_durations + gpu_four_durations + gpu_one_durations) < int(
-            self.options.benchmark.measured_seconds
-        ):
-            raise RuntimeError("A benchmark repeat was shorter than measured_seconds")
-        steps = float(self.options.full_timesteps)
-        decision = speed_gate(
-            cpu=steps / statistics.median(cpu_durations),
-            gpu_one=steps / statistics.median(gpu_one_durations),
-            gpu_four=steps / statistics.median(gpu_four_durations),
+        required_seconds = float(self.options.benchmark.measured_seconds)
+        core_complete = all(
+            float(result["measured_seconds"]) >= required_seconds
+            for results in core.values()
+            for result in results
+        )
+        core_throughput = {
+            label: statistics.median(
+                float(result["steps_per_second"]) for result in results
+            )
+            for label, results in core.items()
+        }
+        steps = float(full["effective_timesteps"])
+        full_service_durations = {
+            backend: [
+                float(quick["durations"][backend][index])
+                + float(full["durations"][backend][index])
+                for index in range(len(full["durations"][backend]))
+            ]
+            for backend in ("cpu", "gpu")
+        }
+        full_service = speed_gate(
+            cpu=steps / statistics.median(full_service_durations["cpu"]),
+            gpu_one=core_throughput["gpu_one"],
+            gpu_four=steps / statistics.median(full_service_durations["gpu"]),
             minimum=float(self.options.benchmark.four_gpu_full_service_min_speedup),
         )
+        decision = {
+            "passed": core_complete and bool(full_service["passed"]),
+            "core_timing_complete": core_complete,
+            "core_steps_per_second": core_throughput,
+            "full_service": full_service,
+        }
         self.manifest.record(
             "benchmark",
             status="passed" if decision["passed"] else "failed",
             decision=decision,
-            durations={"cpu": cpu_durations, "gpu_one": gpu_one_durations, "gpu_four": gpu_four_durations},
+            core=core,
+            full_service_durations=full_service_durations,
         )
+        if not decision["passed"]:
+            raise RuntimeError("benchmark speed gate failed")
 
     def report(self) -> None:
         report = render_release_report(self.manifest.data)
@@ -371,15 +527,34 @@ class GpuReleaseRunner:
         )
 
     def run(self, stage: str) -> None:
-        if stage in {"contract", "all"}:
-            self.contract()
-        if stage in {"quick", "all"}:
-            self.training_stage("quick", int(self.options.quick_timesteps), resume=False)
-        if stage in {"full", "all"}:
-            self.training_stage("full", int(self.options.full_timesteps), resume=True)
-        if stage in {"benchmark", "all"}:
-            self.benchmark()
-        if stage in {"report", "all"}:
+        stages = (
+            ("contract", self.contract),
+            (
+                "quick",
+                lambda: self.training_stage(
+                    "quick", int(self.options.quick_timesteps), resume=False
+                ),
+            ),
+            (
+                "full",
+                lambda: self.training_stage(
+                    "full", int(self.options.full_timesteps), resume=True
+                ),
+            ),
+            ("benchmark", self.benchmark),
+        )
+        try:
+            for name, operation in stages:
+                if stage not in {name, "all"}:
+                    continue
+                try:
+                    operation()
+                except BaseException as exc:
+                    current = self.manifest.data["stages"].get(name, {})
+                    if current.get("status") != "failed":
+                        self.manifest.record(name, status="failed", error=repr(exc))
+                    raise
+        finally:
             self.report()
 
 

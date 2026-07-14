@@ -63,7 +63,7 @@ def build_rsl_rl_config(cfg: DictConfig) -> dict:
             "actor_hidden_dims": [int(value) for value in cfg.policy.actor_layers],
             "critic_hidden_dims": [int(value) for value in cfg.policy.critic_layers],
             "init_noise_std": math.exp(float(cfg.policy.log_std_init)),
-            "noise_std_type": "scalar",
+            "noise_std_type": "log",
             "state_dependent_std": False,
             "rnn_type": "lstm",
             "rnn_hidden_dim": int(cfg.policy.recurrent.hidden_size),

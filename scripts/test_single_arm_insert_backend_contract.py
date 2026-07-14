@@ -23,6 +23,7 @@ from dexjoco.sim.single_arm_insert_contract import (  # noqa: E402
     POSITION_BOUNDS,
     POSITION_THRESHOLD,
     ROTATION_THRESHOLD,
+    RESET_TASK_PROP_GAINS,
     build_task_contract,
     max_contact_penetration,
     operational_space_torque,
@@ -187,6 +188,7 @@ def test_operational_space_equation_has_matching_numpy_and_jax_semantics():
 
 def test_release_reset_settles_gripper_for_a_quarter_second():
     assert reset_settle_steps(0.002) == 125
+    np.testing.assert_allclose(RESET_TASK_PROP_GAINS, [300.0] * 3 + [20.0] * 3)
 
 
 def test_cpu_release_imports_backend_neutral_contract_constants():

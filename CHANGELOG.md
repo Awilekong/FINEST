@@ -24,6 +24,9 @@
 - CPU MuJoCo/SB3 继续作为默认 release 路径；GPU checkpoint 与 SB3 checkpoint 明确不兼容。
 - GPU 物理 profile 强制使用 Warp、关闭不支持的 noslip solver，并为精细插孔接触使用独立软接触和容量配置。
 - GPU active-release 行为对齐 opspace controller、reset settling、gripper、观测、奖励和 tail-safe termination；未支持的视觉/动力学随机化改为显式拒绝。
+- GPU PPO 改用 log-standard-deviation 参数化，兼容读取旧 scalar-std checkpoint；checkpoint 恢复显式 global steps 与异步视频队列状态。
+- GPU 接触容量提高到 `naconmax=1024` / `naccdmax=256`，避免 release profile 在随机 rollout 中截断碰撞候选。
+- release contract 改为真实 CPU/A100 固定轨迹差分，benchmark 改为独立 CPU/1GPU/4GPU 三次五分钟 core timing，并以 quick+full 完整服务墙钟执行 5x 判定。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
 - 单臂 SB3 训练从 TensorBoard 迁移到 WandB，默认使用 offline 模式并记录周期评估汇总指标。
