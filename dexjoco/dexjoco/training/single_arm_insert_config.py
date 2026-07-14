@@ -465,6 +465,7 @@ class GpuReleaseOptions:
     full_timesteps: int = 30_000_000
     evaluation_episodes: int = 256
     evaluation_seed: int = 300_000
+    quality_gpu_num_envs_per_device: int = 1024
     dry_run: bool = False
     quality: GpuReleaseQualityGates = field(default_factory=GpuReleaseQualityGates)
     benchmark: GpuReleaseBenchmarkOptions = field(
@@ -695,6 +696,8 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError("gpu_release timestep stages must be positive and ordered")
         if int(release.evaluation_episodes) <= 0:
             raise ValueError("gpu_release.evaluation_episodes must be positive")
+        if int(release.quality_gpu_num_envs_per_device) <= 0:
+            raise ValueError("gpu_release.quality_gpu_num_envs_per_device must be positive")
         if int(release.quality.bootstrap_resamples) <= 0:
             raise ValueError("gpu_release.quality.bootstrap_resamples must be positive")
         if not 0.0 < float(release.quality.confidence) < 1.0:

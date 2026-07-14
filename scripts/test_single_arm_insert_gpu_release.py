@@ -53,6 +53,7 @@ def test_release_yaml_fixes_three_seed_staged_and_benchmark_contract():
     assert cfg.gpu_release.quick_timesteps == 3_000_000
     assert cfg.gpu_release.full_timesteps == 30_000_000
     assert cfg.gpu_release.evaluation_episodes == 256
+    assert cfg.gpu_release.quality_gpu_num_envs_per_device == 1024
     assert list(cfg.gpu_release.benchmark.gpu_device_counts) == [1, 4]
     assert cfg.gpu_release.benchmark.measured_seconds == 300
     assert cfg.gpu_release.benchmark.repeats == 3

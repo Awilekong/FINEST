@@ -80,6 +80,7 @@ gpu_release:
   full_timesteps: 30000000
   evaluation_episodes: 256
   evaluation_seed: 300000
+  quality_gpu_num_envs_per_device: 1024
   dry_run: false
   quality:
     quick_success_gap_percentage_points: 15.0

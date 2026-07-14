@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -107,6 +108,7 @@ class GpuReleaseRunner:
         resume: bool,
         devices: int = 4,
         services: bool = True,
+        gpu_envs_per_device: int | None = None,
     ) -> list[str]:
         common = [
             f"training.seed={seed}",
@@ -129,6 +131,8 @@ class GpuReleaseRunner:
             "scripts/train_single_arm_insert_rsl_rl.py",
             "simulation.backend=mjx_warp",
             f"simulation.gpu.num_devices={devices}",
+            "simulation.gpu.num_envs_per_device="
+            f"{gpu_envs_per_device or self.options.quality_gpu_num_envs_per_device}",
             *common,
         ]
 
@@ -230,6 +234,12 @@ class GpuReleaseRunner:
     def training_stage(self, stage: str, timesteps: int, *, resume: bool) -> None:
         if self.manifest.data["stages"].get(stage, {}).get("status") == "passed":
             return
+        gpu_rollout = (
+            int(self.options.quality_gpu_num_envs_per_device)
+            * 4
+            * 128
+        )
+        effective_timesteps = math.ceil(timesteps / gpu_rollout) * gpu_rollout
         durations: dict[str, list[float]] = {"cpu": [], "gpu": []}
         for backend in ("cpu", "gpu"):
             for seed in self.options.seeds:
@@ -240,7 +250,7 @@ class GpuReleaseRunner:
                         self._train_command(
                             backend=backend,
                             seed=seed,
-                            timesteps=timesteps,
+                            timesteps=effective_timesteps,
                             run_dir=run_dir,
                             resume=resume,
                         ),
@@ -249,7 +259,13 @@ class GpuReleaseRunner:
                 for command in self._evaluate_commands(stage, backend, seed, run_dir):
                     self._run(stage, command)
         if self.options.dry_run:
-            self.manifest.record(stage, status="planned", durations=durations)
+            self.manifest.record(
+                stage,
+                status="planned",
+                requested_timesteps=timesteps,
+                effective_timesteps=effective_timesteps,
+                durations=durations,
+            )
             return
         records = self._collect_records(stage)
         self._inventory_artifacts()
@@ -290,6 +306,8 @@ class GpuReleaseRunner:
         self.manifest.record(
             stage,
             status="passed" if decision["passed"] else "failed",
+            requested_timesteps=timesteps,
+            effective_timesteps=effective_timesteps,
             decision=decision,
             durations=durations,
         )
@@ -317,6 +335,9 @@ class GpuReleaseRunner:
                         resume=False,
                         devices=1,
                         services=False,
+                        gpu_envs_per_device=int(
+                            self.options.benchmark.gpu_num_envs_per_device
+                        ),
                     ),
                 )
             )
