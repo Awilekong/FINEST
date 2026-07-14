@@ -8,6 +8,10 @@
 
 ### 新增
 
+- 增加可配置的 `mujoco_cpu` / `mjx_warp` 仿真后端、统一训练入口，以及 MuJoCo Playground + MJX-Warp 单臂插孔环境。
+- 增加 RSL-RL recurrent/asymmetric 单卡和多卡训练、`.pt` checkpoint 续训、GPU 批量评估和 host-rendered 视频。
+- 增加带观测归一化与显式 LSTM 状态的 TorchScript actor 导出，以及现有 CPU MuJoCo 环境中的统计交叉验证。
+- 增加经过 A100 smoke test 和依赖解析验证的独立 GPU 环境清单。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。
 - 增加可配置的 reset、视觉、动力学随机化，以及按观测分组的回合级偏差和逐步噪声。
 - 单臂评估视频增加真实/观测孔位 MuJoCo 标记，以及归一化后六维 actor 腕力输入曲线。
@@ -15,6 +19,8 @@
 
 ### 变更
 
+- CPU MuJoCo/SB3 继续作为默认 release 路径；GPU checkpoint 与 SB3 checkpoint 明确不兼容。
+- GPU 物理 profile 强制使用 Warp、关闭不支持的 noslip solver，并为精细插孔接触使用独立软接触和容量配置。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
 - 单臂 SB3 训练从 TensorBoard 迁移到 WandB，默认使用 offline 模式并记录周期评估汇总指标。
@@ -24,5 +30,6 @@
 
 ### 文档
 
+- 增加单臂 GPU 仿真训练、评估、CPU 交叉验证、release 检查表和 5x benchmark 门槛说明。
 - 建立协作流程文档、合并请求模板、代码负责人配置、提交信息规范和更新日志规范。
 - 统一协作文档、提交信息示例、合并请求模板和更新日志为中文表达。

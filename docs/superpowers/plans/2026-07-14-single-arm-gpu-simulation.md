@@ -99,9 +99,9 @@
 - Modify: `README.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Document environment creation, one-line backend switching, single/four-GPU commands, resume/evaluation, checkpoint incompatibility, first-compile cost, Warp-only/no-noslip constraints, and the 5x go/no-go benchmark.
-- [ ] Add a release checklist describing GPU primary evaluation plus CPU statistical verification (GPU ≥256 episodes, CPU ≥20, success gap ≤10 percentage points).
-- [ ] Verify every documented command has a corresponding parser/config field and commit with `文档(GPU): 添加仿真训练与评估指南`.
+- [x] Document environment creation, one-line backend switching, single/four-GPU commands, resume/evaluation, checkpoint incompatibility, first-compile cost, Warp-only/no-noslip constraints, and the 5x go/no-go benchmark.
+- [x] Add a release checklist describing GPU primary evaluation plus CPU statistical verification (GPU ≥256 episodes, CPU ≥20, success gap ≤10 percentage points).
+- [x] Verify every documented command has a corresponding parser/config field and commit with `文档(GPU): 添加仿真训练与评估指南`.
 
 ### Task 8: Final verification and benchmark gate
 
