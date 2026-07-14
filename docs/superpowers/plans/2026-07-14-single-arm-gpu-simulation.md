@@ -6,7 +6,7 @@
 
 **Architecture:** `simulation.backend` is the public switch. `mujoco_cpu` dispatches to the unchanged SB3 workflow; `mjx_warp` builds a pure-JAX MuJoCo Playground environment and wraps it for RSL-RL through DLPack. GPU checkpoints are native RSL-RL `.pt` artifacts and intentionally do not interoperate with SB3 `.zip` checkpoints.
 
-**Tech Stack:** Hydra/OmegaConf, MuJoCo 3.6, MuJoCo Playground 0.2, MJX-Warp, JAX CUDA 12, Warp 1.11, PyTorch, RSL-RL 3.2, pytest.
+**Tech Stack:** Hydra/OmegaConf, MuJoCo 3.6, MuJoCo Playground 0.2, MJX-Warp, JAX CUDA 12, Warp 1.12.1, PyTorch, RSL-RL 3.2, pytest.
 
 ---
 
@@ -86,11 +86,11 @@
 - Modify: `dexjoco/pyproject.toml`
 - Test: `scripts/test_single_arm_insert_gpu_dependencies.py`
 
-- [ ] Write a failing manifest test asserting exact compatible pins and a CPU-only base install.
-- [ ] Run it and confirm the GPU manifest/extra is absent.
-- [ ] Add a GPU conda environment and optional dependency extra pinned to Playground 0.2, MuJoCo/MJX 3.6, Warp 1.11, JAX CUDA 12, and RSL-RL 3.2.
-- [ ] Run manifest tests and `conda env create --dry-run` or the available dependency resolver.
-- [ ] Commit with `构建(依赖): 添加GPU训练锁定环境`.
+- [x] Write a failing manifest test asserting exact compatible pins and a CPU-only base install.
+- [x] Run it and confirm the GPU manifest/extra is absent.
+- [x] Add a GPU conda environment and optional dependency extra pinned to Playground 0.2, MuJoCo/MJX 3.6, Warp 1.12.1, JAX CUDA 12, and RSL-RL 3.2.
+- [x] Run manifest tests and `conda env create --dry-run` or the available dependency resolver.
+- [x] Commit with `构建(依赖): 添加GPU训练锁定环境`.
 
 ### Task 7: Documentation and release contract
 
