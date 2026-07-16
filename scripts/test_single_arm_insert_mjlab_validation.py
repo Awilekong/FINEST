@@ -111,12 +111,17 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     assert baseline != config_fingerprint(config, world_size=4)
 
 
-def test_pre_v2_fingerprint_remains_resume_compatible() -> None:
+def test_pre_v3_fingerprints_are_not_resume_compatible() -> None:
     config = _config()
-    expected = {
+    unsafe_fingerprints = {
+        # v1 compatibility fingerprint.
         "8c74a08b6c13250ab14f1a0072fc2babc51e3376b1cccf2a3aab02ff1fe37b0d",
+        # v2 four-GPU/256-env contract used by the collision-unsafe run.
+        "66b317feaea814e7ff5e0bb5d2f8c2da25c8305320cc8a90ca0371dac2824634",
     }
-    assert expected <= compatible_config_fingerprints(config, world_size=4)
+    compatible = compatible_config_fingerprints(config, world_size=4)
+    assert compatible == {config_fingerprint(config, world_size=4)}
+    assert unsafe_fingerprints.isdisjoint(compatible)
 
 
 def test_gpu_video_resolves_entity_prefixed_camera_aliases() -> None:

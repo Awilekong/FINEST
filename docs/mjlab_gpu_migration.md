@@ -227,8 +227,11 @@ python scripts/train_single_arm_insert_mjlab.py \
 
 恢复前会校验源 run metadata。任务、agent recipe、每卡环境数或 GPU 数任一变化都会拒绝。
 `max_iterations` 表示整个 run 的总迭代上限，resume 不会再额外执行同样数量。旧 Playground、
-旧的实验性 custom PPO 和 CPU/SB3 checkpoint 均不兼容，也不应恢复；本次 schema 收口前由
-当前 task-calibrated recipe 生成的 run 可继续读取、评估、渲染和恢复。
+旧的实验性 custom PPO 和 CPU/SB3 checkpoint 均不兼容，也不应恢复。v3 之前的 MJLab run
+使用了不安全的静态 `body_pos/body_quat` 随机化，渲染位姿与 GPU 碰撞位姿可能不一致，因此
+只能用于离线诊断，不能恢复训练、参与 checkpoint 选择或作为有效成功率基线。v3 将 table 和
+socket 建模为固定基座 mocap body，并通过每个 world 独立的 `mjData.mocap_pos/mocap_quat`
+更新随机位姿；CPU XML、任务随机化分布、控制器、动作、观测与 reward 合同均保持不变。
 
 ## 验证
 

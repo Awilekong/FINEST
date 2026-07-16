@@ -145,6 +145,13 @@ class SingleArmInsertState:
             mujoco.mjtObj.mjOBJ_BODY, "industreal_tray_insert_round_peg_8mm"
         )
         self.table_body_id = self._id(mujoco.mjtObj.mjOBJ_BODY, "table")
+        self.socket_mocap_id = int(self.model.body_mocapid[self.socket_body_id])
+        self.table_mocap_id = int(self.model.body_mocapid[self.table_body_id])
+        if self.socket_mocap_id < 0 or self.table_mocap_id < 0:
+            raise RuntimeError(
+                "MJLab socket and table must be mocap bodies so randomized "
+                "poses update GPU collision geometry"
+            )
         hand_body_ids = {
             self._id(mujoco.mjtObj.mjOBJ_BODY, name)
             for name in ("panda_hand", "left_finger", "right_finger")
@@ -245,6 +252,7 @@ class SingleArmInsertState:
             )
 
         self.table_pos0 = tensor(self.model.body_pos[self.table_body_id]).clone()
+        self.table_quat0 = tensor(self.model.body_quat[self.table_body_id]).clone()
         self.socket_pos0 = tensor(self.model.body_pos[self.socket_body_id]).clone()
         self.socket_quat0 = tensor(self.model.body_quat[self.socket_body_id]).clone()
         self.peg_mass_xml = float(self.model.body_mass[self.peg_body_id])
@@ -406,7 +414,10 @@ class SingleArmInsertState:
         else:
             delta_h = torch.zeros(n, device=self.device)
         self.delta_h[env_ids] = delta_h
-        self.gpu_model.body_pos[env_ids, self.table_body_id, 2] = self.table_pos0[2] + delta_h
+        table_pos = self.table_pos0.repeat(n, 1)
+        table_pos[:, 2] += delta_h
+        self.data.mocap_pos[env_ids, self.table_mocap_id] = table_pos
+        self.data.mocap_quat[env_ids, self.table_mocap_id] = self.table_quat0
         if self.table_leg_geom_ids.numel():
             self.gpu_model.geom_size[
                 env_ids[:, None], self.table_leg_geom_ids[None, :], 1
@@ -432,8 +443,8 @@ class SingleArmInsertState:
             (torch.cos(socket_yaw / 2), zeros, zeros, torch.sin(socket_yaw / 2)), dim=-1
         )
         socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(n, 1))
-        self.gpu_model.body_pos[env_ids, self.socket_body_id] = socket_pos
-        self.gpu_model.body_quat[env_ids, self.socket_body_id] = socket_quat
+        self.data.mocap_pos[env_ids, self.socket_mocap_id] = socket_pos
+        self.data.mocap_quat[env_ids, self.socket_mocap_id] = socket_quat
 
         self.gpu_model.body_mass[env_ids, self.peg_body_id] = self.held_peg_mass
         self.gpu_model.body_inertia[env_ids, self.peg_body_id] = self.held_peg_inertia

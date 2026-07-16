@@ -13,7 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v2"
+TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
 EFFECTIVE_MINIBATCH_SIZE = 512
@@ -274,34 +274,8 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
 def compatible_config_fingerprints(
     config: Mapping[str, Any], *, world_size: int
 ) -> set[str]:
-    """Return current and behavior-equivalent pre-v2 run fingerprints."""
-    plan = derive_training_plan(config, world_size=world_size)
-    legacy_environment = copy.deepcopy(dict(config["environment"]))
-    legacy_environment.update(
-        {
-            "task_id": "bimanual_assembly_single",
-            "cameras": ["front"],
-            "physics_profile": "soft_contact",
-            "mjlab": {
-                "compatibility_profile": "soft_contact_mjlab_v1",
-                "unsupported_feature_policy": "calibrated",
-            },
-        }
-    )
-    legacy_stable = {
-        "task": {
-            "environment": legacy_environment,
-            "policy": copy.deepcopy(POLICY_CONTRACT),
-        },
-        "agent": task_calibrated_agent_contract(plan),
-        "num_envs_per_gpu": int(config["runtime"]["num_envs_per_gpu"]),
-        "world_size": int(world_size),
-    }
-    payload = json.dumps(legacy_stable, sort_keys=True, separators=(",", ":"))
-    return {
-        config_fingerprint(config, world_size=world_size),
-        hashlib.sha256(payload.encode("utf-8")).hexdigest(),
-    }
+    """Return resumable fingerprints for the collision-safe task contract."""
+    return {config_fingerprint(config, world_size=world_size)}
 
 
 def task_calibrated_agent_contract(

@@ -40,6 +40,13 @@ _XML_PATH = (
 
 def _task_spec() -> mujoco.MjSpec:
     spec = mujoco.MjSpec.from_file(str(_XML_PATH))
+    # MuJoCo Warp initializes static geom transforms once when the GPU model is
+    # created.  Runtime writes to model.body_pos/body_quat therefore move the
+    # rendered body without moving its collision geometry.  The socket and
+    # height-randomized table are fixed-base kinematic props, so model them as
+    # mocap bodies and randomize their per-world mjData poses instead.
+    for body_name in ("industreal_tray_insert_round_peg_8mm", "table"):
+        spec.body(body_name).mocap = True
     # MuJoCo Warp does not implement the CPU XML's noslip pass.  Make the
     # task-contract override explicit before MJLab attaches the Entity, instead
     # of relying on its parent-option conflict policy.
@@ -87,8 +94,6 @@ class SingleArmInsertAction(ActionTerm):
 
 
 @requires_model_fields(
-    "body_pos",
-    "body_quat",
     "body_mass",
     "body_inertia",
     "body_gravcomp",

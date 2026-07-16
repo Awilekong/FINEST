@@ -76,6 +76,77 @@ def test_mjlab_reset_and_step_contract(gpu_env) -> None:
     assert float(state.processed_wrist_wrench.abs().max()) > 1.0e-7
 
 
+def test_randomized_mocap_props_keep_gpu_collision_geometry_in_sync(gpu_env) -> None:
+    import mujoco
+    import torch
+
+    gpu_env.reset()
+    state = gpu_env.forcebench_state
+    assert state.socket_mocap_id >= 0
+    assert state.table_mocap_id >= 0
+
+    torch.testing.assert_close(
+        state.data.mocap_pos[:, state.socket_mocap_id],
+        state.data.xpos[:, state.socket_body_id],
+    )
+    torch.testing.assert_close(
+        state.data.mocap_pos[:, state.table_mocap_id],
+        state.data.xpos[:, state.table_body_id],
+    )
+    torch.testing.assert_close(
+        state.gpu_model.body_pos[:, state.socket_body_id],
+        state.socket_pos0.unsqueeze(0),
+    )
+    torch.testing.assert_close(
+        state.gpu_model.body_pos[:, state.table_body_id],
+        state.table_pos0.unsqueeze(0),
+    )
+
+    # Reproduce the pose that previously passed through a randomized socket:
+    # the peg center is 1.64 mm off-axis while radial clearance is only 0.8 mm.
+    local_delta = torch.tensor(
+        [0.0, 0.00164, 0.00122], device=state.device
+    ).expand(gpu_env.num_envs, -1)
+    socket_rot = state.data.xmat[:, state.socket_body_id]
+    peg_pos = state.data.xpos[:, state.socket_body_id] + torch.bmm(
+        socket_rot, local_delta.unsqueeze(-1)
+    ).squeeze(-1)
+    state.data.qpos[:, state.peg_qpos_adr : state.peg_qpos_adr + 3] = peg_pos
+    state.data.qpos[:, state.peg_qpos_adr + 3 : state.peg_qpos_adr + 7] = (
+        state.data.xquat[:, state.socket_body_id]
+    )
+    state.data.qvel[:, state.peg_qvel_adr : state.peg_qvel_adr + 6] = 0.0
+    gpu_env.sim.forward()
+
+    assert bool(torch.all(state.success()))
+    penetration = state.max_penetration(
+        state._peg_geom_mask, state._socket_geom_mask
+    )
+    assert float(penetration.min()) > 5.0e-4
+
+    # The table is randomized through the same supported mocap path.  Put the
+    # peg cylinder 1 mm into its top surface and require contact in every world.
+    gpu_env.reset()
+    table_geom_id = state._id(mujoco.mjtObj.mjOBJ_GEOM, "table_collision")
+    table_mask = torch.as_tensor(
+        [int(body_id) == state.table_body_id for body_id in state.model.geom_bodyid],
+        device=state.device,
+        dtype=torch.bool,
+    )
+    table_center = state.data.geom_xpos[:, table_geom_id]
+    table_half_height = state.gpu_model.geom_size[:, table_geom_id, 2]
+    peg_pos = table_center.clone()
+    peg_pos[:, 2] += table_half_height - 0.0045 - 0.001
+    state.data.qpos[:, state.peg_qpos_adr : state.peg_qpos_adr + 3] = peg_pos
+    state.data.qpos[:, state.peg_qpos_adr + 3 : state.peg_qpos_adr + 7] = torch.tensor(
+        [1.0, 0.0, 0.0, 0.0], device=state.device
+    )
+    state.data.qvel[:, state.peg_qvel_adr : state.peg_qvel_adr + 6] = 0.0
+    gpu_env.sim.forward()
+    table_penetration = state.max_penetration(state._peg_geom_mask, table_mask)
+    assert float(table_penetration.min()) > 5.0e-4
+
+
 def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     import torch
 
