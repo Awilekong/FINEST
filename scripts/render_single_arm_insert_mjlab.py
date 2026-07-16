@@ -16,7 +16,14 @@ from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
 from omegaconf import DictConfig
 
-from dexjoco.training.mjlab.config import resolved_config, task_config
+from dexjoco.training.mjlab.config import (
+    TASK_EPISODE_STEPS,
+    VIDEO_DEVICE,
+    VIDEO_EPISODES,
+    VIDEO_SEED,
+    resolved_config,
+    task_config,
+)
 from dexjoco.training.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
@@ -190,30 +197,31 @@ def render_checkpoint(
 
 
 def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    run = config["run"]
     options = config["video"]
-    if not options["run_dir"]:
-        raise ValueError("video.run_dir must point to an MJLab training run")
-    run_dir = Path(str(options["run_dir"])).expanduser().resolve()
+    if not run["dir"]:
+        raise ValueError("run.dir must point to an MJLab training run")
+    run_dir = Path(str(run["dir"])).expanduser().resolve()
     checkpoint = _resolve_checkpoint(
         run_dir,
-        None if options["checkpoint"] is None else str(options["checkpoint"]),
+        None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
     params = _load_training_params(run_dir)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
-        Path(str(options["output_dir"])).expanduser().resolve()
-        if options["output_dir"]
+        Path(str(run["output_dir"])).expanduser().resolve()
+        if run["output_dir"]
         else run_dir / "gpu_videos" / f"step_{checkpoint_step:09d}"
     )
     return render_checkpoint(
         run_dir=run_dir,
         checkpoint=checkpoint,
         output_dir=output_dir,
-        episodes=int(options["episodes"]),
-        max_steps=int(options["max_steps"]),
+        episodes=VIDEO_EPISODES,
+        max_steps=TASK_EPISODE_STEPS,
         cameras=[str(value) for value in options["cameras"]],
-        seed=int(options["seed"]),
-        device=str(options["device"]),
+        seed=VIDEO_SEED,
+        device=VIDEO_DEVICE,
         width=int(options["width"]),
         height=int(options["height"]),
     )

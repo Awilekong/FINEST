@@ -1,25 +1,11 @@
-defaults:
-  - environment
-  - _self_
-
+run:
+  dir: ""
+  checkpoint: null
+  output_dir: null
 evaluation:
-  run_dir: ""
-  checkpoint: null
-  output_dir: null
   episodes: 1024
-  num_envs: 256
-  max_steps: 500
-  seed: 100000
-  device: cuda:0
 video:
-  run_dir: ""
-  checkpoint: null
-  output_dir: null
-  episodes: 1
-  max_steps: 500
   cameras: [front, wrist]
-  seed: 200000
-  device: cuda:0
   width: 320
   height: 240
 

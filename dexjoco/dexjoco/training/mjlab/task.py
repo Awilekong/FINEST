@@ -12,6 +12,8 @@ from mjlab.tasks.registry import list_tasks, register_mjlab_task
 
 from dexjoco.training.mjlab.config import (
     TASK_ID,
+    WANDB_PROJECT,
+    WANDB_TAGS,
     derive_training_plan,
     task_config,
 )
@@ -50,6 +52,7 @@ def make_runner_cfg(
     if max_iterations is None:
         max_iterations = plan.max_iterations
     logging = config["logging"]
+    resume_checkpoint = config["run"].get("resume_checkpoint")
     logger = "tensorboard" if str(logging["mode"]) == "disabled" else "wandb"
     return ForceBenchRunnerCfg(
         seed=int(config["runtime"]["seed"]),
@@ -58,15 +61,13 @@ def make_runner_cfg(
         obs_groups={"actor": ("actor",), "critic": ("critic",)},
         save_interval=4,
         experiment_name=str(config["experiment"]["name"]),
-        run_name=str(logging.get("run_name") or ""),
+        run_name="",
         logger=logger,
-        wandb_project=str(logging["project"]),
-        wandb_tags=tuple(str(tag) for tag in logging.get("tags", [])),
-        resume=bool(config["run"]["resume"]),
+        wandb_project=WANDB_PROJECT,
+        wandb_tags=WANDB_TAGS,
+        resume=resume_checkpoint is not None,
         load_checkpoint=(
-            str(config["run"]["resume_checkpoint"])
-            if config["run"].get("resume_checkpoint")
-            else "model_.*.pt"
+            str(resume_checkpoint) if resume_checkpoint else "model_.*.pt"
         ),
         clip_actions=1.0,
         upload_model=False,

@@ -15,18 +15,21 @@ import yaml
 from mjlab.rl import MjlabOnPolicyRunner
 
 from dexjoco.training.mjlab.config import (
+    EVAL_DEVICE,
     MAX_ITERATIONS,
+    TRAIN_EVAL_EPISODES,
+    TRAIN_EVAL_INTERVAL_STEPS,
+    VIDEO_CAMERAS,
+    VIDEO_DEVICE,
+    VIDEO_HEIGHT,
+    VIDEO_WIDTH,
     config_fingerprint,
 )
 from dexjoco.training.mjlab.normalization import Sb3VecNormalizeWrapper
 
 
-class _AcceptanceReached(Exception):
-    pass
-
-
 class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
-    """Stock RSL-RL runner with rank-zero evaluation and video hooks."""
+    """Task-calibrated RSL-RL runner with rank-zero evaluation and video hooks."""
 
     def __init__(
         self,
@@ -50,11 +53,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         )
         super().__init__(env, train_cfg, log_dir, device)
         self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
-        self._accepted = False
         self._evaluated_checkpoints: set[Path] = set()
         self._protect_logger_rng()
         self._log_raw_environment_rewards()
-        self._protect_distributed_acceptance_stop()
         if self.gpu_global_rank == 0 and self._run_dir is not None:
             self._initialize_run_metadata()
 
@@ -100,20 +101,6 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 torch.cuda.set_rng_state_all(cuda_states)
 
         self.logger.init_logging_writer = stable_initialize
-
-    def _protect_distributed_acceptance_stop(self) -> None:
-        """Let every rank leave together after rank zero publishes acceptance."""
-        if self.gpu_world_size <= 1 or self._run_dir is None:
-            return
-        log_iteration = self.logger.log
-        acceptance_path = self._run_dir / "acceptance.json"
-
-        def synchronized_log(*args, **kwargs) -> None:
-            log_iteration(*args, **kwargs)
-            if acceptance_path.is_file():
-                raise _AcceptanceReached
-
-        self.logger.log = synchronized_log
 
     def _initialize_run_metadata(self) -> None:
         assert self._run_dir is not None
@@ -173,18 +160,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         remaining = max(0, self._target_iterations - self.current_learning_iteration)
         if remaining == 0:
             return
-        try:
-            super().learn(
-                num_learning_iterations=remaining,
-                init_at_random_ep_len=init_at_random_ep_len,
-            )
-        except _AcceptanceReached:
-            if self.logger.writer is not None:
-                self.logger.stop_logging_writer()
-            print(
-                "[ForceBench/MJLab] acceptance target reached; training stopped cleanly",
-                flush=True,
-            )
+        super().learn(
+            num_learning_iterations=remaining,
+            init_at_random_ep_len=init_at_random_ep_len,
+        )
 
     def save(self, path: str, infos: dict | None = None) -> None:
         infos = dict(infos or {})
@@ -205,36 +184,22 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             and iteration != self._target_iterations
         ):
             return
-        screening_dir = self._run_dir / "gpu_eval" / f"iteration_{iteration:05d}"
+        evaluation_dir = self._run_dir / "gpu_eval" / f"iteration_{iteration:05d}"
         summary = self._run_evaluator(
             checkpoint=checkpoint,
-            output_dir=screening_dir,
-            episodes=int(self.forcebench_config["evaluation"]["screening_episodes"]),
+            output_dir=evaluation_dir,
         )
         global_step = self._global_step(iteration)
         summary["iteration"] = iteration
         summary["global_step"] = global_step
         self._log_evaluation(summary, iteration)
-        promoted = self._promote_best(checkpoint, screening_dir / "summary.json", summary)
+        promoted = self._promote_best(
+            checkpoint,
+            evaluation_dir / "summary.json",
+            summary,
+        )
         if promoted and bool(self.forcebench_config["video"]["enabled"]):
             self._run_video(checkpoint=checkpoint, iteration=iteration)
-        trigger = float(self.forcebench_config["evaluation"]["acceptance_trigger"])
-        if float(summary["success_rate"]) >= trigger:
-            acceptance_dir = self._run_dir / "acceptance" / f"iteration_{iteration:05d}"
-            acceptance = self._run_evaluator(
-                checkpoint=checkpoint,
-                output_dir=acceptance_dir,
-                episodes=int(
-                    self.forcebench_config["evaluation"]["acceptance_episodes"]
-                ),
-            )
-            acceptance["iteration"] = iteration
-            acceptance["global_step"] = global_step
-            if self._passes_acceptance(acceptance):
-                self._promote_accepted(checkpoint, acceptance_dir / "summary.json", acceptance)
-                self._accepted = True
-                if self.gpu_world_size == 1:
-                    raise _AcceptanceReached
 
     def _should_evaluate(self, iteration: int) -> bool:
         config = self.forcebench_config["evaluation"]
@@ -247,11 +212,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             ideal_index = float(step) / float(rollout) - 1.0
             return max(0, round(ideal_index / save_interval) * save_interval)
 
-        targets = [int(step) for step in config["milestone_steps"]]
-        periodic = int(config["periodic_interval_steps"])
-        next_step = ((targets[-1] // periodic) + 1) * periodic
         max_step = self._global_step(self._target_iterations)
-        targets.extend(range(next_step, max_step + periodic, periodic))
+        targets = range(
+            TRAIN_EVAL_INTERVAL_STEPS,
+            max_step + TRAIN_EVAL_INTERVAL_STEPS,
+            TRAIN_EVAL_INTERVAL_STEPS,
+        )
         return iteration in {checkpoint_index(step) for step in targets}
 
     def _global_step(self, iteration: int) -> int:
@@ -316,57 +282,40 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         *,
         checkpoint: Path,
         output_dir: Path,
-        episodes: int,
     ) -> dict[str, Any]:
         assert self._run_dir is not None
-        config = self.forcebench_config["evaluation"]
-        num_envs = min(int(config["num_envs"]), int(episodes))
-        for attempt in range(2):
-            command = [
-                sys.executable,
-                "scripts/eval_single_arm_insert_mjlab.py",
-                f"evaluation.run_dir={self._run_dir}",
-                f"evaluation.checkpoint={checkpoint}",
-                f"evaluation.output_dir={output_dir}",
-                f"evaluation.episodes={episodes}",
-                f"evaluation.num_envs={num_envs}",
-                f"evaluation.max_steps={int(config['max_steps'])}",
-                f"evaluation.seed={int(config['seed'])}",
-                f"evaluation.device={config['device']}",
-                f"hydra.run.dir={output_dir / 'hydra'}",
-            ]
-            try:
-                self._run_tool(
-                    label="gpu-eval",
-                    command=command,
-                    output_dir=output_dir,
-                    device=str(config["device"]),
-                )
-                return json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
-            except RuntimeError:
-                if attempt == 1:
-                    raise
-                num_envs = max(1, num_envs // 2)
-        raise AssertionError("unreachable")
+        command = [
+            sys.executable,
+            "scripts/eval_single_arm_insert_mjlab.py",
+            f"run.dir={self._run_dir}",
+            f"run.checkpoint={checkpoint}",
+            f"run.output_dir={output_dir}",
+            f"evaluation.episodes={TRAIN_EVAL_EPISODES}",
+            f"hydra.run.dir={output_dir / 'hydra'}",
+        ]
+        self._run_tool(
+            label="gpu-eval",
+            command=command,
+            output_dir=output_dir,
+            device=EVAL_DEVICE,
+        )
+        return json.loads(
+            (output_dir / "summary.json").read_text(encoding="utf-8")
+        )
 
     def _run_video(self, *, checkpoint: Path, iteration: int) -> None:
         assert self._run_dir is not None
-        config = self.forcebench_config["video"]
         output_dir = self._run_dir / "gpu_videos" / f"iteration_{iteration:05d}"
-        cameras = ",".join(str(camera) for camera in config["cameras"])
+        cameras = ",".join(VIDEO_CAMERAS)
         command = [
             sys.executable,
             "scripts/render_single_arm_insert_mjlab.py",
-            f"video.run_dir={self._run_dir}",
-            f"video.checkpoint={checkpoint}",
-            f"video.output_dir={output_dir}",
-            f"video.episodes={int(config['episodes'])}",
-            f"video.max_steps={int(config['max_steps'])}",
+            f"run.dir={self._run_dir}",
+            f"run.checkpoint={checkpoint}",
+            f"run.output_dir={output_dir}",
             f"video.cameras=[{cameras}]",
-            f"video.seed={int(config['seed']) + iteration}",
-            f"video.device={config['device']}",
-            f"video.width={int(config['width'])}",
-            f"video.height={int(config['height'])}",
+            f"video.width={VIDEO_WIDTH}",
+            f"video.height={VIDEO_HEIGHT}",
             f"hydra.run.dir={output_dir / 'hydra'}",
         ]
         try:
@@ -374,7 +323,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 label="gpu-video",
                 command=command,
                 output_dir=output_dir,
-                device=str(config["device"]),
+                device=VIDEO_DEVICE,
             )
         except RuntimeError as exc:
             print(f"[gpu-video] non-fatal failure: {exc}", flush=True)
@@ -416,31 +365,6 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         self._atomic_link(self._run_dir / "best_model.pt", checkpoint)
         self._atomic_json(metadata_path, payload)
         return True
-
-    def _passes_acceptance(self, summary: dict[str, Any]) -> bool:
-        config = self.forcebench_config["evaluation"]
-        if float(summary["success_rate"]) < float(config["acceptance_success_rate"]):
-            return False
-        if float(summary["completed_rate"]) != 1.0:
-            return False
-        return not bool(config["require_zero_invalid"]) or int(
-            summary["invalid_physics_episodes"]
-        ) == 0
-
-    def _promote_accepted(
-        self,
-        checkpoint: Path,
-        summary_path: Path,
-        summary: dict[str, Any],
-    ) -> None:
-        assert self._run_dir is not None
-        payload = {
-            **summary,
-            "checkpoint": str(checkpoint),
-            "summary": str(summary_path),
-        }
-        self._atomic_link(self._run_dir / "accepted_model.pt", checkpoint)
-        self._atomic_json(self._run_dir / "acceptance.json", payload)
 
     @staticmethod
     def _atomic_link(link: Path, target: Path) -> None:

@@ -42,9 +42,8 @@ def test_cpu_and_gpu_training_configs_are_independent() -> None:
 
     assert "mjlab" not in cpu.environment
     assert "runtime" not in cpu
-    assert gpu["environment"]["mjlab"]["compatibility_profile"] == (
-        "soft_contact_mjlab_v1"
-    )
+    assert "physics_profile" not in gpu["environment"]
+    assert "mjlab" not in gpu["environment"]
     assert "algorithm" not in gpu
     assert gpu["training"] == {"total_timesteps": 30_000_000}
 

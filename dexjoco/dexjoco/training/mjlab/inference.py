@@ -11,10 +11,9 @@ from dexjoco.training.mjlab.task import make_runner_cfg
 
 
 def latest_checkpoint(run_dir: Path) -> Path:
-    for name in ("accepted_model.pt", "best_model.pt"):
-        candidate = run_dir / name
-        if candidate.is_file():
-            return candidate.resolve()
+    best = run_dir / "best_model.pt"
+    if best.is_file():
+        return best.resolve()
     candidates = list(run_dir.glob("model_*.pt"))
     if not candidates:
         raise FileNotFoundError(f"No MJLab model_*.pt checkpoint found under {run_dir}")

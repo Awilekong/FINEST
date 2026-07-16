@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
 
 pytest.importorskip("mjlab")
 
@@ -18,13 +19,11 @@ sys.path.insert(0, str(ROOT / "dexjoco"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from dexjoco.training.mjlab.config import (
+    compatible_config_fingerprints,
     config_fingerprint,
     resolved_config,
 )
-from dexjoco.training.mjlab.runner import (
-    ForceBenchOnPolicyRunner,
-    _AcceptanceReached,
-)
+from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
 from eval_single_arm_insert_mjlab import _episode_summary
 from render_single_arm_insert_mjlab import _resolve_camera_name
 
@@ -64,21 +63,7 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
     assert summary["mean_episode_return"] == 2.0
 
 
-def test_acceptance_requires_target_completion_and_valid_physics() -> None:
-    runner = object.__new__(ForceBenchOnPolicyRunner)
-    runner.forcebench_config = {"evaluation": _config()["evaluation"]}
-    passing = {
-        "success_rate": 0.835,
-        "completed_rate": 1.0,
-        "invalid_physics_episodes": 0,
-    }
-    assert runner._passes_acceptance(passing)
-    assert not runner._passes_acceptance({**passing, "success_rate": 0.834})
-    assert not runner._passes_acceptance({**passing, "completed_rate": 0.999})
-    assert not runner._passes_acceptance({**passing, "invalid_physics_episodes": 1})
-
-
-def test_screening_schedule_aligns_with_stock_runner_checkpoint_indices() -> None:
+def test_periodic_eval_schedule_aligns_with_runner_checkpoint_indices() -> None:
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner.forcebench_config = {"evaluation": _config()["evaluation"]}
     runner.env = type("Env", (), {"num_envs": 256})()
@@ -88,8 +73,9 @@ def test_screening_schedule_aligns_with_stock_runner_checkpoint_indices() -> Non
     assert not runner._should_evaluate(0)
     assert runner._should_evaluate(8)
     assert runner._should_evaluate(16)
-    assert runner._should_evaluate(24)
+    assert runner._should_evaluate(20)
     assert not runner._should_evaluate(12)
+    assert not runner._should_evaluate(24)
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
@@ -116,6 +102,14 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     assert baseline != config_fingerprint(config, world_size=2)
     config["environment"]["reward"]["tacinsert"]["xy_dist_scale"] += 0.1
     assert baseline != config_fingerprint(config, world_size=4)
+
+
+def test_pre_v2_fingerprint_remains_resume_compatible() -> None:
+    config = _config()
+    expected = {
+        "8c74a08b6c13250ab14f1a0072fc2babc51e3376b1cccf2a3aab02ff1fe37b0d",
+    }
+    assert expected <= compatible_config_fingerprints(config, world_size=4)
 
 
 def test_gpu_video_resolves_entity_prefixed_camera_aliases() -> None:
@@ -148,21 +142,60 @@ def test_atomic_json_never_leaves_a_partial_target(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".*.tmp"))
 
 
-def test_acceptance_marker_stops_every_distributed_rank_at_log_boundary(
-    tmp_path: Path,
-) -> None:
-    calls: list[int] = []
-    runner = object.__new__(ForceBenchOnPolicyRunner)
-    runner.gpu_world_size = 4
-    runner._run_dir = tmp_path
-    runner.logger = type("Logger", (), {"log": lambda self: calls.append(1)})()
-    runner._protect_distributed_acceptance_stop()
+def test_product_yaml_contains_only_public_runtime_decisions() -> None:
+    root = ROOT / "configs" / "single_arm_insert_mjlab"
+    environment = OmegaConf.to_container(
+        OmegaConf.load(root / "environment.yaml"), resolve=True
+    )["environment"]
+    train = OmegaConf.to_container(OmegaConf.load(root / "train.yaml"), resolve=True)
+    evaluation = OmegaConf.to_container(
+        OmegaConf.load(root / "eval.yaml"), resolve=True
+    )
 
-    runner.logger.log()
-    (tmp_path / "acceptance.json").write_text("{}\n", encoding="utf-8")
-    with pytest.raises(_AcceptanceReached):
-        runner.logger.log()
-    assert calls == [1, 1]
+    assert set(environment) == {"reset_randomization", "observation_noise"}
+    assert set(train["evaluation"]) == {"enabled"}
+    assert set(train["video"]) == {"enabled"}
+    assert "environment" not in evaluation
+    assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
+    assert set(evaluation["evaluation"]) == {"episodes"}
+    forbidden = {
+        "physics_profile",
+        "screening_episodes",
+        "acceptance_episodes",
+        "acceptance_trigger",
+        "acceptance_success_rate",
+        "require_zero_invalid",
+    }
+    serialized = json.dumps({"environment": environment, "train": train})
+    assert all(key not in serialized for key in forbidden)
+
+
+def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
+    current = _config()
+    legacy = json.loads(json.dumps(current))
+    legacy["environment"].update(
+        {
+            "task_id": "bimanual_assembly_single",
+            "physics_profile": "soft_contact",
+            "cameras": ["front"],
+            "mjlab": {
+                "compatibility_profile": "soft_contact_mjlab_v1",
+                "unsupported_feature_policy": "calibrated",
+            },
+        }
+    )
+    legacy["evaluation"].update(
+        {
+            "screening_episodes": 256,
+            "acceptance_episodes": 1024,
+            "acceptance_trigger": 0.80,
+            "acceptance_success_rate": 0.835,
+            "require_zero_invalid": True,
+        }
+    )
+    canonical = resolved_config(legacy, mode="train", allow_legacy=True)
+
+    assert canonical == current
 
 
 def test_layer_norm_recurrent_model_preserves_batch_shape() -> None:

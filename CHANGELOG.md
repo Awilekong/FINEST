@@ -9,7 +9,7 @@
 ### 新增
 
 - 增加独立的单臂插孔 MJLab/MuJoCo Warp GPU 训练栈、完整 PPO 容量探测和 MJLab Conda 环境。
-- 增加 MJLab checkpoint 的 GPU 批量评估、固定验收、最佳模型提升和 GPU 前视/腕视视频。
+- 增加 MJLab checkpoint 的 GPU 批量评估、最佳模型提升和 GPU 前视/腕视视频。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。
 - 增加可配置的 reset、视觉、动力学随机化，以及按观测分组的回合级偏差和逐步噪声。
 - 单臂评估视频增加真实/观测孔位 MuJoCo 标记，以及归一化后六维 actor 腕力输入曲线。
@@ -20,7 +20,8 @@
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
 - MJLab 使用 task-calibrated recurrent PPO：保留 CPU 已验证的 128-step 时间尺度、512 有效 minibatch、4 epochs 和 PPO/GAE/normalization 语义，并按 GPU 数与每卡环境数动态派生 batch、minibatch 和 iterations。
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡、任意 GPU 列表和 `all`，不固定为四卡。
-- GPU 周期评估按成功率和回报维护 `best_model.pt`，并以固定 1,024 episodes、83.5% success、零 invalid physics 生成 `accepted_model.pt`。
+- GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
+- MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。
 - 4×A100、256 env/GPU 的 task-calibrated recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375% 均值且零 invalid physics；320/384/512 env/GPU 初始化失败，因此保留 256 为本机默认安全容量。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
