@@ -62,7 +62,7 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.critic.obs_normalization is False
     assert runner.actor.output_init_gain == pytest.approx(0.01)
     assert runner.actor.distribution_cfg["std_type"] == "log"
-    assert runner.algorithm.num_mini_batches == 4
+    assert runner.algorithm.num_mini_batches == 16
     assert runner.algorithm.num_learning_epochs == 5
     assert runner.algorithm.learning_rate == pytest.approx(3.0e-4)
     assert runner.algorithm.desired_kl == pytest.approx(0.01)
@@ -71,7 +71,7 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.algorithm.normalize_advantage_per_mini_batch is False
     assert runner.algorithm.class_name.endswith(":ForceBenchPPO")
     assert contract["algorithm"]["optimizer"] == "adam"
-    assert contract["recipe_version"] == "mjlab_rsl_ppo_v2"
+    assert contract["recipe_version"] == "mjlab_rsl_ppo_v3"
     assert isinstance(runner.logger, dict)
     assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
     assert runner.logger["global_steps_per_iteration"] == 4 * 256 * 128
@@ -87,17 +87,17 @@ def test_gpu_ids_all_and_explicit_lists_are_supported() -> None:
 
 @pytest.mark.parametrize(
     ("world_size", "effective_minibatch"),
-    [(1, 8_192), (2, 16_384), (4, 32_768), (3, 24_576)],
+    [(1, 2_048), (2, 4_096), (4, 8_192), (3, 6_144)],
 )
 def test_training_plan_adapts_to_gpu_world_size(
     world_size: int,
     effective_minibatch: int,
 ) -> None:
     plan = derive_training_plan(_gpu_config(), world_size=world_size)
-    assert plan.num_mini_batches == 4
+    assert plan.num_mini_batches == 16
     assert plan.effective_minibatch_size == effective_minibatch
     assert plan.global_batch_size == world_size * 256 * 128
-    assert plan.optimizer_steps_per_iteration == 20
+    assert plan.optimizer_steps_per_iteration == 80
     assert plan.scheduled_timesteps >= plan.target_timesteps
 
 

@@ -60,13 +60,16 @@ safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state �
 `dexjoco.training.mjlab.config` 中显式冻结。
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
-优化布局采用本机 MJLab 1.5.0 / RSL-RL 5.4.0 官方 recipe 的 4 个大 minibatch、5 epochs 和
-逐 minibatch KL 自适应；学习率上限根据本任务的两层 1024 LSTM 实验收紧：
+优化布局采用 16 个 recurrent minibatch、5 epochs 和逐 minibatch KL 自适应。MJLab 常见的
+4-minibatch 配方在本任务的 131072 全局 rollout 上会形成 32768 的有效 minibatch；受控实验在
+1179648 步仅达到 35.16%（90/256），远慢于 CPU 基线。将 minibatch 数增至 16 后，每轮仍只
+遍历数据 5 次，但有效 minibatch 降至 8192、梯度步从 20 增至 80。学习率上限根据本任务的
+两层 1024 LSTM 实验收紧：
 
 | 参数 | 值 |
 |---|---:|
 | rollout steps / env | 128 |
-| minibatches / update | 4（每个 rank 相同） |
+| minibatches / update | 16（每个 rank 相同） |
 | PPO epochs | 5 |
 | learning rate | `3e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
 | schedule / desired KL | 每个 minibatch adaptive / `0.01` |
@@ -98,14 +101,14 @@ global_batch = G × E × H
 iterations   = ceil(total_timesteps / global_batch)
 ```
 
-RSL-RL 每个 rank 将 local batch 切成固定 `K=4` 个 recurrent minibatch；梯度 all-reduce
+RSL-RL 每个 rank 将 local batch 切成固定 `K=16` 个 recurrent minibatch；梯度 all-reduce
 后一次 optimizer step 的有效样本数为：
 
 ```text
 effective_minibatch = global_batch / K
 ```
 
-每卡环境数必须能被 4 整除。扩大 world size 会扩大一次同步梯度所看到的数据量，而不会把
+每卡环境数必须能被 16 整除。扩大 world size 会扩大一次同步梯度所看到的数据量，而不会把
 每卡 minibatch 再切碎；这正是数据并行训练的语义。
 
 在 `E=256, H=128` 时：

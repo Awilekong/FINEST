@@ -14,10 +14,10 @@ from omegaconf import DictConfig, OmegaConf
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
-TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v2"
+TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v3"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
-NUM_MINI_BATCHES = 4
+NUM_MINI_BATCHES = 16
 NUM_LEARNING_EPOCHS = 5
 LEARNING_RATE = 3.0e-4
 MIN_LEARNING_RATE = 1.0e-5
