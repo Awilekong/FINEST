@@ -19,6 +19,7 @@ from dexjoco.training.mjlab.config import (
     task_config,
 )
 from dexjoco.training.mjlab.env import make_single_arm_insert_env_cfg
+from dexjoco.training.mjlab.layout import run_dir_from_checkpoint
 
 
 @dataclass
@@ -72,7 +73,7 @@ def make_runner_cfg(
             "tags": WANDB_TAGS,
             "global_steps_per_iteration": plan.global_batch_size,
             "resume_from": (
-                str(Path(str(resume_checkpoint)).expanduser().resolve().parent)
+                str(run_dir_from_checkpoint(Path(str(resume_checkpoint))))
                 if resume_checkpoint
                 else None
             ),
@@ -88,10 +89,11 @@ def make_runner_cfg(
         logger=logger,
         wandb_project=WANDB_PROJECT,
         wandb_tags=WANDB_TAGS,
-        resume=resume_checkpoint is not None,
-        load_checkpoint=(
-            str(resume_checkpoint) if resume_checkpoint else "model_.*.pt"
-        ),
+        # ForceBench loads the explicit checkpoint in its runner. MJLab's
+        # stock regex resolver only searches the run root and cannot resolve
+        # the product checkpoints/ layout.
+        resume=False,
+        load_checkpoint="model_.*.pt",
         clip_actions=1.0,
         upload_model=False,
         actor=ForceBenchModelCfg(

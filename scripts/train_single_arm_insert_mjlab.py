@@ -3,12 +3,10 @@ from __future__ import annotations
 # ruff: noqa: E402
 
 import os
-import re
 import sys
 import logging
 import json
 from dataclasses import replace
-from datetime import datetime
 from pathlib import Path
 
 _PROJECT_SOURCE = str(Path(__file__).resolve().parents[1] / "dexjoco")
@@ -19,6 +17,7 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 )
 
 import hydra
+from hydra.core.hydra_config import HydraConfig
 from mjlab.scripts.train import TrainConfig
 from mjlab.utils.gpu import select_gpus
 from omegaconf import DictConfig
@@ -28,6 +27,7 @@ from dexjoco.training.mjlab.config import (
     derive_training_plan,
     resolved_config,
 )
+from dexjoco.training.mjlab.layout import run_dir_from_checkpoint
 from dexjoco.training.mjlab.task import register_task, run_registered_training
 
 
@@ -41,6 +41,23 @@ def _configure_run_logging(log_dir: Path) -> None:
     os.environ["WANDB_DIR"] = str(log_dir.expanduser().resolve())
 
 
+def _training_log_dir(log_root: Path) -> Path:
+    """Return Hydra's output directory as the single training run root."""
+    log_root = log_root.expanduser().resolve()
+    output_dir = Path(HydraConfig.get().runtime.output_dir).expanduser().resolve()
+    if output_dir.parent != log_root:
+        raise ValueError(
+            "Hydra output directory must be a direct child of the configured "
+            f"experiment log root: output={output_dir}, root={log_root}"
+        )
+    hydra_metadata = output_dir / ".hydra"
+    if not hydra_metadata.is_dir():
+        raise FileNotFoundError(
+            f"Hydra metadata directory is missing from the run: {hydra_metadata}"
+        )
+    return output_dir
+
+
 def _launch_training(
     *,
     config: dict,
@@ -52,15 +69,12 @@ def _launch_training(
 ) -> None:
     """Use MJLab's stock worker with process-local custom task registration."""
     log_root = (Path(args.log_root) / args.agent.experiment_name).resolve()
-    log_dir_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    if args.agent.run_name:
-        log_dir_name += f"_{args.agent.run_name}"
-    log_dir = log_root / log_dir_name
+    log_dir = _training_log_dir(log_root)
     _configure_run_logging(log_dir)
     resume_checkpoint = config["run"].get("resume_checkpoint")
     if resume_checkpoint:
         checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()
-        metadata_path = checkpoint.parent / "run_metadata.json"
+        metadata_path = run_dir_from_checkpoint(checkpoint) / "run_metadata.json"
         if not metadata_path.is_file():
             raise FileNotFoundError(
                 f"Resume checkpoint is missing source metadata: {metadata_path}"
@@ -146,9 +160,7 @@ def train_from_config(source: DictConfig) -> None:
         checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()
         if not checkpoint.is_file():
             raise FileNotFoundError(checkpoint)
-        agent.resume = True
-        agent.load_run = re.escape(checkpoint.parent.name)
-        agent.load_checkpoint = re.escape(checkpoint.name)
+        agent.resume = False
     args = replace(
         args,
         log_root=str(config["run"]["log_root"]),

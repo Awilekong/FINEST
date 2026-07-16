@@ -152,8 +152,9 @@ error 700；因此默认容量候选只保留已知安全的 `[128, 256]`。在�
 YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占用率或纯 physics kernel 利用率。
 
 所有持久化输出统一位于当前项目的 `logs/`：正式 run 为
-`logs/<experiment>/<timestamp>/`，Hydra 启动日志位于 `logs/hydra/`，每次 WandB offline run
-位于对应训练目录的 `wandb/`。因此进入具体 run 目录后即可执行 `wandb sync --sync-all`。
+`logs/<experiment>/<timestamp>/`，其中直接包含 `.hydra/`、`checkpoints/`、`wandb/`、
+`params/`、`gpu_eval/` 和 `gpu_videos/`。因此进入具体 run 目录后即可执行
+`wandb sync --sync-all`。
 `WANDB_CACHE_DIR` 仍可指向机器级缓存，因为它不是实验产物。相对路径在启动
 脚本切换到项目根目录后解析，因此移动或复制 worktree 不需要修改绝对路径。
 
@@ -216,9 +217,13 @@ deviation 为 0.6228 个百分点；在 3.2768M 步处超过旧 CPU 基线 83.5%
 
 ## Checkpoint 与恢复
 
-正式 run 保存 MJLab/RSL-RL checkpoint、`params/{env,agent,forcebench}.yaml` 和
-`run_metadata.json`。metadata 记录 world size、每卡环境数、rollout、global batch、有效
-minibatch、epochs、目标/计划步数、iterations 和 SHA-256 配置指纹。
+正式 run 是可独立归档和同步的自包含目录：Hydra 启动快照保存在 `.hydra/`，MJLab/RSL-RL
+checkpoint 保存在 `checkpoints/`，WandB 离线数据保存在 `wandb/`，配置保存在
+`params/{env,agent,forcebench}.yaml`，评估和视频分别保存在 `gpu_eval/` 与 `gpu_videos/`。
+`run_metadata.json` 记录 world size、每卡环境数、rollout、global batch、有效 minibatch、epochs、
+目标/计划步数、iterations 和 SHA-256 配置指纹。`wandb/latest-run` 与两个 debug log 是 W&B
+自身维护的 run 内相对别名，与 CPU workflow 一致；不会引用项目外缓存。best checkpoint 使用
+原子文件复制写入 `checkpoints/best_model.pt`，不使用符号链接。
 
 ```bash
 python scripts/train_single_arm_insert_mjlab.py \

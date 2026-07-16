@@ -6,10 +6,12 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
 pytest.importorskip("mjlab")
@@ -24,14 +26,28 @@ from dexjoco.training.mjlab.config import (
     config_fingerprint,
     resolved_config,
 )
+from dexjoco.training.mjlab.layout import (
+    checkpoints_dir,
+    latest_checkpoint,
+    run_dir_from_checkpoint,
+)
 from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
+from dexjoco.training.mjlab.task import make_runner_cfg
 from dexjoco.training.mjlab.wandb_logging import (
     ForceBenchWandbLogWriter,
     cpu_metric_name,
 )
-from eval_single_arm_insert_mjlab import _episode_summary
+from eval_single_arm_insert_mjlab import (
+    _checkpoint_step,
+    _episode_summary,
+    _resolve_checkpoint,
+)
 from render_single_arm_insert_mjlab import _resolve_camera_name
-from train_single_arm_insert_mjlab import _configure_logging, _configure_run_logging
+from train_single_arm_insert_mjlab import (
+    _configure_logging,
+    _configure_run_logging,
+    _training_log_dir,
+)
 
 
 def _config() -> dict:
@@ -88,19 +104,107 @@ def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> N
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner._run_dir = tmp_path
-    first = tmp_path / "model_1.pt"
-    second = tmp_path / "model_2.pt"
-    first.touch()
-    second.touch()
+    checkpoint_dir = checkpoints_dir(tmp_path)
+    checkpoint_dir.mkdir()
+    first = checkpoint_dir / "model_1.pt"
+    second = checkpoint_dir / "model_2.pt"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
     summary_path = tmp_path / "summary.json"
 
     first_summary = {"success_rate": 0.8, "mean_episode_return": 10.0}
     assert runner._promote_best(first, summary_path, first_summary)
-    assert (tmp_path / "best_model.pt").resolve() == first.resolve()
+    best = checkpoint_dir / "best_model.pt"
+    assert best.read_bytes() == b"first"
+    assert not best.is_symlink()
 
     second_summary = {"success_rate": 0.7, "mean_episode_return": 20.0}
     assert not runner._promote_best(second, summary_path, second_summary)
-    assert (tmp_path / "best_model.pt").resolve() == first.resolve()
+    assert best.read_bytes() == b"first"
+
+
+def test_gpu_run_layout_uses_hydra_run_and_resolves_checkpoints(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_root = tmp_path / "single_arm_insert_mjlab"
+    run_dir = log_root / "test-run"
+    hydra_dir = run_dir / ".hydra"
+    hydra_dir.mkdir(parents=True)
+    for name in ("config.yaml", "hydra.yaml", "overrides.yaml"):
+        (hydra_dir / name).write_text(f"name: {name}\n", encoding="utf-8")
+
+    hydra_config = SimpleNamespace(
+        runtime=SimpleNamespace(output_dir=str(run_dir))
+    )
+    monkeypatch.setattr(HydraConfig, "get", staticmethod(lambda: hydra_config))
+    assert _training_log_dir(log_root) == run_dir.resolve()
+    assert sorted(path.name for path in (run_dir / ".hydra").iterdir()) == [
+        "config.yaml",
+        "hydra.yaml",
+        "overrides.yaml",
+    ]
+
+    checkpoint_dir = checkpoints_dir(run_dir)
+    checkpoint_dir.mkdir()
+    first = checkpoint_dir / "model_4.pt"
+    latest = checkpoint_dir / "model_12.pt"
+    first.touch()
+    latest.touch()
+    assert latest_checkpoint(run_dir) == latest
+    assert _resolve_checkpoint(run_dir, "model_4.pt") == first
+    assert run_dir_from_checkpoint(first) == run_dir.resolve()
+
+    best = checkpoint_dir / "best_model.pt"
+    best.write_bytes(b"best")
+    (run_dir / "best_gpu_eval.json").write_text(
+        json.dumps({"global_step": 1_572_864}), encoding="utf-8"
+    )
+    assert latest_checkpoint(run_dir) == best
+    assert _checkpoint_step(best, {}) == 1_572_864
+
+
+def test_runner_redirects_stock_rsl_checkpoint_to_product_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mjlab.rl import MjlabOnPolicyRunner
+
+    saved: dict[str, object] = {}
+
+    def fake_save(self, path, infos):
+        saved["path"] = Path(path)
+        saved["infos"] = infos
+
+    monkeypatch.setattr(MjlabOnPolicyRunner, "save", fake_save)
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner._run_dir = tmp_path.resolve()
+    runner.gpu_global_rank = 1
+    runner.env = type(
+        "Env",
+        (),
+        {"normalization_state_dict": lambda self: {"count": 1}},
+    )()
+    runner.save(str(tmp_path / "model_8.pt"))
+
+    assert saved["path"] == checkpoints_dir(tmp_path) / "model_8.pt"
+    assert saved["infos"] == {"vecnormalize": {"count": 1}}
+    assert checkpoints_dir(tmp_path).is_dir()
+
+
+def test_nested_checkpoint_resume_uses_run_root_and_custom_loader(
+    tmp_path: Path,
+) -> None:
+    config = _config()
+    run_dir = tmp_path / "source-run"
+    checkpoint = checkpoints_dir(run_dir) / "model_8.pt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.touch()
+    config["run"]["resume_checkpoint"] = str(checkpoint)
+
+    runner_cfg = make_runner_cfg(config, world_size=4, max_iterations=10)
+    assert runner_cfg.resume is False
+    assert runner_cfg.logger["resume_from"] == str(run_dir.resolve())
 
 
 def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
@@ -156,10 +260,12 @@ def test_atomic_json_never_leaves_a_partial_target(tmp_path: Path) -> None:
 
 def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     root = ROOT / "configs" / "single_arm_insert_mjlab"
+    train_source = OmegaConf.load(root / "train.yaml")
+    train_unresolved = OmegaConf.to_container(train_source, resolve=False)
     environment = OmegaConf.to_container(
         OmegaConf.load(root / "environment.yaml"), resolve=True
     )["environment"]
-    train = OmegaConf.to_container(OmegaConf.load(root / "train.yaml"), resolve=True)
+    train = OmegaConf.to_container(train_source, resolve=True)
     evaluation = OmegaConf.to_container(
         OmegaConf.load(root / "eval.yaml"), resolve=True
     )
@@ -171,6 +277,9 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     }
     assert train["evaluation"]["evaluations_per_training"] == 5
     assert set(train["video"]) == {"enabled"}
+    assert train_unresolved["hydra"]["run"]["dir"] == (
+        "${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}"
+    )
     assert "environment" not in evaluation
     assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
     assert set(evaluation["evaluation"]) == {"episodes"}

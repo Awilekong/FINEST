@@ -10,23 +10,6 @@ from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
 from dexjoco.training.mjlab.task import make_runner_cfg
 
 
-def latest_checkpoint(run_dir: Path) -> Path:
-    best = run_dir / "best_model.pt"
-    if best.is_file():
-        return best.resolve()
-    candidates = list(run_dir.glob("model_*.pt"))
-    if not candidates:
-        raise FileNotFoundError(f"No MJLab model_*.pt checkpoint found under {run_dir}")
-
-    def iteration(path: Path) -> int:
-        try:
-            return int(path.stem.rsplit("_", 1)[1])
-        except (IndexError, ValueError):
-            return -1
-
-    return max(candidates, key=iteration)
-
-
 class MjlabInferencePolicy:
     """Deterministic inference adapter for the task-calibrated RSL-RL actor."""
 

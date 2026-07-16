@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ from dexjoco.training.mjlab.config import (
     config_fingerprint,
 )
 from dexjoco.training.mjlab.normalization import Sb3VecNormalizeWrapper
+from dexjoco.training.mjlab.layout import checkpoints_dir
 
 
 class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
@@ -58,6 +60,11 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         self._log_raw_environment_rewards()
         if self.gpu_global_rank == 0 and self._run_dir is not None:
             self._initialize_run_metadata()
+        resume_checkpoint = self.forcebench_config.get("run", {}).get(
+            "resume_checkpoint"
+        )
+        if self._run_dir is not None and resume_checkpoint:
+            self.load(str(Path(str(resume_checkpoint)).expanduser().resolve()))
 
     def load(
         self,
@@ -168,12 +175,17 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
     def save(self, path: str, infos: dict | None = None) -> None:
         infos = dict(infos or {})
         infos["vecnormalize"] = self.env.normalization_state_dict()
-        super().save(path, infos)
+        requested = Path(path).expanduser().resolve()
+        if self._run_dir is not None and requested.parent == self._run_dir:
+            checkpoint_dir = checkpoints_dir(self._run_dir)
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            requested = checkpoint_dir / requested.name
+        super().save(str(requested), infos)
         if self.gpu_global_rank != 0 or self._run_dir is None:
             return
         if not bool(self.forcebench_config["evaluation"]["enabled"]):
             return
-        checkpoint = Path(path).resolve()
+        checkpoint = requested
         if checkpoint in self._evaluated_checkpoints:
             return
         self._evaluated_checkpoints.add(checkpoint)
@@ -367,16 +379,19 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "checkpoint": str(checkpoint),
             "summary": str(summary_path),
         }
-        self._atomic_link(self._run_dir / "best_model.pt", checkpoint)
+        self._atomic_copy(
+            checkpoints_dir(self._run_dir) / "best_model.pt", checkpoint
+        )
         self._atomic_json(metadata_path, payload)
         return True
 
     @staticmethod
-    def _atomic_link(link: Path, target: Path) -> None:
-        temporary = link.with_name(f".{link.name}.tmp")
+    def _atomic_copy(destination: Path, source: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.tmp")
         temporary.unlink(missing_ok=True)
-        temporary.symlink_to(target.resolve())
-        os.replace(temporary, link)
+        shutil.copy2(source, temporary)
+        os.replace(temporary, destination)
 
     @staticmethod
     def _atomic_json(path: Path, payload: dict[str, Any]) -> None:

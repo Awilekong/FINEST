@@ -30,7 +30,12 @@ from dexjoco.training.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
 )
-from dexjoco.training.mjlab.inference import MjlabInferencePolicy, latest_checkpoint
+from dexjoco.training.mjlab.inference import MjlabInferencePolicy
+from dexjoco.training.mjlab.layout import (
+    checkpoints_dir,
+    latest_checkpoint,
+    run_dir_from_checkpoint,
+)
 
 
 def _load_training_params(run_dir: Path) -> dict[str, Any]:
@@ -42,18 +47,31 @@ def _resolve_checkpoint(run_dir: Path, value: str | None) -> Path:
         return latest_checkpoint(run_dir)
     path = Path(value).expanduser()
     if not path.is_absolute():
-        path = run_dir / path
+        direct = run_dir / path
+        path = direct if direct.is_file() else checkpoints_dir(run_dir) / path
     if not path.is_file():
         raise FileNotFoundError(path)
     return path.resolve()
 
 
 def _checkpoint_step(checkpoint: Path, params: dict[str, Any]) -> int:
+    run_dir = run_dir_from_checkpoint(checkpoint)
+    if checkpoint.name == "best_model.pt":
+        best_metadata = run_dir / "best_gpu_eval.json"
+        if not best_metadata.is_file():
+            raise FileNotFoundError(
+                f"Best checkpoint is missing selection metadata: {best_metadata}"
+            )
+        selected = json.loads(best_metadata.read_text(encoding="utf-8"))
+        for key in ("global_step", "checkpoint_timesteps"):
+            if key in selected:
+                return int(selected[key])
+        raise ValueError(f"Best checkpoint metadata has no global step: {best_metadata}")
     try:
         iteration = int(checkpoint.stem.rsplit("_", 1)[1])
     except (IndexError, ValueError) as exc:
         raise ValueError(f"Cannot infer iteration from checkpoint {checkpoint}") from exc
-    metadata_path = checkpoint.parent / "run_metadata.json"
+    metadata_path = run_dir / "run_metadata.json"
     if not metadata_path.is_file():
         metadata_path = Path(params["run"]["log_root"]) / "run_metadata.json"
     if not metadata_path.is_file():
