@@ -27,6 +27,9 @@ from dexjoco.training.mjlab.task import register_task, run_registered_training
 def _configure_logging(config: dict) -> None:
     logging = config["logging"]
     os.environ["WANDB_MODE"] = str(logging["mode"])
+    os.environ["WANDB_DIR"] = str(
+        Path(str(config["run"]["log_root"])).expanduser().resolve()
+    )
 
 
 def _launch_training(

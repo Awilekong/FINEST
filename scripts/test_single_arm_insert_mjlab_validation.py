@@ -3,6 +3,7 @@ from __future__ import annotations
 # ruff: noqa: E402
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from dexjoco.training.mjlab.config import (
 from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
 from eval_single_arm_insert_mjlab import _episode_summary
 from render_single_arm_insert_mjlab import _resolve_camera_name
+from train_single_arm_insert_mjlab import _configure_logging
 
 
 def _config() -> dict:
@@ -168,6 +170,19 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     }
     serialized = json.dumps({"environment": environment, "train": train})
     assert all(key not in serialized for key in forbidden)
+
+
+def test_training_outputs_are_rooted_in_the_current_project_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("WANDB_DIR", "/tmp/previous-wandb-dir")
+
+    _configure_logging(config)
+
+    assert config["run"]["log_root"] == "logs"
+    assert Path(os.environ["WANDB_DIR"]) == ROOT / "logs"
 
 
 def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
