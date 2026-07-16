@@ -28,7 +28,7 @@ def test_structured_tacinsert_observation_defaults_to_release_contract():
 def test_train_composes_single_arm_ppo_defaults():
     cfg = compose_single_arm_config("train")
 
-    assert cfg.experiment.name == "2mm_std_episode_noise"
+    assert cfg.experiment.name == "4mm_std_step_noise"
     assert cfg.training.total_timesteps == 30_000_000
     assert cfg.training.num_envs == 64
     assert cfg.algorithm.batch_size == 512
@@ -46,8 +46,8 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.physics_profile == "soft_contact"
     assert cfg.environment.safety_profile == "tail_safe"
     assert cfg.environment.held_peg_mass == 0.064125
-    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.002, 0.002, 0.002]
-    assert cfg.environment.observation_noise.socket_position.step_noise_std == [0.0, 0.0, 0.0]
+    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.0, 0.0, 0.0]
+    assert cfg.environment.observation_noise.socket_position.step_noise_std == [0.004, 0.004, 0.004]
     assert cfg.environment.wrist_wrench.actor_observation_enabled is True
     assert cfg.environment.wrist_wrench.critic_state_enabled is True
     assert cfg.environment.wrist_wrench.ema_alpha == 0.25
