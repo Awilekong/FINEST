@@ -27,9 +27,11 @@ from dexjoco.training.mjlab.task import register_task, run_registered_training
 def _configure_logging(config: dict) -> None:
     logging = config["logging"]
     os.environ["WANDB_MODE"] = str(logging["mode"])
-    os.environ["WANDB_DIR"] = str(
-        Path(str(config["run"]["log_root"])).expanduser().resolve()
-    )
+
+
+def _configure_run_logging(log_dir: Path) -> None:
+    """Keep WandB's offline run inside the corresponding training run."""
+    os.environ["WANDB_DIR"] = str(log_dir.expanduser().resolve())
 
 
 def _launch_training(
@@ -47,6 +49,7 @@ def _launch_training(
     if args.agent.run_name:
         log_dir_name += f"_{args.agent.run_name}"
     log_dir = log_root / log_dir_name
+    _configure_run_logging(log_dir)
     resume_checkpoint = config["run"].get("resume_checkpoint")
     if resume_checkpoint:
         checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()

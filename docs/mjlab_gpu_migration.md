@@ -152,8 +152,9 @@ error 700；因此默认容量候选只保留已知安全的 `[128, 256]`。在�
 YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占用率或纯 physics kernel 利用率。
 
 所有持久化输出统一位于当前项目的 `logs/`：正式 run 为
-`logs/<experiment>/<timestamp>/`，Hydra 启动日志位于 `logs/hydra/`，WandB offline run 位于
-`logs/wandb/`。`WANDB_CACHE_DIR` 仍可指向机器级缓存，因为它不是实验产物。相对路径在启动
+`logs/<experiment>/<timestamp>/`，Hydra 启动日志位于 `logs/hydra/`，每次 WandB offline run
+位于对应训练目录的 `wandb/`。因此进入具体 run 目录后即可执行 `wandb sync --sync-all`。
+`WANDB_CACHE_DIR` 仍可指向机器级缓存，因为它不是实验产物。相对路径在启动
 脚本切换到项目根目录后解析，因此移动或复制 worktree 不需要修改绝对路径。
 
 ## GPU 评估与视频
