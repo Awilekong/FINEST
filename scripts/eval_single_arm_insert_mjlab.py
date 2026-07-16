@@ -17,12 +17,22 @@ from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
 from omegaconf import DictConfig
 
-from dexjoco.training.mjlab.config import load_run_config, resolved_config, task_config
+from dexjoco.training.mjlab.config import (
+    EVAL_DEVICE,
+    EVAL_NUM_ENVS,
+    EVAL_SEED,
+    TASK_EPISODE_STEPS,
+    load_run_config,
+    resolved_config,
+    task_config,
+)
 from dexjoco.training.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
 )
 from dexjoco.training.mjlab.inference import MjlabInferencePolicy, latest_checkpoint
+
+
 def _load_training_params(run_dir: Path) -> dict[str, Any]:
     return load_run_config(run_dir)
 
@@ -227,19 +237,20 @@ def evaluate_checkpoint(
 
 
 def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    run = config["run"]
     options = config["evaluation"]
-    if not options["run_dir"]:
-        raise ValueError("evaluation.run_dir must point to an MJLab training run")
-    run_dir = Path(str(options["run_dir"])).expanduser().resolve()
+    if not run["dir"]:
+        raise ValueError("run.dir must point to an MJLab training run")
+    run_dir = Path(str(run["dir"])).expanduser().resolve()
     checkpoint = _resolve_checkpoint(
         run_dir,
-        None if options["checkpoint"] is None else str(options["checkpoint"]),
+        None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
     params = _load_training_params(run_dir)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
-        Path(str(options["output_dir"])).expanduser().resolve()
-        if options["output_dir"]
+        Path(str(run["output_dir"])).expanduser().resolve()
+        if run["output_dir"]
         else run_dir / "gpu_eval" / f"step_{checkpoint_step:09d}"
     )
     return evaluate_checkpoint(
@@ -247,10 +258,10 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         checkpoint=checkpoint,
         output_dir=output_dir,
         episodes=int(options["episodes"]),
-        num_envs=int(options["num_envs"]),
-        max_steps=int(options["max_steps"]),
-        seed=int(options["seed"]),
-        device=str(options["device"]),
+        num_envs=EVAL_NUM_ENVS,
+        max_steps=TASK_EPISODE_STEPS,
+        seed=EVAL_SEED,
+        device=EVAL_DEVICE,
     )
 
 

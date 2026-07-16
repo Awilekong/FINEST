@@ -13,12 +13,35 @@ from omegaconf import DictConfig, OmegaConf
 
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
+TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v2"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
 EFFECTIVE_MINIBATCH_SIZE = 512
 NUM_LEARNING_EPOCHS = 4
 DEFAULT_NUM_ENVS_PER_GPU = 256
 DEFAULT_WORLD_SIZE = 4
+TASK_EPISODE_STEPS = 500
+TRAIN_EVAL_INTERVAL_STEPS = 1_000_000
+TRAIN_EVAL_EPISODES = 256
+EVAL_NUM_ENVS = 256
+EVAL_SEED = 100_000
+EVAL_DEVICE = "cuda:0"
+VIDEO_EPISODES = 1
+VIDEO_SEED = 200_000
+VIDEO_DEVICE = "cuda:0"
+VIDEO_CAMERAS = ("front", "wrist")
+VIDEO_WIDTH = 320
+VIDEO_HEIGHT = 240
+CAPACITY_CANDIDATES = (128, 256)
+CAPACITY_WARMUP_ITERATIONS = 5
+CAPACITY_MEASURE_ITERATIONS = 15
+WANDB_PROJECT = "insertjoco-single-arm"
+WANDB_TAGS = (
+    "single_arm_insert",
+    "mjlab",
+    "rsl_rl",
+    "task_calibrated_ppo",
+)
 MAX_ITERATIONS = math.ceil(
     TOTAL_TIMESTEPS
     / (DEFAULT_WORLD_SIZE * DEFAULT_NUM_ENVS_PER_GPU * NUM_STEPS_PER_ENV)
@@ -129,15 +152,98 @@ POLICY_CONTRACT: dict[str, Any] = {
 }
 
 
-def resolved_config(source: DictConfig | Mapping[str, Any], *, mode: str) -> dict[str, Any]:
+# These values are the validated task contract, not user-facing hyperparameters.
+# The YAML exposes only the reset distribution and observation noise that define
+# the training domain.  Keeping this expanded form in run metadata makes the
+# exact contract fingerprinted and preserves old checkpoint evaluation.
+_FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
+    "controller_mode": "mujoco_opspace",
+    "controller_preset": "current",
+    "gripper_hold_width": 0.0,
+    "gripper_stiffness": 7_500.0,
+    "gripper_damping": 250.0,
+    "gripper_force_limit": 40.0,
+    "safety_profile": "tail_safe",
+    "held_peg_mass": 0.064125,
+    "wrist_wrench": {
+        "actor_observation_enabled": True,
+        "critic_state_enabled": True,
+        "tare_enabled": True,
+        "ema_alpha": 0.25,
+    },
+    "tacinsert_observation": {"relative_quaternion_enabled": False},
+    "reward": {
+        "tacinsert": {
+            "enabled": True,
+            "xy_dist_coef": [50.0, 2.0],
+            "xy_dist_scale": 2.0,
+            "z_dist_coef": [20.0, 4.0],
+            "z_dist_scale": 2.5,
+            "z_gate_sharpness": 100.0,
+            "action_penalty_scale": 0.3,
+            "action_gradient_penalty_scale": 0.6,
+            "engage_half_fraction": 0.55,
+            "engage_fraction": 0.9,
+            "success_fraction": 0.04,
+            "milestone_xy_threshold_m": 0.0025,
+            "engage_half_scale": 1.0,
+            "engage_scale": 1.0,
+            "success_scale": 1.0,
+            "force_limit": {
+                "enabled": True,
+                "threshold_n": 30.0,
+                "excess_squared_scale": 0.01,
+            },
+        }
+    },
+    "randomization": {
+        "reset": {},
+        "visual": {"enabled": False},
+        "dynamics": {
+            "enabled": False,
+            "mass_scale_range": [0.75, 1.25],
+        },
+    },
+    "observation_noise": {
+        "enabled": True,
+        **{
+            name: {
+                "enabled": name in {"socket_position", "wrist_wrench"},
+                "episode_bias_std": [0.0] * size,
+                "step_noise_std": [0.0] * size,
+            }
+            for name, size in {
+                "socket_position": 3,
+                "fingertip_position": 3,
+                "fingertip_orientation": 3,
+                "linear_velocity": 3,
+                "angular_velocity": 3,
+                "previous_action": 6,
+                "wrist_wrench": 6,
+            }.items()
+        },
+    },
+}
+
+
+def resolved_config(
+    source: DictConfig | Mapping[str, Any],
+    *,
+    mode: str,
+    allow_legacy: bool = False,
+) -> dict[str, Any]:
     if isinstance(source, DictConfig):
         value = OmegaConf.to_container(source, resolve=True)
     else:
         value = copy.deepcopy(dict(source))
     if not isinstance(value, dict):
         raise TypeError("MJLab config must resolve to a mapping")
-    _validate_environment(value.get("environment"))
     if mode == "train":
+        value["environment"] = _canonical_environment(
+            value.get("environment"), allow_legacy=allow_legacy
+        )
+        if allow_legacy:
+            value = _canonical_legacy_train(value)
         _validate_train(value)
     elif mode == "eval":
         _validate_eval(value)
@@ -148,6 +254,7 @@ def resolved_config(source: DictConfig | Mapping[str, Any], *, mode: str) -> dic
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
     return {
+        "contract_version": TASK_CONTRACT_VERSION,
         "environment": copy.deepcopy(dict(config["environment"])),
         "policy": copy.deepcopy(POLICY_CONTRACT),
     }
@@ -163,6 +270,39 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
     }
     payload = json.dumps(stable, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def compatible_config_fingerprints(
+    config: Mapping[str, Any], *, world_size: int
+) -> set[str]:
+    """Return current and behavior-equivalent pre-v2 run fingerprints."""
+    plan = derive_training_plan(config, world_size=world_size)
+    legacy_environment = copy.deepcopy(dict(config["environment"]))
+    legacy_environment.update(
+        {
+            "task_id": "bimanual_assembly_single",
+            "cameras": ["front"],
+            "physics_profile": "soft_contact",
+            "mjlab": {
+                "compatibility_profile": "soft_contact_mjlab_v1",
+                "unsupported_feature_policy": "calibrated",
+            },
+        }
+    )
+    legacy_stable = {
+        "task": {
+            "environment": legacy_environment,
+            "policy": copy.deepcopy(POLICY_CONTRACT),
+        },
+        "agent": task_calibrated_agent_contract(plan),
+        "num_envs_per_gpu": int(config["runtime"]["num_envs_per_gpu"]),
+        "world_size": int(world_size),
+    }
+    payload = json.dumps(legacy_stable, sort_keys=True, separators=(",", ":"))
+    return {
+        config_fingerprint(config, world_size=world_size),
+        hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+    }
 
 
 def task_calibrated_agent_contract(
@@ -239,29 +379,291 @@ def load_run_config(run_dir: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"MJLab run is missing {path}")
     with path.open("r", encoding="utf-8") as stream:
         value = yaml.safe_load(stream) or {}
-    return resolved_config(value, mode="train")
+    return resolved_config(value, mode="train", allow_legacy=True)
 
 
-def _validate_environment(value: Any) -> None:
+def _require_mapping(value: Any, path: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
-        raise ValueError("environment must be configured")
-    if str(value.get("task_id")) != "bimanual_assembly_single":
-        raise ValueError("MJLab supports only bimanual_assembly_single")
-    if str(value.get("physics_profile")) != "soft_contact":
-        raise ValueError("MJLab requires physics_profile=soft_contact")
-    mjlab = value.get("mjlab")
-    if not isinstance(mjlab, Mapping):
-        raise ValueError("environment.mjlab compatibility profile is required")
-    if str(mjlab.get("compatibility_profile")) != "soft_contact_mjlab_v1":
-        raise ValueError("Unsupported MJLab compatibility profile")
-    if str(mjlab.get("unsupported_feature_policy")) != "calibrated":
-        raise ValueError("unsupported_feature_policy must be calibrated")
+        raise ValueError(f"{path} must be a mapping")
+    return value
+
+
+def _require_exact_keys(
+    value: Mapping[str, Any], expected: set[str], path: str
+) -> None:
+    actual = {str(key) for key in value}
+    if actual != expected:
+        missing = sorted(expected - actual)
+        unknown = sorted(actual - expected)
+        raise ValueError(
+            f"{path} keys do not match the product schema; "
+            f"missing={missing}, unknown={unknown}"
+        )
+
+
+def _scalar_range(value: Any, path: str) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError(f"{path} must contain [low, high]")
+    result = [float(item) for item in value]
+    if not all(math.isfinite(item) for item in result):
+        raise ValueError(f"{path} values must be finite")
+    if result[0] > result[1]:
+        raise ValueError(f"{path} low must not exceed high")
+    return result
+
+
+def _vector_bounds(value: Any, path: str) -> tuple[list[float], list[float]]:
+    mapping = _require_mapping(value, path)
+    _require_exact_keys(mapping, {"low", "high"}, path)
+    low = [float(item) for item in mapping["low"]]
+    high = [float(item) for item in mapping["high"]]
+    if len(low) != 3 or len(high) != 3:
+        raise ValueError(f"{path}.low and .high must each contain three values")
+    if not all(math.isfinite(item) for item in (*low, *high)):
+        raise ValueError(f"{path} values must be finite")
+    if any(lo > hi for lo, hi in zip(low, high, strict=True)):
+        raise ValueError(f"{path} low must not exceed high")
+    return low, high
+
+
+def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
+    _require_exact_keys(
+        value,
+        {"reset_randomization", "observation_noise"},
+        "environment",
+    )
+    reset = _require_mapping(
+        value["reset_randomization"], "environment.reset_randomization"
+    )
+    reset_keys = {
+        "table_height_m",
+        "socket_position_m",
+        "socket_yaw_rad",
+        "hand_position_m",
+        "hand_yaw_rad",
+        "held_peg_position_m",
+    }
+    _require_exact_keys(reset, reset_keys, "environment.reset_randomization")
+    table_height = _scalar_range(
+        reset["table_height_m"],
+        "environment.reset_randomization.table_height_m",
+    )
+    socket_yaw = _scalar_range(
+        reset["socket_yaw_rad"],
+        "environment.reset_randomization.socket_yaw_rad",
+    )
+    hand_yaw = _scalar_range(
+        reset["hand_yaw_rad"],
+        "environment.reset_randomization.hand_yaw_rad",
+    )
+    socket_low, socket_high = _vector_bounds(
+        reset["socket_position_m"],
+        "environment.reset_randomization.socket_position_m",
+    )
+    hand_low, hand_high = _vector_bounds(
+        reset["hand_position_m"],
+        "environment.reset_randomization.hand_position_m",
+    )
+    held_low, held_high = _vector_bounds(
+        reset["held_peg_position_m"],
+        "environment.reset_randomization.held_peg_position_m",
+    )
+
+    noise = _require_mapping(
+        value["observation_noise"], "environment.observation_noise"
+    )
+    _require_exact_keys(noise, {"socket_position_m"}, "environment.observation_noise")
+    socket_noise = _require_mapping(
+        noise["socket_position_m"],
+        "environment.observation_noise.socket_position_m",
+    )
+    _require_exact_keys(
+        socket_noise,
+        {"episode_bias_std", "step_noise_std"},
+        "environment.observation_noise.socket_position_m",
+    )
+    episode_std = [float(item) for item in socket_noise["episode_bias_std"]]
+    step_std = [float(item) for item in socket_noise["step_noise_std"]]
+    if len(episode_std) != 3 or len(step_std) != 3:
+        raise ValueError("socket position noise std values must contain three entries")
+    if not all(math.isfinite(item) for item in (*episode_std, *step_std)):
+        raise ValueError("socket position noise std values must be finite")
+    if any(item < 0.0 for item in (*episode_std, *step_std)):
+        raise ValueError("socket position noise std values must be non-negative")
+
+    expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
+    expanded["randomization"]["reset"] = {
+        "table_height": {
+            "enabled": True,
+            "low": table_height[0],
+            "high": table_height[1],
+        },
+        "socket_position": {
+            "enabled": True,
+            "low": socket_low,
+            "high": socket_high,
+        },
+        "socket_yaw": {
+            "enabled": True,
+            "low": socket_yaw[0],
+            "high": socket_yaw[1],
+        },
+        "hand_position": {
+            "enabled": True,
+            "low": hand_low,
+            "high": hand_high,
+        },
+        "hand_yaw": {
+            "enabled": True,
+            "low": hand_yaw[0],
+            "high": hand_yaw[1],
+        },
+        "held_peg_position": {
+            "enabled": True,
+            "low": held_low,
+            "high": held_high,
+        },
+    }
+    expanded["observation_noise"]["socket_position"] = {
+        "enabled": True,
+        "episode_bias_std": episode_std,
+        "step_noise_std": step_std,
+    }
+    return expanded
+
+
+def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]:
+    reset = value["randomization"]["reset"]
+    for name in (
+        "table_height",
+        "socket_position",
+        "socket_yaw",
+        "hand_position",
+        "hand_yaw",
+        "held_peg_position",
+    ):
+        if not bool(reset[name]["enabled"]):
+            raise ValueError(f"legacy environment randomization {name} is unsupported")
+    noise = value["observation_noise"]
+    socket_noise = noise["socket_position"]
+    if not bool(noise["enabled"]) or not bool(socket_noise["enabled"]):
+        raise ValueError("legacy socket position observation noise must be enabled")
+    return {
+        "reset_randomization": {
+            "table_height_m": [
+                reset["table_height"]["low"],
+                reset["table_height"]["high"],
+            ],
+            "socket_position_m": {
+                "low": reset["socket_position"]["low"],
+                "high": reset["socket_position"]["high"],
+            },
+            "socket_yaw_rad": [
+                reset["socket_yaw"]["low"],
+                reset["socket_yaw"]["high"],
+            ],
+            "hand_position_m": {
+                "low": reset["hand_position"]["low"],
+                "high": reset["hand_position"]["high"],
+            },
+            "hand_yaw_rad": [
+                reset["hand_yaw"]["low"],
+                reset["hand_yaw"]["high"],
+            ],
+            "held_peg_position_m": {
+                "low": reset["held_peg_position"]["low"],
+                "high": reset["held_peg_position"]["high"],
+            },
+        },
+        "observation_noise": {
+            "socket_position_m": {
+                "episode_bias_std": socket_noise["episode_bias_std"],
+                "step_noise_std": socket_noise["step_noise_std"],
+            }
+        },
+    }
+
+
+def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
+    mapping = _require_mapping(value, "environment")
+    if {str(key) for key in mapping} == {
+        "reset_randomization",
+        "observation_noise",
+    }:
+        return _expand_environment(mapping)
+    if not allow_legacy:
+        _require_exact_keys(
+            mapping,
+            {"reset_randomization", "observation_noise"},
+            "environment",
+        )
+    minimal = _minimal_environment_from_legacy(mapping)
+    expected = _expand_environment(minimal)
+    legacy = copy.deepcopy(dict(mapping))
+    for obsolete_key in ("cameras", "task_id", "physics_profile", "mjlab"):
+        legacy.pop(obsolete_key, None)
+    if legacy != expected:
+        raise ValueError(
+            "legacy MJLab run uses a task contract that is not compatible "
+            f"with {TASK_CONTRACT_VERSION}"
+        )
+    return expected
+
+
+def _canonical_legacy_train(value: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "environment": copy.deepcopy(dict(value["environment"])),
+        "experiment": {"name": value["experiment"]["name"]},
+        "run": {
+            "log_root": value["run"]["log_root"],
+            "resume_checkpoint": value["run"].get("resume_checkpoint"),
+        },
+        "runtime": {
+            "seed": value["runtime"]["seed"],
+            "gpu_ids": value["runtime"]["gpu_ids"],
+            "num_envs_per_gpu": value["runtime"]["num_envs_per_gpu"],
+        },
+        "training": {"total_timesteps": value["training"]["total_timesteps"]},
+        "evaluation": {"enabled": value["evaluation"]["enabled"]},
+        "video": {"enabled": value["video"]["enabled"]},
+        "logging": {"mode": value["logging"]["mode"]},
+    }
 
 
 def _validate_train(value: Mapping[str, Any]) -> None:
+    _require_exact_keys(
+        value,
+        {
+            "environment",
+            "experiment",
+            "run",
+            "runtime",
+            "training",
+            "evaluation",
+            "video",
+            "logging",
+        },
+        "train config",
+    )
+    experiment = _require_mapping(value.get("experiment"), "experiment")
+    _require_exact_keys(experiment, {"name"}, "experiment")
+    if not isinstance(experiment["name"], str) or not experiment["name"].strip():
+        raise ValueError("experiment.name must not be empty")
+    run = _require_mapping(value.get("run"), "run")
+    _require_exact_keys(run, {"log_root", "resume_checkpoint"}, "run")
+    if not isinstance(run["log_root"], str) or not run["log_root"].strip():
+        raise ValueError("run.log_root must not be empty")
+    resume_checkpoint = run["resume_checkpoint"]
+    if resume_checkpoint is not None and (
+        not isinstance(resume_checkpoint, str) or not resume_checkpoint.strip()
+    ):
+        raise ValueError("run.resume_checkpoint must be null or a non-empty path")
     runtime = value.get("runtime")
     if not isinstance(runtime, Mapping):
         raise ValueError("runtime must be configured")
+    _require_exact_keys(runtime, {"seed", "gpu_ids", "num_envs_per_gpu"}, "runtime")
+    if int(runtime["seed"]) < 0:
+        raise ValueError("runtime.seed must be non-negative")
     gpu_ids = runtime.get("gpu_ids")
     if str(gpu_ids) != "all":
         if not isinstance(gpu_ids, list) or not gpu_ids:
@@ -275,37 +677,22 @@ def _validate_train(value: Mapping[str, Any]) -> None:
     training = value.get("training")
     if not isinstance(training, Mapping):
         raise ValueError("training must be configured")
+    _require_exact_keys(training, {"total_timesteps"}, "training")
     if int(training.get("total_timesteps", 0)) <= 0:
         raise ValueError("training.total_timesteps must be positive")
-    candidates = [int(item) for item in runtime.get("capacity_candidates", [])]
-    if not candidates or candidates != sorted(set(candidates)) or candidates[0] <= 0:
-        raise ValueError("runtime.capacity_candidates must be sorted unique positives")
-    if any(item % 64 != 0 for item in candidates):
-        raise ValueError("runtime.capacity_candidates must all be divisible by 64")
-    evaluation = value.get("evaluation")
-    if not isinstance(evaluation, Mapping):
-        raise ValueError("evaluation must be configured")
-    milestones = [int(item) for item in evaluation.get("milestone_steps", [])]
-    if not milestones or milestones != sorted(set(milestones)) or milestones[0] <= 0:
-        raise ValueError(
-            "evaluation.milestone_steps must be sorted unique positive steps"
-        )
-    for key in (
-        "periodic_interval_steps",
-        "screening_episodes",
-        "acceptance_episodes",
-        "num_envs",
-        "max_steps",
-    ):
-        if int(evaluation.get(key, 0)) <= 0:
-            raise ValueError(f"evaluation.{key} must be positive")
-    trigger = float(evaluation.get("acceptance_trigger", 0.0))
-    target = float(evaluation.get("acceptance_success_rate", 0.0))
-    if not 0.0 < trigger <= target <= 1.0:
-        raise ValueError("evaluation success thresholds must satisfy 0 < trigger <= target <= 1")
-    _validate_video(value.get("video"))
+    evaluation = _require_mapping(value.get("evaluation"), "evaluation")
+    _require_exact_keys(evaluation, {"enabled"}, "evaluation")
+    if not isinstance(evaluation["enabled"], bool):
+        raise ValueError("evaluation.enabled must be boolean")
+    video = _require_mapping(value.get("video"), "video")
+    _require_exact_keys(video, {"enabled"}, "video")
+    if not isinstance(video["enabled"], bool):
+        raise ValueError("video.enabled must be boolean")
     logging = value.get("logging")
-    if not isinstance(logging, Mapping) or str(logging.get("mode")) not in {
+    if not isinstance(logging, Mapping):
+        raise ValueError("logging must be configured")
+    _require_exact_keys(logging, {"mode"}, "logging")
+    if str(logging.get("mode")) not in {
         "online",
         "offline",
         "disabled",
@@ -314,21 +701,26 @@ def _validate_train(value: Mapping[str, Any]) -> None:
 
 
 def _validate_eval(value: Mapping[str, Any]) -> None:
-    evaluation = value.get("evaluation")
-    if not isinstance(evaluation, Mapping):
-        raise ValueError("evaluation must be configured")
-    for key in ("episodes", "num_envs", "max_steps"):
-        if int(evaluation.get(key, 0)) <= 0:
-            raise ValueError(f"evaluation.{key} must be positive")
-    _validate_video(value.get("video"))
-
-
-def _validate_video(value: Any) -> None:
-    if not isinstance(value, Mapping):
-        raise ValueError("video must be configured")
-    if int(value.get("episodes", 0)) <= 0 or int(value.get("max_steps", 0)) <= 0:
-        raise ValueError("video episodes and max_steps must be positive")
-    if not value.get("cameras"):
-        raise ValueError("video.cameras must not be empty")
-    if int(value.get("width", 0)) <= 0 or int(value.get("height", 0)) <= 0:
+    _require_exact_keys(
+        value,
+        {"run", "evaluation", "video"},
+        "eval config",
+    )
+    run = _require_mapping(value.get("run"), "run")
+    _require_exact_keys(run, {"dir", "checkpoint", "output_dir"}, "run")
+    evaluation = _require_mapping(value.get("evaluation"), "evaluation")
+    _require_exact_keys(evaluation, {"episodes"}, "evaluation")
+    if int(evaluation["episodes"]) <= 0:
+        raise ValueError("evaluation.episodes must be positive")
+    video = _require_mapping(value.get("video"), "video")
+    _require_exact_keys(video, {"cameras", "width", "height"}, "video")
+    cameras = video["cameras"]
+    if (
+        not isinstance(cameras, (list, tuple))
+        or not cameras
+        or any(not isinstance(camera, str) or not camera.strip() for camera in cameras)
+        or len(cameras) != len(set(cameras))
+    ):
+        raise ValueError("video.cameras must contain unique non-empty names")
+    if int(video["width"]) <= 0 or int(video["height"]) <= 0:
         raise ValueError("video dimensions must be positive")

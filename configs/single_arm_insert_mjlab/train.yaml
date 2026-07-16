@@ -3,49 +3,22 @@ defaults:
   - _self_
 
 experiment:
-  name: 4mm_std_step_noise_mjlab_task_calibrated
+  name: single_arm_insert_mjlab
 run:
   log_root: /home/dataset-local/ws_zpw/ForceBench/mjlab_runs
-  resume: false
   resume_checkpoint: null
 runtime:
   seed: 0
   gpu_ids: all
   num_envs_per_gpu: 256
-  capacity_candidates: [128, 256]
-  capacity_warmup_iterations: 5
-  capacity_measure_iterations: 15
 training:
   total_timesteps: 30000000
 evaluation:
   enabled: true
-  milestone_steps: [1000000, 2000000, 3280000]
-  periodic_interval_steps: 2000000
-  screening_episodes: 256
-  acceptance_episodes: 1024
-  acceptance_trigger: 0.80
-  acceptance_success_rate: 0.835
-  require_zero_invalid: true
-  num_envs: 256
-  max_steps: 500
-  seed: 100000
-  device: cuda:0
 video:
   enabled: true
-  episodes: 1
-  max_steps: 500
-  cameras: [front, wrist]
-  seed: 200000
-  device: cuda:0
-  width: 320
-  height: 240
 logging:
   mode: offline
-  project: insertjoco-single-arm
-  entity: null
-  run_name: null
-  group: null
-  tags: [single_arm_insert, mjlab, rsl_rl, task_calibrated_ppo]
 
 hydra:
   job:

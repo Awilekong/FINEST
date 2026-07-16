@@ -41,8 +41,8 @@ _XML_PATH = (
 def _task_spec() -> mujoco.MjSpec:
     spec = mujoco.MjSpec.from_file(str(_XML_PATH))
     # MuJoCo Warp does not implement the CPU XML's noslip pass.  Make the
-    # compatibility-profile override explicit before MJLab attaches the Entity,
-    # instead of relying on its parent-option conflict policy.
+    # task-contract override explicit before MJLab attaches the Entity, instead
+    # of relying on its parent-option conflict policy.
     spec.option.noslip_iterations = 0
     spec.option.noslip_tolerance = 1.0e-6
     return spec

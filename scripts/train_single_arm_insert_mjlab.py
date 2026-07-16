@@ -17,7 +17,7 @@ from mjlab.utils.gpu import select_gpus
 from omegaconf import DictConfig
 
 from dexjoco.training.mjlab.config import (
-    config_fingerprint,
+    compatible_config_fingerprints,
     derive_training_plan,
     resolved_config,
 )
@@ -27,10 +27,6 @@ from dexjoco.training.mjlab.task import register_task, run_registered_training
 def _configure_logging(config: dict) -> None:
     logging = config["logging"]
     os.environ["WANDB_MODE"] = str(logging["mode"])
-    if logging.get("entity"):
-        os.environ["WANDB_ENTITY"] = str(logging["entity"])
-    if logging.get("group"):
-        os.environ["WANDB_RUN_GROUP"] = str(logging["group"])
 
 
 def _launch_training(
@@ -57,8 +53,8 @@ def _launch_training(
                 f"Resume checkpoint is missing source metadata: {metadata_path}"
             )
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        expected = config_fingerprint(config, world_size=num_gpus)
-        if metadata.get("config_fingerprint") != expected:
+        expected = compatible_config_fingerprints(config, world_size=num_gpus)
+        if metadata.get("config_fingerprint") not in expected:
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "
                 "num_envs_per_gpu, or GPU world size"

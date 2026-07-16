@@ -16,7 +16,12 @@ import hydra
 from omegaconf import DictConfig
 
 from dexjoco.training.mjlab.benchmark import select_capacity_candidate
-from dexjoco.training.mjlab.config import resolved_config
+from dexjoco.training.mjlab.config import (
+    CAPACITY_CANDIDATES,
+    CAPACITY_MEASURE_ITERATIONS,
+    CAPACITY_WARMUP_ITERATIONS,
+    resolved_config,
+)
 
 
 _FPS_PATTERN = re.compile(r"Steps per second:\s+(\d+)")
@@ -29,9 +34,8 @@ def _probe(
     physical_gpu: int,
     output_root: Path,
 ) -> dict[str, Any]:
-    runtime = config["runtime"]
-    warmup = int(runtime["capacity_warmup_iterations"])
-    measure = int(runtime["capacity_measure_iterations"])
+    warmup = CAPACITY_WARMUP_ITERATIONS
+    measure = CAPACITY_MEASURE_ITERATIONS
     iterations = warmup + measure
     run_root = output_root / f"envs_{num_envs}"
     command = [
@@ -97,7 +101,7 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
             physical_gpu=physical_gpu,
             output_root=output_root,
         )
-        for candidate in config["runtime"]["capacity_candidates"]
+        for candidate in CAPACITY_CANDIDATES
     ]
     selected = select_capacity_candidate(measurements)
     summary = {
