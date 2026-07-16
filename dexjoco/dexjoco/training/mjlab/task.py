@@ -17,6 +17,7 @@ from dexjoco.training.mjlab.config import (
     WANDB_TAGS,
     derive_training_plan,
     task_config,
+    wandb_product_config,
 )
 from dexjoco.training.mjlab.env import make_single_arm_insert_env_cfg
 from dexjoco.training.mjlab.layout import run_dir_from_checkpoint
@@ -72,6 +73,8 @@ def make_runner_cfg(
             "run_name": str(config["experiment"]["name"]),
             "tags": WANDB_TAGS,
             "global_steps_per_iteration": plan.global_batch_size,
+            "num_learning_epochs": plan.num_learning_epochs,
+            "product_config": wandb_product_config(config, plan),
             "resume_from": (
                 str(run_dir_from_checkpoint(Path(str(resume_checkpoint))))
                 if resume_checkpoint

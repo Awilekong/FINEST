@@ -178,6 +178,7 @@ class Sb3CompatiblePPO(PPO):
         mean_symmetry_loss = 0.0 if self.symmetry else None
         num_updates = 0
         num_kl_batches = 0
+        last_loss = 0.0
 
         if self.actor.is_recurrent or self.critic.is_recurrent:
             generator = self.storage.recurrent_mini_batch_generator(
@@ -265,6 +266,7 @@ class Sb3CompatiblePPO(PPO):
                 + self.value_loss_coef * value_loss
                 - self.entropy_coef * entropy.mean()
             )
+            last_loss = float(loss.detach().item())
 
             rnd_loss = (
                 self.rnd.compute_loss(batch.observations[:original_batch_size])
@@ -322,6 +324,21 @@ class Sb3CompatiblePPO(PPO):
         if self.lr_schedule_update_interval == "iteration":
             self._adapt_learning_rate(mean_approx_kl)
 
+        returns = self.storage.returns.detach().float().reshape(-1)
+        values = self.storage.values.detach().float().reshape(-1)
+        target_variance = torch.var(returns, unbiased=False)
+        explained_variance = (
+            float("nan")
+            if float(target_variance.item()) == 0.0
+            else float(
+                (
+                    1.0
+                    - torch.var(returns - values, unbiased=False)
+                    / target_variance
+                ).item()
+            )
+        )
+
         result = {
             "value": mean_value_loss,
             "surrogate": mean_surrogate_loss,
@@ -330,6 +347,15 @@ class Sb3CompatiblePPO(PPO):
             "clip_fraction": mean_clip_fraction,
             "gradient_norm": mean_gradient_norm,
             "learning_rate": float(self.learning_rate),
+            "loss": last_loss,
+            "explained_variance": explained_variance,
+            "clip_range": float(self.clip_param),
+            "clip_range_vf": (
+                float(self.clip_value_param)
+                if self.clip_value_param is not None
+                else float("nan")
+            ),
+            "kl_adaptive_learning_rate": float(self.learning_rate),
         }
         if mean_rnd_loss is not None:
             result["rnd"] = mean_rnd_loss

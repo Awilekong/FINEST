@@ -37,6 +37,18 @@ _XML_PATH = (
     / "arena_insertjoco_single.xml"
 )
 
+FORCEBENCH_STEP_METRICS_KEY = "forcebench_step_metrics"
+REWARD_COMPONENT_KEYS = (
+    "reward_xy",
+    "reward_z",
+    "reward_action",
+    "reward_action_gradient",
+    "reward_engage_half",
+    "reward_engage",
+    "reward_success",
+    "reward_force_limit",
+)
+
 
 def _task_spec() -> mujoco.MjSpec:
     spec = mujoco.MjSpec.from_file(str(_XML_PATH))
@@ -177,7 +189,14 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_invalid_physics",
         ):
             self.extras.pop(key, None)
-        return super().step(action)
+        result = super().step(action)
+        # CPU/SB3 averages these values over every environment step in the
+        # rollout. MetricsManager only emits episode means during reset.
+        self.extras[FORCEBENCH_STEP_METRICS_KEY] = {
+            key: self.forcebench_state.reward_components[key]
+            for key in REWARD_COMPONENT_KEYS
+        }
+        return result
 
     def _reset_idx(self, env_ids: torch.Tensor | None = None) -> None:
         if env_ids is None:
@@ -271,16 +290,7 @@ def make_single_arm_insert_env_cfg(
                     func=reward_component_metric,
                     params={"key": key},
                 )
-                for key in (
-                    "reward_xy",
-                    "reward_z",
-                    "reward_action",
-                    "reward_action_gradient",
-                    "reward_engage_half",
-                    "reward_engage",
-                    "reward_success",
-                    "reward_force_limit",
-                )
+                for key in REWARD_COMPONENT_KEYS
             },
         },
         viewer=ViewerConfig(

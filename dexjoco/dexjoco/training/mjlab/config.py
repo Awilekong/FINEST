@@ -35,6 +35,7 @@ CAPACITY_CANDIDATES = (128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
 WANDB_PROJECT = "insertjoco-single-arm"
+WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v1"
 WANDB_TAGS = (
     "single_arm_insert",
     "mjlab",
@@ -342,6 +343,98 @@ def task_calibrated_agent_contract(
             "clip_obs": 5.0,
             "clip_reward": float("inf"),
             "epsilon": 1.0e-8,
+        },
+    }
+
+
+def wandb_product_config(
+    config: Mapping[str, Any],
+    plan: TrainingPlan,
+) -> dict[str, Any]:
+    """Build the CPU-shaped, user-facing W&B configuration for a GPU run."""
+    agent = task_calibrated_agent_contract(plan)
+    algorithm = agent["algorithm"]
+    policy = copy.deepcopy(POLICY_CONTRACT)
+    policy.update({"log_std_init": 0.0, "use_sde": False})
+    resume_checkpoint = config["run"].get("resume_checkpoint")
+    return {
+        "backend": "mjlab_gpu",
+        "logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
+        "experiment": copy.deepcopy(dict(config["experiment"])),
+        "run": {
+            "dir": "",
+            "resume": resume_checkpoint is not None,
+            "resume_checkpoint": resume_checkpoint,
+        },
+        "training": {
+            "total_timesteps": plan.target_timesteps,
+            "max_total_timesteps": plan.target_timesteps,
+            "scheduled_timesteps": plan.scheduled_timesteps,
+            "num_envs": plan.world_size * plan.num_envs_per_gpu,
+            "num_envs_per_gpu": plan.num_envs_per_gpu,
+            "world_size": plan.world_size,
+            "vec_env": "mjlab_gpu",
+            "n_steps": plan.num_steps_per_env,
+            "global_batch_size": plan.global_batch_size,
+            "seed": int(config["runtime"]["seed"]),
+            "device": "cuda",
+            "progress_bar": False,
+        },
+        "algorithm": {
+            "n_steps": plan.num_steps_per_env,
+            "batch_size": plan.effective_minibatch_size,
+            "n_epochs": plan.num_learning_epochs,
+            "learning_rate": algorithm["learning_rate"],
+            "gamma": algorithm["gamma"],
+            "gae_lambda": algorithm["lam"],
+            "clip_range": algorithm["clip_param"],
+            "clip_range_vf": algorithm["clip_value_param"],
+            "ent_coef": algorithm["entropy_coef"],
+            "vf_coef": algorithm["value_loss_coef"],
+            "max_grad_norm": algorithm["max_grad_norm"],
+            "target_kl": None,
+            "lr_schedule": {
+                "type": "kl_adaptive",
+                "kl_threshold": algorithm["desired_kl"],
+                "factor": algorithm["learning_rate_factor"],
+                "min_learning_rate": algorithm["min_learning_rate"],
+                "max_learning_rate": algorithm["max_learning_rate"],
+            },
+        },
+        "policy": policy,
+        "normalization": copy.deepcopy(agent["normalization"]),
+        "checkpoint": {
+            "every_iterations": 4,
+            "every_timesteps": 4 * plan.global_batch_size,
+        },
+        "environment": copy.deepcopy(dict(config["environment"])),
+        "eval_video": {
+            "enabled": bool(config["evaluation"]["enabled"]),
+            "evaluations_per_training": int(
+                config["evaluation"]["evaluations_per_training"]
+            ),
+            "episodes": TRAIN_EVAL_EPISODES,
+            "max_steps": TASK_EPISODE_STEPS,
+            "cameras": list(VIDEO_CAMERAS),
+            "seed": EVAL_SEED,
+            "device": EVAL_DEVICE,
+            "compare_random": False,
+            "overlay_enabled": False,
+            "video_enabled": bool(config["video"]["enabled"]),
+            "video_episodes": VIDEO_EPISODES,
+            "video_seed": VIDEO_SEED,
+            "video_device": VIDEO_DEVICE,
+            "video_width": VIDEO_WIDTH,
+            "video_height": VIDEO_HEIGHT,
+        },
+        "wandb": {
+            "mode": str(config["logging"]["mode"]),
+            "project": WANDB_PROJECT,
+            "entity": None,
+            "name": None,
+            "group": None,
+            "tags": list(WANDB_TAGS),
+            "dir": None,
         },
     }
 

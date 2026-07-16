@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,12 @@ from dexjoco.training.mjlab.config import (
     VIDEO_DEVICE,
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
+    WANDB_LOGGING_CONTRACT_VERSION,
     config_fingerprint,
+)
+from dexjoco.training.mjlab.env import (
+    FORCEBENCH_STEP_METRICS_KEY,
+    REWARD_COMPONENT_KEYS,
 )
 from dexjoco.training.mjlab.normalization import Sb3VecNormalizeWrapper
 from dexjoco.training.mjlab.layout import checkpoints_dir
@@ -56,6 +62,23 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         super().__init__(env, train_cfg, log_dir, device)
         self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
         self._evaluated_checkpoints: set[Path] = set()
+        self._rollout_metric_sums = torch.zeros(
+            len(REWARD_COMPONENT_KEYS),
+            device=self.device,
+            dtype=torch.float64,
+        )
+        self._rollout_metric_count = 0
+        self._episode_returns = torch.zeros(
+            self.env.num_envs, device=self.device, dtype=torch.float64
+        )
+        self._episode_lengths = torch.zeros(
+            self.env.num_envs, device=self.device, dtype=torch.int64
+        )
+        self._rollout_step_index = 0
+        self._iteration_episode_records: list[torch.Tensor] = []
+        self._recent_episode_returns: deque[float] = deque(maxlen=100)
+        self._recent_episode_lengths: deque[int] = deque(maxlen=100)
+        self._terminal_successes: deque[float] = deque(maxlen=100)
         self._protect_logger_rng()
         self._log_raw_environment_rewards()
         if self.gpu_global_rank == 0 and self._run_dir is not None:
@@ -85,12 +108,188 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
 
     def _log_raw_environment_rewards(self) -> None:
         process_env_step = self.logger.process_env_step
+        log_iteration = self.logger.log
 
         def process_raw_reward(rewards, dones, extras, intrinsic_rewards=None):
+            step_metrics = extras.get(FORCEBENCH_STEP_METRICS_KEY, {})
+            if step_metrics:
+                values = torch.stack(
+                    [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
+                )
+                self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
+                self._rollout_metric_count += int(
+                    values.shape[1]
+                )
+
+            logger_extras = extras
+            episode_log = extras.get("log")
+            if episode_log:
+                logger_extras = dict(extras)
+                logger_extras["log"] = {
+                    key: value
+                    for key, value in episode_log.items()
+                    if not key.startswith(
+                        ("Episode_Metrics/", "Episode_Reward/")
+                    )
+                }
             raw_rewards = extras.get(Sb3VecNormalizeWrapper.RAW_REWARDS_KEY, rewards)
-            process_env_step(raw_rewards, dones, extras, intrinsic_rewards)
+            self._episode_returns += raw_rewards.detach().to(torch.float64)
+            self._episode_lengths += 1
+            terminal_success = extras.get("terminal_success")
+            if terminal_success is not None:
+                done_mask = dones.detach().to(device=self.device, dtype=torch.bool)
+                returns = self._episode_returns[done_mask]
+                lengths = self._episode_lengths[done_mask]
+                successes = terminal_success.detach().to(
+                    device=self.device, dtype=torch.float64
+                )
+                if successes.shape[0] != returns.shape[0]:
+                    raise RuntimeError(
+                        "MJLab terminal_success does not match the completed episodes"
+                    )
+                env_ids = done_mask.nonzero(as_tuple=False).squeeze(-1)
+                self._iteration_episode_records.append(
+                    torch.stack(
+                        (
+                            torch.full_like(
+                                returns, float(self._rollout_step_index)
+                            ),
+                            env_ids.to(torch.float64),
+                            returns,
+                            lengths.to(torch.float64),
+                            successes,
+                        ),
+                        dim=-1,
+                    )
+                )
+                self._episode_returns[done_mask] = 0.0
+                self._episode_lengths[done_mask] = 0
+            process_env_step(raw_rewards, dones, logger_extras, intrinsic_rewards)
+            self._rollout_step_index += 1
+
+        def log_cpu_rollout_metrics(*args, **kwargs):
+            totals = torch.stack(
+                [
+                    *self._rollout_metric_sums,
+                    torch.tensor(
+                        float(self._rollout_metric_count),
+                        device=self.device,
+                        dtype=torch.float64,
+                    ),
+                ]
+            )
+            distributed = (
+                torch.distributed.is_available()
+                and torch.distributed.is_initialized()
+            )
+            if distributed:
+                torch.distributed.all_reduce(totals)
+            local_records = (
+                torch.cat(self._iteration_episode_records)[-100:]
+                if self._iteration_episode_records
+                else torch.empty((0, 5), device=self.device, dtype=torch.float64)
+            )
+            if distributed:
+                local_count = torch.tensor(
+                    local_records.shape[0], device=self.device, dtype=torch.int64
+                )
+                rank_counts = [
+                    torch.zeros_like(local_count)
+                    for _ in range(torch.distributed.get_world_size())
+                ]
+                torch.distributed.all_gather(rank_counts, local_count)
+                max_count = max(int(value.item()) for value in rank_counts)
+                if max_count > 0:
+                    padded = torch.zeros(
+                        (max_count, 5),
+                        device=self.device,
+                        dtype=torch.float64,
+                    )
+                    padded[: local_records.shape[0]] = local_records
+                    gathered_records = [
+                        torch.zeros_like(padded) for _ in rank_counts
+                    ]
+                    torch.distributed.all_gather(gathered_records, padded)
+                    rank_records = [
+                        values[: int(count.item())]
+                        for values, count in zip(
+                            gathered_records, rank_counts, strict=True
+                        )
+                    ]
+                else:
+                    rank_records = [local_records for _ in rank_counts]
+            else:
+                rank_records = [local_records]
+
+            if self.gpu_global_rank == 0:
+                ordered_records = [
+                    (step, rank, env_id, episode_return, episode_length, success)
+                    for rank, records in enumerate(rank_records)
+                    for (
+                        step,
+                        env_id,
+                        episode_return,
+                        episode_length,
+                        success,
+                    ) in records.cpu().tolist()
+                ]
+                ordered_records.sort(key=lambda record: record[:3])
+                for (
+                    _,
+                    _,
+                    _,
+                    episode_return,
+                    episode_length,
+                    success,
+                ) in ordered_records:
+                    self._recent_episode_returns.append(float(episode_return))
+                    self._recent_episode_lengths.append(int(episode_length))
+                    self._terminal_successes.append(float(success))
+
+            count = float(totals[-1].item())
+            if self.logger.writer is not None and count > 0.0:
+                self.logger.ep_extras.append(
+                    {
+                        **{
+                            f"ForceBench_Rollout/{key}": totals[index] / count
+                            for index, key in enumerate(REWARD_COMPONENT_KEYS)
+                        },
+                        **(
+                            {
+                                "ForceBench_Rollout/ep_rew_mean": sum(
+                                    self._recent_episode_returns
+                                )
+                                / len(self._recent_episode_returns),
+                                "ForceBench_Rollout/ep_len_mean": sum(
+                                    self._recent_episode_lengths
+                                )
+                                / len(self._recent_episode_lengths),
+                            }
+                            if self._recent_episode_returns
+                            else {}
+                        ),
+                        **(
+                            {
+                                "ForceBench_Rollout/success": (
+                                    sum(self._terminal_successes)
+                                    / len(self._terminal_successes)
+                                )
+                            }
+                            if self._terminal_successes
+                            else {}
+                        ),
+                    }
+                )
+            try:
+                return log_iteration(*args, **kwargs)
+            finally:
+                self._rollout_metric_sums.zero_()
+                self._rollout_metric_count = 0
+                self._rollout_step_index = 0
+                self._iteration_episode_records.clear()
 
         self.logger.process_env_step = process_raw_reward
+        self.logger.log = log_cpu_rollout_metrics
 
     def _protect_logger_rng(self) -> None:
         initialize = self.logger.init_logging_writer
@@ -147,6 +346,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 self.cfg["algorithm"]["num_mini_batches"]
                 * self.cfg["algorithm"]["num_learning_epochs"]
             ),
+            "wandb_logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
             "config_fingerprint": fingerprint,
         }
         if metadata_path.is_file():
@@ -353,7 +553,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "success_rate",
             "mean_episode_return",
             "invalid_physics_rate",
-            "completed_rate",
+            *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
         ):
             writer.add_scalar(f"EvalGPU/{key}", float(summary[key]), iteration)
 

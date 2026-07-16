@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import time
 from dataclasses import asdict, is_dataclass
 from numbers import Number
 from pathlib import Path
@@ -17,20 +19,17 @@ _EXACT_METRIC_NAMES = {
     "Loss/entropy": "train/entropy_loss",
     "Loss/approx_kl": "train/approx_kl",
     "Loss/clip_fraction": "train/clip_fraction",
-    "Loss/gradient_norm": "train/gradient_norm",
     "Loss/learning_rate": "train/learning_rate",
+    "Loss/loss": "train/loss",
+    "Loss/explained_variance": "train/explained_variance",
+    "Loss/clip_range": "train/clip_range",
+    "Loss/clip_range_vf": "train/clip_range_vf",
+    "Loss/kl_adaptive_learning_rate": "train/kl_adaptive_learning_rate",
     "Policy/mean_std": "train/std",
     "Perf/total_fps": "time/fps",
-    "Perf/collection_time": "time/collection_time",
-    "Perf/learning_time": "time/learning_time",
-    "Train/mean_reward": "rollout/ep_rew_mean",
-    "Train/mean_episode_length": "rollout/ep_len_mean",
-    "Episode_Metrics/success": "rollout/success_rate",
-    "Episode_Metrics/invalid_physics": "rollout/invalid_physics_rate",
-    "Episode_Metrics/wrist_force": "rollout/wrist_force_mean",
-    "Episode_Reward/task": "rollout/task_reward_mean",
-    "Episode_Termination/time_out": "rollout/time_out_rate",
-    "Episode_Termination/invalid_physics": "rollout/invalid_physics_termination_rate",
+    "ForceBench_Rollout/ep_rew_mean": "rollout/ep_rew_mean",
+    "ForceBench_Rollout/ep_len_mean": "rollout/ep_len_mean",
+    "ForceBench_Rollout/success": "rollout/success_rate",
 }
 
 
@@ -40,9 +39,9 @@ def cpu_metric_name(tag: str) -> str | None:
         return None
     if tag in _EXACT_METRIC_NAMES:
         return _EXACT_METRIC_NAMES[tag]
-    reward_prefix = "Episode_Metrics/reward_"
+    reward_prefix = "ForceBench_Rollout/reward_"
     if tag.startswith(reward_prefix):
-        return f"rollout/{tag.removeprefix('Episode_Metrics/')}_mean"
+        return f"rollout/{tag.removeprefix('ForceBench_Rollout/')}_mean"
     if tag.startswith("EvalGPU/"):
         return f"eval/{tag.removeprefix('EvalGPU/')}"
     return None
@@ -60,6 +59,30 @@ def _plain_config(value: Any) -> Any:
     return value
 
 
+def compatible_resume_run_id(
+    resume_from: str | Path,
+    *,
+    logging_contract_version: str,
+) -> str | None:
+    """Return the source W&B id only when its metric semantics are identical."""
+    source_dir = Path(resume_from).expanduser().resolve()
+    metadata_path = source_dir / "run_metadata.json"
+    run_id_path = source_dir / "wandb_run_id.txt"
+    if not metadata_path.is_file() or not run_id_path.is_file():
+        return None
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    if (
+        metadata.get("wandb_logging_contract_version")
+        != logging_contract_version
+    ):
+        return None
+    run_id = run_id_path.read_text(encoding="utf-8").strip()
+    return run_id or None
+
+
 class ForceBenchWandbLogWriter(LogWriter):
     """RSL-RL writer with the same metric contract as the CPU SB3 workflow."""
 
@@ -70,6 +93,8 @@ class ForceBenchWandbLogWriter(LogWriter):
         run_name: str,
         tags: tuple[str, ...] | list[str],
         global_steps_per_iteration: int,
+        num_learning_epochs: int,
+        product_config: Mapping[str, Any],
         resume_from: str | None = None,
     ) -> None:
         self.log_dir = Path(log_dir).expanduser().resolve()
@@ -77,18 +102,28 @@ class ForceBenchWandbLogWriter(LogWriter):
         self.global_steps_per_iteration = int(global_steps_per_iteration)
         if self.global_steps_per_iteration <= 0:
             raise ValueError("global_steps_per_iteration must be positive")
+        self.num_learning_epochs = int(num_learning_epochs)
+        if self.num_learning_epochs <= 0:
+            raise ValueError("num_learning_epochs must be positive")
+        self._started_at = time.monotonic()
+        product_config = _plain_config(product_config)
+        product_config["run"]["dir"] = str(self.log_dir)
+        logging_contract_version = str(
+            product_config["logging_contract_version"]
+        )
 
         run_id_path = self.log_dir / "wandb_run_id.txt"
         resume_policy = None
         run_id = None
         if resume_from:
-            source_id_path = Path(resume_from).expanduser().resolve() / "wandb_run_id.txt"
-            if source_id_path.is_file():
-                run_id = source_id_path.read_text(encoding="utf-8").strip()
+            run_id = compatible_resume_run_id(
+                resume_from,
+                logging_contract_version=logging_contract_version,
+            )
+            if run_id is not None:
                 resume_policy = "must"
             elif os.environ.get("WANDB_MODE", "online") != "disabled":
-                # Runs created before the product writer did not persist an id.
-                # Start a new metrics run without blocking checkpoint resume.
+                # Keep legacy metric semantics out of the new CPU-aligned run.
                 run_id = wandb.util.generate_id()
         elif os.environ.get("WANDB_MODE", "online") != "disabled":
             run_id = wandb.util.generate_id()
@@ -102,7 +137,7 @@ class ForceBenchWandbLogWriter(LogWriter):
             name=run_name,
             tags=list(tags),
             dir=str(self.log_dir),
-            config={"log_dir": str(self.log_dir)},
+            config=product_config,
             allow_val_change=True,
             monitor_gym=False,
         )
@@ -138,17 +173,17 @@ class ForceBenchWandbLogWriter(LogWriter):
             return
         metrics = dict(self._pending_metrics)
         metrics["time/total_timesteps"] = self._pending_step
+        iterations = self._pending_step // self.global_steps_per_iteration
+        metrics["time/iterations"] = iterations
+        metrics["time/time_elapsed"] = int(time.monotonic() - self._started_at)
+        metrics["train/n_updates"] = iterations * self.num_learning_epochs
         self._run.log(metrics, step=self._pending_step)
         self._pending_metrics.clear()
 
     def store_config(self, env_cfg: dict | object, train_cfg: dict) -> None:
-        self._run.config.update(
-            {
-                "env_cfg": _plain_config(env_cfg),
-                "train_cfg": _plain_config(train_cfg),
-            },
-            allow_val_change=True,
-        )
+        # W&B is initialized with the stable product configuration. Avoid the
+        # enormous MJLab/RSL-RL implementation dataclasses shown by default.
+        del env_cfg, train_cfg
 
     def stop(self) -> None:
         self._flush()

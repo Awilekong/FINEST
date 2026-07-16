@@ -158,6 +158,15 @@ YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占
 `WANDB_CACHE_DIR` 仍可指向机器级缓存，因为它不是实验产物。相对路径在启动
 脚本切换到项目根目录后解析，因此移动或复制 worktree 不需要修改绝对路径。
 
+W&B 使用与 CPU/SB3 相同的 product config 层级和指标命名。`rollout/success_rate`、
+`rollout/ep_rew_mean` 和 `rollout/ep_len_mean` 来自全部训练 rank 最近 100 个已结束 episode；
+成功率是终局成功率，不是 episode 内成功状态的时间占比。8 个 reward component 是当前
+rollout 内全部训练 rank、所有环境步的均值。训练 loss、rollout 和 time 指标在每个 PPO
+iteration 形成一行，评估行合并到对应 environment step。CPU 与 GPU 都按 iteration 记录，
+但四卡默认一次 iteration 是 131,072 steps，而 CPU 是 8,192 steps，因此同一横轴范围内 GPU
+点数天然少 16 倍。实现不会通过重复或插值 loss 制造虚假细粒度；比较曲线时以
+`time/total_timesteps` 为横轴，并以同 step 的 GPU eval 作为主成功率。
+
 ## GPU 评估与视频
 
 训练期评估调度按总预算比例定义，而不是固定 iteration 或固定 step 间隔。
@@ -224,6 +233,10 @@ checkpoint 保存在 `checkpoints/`，WandB 离线数据保存在 `wandb/`，配
 目标/计划步数、iterations 和 SHA-256 配置指纹。`wandb/latest-run` 与两个 debug log 是 W&B
 自身维护的 run 内相对别名，与 CPU workflow 一致；不会引用项目外缓存。best checkpoint 使用
 原子文件复制写入 `checkpoints/best_model.pt`，不使用符号链接。
+
+W&B 指标合同带独立版本号。恢复同版本 run 时沿用原 W&B id；从旧版 run 恢复 checkpoint 时
+自动创建新的 W&B run，避免把旧版“成功状态占用比例”和新版“最近 100 个终止 episode 成功率”
+混在同一条曲线中。checkpoint、optimizer 和 VecNormalize 仍按原计划完整恢复。
 
 ```bash
 python scripts/train_single_arm_insert_mjlab.py \

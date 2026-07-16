@@ -28,6 +28,7 @@ from dexjoco.training.mjlab.config import (
 )
 from dexjoco.training.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
+    REWARD_COMPONENT_KEYS,
     make_single_arm_insert_env_cfg,
 )
 from dexjoco.training.mjlab.inference import MjlabInferencePolicy
@@ -108,6 +109,17 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _reward_component_summary(rows: list[dict[str, Any]]) -> dict[str, float]:
+    total_steps = max(1, sum(int(row["length"]) for row in rows))
+    return {
+        f"{key}_mean": (
+            sum(float(row[key]) * int(row["length"]) for row in rows)
+            / total_steps
+        )
+        for key in REWARD_COMPONENT_KEYS
+    }
+
+
 def evaluate_checkpoint(
     *,
     run_dir: Path,
@@ -166,6 +178,14 @@ def evaluate_checkpoint(
                 vector_width, device=torch_device, dtype=torch.bool
             )
             invalid_physics = torch.zeros_like(episode_success)
+            episode_components = {
+                key: torch.zeros(
+                    vector_width,
+                    device=torch_device,
+                    dtype=torch.float64,
+                )
+                for key in REWARD_COMPONENT_KEYS
+            }
             observations, _ = env.reset()
             episode_start = torch.ones_like(episode_success)
 
@@ -181,6 +201,11 @@ def evaluate_checkpoint(
                 dones = dones.to(torch.bool)
                 episode_return[active] += rewards[active].to(torch.float64)
                 episode_length[active] += 1
+                for key in REWARD_COMPONENT_KEYS:
+                    episode_components[key][active] += (
+                        environment.forcebench_state.reward_components[key][active]
+                        .to(torch.float64)
+                    )
 
                 step_success = environment.forcebench_state.success().clone()
                 step_invalid = environment.forcebench_state.invalid_physics().clone()
@@ -204,15 +229,24 @@ def evaluate_checkpoint(
             host_success = episode_success[:batch_size].cpu().tolist()
             host_invalid = invalid_physics[:batch_size].cpu().tolist()
             host_completed = completed[:batch_size].cpu().tolist()
+            host_components = {
+                key: values[:batch_size].cpu().tolist()
+                for key, values in episode_components.items()
+            }
             for local_index in range(batch_size):
+                length = int(host_length[local_index])
                 rows.append(
                     {
                         "episode": episode_offset + local_index,
                         "return": float(host_return[local_index]),
-                        "length": int(host_length[local_index]),
+                        "length": length,
                         "success": bool(host_success[local_index]),
                         "invalid_physics": bool(host_invalid[local_index]),
                         "completed": bool(host_completed[local_index]),
+                        **{
+                            key: float(values[local_index]) / max(1, length)
+                            for key, values in host_components.items()
+                        },
                     }
                 )
             episode_offset += batch_size
@@ -240,6 +274,7 @@ def evaluate_checkpoint(
             sum(row["length"] for row in rows) / elapsed if elapsed > 0.0 else 0.0
         ),
         **_episode_summary(rows),
+        **_reward_component_summary(rows),
     }
     with (output_dir / "episode_metrics.csv").open(
         "w", encoding="utf-8", newline=""
