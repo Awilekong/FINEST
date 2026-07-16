@@ -20,6 +20,7 @@ from dexjoco.training.mjlab.config import (
     CAPACITY_CANDIDATES,
     CAPACITY_MEASURE_ITERATIONS,
     CAPACITY_WARMUP_ITERATIONS,
+    DEFAULT_NUM_ENVS_PER_GPU,
     resolved_config,
 )
 
@@ -103,10 +104,15 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
         )
         for candidate in CAPACITY_CANDIDATES
     ]
-    selected = select_capacity_candidate(measurements)
+    fastest = select_capacity_candidate(measurements)
     summary = {
         "physical_gpu": physical_gpu,
-        "selected_num_envs_per_gpu": selected,
+        "fastest_safe_throughput_num_envs_per_gpu": fastest,
+        "recipe_num_envs_per_gpu": DEFAULT_NUM_ENVS_PER_GPU,
+        "note": (
+            "The throughput winner is a hardware diagnostic only; the fixed "
+            "recipe value is selected by convergence experiments."
+        ),
         "measurements": measurements,
     }
     output_root.mkdir(parents=True, exist_ok=True)

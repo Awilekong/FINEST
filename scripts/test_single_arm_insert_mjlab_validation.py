@@ -115,17 +115,17 @@ def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
 def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner.forcebench_config = {"evaluation": _config()["evaluation"]}
-    runner.env = type("Env", (), {"num_envs": 256})()
+    runner.env = type("Env", (), {"num_envs": 64})()
     runner.cfg = {"num_steps_per_env": 128, "save_interval": 4}
     runner.gpu_world_size = 4
-    runner._target_iterations = 229
+    runner._target_iterations = 916
     runner.training_plan = {"target_timesteps": 30_000_000}
     assert not runner._should_evaluate(0)
-    assert runner._should_evaluate(44)
-    assert runner._should_evaluate(92)
-    assert runner._should_evaluate(136)
     assert runner._should_evaluate(184)
-    assert not runner._should_evaluate(228)
+    assert runner._should_evaluate(364)
+    assert runner._should_evaluate(548)
+    assert runner._should_evaluate(732)
+    assert not runner._should_evaluate(915)
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
@@ -427,9 +427,10 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     }
     assert product["backend"] == "mjlab_gpu"
     assert product["logging_contract_version"] == "cpu_aligned_v1"
-    assert product["training"]["num_envs"] == 1024
+    assert product["training"]["recipe_version"] == "mjlab_rsl_ppo_v4"
+    assert product["training"]["num_envs"] == 256
     assert product["algorithm"]["n_steps"] == 128
-    assert product["algorithm"]["batch_size"] == 8_192
+    assert product["algorithm"]["batch_size"] == 2_048
     assert product["algorithm"]["num_mini_batches"] == 16
     assert product["algorithm"]["n_epochs"] == 5
     assert product["algorithm"]["optimizer_steps_per_iteration"] == 80

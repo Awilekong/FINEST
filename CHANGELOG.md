@@ -17,6 +17,11 @@
 
 ### 变更
 
+- 通过 4×A100 受控消融将 MJLab 产品默认从每卡 256 环境改为每卡 64 环境：固定 K=16 时，
+  1.179648M-step 严格 GPU 评估由 E=256 的 30.86% 提升到 E=64 的 92.58%，超过旧 CPU
+  3.28M/83.5% 目标。三个独立训练 seed 的同预算结果为 92.58%、93.36%、86.33%，均超过
+  目标，合计 90.76%，invalid 合计 2/768；容量 benchmark 仅作为硬件吞吐诊断，不再用于
+  推荐收敛 recipe。
 - 验证 MJLab 4-minibatch 大批量配方在 1179648 步仅达到 35.16% GPU 评估成功率；保持 rollout
   与 epochs 不变，将 recurrent minibatch 数增至 16，以提高每批样本的优化分辨率和策略更新强度。
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
@@ -28,7 +33,9 @@
 - CPU 与 MJLab GPU 训练的评估/视频统一按总预算五等分，在 20%、40%、60%、80%、100% 固定触发五次。
 - MJLab WandB offline run 改为保存在对应训练 run 的 `wandb/` 内，可直接在 run 目录执行同步。
 - MJLab WandB 恢复为每次真实 PPO optimize 后记录一次，不再为对齐 CPU 横轴密度而拆分虚假的 rollout 子窗口。
-- 4×A100、256 env/GPU 的 task-calibrated recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375% 均值且零 invalid physics；320/384/512 env/GPU 初始化失败，因此保留 256 为本机默认安全容量。
+- 历史 4×A100、256 env/GPU recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375%
+  均值且零 invalid physics；该结果证明物理稳定性和终点可达性，但随后被中期曲线证明样本效率
+  不足，现仅作为废弃配方的对照证据。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
 - 单臂 SB3 训练从 TensorBoard 迁移到 WandB，默认使用 offline 模式并记录周期评估汇总指标。

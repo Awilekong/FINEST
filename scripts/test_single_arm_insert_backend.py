@@ -54,7 +54,7 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     runner = make_runner_cfg(config)
 
     assert runner.num_steps_per_env == NUM_STEPS_PER_ENV == 128
-    assert runner.max_iterations == MAX_ITERATIONS == 229
+    assert runner.max_iterations == MAX_ITERATIONS == 916
     assert runner.actor.rnn_hidden_dim == 1_024
     assert runner.actor.rnn_num_layers == 2
     assert runner.actor.layer_norm_enabled is True
@@ -71,10 +71,10 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.algorithm.normalize_advantage_per_mini_batch is False
     assert runner.algorithm.class_name.endswith(":ForceBenchPPO")
     assert contract["algorithm"]["optimizer"] == "adam"
-    assert contract["recipe_version"] == "mjlab_rsl_ppo_v3"
+    assert contract["recipe_version"] == "mjlab_rsl_ppo_v4"
     assert isinstance(runner.logger, dict)
     assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
-    assert runner.logger["global_steps_per_iteration"] == 4 * 256 * 128
+    assert runner.logger["global_steps_per_iteration"] == 4 * 64 * 128
 
     disabled = make_runner_cfg(_gpu_config(["logging.mode=disabled"]))
     assert disabled.logger["class_name"].endswith(":ForceBenchNullLogWriter")
@@ -87,7 +87,7 @@ def test_gpu_ids_all_and_explicit_lists_are_supported() -> None:
 
 @pytest.mark.parametrize(
     ("world_size", "effective_minibatch"),
-    [(1, 2_048), (2, 4_096), (4, 8_192), (3, 6_144)],
+    [(1, 512), (2, 1_024), (4, 2_048), (3, 1_536)],
 )
 def test_training_plan_adapts_to_gpu_world_size(
     world_size: int,
@@ -96,7 +96,7 @@ def test_training_plan_adapts_to_gpu_world_size(
     plan = derive_training_plan(_gpu_config(), world_size=world_size)
     assert plan.num_mini_batches == 16
     assert plan.effective_minibatch_size == effective_minibatch
-    assert plan.global_batch_size == world_size * 256 * 128
+    assert plan.global_batch_size == world_size * 64 * 128
     assert plan.optimizer_steps_per_iteration == 80
     assert plan.scheduled_timesteps >= plan.target_timesteps
 
@@ -119,7 +119,7 @@ def test_cpu_yaml_has_no_gpu_backend_switch() -> None:
         assert "mjlab" not in OmegaConf.to_container(value, resolve=False)
 
 
-def test_capacity_probe_selects_fastest_safe_full_ppo_run() -> None:
+def test_capacity_probe_reports_fastest_safe_full_ppo_run() -> None:
     selected = select_capacity_candidate(
         [
             {

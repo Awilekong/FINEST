@@ -21,6 +21,7 @@ from dexjoco.training.mjlab.config import (
     EVAL_DEVICE,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
+    TRAINING_RECIPE_VERSION,
     VIDEO_CAMERAS,
     VIDEO_DEVICE,
     VIDEO_HEIGHT,
@@ -323,6 +324,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         )
         metadata = {
             "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
+            "training_recipe_version": TRAINING_RECIPE_VERSION,
             "world_size": self.gpu_world_size,
             "num_envs_per_gpu": self.env.num_envs,
             "num_steps_per_env": int(self.cfg["num_steps_per_env"]),

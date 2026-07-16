@@ -10,7 +10,7 @@ run:
 runtime:
   seed: 0
   gpu_ids: all
-  num_envs_per_gpu: 256
+  num_envs_per_gpu: 64
 training:
   total_timesteps: 30000000
 evaluation:

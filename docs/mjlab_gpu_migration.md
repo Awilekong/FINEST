@@ -29,12 +29,13 @@ trajectory 切成 256 份，每次反向传播每卡只有一条轨迹，并在�
    critic、reward、randomization，以及 actor/critic 独立的 2×1024 LSTM + LayerNorm。
 2. CPU 只提供任务难度和收敛基线，不规定 GPU optimizer 的 batch 布局。GPU 保留任务需要的
    128-step recurrent/GAE 时间尺度，优化部分采用 MJLab/RSL-RL 的原生 PPO recipe。
-3. 每卡环境数首先按完整 rollout + PPO update 的吞吐和显存确定；不能为了模拟 CPU 的环境
-   数量而闲置 GPU，也不能只看纯仿真 steps/s。
+3. 每卡环境数按“达到目标成功率的样本数和墙钟时间”确定，而不是按纯仿真或端到端峰值
+   steps/s 确定。更大的并行环境数会同时增大 global rollout，可能因策略刷新变慢而降低样本效率。
 4. recipe 常量留在代码中，YAML 只保留任务域、资源、总步数和运行入口等真实产品决策。
    研究其他 recipe 时应建立命名明确的实验 profile 和独立证据，不接受临时散落的 override。
-5. GPU 数量、每卡环境数和总步数决定 global batch 和 iterations；固定的 4 个大 minibatch
-   由 `derive_training_plan()` 校验并写入 metadata，禁止为了伪装 CPU 等价而动态增加 K。
+5. GPU 数量、每卡环境数和总步数决定 global batch 和 iterations；固定的 16 个 recurrent
+   minibatch 由 `derive_training_plan()` 校验并写入 metadata。四卡产品配方固定为每卡 64 环境，
+   这是收敛实验的结果，不是显存上限。
 6. resume 必须保持任务、recipe、每卡环境数和 world size 的配置指纹完全一致。
 
 ## 产品配置边界
@@ -61,10 +62,11 @@ safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state �
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
 优化布局采用 16 个 recurrent minibatch、5 epochs 和逐 minibatch KL 自适应。MJLab 常见的
-4-minibatch 配方在本任务的 131072 全局 rollout 上会形成 32768 的有效 minibatch；受控实验在
-1179648 步仅达到 35.16%（90/256），远慢于 CPU 基线。将 minibatch 数增至 16 后，每轮仍只
-遍历数据 5 次，但有效 minibatch 降至 8192、梯度步从 20 增至 80。学习率上限根据本任务的
-两层 1024 LSTM 实验收紧：
+4-minibatch 配方在旧的四卡、每卡 256 环境布局中会形成 131,072 的 global rollout 和 32,768
+的有效 minibatch；受控实验在 1,179,648 步仅达到 35.16%（90/256）。仅把 minibatch 数增至
+16 仍不能解决策略每 131,072 样本才刷新的问题。最终四卡布局将每卡环境数降至 64，使
+global rollout 为 32,768、有效 minibatch 为 2,048；每轮遍历数据 5 次并执行 80 次梯度更新。
+学习率上限根据本任务的两层 1024 LSTM 实验收紧：
 
 | 参数 | 值 |
 |---|---:|
@@ -111,20 +113,20 @@ effective_minibatch = global_batch / K
 每卡环境数必须能被 16 整除。扩大 world size 会扩大一次同步梯度所看到的数据量，而不会把
 每卡 minibatch 再切碎；这正是数据并行训练的语义。
 
-在 `E=256, H=128` 时：
+在产品默认 `E=64, H=128` 时：
 
 | GPU 数 | global batch | K / rank | effective minibatch | 每卡 trajectories/minibatch | 3.2768M 的 iterations |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 32,768 | 4 | 8,192 | 64 | 100 |
-| 2 | 65,536 | 4 | 16,384 | 64 | 50 |
-| 3 | 98,304 | 4 | 24,576 | 64 | 34（末轮会越过目标） |
-| 4 | 131,072 | 4 | 32,768 | 64 | 25 |
+| 1 | 8,192 | 16 | 512 | 4 | 400 |
+| 2 | 16,384 | 16 | 1,024 | 4 | 200 |
+| 3 | 24,576 | 16 | 1,536 | 4 | 134（末轮会越过目标） |
+| 4 | 32,768 | 16 | 2,048 | 4 | 100 |
 
-每轮固定执行 `4 × 5 = 20` 次 optimizer step，每个样本在 5 个 epoch 中使用 5 次。旧四卡
-recipe 的 1,024 次小 batch 更新已经移除；不能再用“optimizer step 数与 CPU 相同”作为等价
+每轮固定执行 `16 × 5 = 80` 次 optimizer step，每个样本在 5 个 epoch 中使用 5 次。旧四卡
+recipe 的 1,024 次单轨迹小 batch 更新已经移除；不能再用“optimizer step 数与 CPU 相同”作为等价
 条件，因为不同 batch size 的一步不是同一种统计量。
 
-默认 `training.total_timesteps=30,000,000`。四卡、每卡 256 环境时自动得到 229 iterations，
+默认 `training.total_timesteps=30,000,000`。四卡、每卡 64 环境时自动得到 916 iterations，
 实际计划步数为 30,015,488；GPU 数量不是写死的，改变可见卡数会重新计算全部派生量。
 
 ## 安装、容量探测与启动
@@ -145,15 +147,16 @@ python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[0,2]'
 ```
 
 `runtime.gpu_ids: all` 使用全部可见 GPU。多卡通过 MJLab 的 torchrunx launcher 启动，每个
-worker 注册相同任务，NCCL 同步梯度和 normalization 统计。容量探测使用代码中固定的安全
-候选 `[128, 256]`；每个候选包含 simulation、128-step rollout、两套两层 LSTM 和完整 PPO
-update，忽略 warmup 后按有限且无 invalid 的 median aggregate steps/s 选择。
+worker 注册相同任务，NCCL 同步梯度和 normalization 统计。容量探测使用代码中的
+`[64, 128, 256]` 做完整 rollout + PPO update，只报告硬件安全性和峰值吞吐；它不会改写
+`train.yaml`，其吞吐 winner 也不是训练 recipe 推荐值。收敛对照已经证明 256 env/GPU 虽然
+FPS 更高，但达到目标成功率所需样本更多。
 
-本机 4×A100 的正式验证使用 256 env/GPU。320 和 384 env/GPU 的四卡完整 update smoke
-都在环境初始化阶段触发 CUDA illegal memory access，512 env/GPU 此前触发 Warp CUDA
-error 700；因此默认容量候选只保留已知安全的 `[128, 256]`。在其他硬件或 MJLab/Warp 版本
-上研究新容量时应在代码中建立独立的候选实验并重新验证，不能把未经验证的容量作为日常
-YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占用率或纯 physics kernel 利用率。
+本机 4×A100 的产品默认和正式收敛验证使用 64 env/GPU。320 和 384 env/GPU 的四卡完整
+update smoke 在环境初始化阶段触发 CUDA illegal memory access，512 env/GPU 此前触发 Warp
+CUDA error 700。这些结果只界定显存/内核安全上限，不能用于选择样本高效的并行规模。在其他
+硬件或 MJLab/Warp 版本上修改每卡环境数时，必须重新做完整成功率曲线，而不能仅运行短时
+capacity probe。
 
 所有持久化输出统一位于当前项目的 `logs/`：正式 run 为
 `logs/<experiment>/<timestamp>/`，其中直接包含 `.hydra/`、`checkpoints/`、`wandb/`、
@@ -199,10 +202,10 @@ python scripts/render_single_arm_insert_mjlab.py \
 `best_model.pt`，不存在时选择最新 `model_<iteration>.pt`；两者共享 `run.checkpoint` 和
 `run.output_dir`，不在 eval/video 下重复路径字段。
 
-## 历史诊断与新 recipe 验收要求（2026-07-16）
+## Recipe 收敛验证（2026-07-16）
 
 以下结果来自已经废弃的 CPU-shaped minibatch recipe，只用于解释为什么要改 recipe，不能作为
-当前 `mjlab_rsl_ppo_v2` 的验收结果。固定 4×A100、256 env/GPU、相同任务合同和评估 seed：
+当前 `mjlab_rsl_ppo_v4` 的验收结果。以下历史实验均固定 4×A100、相同任务合同和评估 seed：
 
 | recipe | 评估步数 | episodes | success | invalid |
 |---|---:|---:|---:|---:|
@@ -234,10 +237,32 @@ W&B 点太稀，而是 `K=256` 令每卡每次反向传播只有一条 recurrent
 1,048,576 steps 出现 KL=12.33；1,179,648-step eval 降为 0/256。因此 v1 被实验否决，v2
 保留大 minibatch 和吞吐收益，但将初始值/上限收紧为 `3e-4`。
 
-新 `mjlab_rsl_ppo_v2` 必须重新执行受控验收：先跑 seed 0，固定在约 1M、2M、3.28M steps 做
-256-episode GPU eval；达到或超过 CPU 的 3.28M/83.5% 后，再补 seed 1/2 和 1,024-episode
-严格评估。除成功率外同时比较到 80% 的环境步数、墙钟时间、invalid physics、KL、clip
-fraction、学习率和端到端 steps/s。在这些实验完成前，不宣称新 recipe 已经全局最优。
+在同一训练 seed 0、同一 1,179,648-step 预算下继续做了并行规模消融；全部结果均为固定
+256 episodes 的 GPU evaluator，而不是 rollout 窗口指标：
+
+| recipe / 每卡环境数 | global rollout | 中间评估 | 1.179648M success | invalid |
+|---|---:|---:|---:|---:|
+| K=4 / E=256 | 131,072 | 6/256 @ 655,360 | 90/256 (35.16%) | 0 |
+| K=16 / E=256 | 131,072 | 36/256 @ 655,360 | 79/256 (30.86%) | 0 |
+| K=16 / E=128 | 65,536 | 22/256 @ 589,824 | 198/256 (77.34%) | 0 |
+| K=16 / E=96 | 49,152 | 0/256 @ 638,976 | 8/256 (3.13%) | 0 |
+| K=16 / E=64 | 32,768 | 103/256 @ 557,056 | 237/256 (92.58%) | 0 |
+
+E=64 在 1.179648M 步超过旧 CPU 的 3.28M/83.5% 目标。E=96 虽然纯训练只需约 3 分 34 秒，
+但没有收敛，因此不能按峰值吞吐选择。随后用相同预算和 evaluator 做了三个独立训练 seed；
+seed 2 直接读取修改后的产品默认，没有覆盖每卡环境数：
+
+| 训练 seed | 557,056-step strict | 1,179,648-step strict | invalid / 256 | 纯训练时间 |
+|---:|---:|---:|---:|---:|
+| 0 | 103/256 (40.23%) | 237/256 (92.58%) | 0 | 5:21 |
+| 1 | 116/256 (45.31%) | 239/256 (93.36%) | 1 | 5:32 |
+| 2 | 未调度 | 221/256 (86.33%) | 1 | 5:36 |
+
+三种子终点合计 `697/768 = 90.7552%`，三种子均值同为 90.7552%，population standard
+deviation 为 3.1465 个百分点；每个 seed 都在 1.179648M 步超过 83.5%。invalid 合计为
+2/768（0.2604%），两次均是未成功 episode，不计为成功。旧 CPU seed 0 的 rollout 窗口在
+966,656 步到 85% 时记录了 912 秒；GPU 的严格 evaluator 与 CPU rollout 窗口不是同一种统计，
+因此墙钟只作工程参考，主验收以固定 256-episode GPU eval 为准。
 
 ## Checkpoint 与恢复
 
@@ -284,7 +309,7 @@ bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生
 读取、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
 总迭代语义和多卡 torchrunx smoke 的实际运行证据。
 
-多卡 smoke 必须确认 2×A100、256 env/GPU 自动派生
-`global_batch=65,536`、`K=4`、有效 minibatch 16,384、每轮 20 次 optimizer step，并能跨过
+多卡 smoke 必须确认 2×A100、64 env/GPU 自动派生
+`global_batch=16,384`、`K=16`、有效 minibatch 1,024、每轮 80 次 optimizer step，并能跨过
 500-step episode timeout。四卡长期训练随后提供相同 launcher、normalization 和 gradient
 all-reduce 路径下的收敛证据。

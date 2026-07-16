@@ -14,7 +14,7 @@ from omegaconf import DictConfig, OmegaConf
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
-TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v3"
+TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v4"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
 NUM_MINI_BATCHES = 16
@@ -25,7 +25,7 @@ MAX_LEARNING_RATE = 3.0e-4
 LEARNING_RATE_FACTOR = 1.5
 DESIRED_KL = 1.0e-2
 ENTROPY_COEF = 5.0e-3
-DEFAULT_NUM_ENVS_PER_GPU = 256
+DEFAULT_NUM_ENVS_PER_GPU = 64
 DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
 TRAIN_EVAL_EPISODES = 256
@@ -38,7 +38,7 @@ VIDEO_DEVICE = "cuda:0"
 VIDEO_CAMERAS = ("front", "wrist")
 VIDEO_WIDTH = 320
 VIDEO_HEIGHT = 240
-CAPACITY_CANDIDATES = (128, 256)
+CAPACITY_CANDIDATES = (64, 128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
 WANDB_PROJECT = "insertjoco-single-arm"
@@ -364,6 +364,7 @@ def wandb_product_config(
             "resume_checkpoint": resume_checkpoint,
         },
         "training": {
+            "recipe_version": TRAINING_RECIPE_VERSION,
             "total_timesteps": plan.target_timesteps,
             "max_total_timesteps": plan.target_timesteps,
             "scheduled_timesteps": plan.scheduled_timesteps,

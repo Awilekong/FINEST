@@ -6,7 +6,7 @@ from typing import Any, Iterable, Mapping
 def select_capacity_candidate(
     measurements: Iterable[Mapping[str, Any]],
 ) -> int:
-    """Select the fastest finite, physics-valid end-to-end PPO measurement."""
+    """Report the fastest safe hardware probe, not a convergence recipe."""
     safe = [
         value
         for value in measurements
