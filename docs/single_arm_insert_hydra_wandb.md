@@ -54,7 +54,7 @@ PPO 默认使用 KL 自适应学习率，不再通过 SB3 的 `target_kl` 提前
 
 ## 评估与视频
 
-`eval_video` 配置是否启用、全局步间隔、最多次数、episode 数、最大步数、相机、seed、device、`compare_random` 和 `overlay_enabled`。评估严格复用训练环境随机化与噪声配置。启用叠加时，视频中的绿色点表示真实孔位、洋红色点表示 actor 观测孔位，右上角显示最近两秒、经过 VecNormalize 后的六维腕力输入。视频、CSV 和曲线保存在本地；WandB 只记录评估汇总指标。
+`eval_video` 配置是否启用、整个训练的评估次数、episode 数、最大步数、相机、seed、device、`compare_random` 和 `overlay_enabled`。默认 `evaluations_per_training: 5`，动态对应总预算的 20%、40%、60%、80%、100%，因此修改 `training.total_timesteps` 时不需要同步修改 step 间隔。每次评估同时生成视频。评估严格复用训练环境随机化与噪声配置。启用叠加时，视频中的绿色点表示真实孔位、洋红色点表示 actor 观测孔位，右上角显示最近两秒、经过 VecNormalize 后的六维腕力输入。视频、CSV 和曲线保存在本地；WandB 只记录评估汇总指标。
 
 独立入口也使用 Hydra：
 

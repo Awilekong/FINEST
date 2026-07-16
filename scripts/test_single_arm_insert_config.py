@@ -17,6 +17,7 @@ from dexjoco.training.single_arm_insert_config import (
     compose_single_arm_config,
     core_training_config,
     resolved_config,
+    structure_single_arm_config,
     validate_config,
 )
 
@@ -64,8 +65,7 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.policy.log_std_init == 0.0
     assert cfg.policy.use_sde is False
     assert "algo" not in cfg.training
-    assert cfg.eval_video.every_timesteps == 1_000_000
-    assert cfg.eval_video.max_evaluations == 30
+    assert cfg.eval_video.evaluations_per_training == 5
     assert cfg.eval_video.overlay_enabled is True
     assert cfg.wandb.mode == "offline"
 
@@ -74,6 +74,19 @@ def test_config_directory_contains_only_three_yaml_files():
     yaml_files = sorted(path.relative_to(CONFIG_DIR).as_posix() for path in CONFIG_DIR.rglob("*.yaml"))
 
     assert yaml_files == ["environment.yaml", "eval.yaml", "train.yaml"]
+
+
+def test_legacy_eval_interval_is_canonicalized_to_five_budget_fractions():
+    source = OmegaConf.create(resolved_config(compose_single_arm_config("train")))
+    del source.eval_video.evaluations_per_training
+    source.eval_video.every_timesteps = 1_000_000
+    source.eval_video.max_evaluations = 30
+
+    cfg = structure_single_arm_config("train", source)
+
+    assert cfg.eval_video.evaluations_per_training == 5
+    assert "every_timesteps" not in cfg.eval_video
+    assert "max_evaluations" not in cfg.eval_video
 
 
 @pytest.mark.parametrize("config_name", ["train", "eval"])
@@ -136,7 +149,11 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
     [
         ("environment.randomization.reset.table_height.high", -0.1, "table_height"),
         ("wandb.mode", "sometimes", "wandb.mode"),
-        ("eval_video.every_timesteps", 0, "eval_video.every_timesteps"),
+        (
+            "eval_video.evaluations_per_training",
+            0,
+            "eval_video.evaluations_per_training",
+        ),
         ("policy.activation", "sigmoid", "policy.activation"),
         ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
         ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),

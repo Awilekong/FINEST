@@ -43,11 +43,11 @@ batch 增大后改变每个样本获得的优化强度，并破坏 recurrent PPO
 | 文件 | 可配置内容 |
 |---|---|
 | `environment.yaml` | reset 随机化范围、socket position observation noise |
-| `train.yaml` | 实验名、输出根目录、恢复 checkpoint、seed、GPU 列表、每卡环境数、总步数，以及是否启用周期评估/最佳模型视频、WandB mode |
+| `train.yaml` | 实验名、输出根目录、恢复 checkpoint、seed、GPU 列表、每卡环境数、总步数、训练期评估次数，以及是否启用评估/视频、WandB mode |
 | `eval.yaml` | 共享的 run/checkpoint/output 路径、独立评估 episodes、视频 camera 与分辨率；任务合同从 run 读取，不重复 environment |
 
-控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、PPO、训练期评估
-节奏和工具使用的 device/seed 都属于已验证合同，固定在
+控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、PPO，以及工具使用的
+device/seed 都属于已验证合同，固定在
 `dexjoco.training.mjlab.config` 或任务实现中。它们不放在 YAML，是为了避免把只能接受单一值的
 实现细节伪装成可调参数。解析后的完整合同仍写入 run metadata 并参与配置指纹。
 
@@ -158,14 +158,15 @@ YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占
 
 ## GPU 评估与视频
 
-训练期评估调度按真实环境步定义，而不是固定 iteration：每约 1M 步在最近的 checkpoint
-边界用固定 seed `100000` 批量评估 256 episodes，训练最终 checkpoint 也必定评估。改变 GPU
-数量或每卡环境数后，代码会按新的 rollout 大小重新映射 checkpoint，不需要修改 YAML。
-checkpoint 名中的索引从 0 开始，因此真实完成轮数为索引加一。
+训练期评估调度按总预算比例定义，而不是固定 iteration 或固定 step 间隔。
+`evaluation.evaluations_per_training: 5` 对应 20%、40%、60%、80%、100% 五个里程碑；前四个
+映射到最近的 checkpoint 边界，最终 checkpoint 必定评估。每次用固定 seed `100000` 批量
+评估 256 episodes。改变总步数、GPU 数量或每卡环境数后，代码会重新计算里程碑，不需要同步
+维护另一组频率。checkpoint 名中的索引从 0 开始，因此真实完成轮数为索引加一。
 
 rank 0 在 checkpoint 边界启动独立 GPU evaluator，其他 rank 在下一次 distributed
-collective 等待。评估按 success rate、mean return 原子维护 `best_model.pt`；只有最佳模型
-更新时才生成 `front` 与 `wrist` GPU 视频。训练不会拿 CPU 基线阈值提前停止，也不生成
+collective 等待。评估按 success rate、mean return 原子维护 `best_model.pt`；每个里程碑都
+生成 `front` 与 `wrist` GPU 视频，因此一次完整训练固定得到五组评估和五组视频。训练不会拿 CPU 基线阈值提前停止，也不生成
 `accepted_model.pt`。渲染仅把 env 0 同步给 MuJoCo/EGL renderer，策略推理和轨迹物理仍在
 GPU。
 
