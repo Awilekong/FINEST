@@ -25,6 +25,10 @@ from dexjoco.training.mjlab.config import (
     resolved_config,
 )
 from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
+from dexjoco.training.mjlab.wandb_logging import (
+    ForceBenchWandbLogWriter,
+    cpu_metric_name,
+)
 from eval_single_arm_insert_mjlab import _episode_summary
 from render_single_arm_insert_mjlab import _resolve_camera_name
 from train_single_arm_insert_mjlab import _configure_logging, _configure_run_logging
@@ -190,6 +194,52 @@ def test_training_outputs_are_rooted_in_the_current_project_logs(
 
     assert config["run"]["log_root"] == "logs"
     assert Path(os.environ["WANDB_DIR"]) == run_dir
+
+
+def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps() -> None:
+    assert cpu_metric_name("Train/mean_reward") == "rollout/ep_rew_mean"
+    assert cpu_metric_name("Episode_Metrics/success") == "rollout/success_rate"
+    assert cpu_metric_name("Episode_Metrics/reward_xy") == "rollout/reward_xy_mean"
+    assert cpu_metric_name("Loss/approx_kl") == "train/approx_kl"
+    assert cpu_metric_name("EvalGPU/success_rate") == "eval/success_rate"
+    assert cpu_metric_name("Train/mean_reward/time") is None
+
+    class Run:
+        def __init__(self) -> None:
+            self.rows = []
+
+        def log(self, metrics, step) -> None:
+            self.rows.append((metrics, step))
+
+    writer = object.__new__(ForceBenchWandbLogWriter)
+    writer.global_steps_per_iteration = 131_072
+    writer._run = Run()
+    writer._pending_step = None
+    writer._pending_metrics = {}
+    writer.add_scalar("Train/mean_reward", 12.5, 0)
+    writer.add_scalar("Loss/entropy", 3.0, 0)
+    writer.add_scalar("Loss/approx_kl", 0.008, 1)
+
+    assert writer._run.rows == [
+        (
+            {
+                "rollout/ep_rew_mean": 12.5,
+                "train/entropy_loss": -3.0,
+                "time/total_timesteps": 131_072,
+            },
+            131_072,
+        )
+    ]
+    writer._flush()
+    assert writer._run.rows[-1] == (
+        {"train/approx_kl": 0.008, "time/total_timesteps": 262_144},
+        262_144,
+    )
+
+
+def test_mjlab_launcher_prioritizes_the_current_project_source() -> None:
+    expected = str(ROOT / "dexjoco")
+    assert os.environ["PYTHONPATH"].split(os.pathsep)[0] == expected
 
 
 def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:

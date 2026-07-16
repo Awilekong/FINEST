@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Mapping
 
 from mjlab.rl import (
@@ -53,7 +54,29 @@ def make_runner_cfg(
         max_iterations = plan.max_iterations
     logging = config["logging"]
     resume_checkpoint = config["run"].get("resume_checkpoint")
-    logger = "tensorboard" if str(logging["mode"]) == "disabled" else "wandb"
+    if str(logging["mode"]) == "disabled":
+        logger: str | dict[str, Any] = {
+            "class_name": (
+                "dexjoco.training.mjlab.wandb_logging:"
+                "ForceBenchNullLogWriter"
+            )
+        }
+    else:
+        logger = {
+            "class_name": (
+                "dexjoco.training.mjlab.wandb_logging:"
+                "ForceBenchWandbLogWriter"
+            ),
+            "project_name": WANDB_PROJECT,
+            "run_name": str(config["experiment"]["name"]),
+            "tags": WANDB_TAGS,
+            "global_steps_per_iteration": plan.global_batch_size,
+            "resume_from": (
+                str(Path(str(resume_checkpoint)).expanduser().resolve().parent)
+                if resume_checkpoint
+                else None
+            ),
+        }
     return ForceBenchRunnerCfg(
         seed=int(config["runtime"]["seed"]),
         num_steps_per_env=plan.num_steps_per_env,

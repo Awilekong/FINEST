@@ -254,6 +254,12 @@ class SingleArmInsertState:
         self.table_leg_half_len0 = tensor(
             self.model.geom_size[self.table_leg_geom_ids.cpu().numpy(), 1]
         ).clone()
+        self.profile_solref0 = tensor(
+            self.model.geom_solref[self.profile_geom_ids.cpu().numpy()]
+        ).clone()
+        self.profile_solimp0 = tensor(
+            self.model.geom_solimp[self.profile_geom_ids.cpu().numpy()]
+        ).clone()
         self.socket_top_local_z = max(
             float(self.model.geom_pos[index, 2] + self.model.geom_size[index, 2])
             for index in self.socket_wall_geom_ids
@@ -442,8 +448,15 @@ class SingleArmInsertState:
         self.gpu_model.actuator_forcerange[env_ids, gripper, 0] = -self.gripper_force_limit
         self.gpu_model.actuator_forcerange[env_ids, gripper, 1] = self.gripper_force_limit
 
-        # Contact impedance is part of the task contract.  It is applied
-        # unconditionally and is intentionally not a selectable GPU profile.
+        # Preserve the validated reset sequence: restore the XML defaults first,
+        # then apply the fixed GPU task contract.  The profile is intentionally
+        # not exposed as a user-selectable YAML option.
+        self.gpu_model.geom_solref[
+            env_ids[:, None], self.profile_geom_ids[None, :]
+        ] = self.profile_solref0[None, :, :]
+        self.gpu_model.geom_solimp[
+            env_ids[:, None], self.profile_geom_ids[None, :]
+        ] = self.profile_solimp0[None, :, :]
         self.gpu_model.geom_solref[
             env_ids[:, None], self.profile_geom_ids[None, :]
         ] = torch.tensor(

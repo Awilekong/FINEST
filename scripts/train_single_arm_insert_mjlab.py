@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# ruff: noqa: E402
+
 import os
 import re
 import sys
@@ -9,7 +11,12 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dexjoco"))
+_PROJECT_SOURCE = str(Path(__file__).resolve().parents[1] / "dexjoco")
+sys.path.insert(0, _PROJECT_SOURCE)
+_pythonpath = [item for item in os.environ.get("PYTHONPATH", "").split(os.pathsep) if item]
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    [_PROJECT_SOURCE, *(item for item in _pythonpath if item != _PROJECT_SOURCE)]
+)
 
 import hydra
 from mjlab.scripts.train import TrainConfig
@@ -88,7 +95,8 @@ def _launch_training(
         hostnames=["localhost"],
         workers_per_host=num_gpus,
         backend=None,
-        copy_env_vars=torchrunx.DEFAULT_ENV_VARS_FOR_COPY + ("MUJOCO*",),
+        copy_env_vars=torchrunx.DEFAULT_ENV_VARS_FOR_COPY
+        + ("MUJOCO*", "WANDB*"),
     ).run(
         run_registered_training,
         config,

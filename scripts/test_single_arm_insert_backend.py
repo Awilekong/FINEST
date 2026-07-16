@@ -71,6 +71,12 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.algorithm.normalize_advantage_per_mini_batch is True
     assert runner.algorithm.lr_schedule_update_interval == "iteration"
     assert contract["algorithm"]["optimizer"] == "adam"
+    assert isinstance(runner.logger, dict)
+    assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
+    assert runner.logger["global_steps_per_iteration"] == 4 * 256 * 128
+
+    disabled = make_runner_cfg(_gpu_config(["logging.mode=disabled"]))
+    assert disabled.logger["class_name"].endswith(":ForceBenchNullLogWriter")
 
 
 def test_gpu_ids_all_and_explicit_lists_are_supported() -> None:
