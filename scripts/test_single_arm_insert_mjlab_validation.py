@@ -367,7 +367,7 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
 
     writer = object.__new__(ForceBenchWandbLogWriter)
     writer.global_steps_per_iteration = 131_072
-    writer.num_learning_epochs = 4
+    writer.num_learning_epochs = 5
     writer._started_at = 100.0
     writer._run = Run()
     writer._pending_step = None
@@ -388,7 +388,7 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
                 "time/total_timesteps": 131_072,
                 "time/iterations": 1,
                 "time/time_elapsed": 5,
-                "train/n_updates": 4,
+                "train/n_updates": 5,
             },
             131_072,
         )
@@ -400,53 +400,10 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
             "time/total_timesteps": 262_144,
             "time/iterations": 2,
             "time/time_elapsed": 5,
-            "train/n_updates": 8,
+            "train/n_updates": 10,
         },
         262_144,
     )
-
-
-def test_gpu_wandb_writes_real_cpu_sized_rollout_windows(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Run:
-        def __init__(self) -> None:
-            self.rows = []
-
-        def log(self, metrics, step) -> None:
-            self.rows.append((metrics, step))
-
-    writer = object.__new__(ForceBenchWandbLogWriter)
-    writer.global_steps_per_iteration = 131_072
-    writer.num_learning_epochs = 4
-    writer._started_at = 100.0
-    writer._run = Run()
-    writer._pending_step = None
-    writer._pending_metrics = {}
-    monkeypatch.setattr(
-        "dexjoco.training.mjlab.wandb_logging.time.monotonic",
-        lambda: 105.0,
-    )
-
-    writer.log_rollout_metrics(
-        {
-            "ForceBench_Rollout/success": 0.75,
-            "ForceBench_Rollout/reward_xy": torch.tensor(0.5),
-        },
-        8_192,
-    )
-
-    assert writer._run.rows == [
-        (
-            {
-                "time/total_timesteps": 8_192,
-                "time/time_elapsed": 5,
-                "rollout/success_rate": 0.75,
-                "rollout/reward_xy_mean": 0.5,
-            },
-            8_192,
-        )
-    ]
 
 
 def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
@@ -469,12 +426,15 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
         "wandb",
     }
     assert product["backend"] == "mjlab_gpu"
-    assert product["logging_contract_version"] == "cpu_aligned_v2"
+    assert product["logging_contract_version"] == "cpu_aligned_v1"
     assert product["training"]["num_envs"] == 1024
-    assert product["training"]["rollout_log_interval_timesteps"] == 8_192
-    assert product["training"]["optimization_interval_timesteps"] == 131_072
     assert product["algorithm"]["n_steps"] == 128
-    assert product["algorithm"]["batch_size"] == 512
+    assert product["algorithm"]["batch_size"] == 32_768
+    assert product["algorithm"]["num_mini_batches"] == 4
+    assert product["algorithm"]["n_epochs"] == 5
+    assert product["algorithm"]["optimizer_steps_per_iteration"] == 20
+    assert product["algorithm"]["learning_rate"] == pytest.approx(1.0e-3)
+    assert product["algorithm"]["lr_schedule"]["update_interval"] == "mini_batch"
     assert product["policy"]["recurrent"]["hidden_size"] == 1024
     assert "env_cfg" not in product
     assert "train_cfg" not in product
@@ -489,21 +449,21 @@ def test_gpu_wandb_resume_separates_legacy_metric_contract(tmp_path: Path) -> No
     assert (
         compatible_resume_run_id(
             tmp_path,
-            logging_contract_version="cpu_aligned_v2",
+            logging_contract_version="cpu_aligned_v1",
         )
         is None
     )
 
     (tmp_path / "run_metadata.json").write_text(
         json.dumps(
-            {"wandb_logging_contract_version": "cpu_aligned_v2"}
+            {"wandb_logging_contract_version": "cpu_aligned_v1"}
         ),
         encoding="utf-8",
     )
     assert (
         compatible_resume_run_id(
             tmp_path,
-            logging_contract_version="cpu_aligned_v2",
+            logging_contract_version="cpu_aligned_v1",
         )
         == "legacy-id"
     )
@@ -528,14 +488,11 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
     runner.logger = logger
     runner.device = "cpu"
     runner.gpu_global_rank = 0
-    runner._global_env_count = 2
-    runner._rollout_log_window_steps = 1
-    runner._rollout_log_window_count = 1
     runner.cfg = {"num_steps_per_env": 1}
     runner._rollout_metric_sums = torch.zeros(
-        1, len(REWARD_COMPONENT_KEYS), dtype=torch.float64
+        len(REWARD_COMPONENT_KEYS), dtype=torch.float64
     )
-    runner._rollout_metric_counts = torch.zeros(1, dtype=torch.float64)
+    runner._rollout_metric_count = 0
     runner._episode_returns = torch.zeros(2, dtype=torch.float64)
     runner._episode_lengths = torch.zeros(2, dtype=torch.int64)
     runner._rollout_step_index = 0
@@ -571,69 +528,7 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
     assert float(rollout["ForceBench_Rollout/ep_rew_mean"]) == 1.5
     assert float(rollout["ForceBench_Rollout/ep_len_mean"]) == 1.0
     assert float(rollout["ForceBench_Rollout/reward_xy"]) == 1.0
-    assert torch.equal(runner._rollout_metric_counts, torch.zeros(1))
-
-
-def test_gpu_rollout_logger_emits_sub_iteration_environment_windows() -> None:
-    captured: dict[str, object] = {}
-
-    class Writer:
-        def __init__(self) -> None:
-            self.rows: list[tuple[dict, int]] = []
-
-        def log_rollout_metrics(self, metrics: dict, global_step: int) -> None:
-            self.rows.append((metrics, global_step))
-
-    writer = Writer()
-    logger = SimpleNamespace(
-        writer=writer,
-        ep_extras=[],
-        process_env_step=lambda *args, **kwargs: None,
-        log=lambda *args, **kwargs: captured.update(
-            logged=list(logger.ep_extras)
-        ),
-    )
-    runner = object.__new__(ForceBenchOnPolicyRunner)
-    runner.logger = logger
-    runner.device = "cpu"
-    runner.gpu_global_rank = 0
-    runner._global_env_count = 1_024
-    runner._rollout_log_window_steps = 8
-    runner._rollout_log_window_count = 2
-    runner.cfg = {"num_steps_per_env": 16}
-    runner._rollout_metric_sums = torch.zeros(
-        2, len(REWARD_COMPONENT_KEYS), dtype=torch.float64
-    )
-    runner._rollout_metric_counts = torch.zeros(2, dtype=torch.float64)
-    runner._episode_returns = torch.zeros(2, dtype=torch.float64)
-    runner._episode_lengths = torch.zeros(2, dtype=torch.int64)
-    runner._rollout_step_index = 0
-    runner._iteration_episode_records = []
-    runner._recent_episode_returns = deque(maxlen=100)
-    runner._recent_episode_lengths = deque(maxlen=100)
-    runner._terminal_successes = deque(maxlen=100)
-    runner._log_raw_environment_rewards()
-
-    for step in range(16):
-        step_metrics = {
-            key: torch.full((2,), float(step))
-            for key in REWARD_COMPONENT_KEYS
-        }
-        logger.process_env_step(
-            torch.zeros(2),
-            torch.zeros(2, dtype=torch.bool),
-            {
-                FORCEBENCH_STEP_METRICS_KEY: step_metrics,
-                Sb3VecNormalizeWrapper.RAW_REWARDS_KEY: torch.zeros(2),
-            },
-        )
-    logger.log(it=2)
-
-    first_metrics, first_step = writer.rows[0]
-    assert first_step == 40_960
-    assert float(first_metrics["ForceBench_Rollout/reward_xy"]) == 3.5
-    final_metrics = captured["logged"][-1]
-    assert float(final_metrics["ForceBench_Rollout/reward_xy"]) == 11.5
+    assert runner._rollout_metric_count == 0
 
 
 def test_mjlab_launcher_prioritizes_the_current_project_source() -> None:

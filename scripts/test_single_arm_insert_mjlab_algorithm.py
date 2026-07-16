@@ -15,7 +15,7 @@ pytest.importorskip("mjlab")
 pytest.importorskip("rsl_rl")
 from tensordict import TensorDict
 
-from dexjoco.training.mjlab.algorithm import Sb3CompatiblePPO
+from dexjoco.training.mjlab.algorithm import ForceBenchPPO
 from dexjoco.training.mjlab.normalization import (
     RunningMeanStd,
     Sb3VecNormalizeWrapper,
@@ -99,21 +99,20 @@ def test_vecnormalize_tracks_discounted_returns_and_preserves_raw_reward() -> No
     assert torch.equal(restored.ret_rms.var, env.ret_rms.var)
 
 
-def test_iteration_kl_schedule_updates_once_and_obeys_bounds() -> None:
-    algorithm = object.__new__(Sb3CompatiblePPO)
+def test_gpu_native_kl_schedule_obeys_rsl_rl_bounds() -> None:
+    algorithm = object.__new__(ForceBenchPPO)
     algorithm.schedule = "adaptive"
-    algorithm.desired_kl = 0.008
+    algorithm.desired_kl = 0.01
     algorithm.is_multi_gpu = False
-    algorithm.learning_rate = 1.0e-4
-    algorithm.learning_rate_factor = 1.5
-    algorithm.min_learning_rate = 1.0e-5
-    algorithm.max_learning_rate = 3.0e-4
-    algorithm.optimizer = torch.optim.Adam([torch.nn.Parameter(torch.zeros(()))], lr=1.0e-4)
+    algorithm.learning_rate = 1.0e-3
+    algorithm.optimizer = torch.optim.Adam(
+        [torch.nn.Parameter(torch.zeros(()))], lr=1.0e-3
+    )
 
     algorithm._adapt_learning_rate(0.001)
-    assert algorithm.learning_rate == pytest.approx(1.5e-4)
+    assert algorithm.learning_rate == pytest.approx(1.5e-3)
     algorithm._adapt_learning_rate(0.1)
-    assert algorithm.learning_rate == pytest.approx(1.0e-4)
+    assert algorithm.learning_rate == pytest.approx(1.0e-3)
     for _ in range(20):
         algorithm._adapt_learning_rate(0.1)
     assert algorithm.learning_rate == pytest.approx(1.0e-5)
@@ -139,7 +138,7 @@ def test_terminal_value_uses_matching_recurrent_hidden_states() -> None:
     critic(observations)
     hidden_before = tuple(value.clone() for value in critic.get_hidden_state())
 
-    algorithm = object.__new__(Sb3CompatiblePPO)
+    algorithm = object.__new__(ForceBenchPPO)
     algorithm.critic = critic
     algorithm.device = torch.device("cpu")
     terminal_observation = TensorDict(

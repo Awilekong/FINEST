@@ -12,6 +12,9 @@ from mjlab.rl import (
 from mjlab.tasks.registry import list_tasks, register_mjlab_task
 
 from dexjoco.training.mjlab.config import (
+    DESIRED_KL,
+    ENTROPY_COEF,
+    LEARNING_RATE,
     TASK_ID,
     WANDB_PROJECT,
     WANDB_TAGS,
@@ -27,17 +30,6 @@ from dexjoco.training.mjlab.layout import run_dir_from_checkpoint
 class ForceBenchModelCfg(RslRlModelCfg):
     layer_norm_enabled: bool = True
     output_init_gain: float = 1.0
-
-
-@dataclass
-class ForceBenchPpoAlgorithmCfg(RslRlPpoAlgorithmCfg):
-    clip_value_param: float | None = 0.2
-    target_kl: float | None = None
-    learning_rate_factor: float = 1.5
-    min_learning_rate: float = 1.0e-5
-    max_learning_rate: float = 3.0e-4
-    lr_schedule_update_interval: str = "iteration"
-    adam_eps: float = 1.0e-5
 
 
 @dataclass
@@ -126,29 +118,22 @@ def make_runner_cfg(
             layer_norm_enabled=True,
             output_init_gain=1.0,
         ),
-        algorithm=ForceBenchPpoAlgorithmCfg(
-            class_name="dexjoco.training.mjlab.algorithm:Sb3CompatiblePPO",
+        algorithm=RslRlPpoAlgorithmCfg(
+            class_name="dexjoco.training.mjlab.algorithm:ForceBenchPPO",
             value_loss_coef=1.0,
             use_clipped_value_loss=True,
             clip_param=0.2,
-            entropy_coef=0.0,
+            entropy_coef=ENTROPY_COEF,
             num_learning_epochs=plan.num_learning_epochs,
             num_mini_batches=plan.num_mini_batches,
-            learning_rate=1.0e-4,
+            learning_rate=LEARNING_RATE,
             schedule="adaptive",
             gamma=0.995,
             lam=0.95,
-            desired_kl=0.008,
+            desired_kl=DESIRED_KL,
             max_grad_norm=1.0,
-            normalize_advantage_per_mini_batch=True,
+            normalize_advantage_per_mini_batch=False,
             optimizer="adam",
-            clip_value_param=0.2,
-            target_kl=None,
-            learning_rate_factor=1.5,
-            min_learning_rate=1.0e-5,
-            max_learning_rate=3.0e-4,
-            lr_schedule_update_interval="iteration",
-            adam_eps=1.0e-5,
         ),
         forcebench={"config": dict(config), "training_plan": plan.to_dict()},
     )

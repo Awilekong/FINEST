@@ -18,13 +18,14 @@
 ### 变更
 
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
-- MJLab 使用 task-calibrated recurrent PPO：保留 CPU 已验证的 128-step 时间尺度、512 有效 minibatch、4 epochs 和 PPO/GAE/normalization 语义，并按 GPU 数与每卡环境数动态派生 batch、minibatch 和 iterations。
+- MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度，优化布局改用 RSL-RL 原生的 4 个大 minibatch、5 epochs、`1e-3` 初始学习率和逐 minibatch KL 自适应；移除按 CPU 512-transition batch 派生出的每轮 1,024 次单轨迹小 batch 更新。
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡、任意 GPU 列表和 `all`，不固定为四卡。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
 - MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。
 - MJLab run、Hydra 日志和 WandB offline 数据统一保存到当前项目的 `logs/`，移除旧工作区绝对路径。
 - CPU 与 MJLab GPU 训练的评估/视频统一按总预算五等分，在 20%、40%、60%、80%、100% 固定触发五次。
 - MJLab WandB offline run 改为保存在对应训练 run 的 `wandb/` 内，可直接在 run 目录执行同步。
+- MJLab WandB 恢复为每次真实 PPO optimize 后记录一次，不再为对齐 CPU 横轴密度而拆分虚假的 rollout 子窗口。
 - 4×A100、256 env/GPU 的 task-calibrated recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375% 均值且零 invalid physics；320/384/512 env/GPU 初始化失败，因此保留 256 为本机默认安全容量。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。

@@ -18,22 +18,23 @@ gap 的 CPU 评估不参与 GPU checkpoint 选择。
 
 ## 经验教训与迁移原则
 
-迁移中先后出现过两个错误方向：一是逐字段照搬 CPU YAML，二是为了追求“GPU 原生”而完全
-丢弃已经被 CPU 实验验证的采样和优化尺度。前者会把实现细节误当成任务合同，后者会在并行
-batch 增大后改变每个样本获得的优化强度，并破坏 recurrent PPO 的时间尺度。
+迁移中先后出现过两个错误方向：一是逐字段照搬 CPU YAML；二是虽然用了 GPU 并行环境，仍
+强行保持 CPU 的 512-transition minibatch。后者在 4×256 环境下把每卡 256 条 recurrent
+trajectory 切成 256 份，每次反向传播每卡只有一条轨迹，并在下一次采样前对同一份旧 rollout
+执行 1,024 次 optimizer step。这既不符合 MJLab/RSL-RL 的大 batch 用法，也没有发挥 A100。
 
 当前原则如下：
 
 1. 冻结任务语义：环境、控制器、6D action、25D actor observation、71D asymmetric
    critic、reward、randomization，以及 actor/critic 独立的 2×1024 LSTM + LayerNorm。
-2. CPU recipe 是校准锚点而不是待复制的字段集合。GPU 保持 rollout 时间尺度、有效
-   minibatch、epochs、学习率、GAE/PPO 和 normalization 语义，再按并行拓扑换算布局。
+2. CPU 只提供任务难度和收敛基线，不规定 GPU optimizer 的 batch 布局。GPU 保留任务需要的
+   128-step recurrent/GAE 时间尺度，优化部分采用 MJLab/RSL-RL 的原生 PPO recipe。
 3. 每卡环境数首先按完整 rollout + PPO update 的吞吐和显存确定；不能为了模拟 CPU 的环境
    数量而闲置 GPU，也不能只看纯仿真 steps/s。
 4. recipe 常量留在代码中，YAML 只保留任务域、资源、总步数和运行入口等真实产品决策。
    研究其他 recipe 时应建立命名明确的实验 profile 和独立证据，不接受临时散落的 override。
-5. GPU 数量、每卡环境数和总步数决定 batch、minibatch 划分和 iterations；这些值统一由
-   `derive_training_plan()` 计算并写入 metadata，禁止手工维护相互矛盾的数值。
+5. GPU 数量、每卡环境数和总步数决定 global batch 和 iterations；固定的 4 个大 minibatch
+   由 `derive_training_plan()` 校验并写入 metadata，禁止为了伪装 CPU 等价而动态增加 K。
 6. resume 必须保持任务、recipe、每卡环境数和 world size 的配置指纹完全一致。
 
 ## 产品配置边界
@@ -46,8 +47,8 @@ batch 增大后改变每个样本获得的优化强度，并破坏 recurrent PPO
 | `train.yaml` | 实验名、输出根目录、恢复 checkpoint、seed、GPU 列表、每卡环境数、总步数、训练期评估次数，以及是否启用评估/视频、WandB mode |
 | `eval.yaml` | 共享的 run/checkpoint/output 路径、独立评估 episodes、视频 camera 与分辨率；任务合同从 run 读取，不重复 environment |
 
-控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、PPO，以及工具使用的
-device/seed 都属于已验证合同，固定在
+控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、GPU PPO recipe，
+以及工具使用的 device/seed 都属于产品合同，固定在
 `dexjoco.training.mjlab.config` 或任务实现中。它们不放在 YAML，是为了避免把只能接受单一值的
 实现细节伪装成可调参数。解析后的完整合同仍写入 run metadata 并参与配置指纹。
 
@@ -58,21 +59,22 @@ EMA/工作空间裁剪、原控制器与 gains、reset/IK/抓取 settle、观测
 safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state 字段顺序在
 `dexjoco.training.mjlab.config` 中显式冻结。
 
-GPU 使用 RSL-RL runner 和分布式通信，但 PPO、网络和 normalization 由 ForceBench 的
-task-calibrated 实现固定：
+GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
+优化布局采用本机 MJLab 1.5.0 / RSL-RL 5.4.0 官方 recipe 的 4 个大 minibatch、5 epochs、
+`1e-3` 初始学习率和逐 minibatch KL 自适应：
 
 | 参数 | 值 |
 |---|---:|
 | rollout steps / env | 128 |
-| global effective minibatch | 512（拓扑不允许时取最近合法值） |
-| PPO epochs | 4 |
-| learning rate | `1e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
-| schedule / desired KL | adaptive / `0.008` |
+| minibatches / update | 4（每个 rank 相同） |
+| PPO epochs | 5 |
+| learning rate | `1e-3`，adaptive KL 范围 `[1e-5, 1e-2]` |
+| schedule / desired KL | 每个 minibatch adaptive / `0.01` |
 | gamma / lambda | `0.995` / `0.95` |
-| PPO/value clip | `0.2` / `0.2` |
-| entropy coefficient | `0.0` |
+| PPO/value clip | RSL-RL clipped PPO，`0.2` |
+| entropy coefficient | `0.005` |
 | maximum gradient norm | `1.0` |
-| optimizer | Adam，`eps=1e-5` |
+| optimizer | RSL-RL Adam 默认值 |
 | observation/reward normalization | 外置、分布式同步、可随 checkpoint 恢复 |
 | actor output gain / critic output gain | `0.01` / `1.0` |
 
@@ -96,29 +98,28 @@ global_batch = G × E × H
 iterations   = ceil(total_timesteps / global_batch)
 ```
 
-RSL-RL 每个 rank 将 local batch 切成相同数量 `K` 的 recurrent minibatch；梯度 all-reduce
+RSL-RL 每个 rank 将 local batch 切成固定 `K=4` 个 recurrent minibatch；梯度 all-reduce
 后一次 optimizer step 的有效样本数为：
 
 ```text
 effective_minibatch = global_batch / K
 ```
 
-`K` 必须满足 recurrent batch 的合法整除条件。实现会选择使有效 minibatch 最接近 512 的
-合法 divisor；若两个候选在对数尺度上等距，优先较小的 minibatch，以保留更多随机更新。
+每卡环境数必须能被 4 整除。扩大 world size 会扩大一次同步梯度所看到的数据量，而不会把
+每卡 minibatch 再切碎；这正是数据并行训练的语义。
 
 在 `E=256, H=128` 时：
 
-| GPU 数 | global batch | K / rank | effective minibatch | 3.2768M 的 iterations |
-|---:|---:|---:|---:|---:|
-| 1 | 32,768 | 64 | 512 | 100 |
-| 2 | 65,536 | 128 | 512 | 50 |
-| 3 | 98,304 | 256 | 384 | 34（末轮会越过目标） |
-| 4 | 131,072 | 256 | 512 | 25 |
+| GPU 数 | global batch | K / rank | effective minibatch | 每卡 trajectories/minibatch | 3.2768M 的 iterations |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 32,768 | 4 | 8,192 | 64 | 100 |
+| 2 | 65,536 | 4 | 16,384 | 64 | 50 |
+| 3 | 98,304 | 4 | 24,576 | 64 | 34（末轮会越过目标） |
+| 4 | 131,072 | 4 | 32,768 | 64 | 25 |
 
-CPU 基线在 3.2768M 步内执行 `400 × 4 × 16 = 25,600` 次 optimizer step；四卡方案执行
-`25 × 4 × 256 = 25,600` 次。因此四卡增加了并行采样量，却没有减少每个样本对应的总体
-优化强度。三卡因整除约束只能使用最近的合法有效 minibatch，启动日志和 metadata 会明确
-打印实际值，不会假装完全等价。
+每轮固定执行 `4 × 5 = 20` 次 optimizer step，每个样本在 5 个 epoch 中使用 5 次。旧四卡
+recipe 的 1,024 次小 batch 更新已经移除；不能再用“optimizer step 数与 CPU 相同”作为等价
+条件，因为不同 batch size 的一步不是同一种统计量。
 
 默认 `training.total_timesteps=30,000,000`。四卡、每卡 256 环境时自动得到 229 iterations，
 实际计划步数为 30,015,488；GPU 数量不是写死的，改变可见卡数会重新计算全部派生量。
@@ -162,11 +163,9 @@ YAML 开关。最终选择依据是可完成的端到端吞吐，而非显存占
 
 W&B 使用与 CPU/SB3 相同的 product config 层级和指标命名。`rollout/success_rate`、
 `rollout/ep_rew_mean` 和 `rollout/ep_len_mean` 来自全部训练 rank 最近 100 个已结束 episode；
-成功率是终局成功率，不是 episode 内成功状态的时间占比。8 个 reward component 按 CPU 的
-8,192 transitions 尺度切分真实窗口，并在一次跨卡汇总后写入，因此四卡默认每个 PPO
-iteration 产生 16 个 rollout 点。训练 loss、KL、学习率和 `n_updates` 只在实际完成一次
-131,072-step PPO update 后写入，绝不重复或插值。W&B config 同时记录
-`rollout_log_interval_timesteps` 与 `optimization_interval_timesteps`，比较曲线时统一使用
+成功率是终局成功率，不是 episode 内成功状态的时间占比。日志与 CPU 保持相同的逻辑时机：
+每次 rollout 后完成一次 PPO optimize，再记录一行 rollout、loss、KL、学习率和 `n_updates`。
+不把一次真实 rollout 人工拆成更密的 W&B 点，也不重复或插值指标。比较曲线时统一使用
 `time/total_timesteps` 横轴，并以同 step 的 GPU eval 作为主成功率。
 
 ## GPU 评估与视频
@@ -197,16 +196,17 @@ python scripts/render_single_arm_insert_mjlab.py \
 `best_model.pt`，不存在时选择最新 `model_<iteration>.pt`；两者共享 `run.checkpoint` 和
 `run.output_dir`，不在 eval/video 下重复路径字段。
 
-## 受控实验结果（2026-07-16）
+## 历史诊断与新 recipe 验收要求（2026-07-16）
 
-固定 4×A100、256 env/GPU、相同任务合同和评估 seed。先用单种子否决错误的短 rollout：
+以下结果来自已经废弃的 CPU-shaped minibatch recipe，只用于解释为什么要改 recipe，不能作为
+当前 `mjlab_rsl_ppo_v1` 的验收结果。固定 4×A100、256 env/GPU、相同任务合同和评估 seed：
 
 | recipe | 评估步数 | episodes | success | invalid |
 |---|---:|---:|---:|---:|
 | H=32、epochs=5、K=64 | 2,129,920 | 256 | 25.78% | 0 |
-| H=128、epochs=4、K=256（旧 timeout 修复前参考） | 3,276,800 | 1,024 | 83.50% | 0 |
+| H=128、epochs=4、K=256（已废弃） | 3,276,800 | 1,024 | 83.50% | 0 |
 
-随后对最终 H=128 recipe 运行三个训练 seed。以下是迁移阶段的一次性验收实验，不是产品
+随后对旧 H=128/K=256 recipe 运行三个训练 seed。以下是迁移阶段的一次性实验，不是产品
 训练流程或 YAML 参数：1.179648M 和 2.228224M 使用 256 episodes，3.2768M 使用相同 eval
 seed 的 1,024 episodes 严格评估：
 
@@ -218,13 +218,18 @@ seed 的 1,024 episodes 严格评估：
 
 最终三种子合计 `2,568/3,072 = 83.59375%`，三种子均值同为 83.59375%，population standard
 deviation 为 0.6228 个百分点；在 3.2768M 步处超过旧 CPU 基线 83.5%，并且所有严格评估
-均为零 invalid physics。Seed 2 的中期滞后与 KL scheduler 将学习率降到 `2.96e-5` 同时发生，
-但它在固定预算内恢复，因此没有为了单条中期曲线改动已验证的 scheduler。每个 seed 的三个
-里程碑都保存了非空 `front` / `wrist` 视频。
+均为零 invalid physics。这个终点统计掩盖了 seed 间明显不同的中期学习速度，不能证明旧
+recipe 已经具有良好的样本效率。
 
-该结果证明当前 recipe 在定义的三种子验收集上达标，不代表对所有连续超参数做了数学意义的
-全局最优搜索。后续若改变任务合同、GPU 拓扑、MJLab/Warp 版本或有效 minibatch，必须重新
-执行同样的里程碑与多种子验收，不能沿用本表结论。
+这批证据后来被真实训练推翻了“样本效率已经对齐”的解释：近期同配置 run 到约 4.72M
+training steps 才在 rollout 指标超过 80%，而 CPU 基线约 0.97M steps 已达到 85%。根因不是
+W&B 点太稀，而是 `K=256` 令每卡每次反向传播只有一条 recurrent trajectory，并在一次采样后
+连续做 1,024 次小 batch 更新。
+
+新 `mjlab_rsl_ppo_v1` 必须重新执行受控验收：先跑 seed 0，固定在约 1M、2M、3.28M steps 做
+256-episode GPU eval；达到或超过 CPU 的 3.28M/83.5% 后，再补 seed 1/2 和 1,024-episode
+严格评估。除成功率外同时比较到 80% 的环境步数、墙钟时间、invalid physics、KL、clip
+fraction、学习率和端到端 steps/s。在这些实验完成前，不宣称新 recipe 已经全局最优。
 
 ## Checkpoint 与恢复
 
@@ -271,7 +276,7 @@ bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生
 读取、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
 总迭代语义和多卡 torchrunx smoke 的实际运行证据。
 
-最终代码另以 2×A100、256 env/GPU 运行 4 个 128-step rollout：启动计划自动派生
-`global_batch=65,536`、`K=128`、有效 minibatch 512；两个 worker 同步完成，跨过 500-step
-episode timeout，rank 0 报告 256 个 timeout 和零 invalid physics。四卡三种子正式训练则提供
-了相同 launcher、normalization 和 gradient all-reduce 路径下更完整的长期证据。
+多卡 smoke 必须确认 2×A100、256 env/GPU 自动派生
+`global_batch=65,536`、`K=4`、有效 minibatch 16,384、每轮 20 次 optimizer step，并能跨过
+500-step episode timeout。四卡长期训练随后提供相同 launcher、normalization 和 gradient
+all-reduce 路径下的收敛证据。

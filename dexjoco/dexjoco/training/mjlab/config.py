@@ -14,11 +14,14 @@ from omegaconf import DictConfig, OmegaConf
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
+TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v1"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
-EFFECTIVE_MINIBATCH_SIZE = 512
-NUM_LEARNING_EPOCHS = 4
-CPU_REFERENCE_LOG_INTERVAL_STEPS = 8_192
+NUM_MINI_BATCHES = 4
+NUM_LEARNING_EPOCHS = 5
+LEARNING_RATE = 1.0e-3
+DESIRED_KL = 1.0e-2
+ENTROPY_COEF = 5.0e-3
 DEFAULT_NUM_ENVS_PER_GPU = 256
 DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
@@ -36,12 +39,12 @@ CAPACITY_CANDIDATES = (128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
 WANDB_PROJECT = "insertjoco-single-arm"
-WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v2"
+WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v1"
 WANDB_TAGS = (
     "single_arm_insert",
     "mjlab",
     "rsl_rl",
-    "task_calibrated_ppo",
+    "gpu_native_ppo",
 )
 MAX_ITERATIONS = math.ceil(
     TOTAL_TIMESTEPS
@@ -72,7 +75,7 @@ def derive_training_plan(
     *,
     world_size: int,
 ) -> TrainingPlan:
-    """Map the CPU-proven PPO sampling scale onto the selected GPU world."""
+    """Derive the GPU-native recurrent PPO layout for the selected world."""
     if world_size <= 0:
         raise ValueError("world_size must be positive")
     num_envs = int(config["runtime"]["num_envs_per_gpu"])
@@ -85,17 +88,12 @@ def derive_training_plan(
         raise ValueError("training.total_timesteps must be positive")
 
     global_batch = world_size * num_envs * NUM_STEPS_PER_ENV
-    divisors = [value for value in range(1, num_envs + 1) if num_envs % value == 0]
-
-    def candidate_key(num_mini_batches: int) -> tuple[float, int]:
-        effective = global_batch // num_mini_batches
-        relative_error = abs(math.log(effective / EFFECTIVE_MINIBATCH_SIZE))
-        # Prefer the smaller batch when two choices are equally close: PPO then
-        # retains more stochastic updates per collected transition.
-        return relative_error, effective
-
-    num_mini_batches = min(divisors, key=candidate_key)
-    effective_minibatch = global_batch // num_mini_batches
+    if num_envs % NUM_MINI_BATCHES != 0:
+        raise ValueError(
+            "runtime.num_envs_per_gpu must be divisible by the fixed recurrent "
+            f"minibatch count ({NUM_MINI_BATCHES})"
+        )
+    effective_minibatch = global_batch // NUM_MINI_BATCHES
     max_iterations = math.ceil(target_timesteps / global_batch)
     return TrainingPlan(
         world_size=world_size,
@@ -103,10 +101,10 @@ def derive_training_plan(
         num_steps_per_env=NUM_STEPS_PER_ENV,
         global_batch_size=global_batch,
         effective_minibatch_size=effective_minibatch,
-        num_mini_batches=num_mini_batches,
+        num_mini_batches=NUM_MINI_BATCHES,
         num_learning_epochs=NUM_LEARNING_EPOCHS,
         optimizer_steps_per_iteration=(
-            num_mini_batches * NUM_LEARNING_EPOCHS
+            NUM_MINI_BATCHES * NUM_LEARNING_EPOCHS
         ),
         target_timesteps=target_timesteps,
         max_iterations=max_iterations,
@@ -292,6 +290,7 @@ def task_calibrated_agent_contract(
             world_size=DEFAULT_WORLD_SIZE,
         )
     return {
+        "recipe_version": TRAINING_RECIPE_VERSION,
         "num_steps_per_env": plan.num_steps_per_env,
         "max_iterations": plan.max_iterations,
         "actor": {
@@ -316,27 +315,21 @@ def task_calibrated_agent_contract(
         },
         "algorithm": {
             "output_init_gain": 1.0,
-            "class_name": "dexjoco.training.mjlab.algorithm:Sb3CompatiblePPO",
+            "class_name": "dexjoco.training.mjlab.algorithm:ForceBenchPPO",
             "num_learning_epochs": plan.num_learning_epochs,
             "num_mini_batches": plan.num_mini_batches,
-            "learning_rate": 1.0e-4,
+            "learning_rate": LEARNING_RATE,
             "schedule": "adaptive",
             "gamma": 0.995,
             "lam": 0.95,
-            "entropy_coef": 0.0,
-            "desired_kl": 0.008,
+            "entropy_coef": ENTROPY_COEF,
+            "desired_kl": DESIRED_KL,
             "max_grad_norm": 1.0,
             "value_loss_coef": 1.0,
             "use_clipped_value_loss": True,
             "clip_param": 0.2,
-            "normalize_advantage_per_mini_batch": True,
+            "normalize_advantage_per_mini_batch": False,
             "optimizer": "adam",
-            "clip_value_param": 0.2,
-            "learning_rate_factor": 1.5,
-            "min_learning_rate": 1.0e-5,
-            "max_learning_rate": 3.0e-4,
-            "lr_schedule_update_interval": "iteration",
-            "adam_eps": 1.0e-5,
         },
         "normalization": {
             "norm_obs": True,
@@ -377,18 +370,6 @@ def wandb_product_config(
             "vec_env": "mjlab_gpu",
             "n_steps": plan.num_steps_per_env,
             "global_batch_size": plan.global_batch_size,
-            "rollout_log_interval_timesteps": (
-                max(
-                    1,
-                    round(
-                        CPU_REFERENCE_LOG_INTERVAL_STEPS
-                        / (plan.world_size * plan.num_envs_per_gpu)
-                    ),
-                )
-                * plan.world_size
-                * plan.num_envs_per_gpu
-            ),
-            "optimization_interval_timesteps": plan.global_batch_size,
             "seed": int(config["runtime"]["seed"]),
             "device": "cuda",
             "progress_bar": False,
@@ -396,12 +377,14 @@ def wandb_product_config(
         "algorithm": {
             "n_steps": plan.num_steps_per_env,
             "batch_size": plan.effective_minibatch_size,
+            "num_mini_batches": plan.num_mini_batches,
             "n_epochs": plan.num_learning_epochs,
+            "optimizer_steps_per_iteration": plan.optimizer_steps_per_iteration,
             "learning_rate": algorithm["learning_rate"],
             "gamma": algorithm["gamma"],
             "gae_lambda": algorithm["lam"],
             "clip_range": algorithm["clip_param"],
-            "clip_range_vf": algorithm["clip_value_param"],
+            "clip_range_vf": algorithm["clip_param"],
             "ent_coef": algorithm["entropy_coef"],
             "vf_coef": algorithm["value_loss_coef"],
             "max_grad_norm": algorithm["max_grad_norm"],
@@ -409,9 +392,10 @@ def wandb_product_config(
             "lr_schedule": {
                 "type": "kl_adaptive",
                 "kl_threshold": algorithm["desired_kl"],
-                "factor": algorithm["learning_rate_factor"],
-                "min_learning_rate": algorithm["min_learning_rate"],
-                "max_learning_rate": algorithm["max_learning_rate"],
+                "update_interval": "mini_batch",
+                "factor": 1.5,
+                "min_learning_rate": 1.0e-5,
+                "max_learning_rate": 1.0e-2,
             },
         },
         "policy": policy,

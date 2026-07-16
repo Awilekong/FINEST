@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from itertools import chain
-from typing import Any
-
 import torch
 from torch import nn
 from rsl_rl.algorithms import PPO
@@ -10,37 +7,8 @@ from rsl_rl.algorithms import PPO
 from dexjoco.training.mjlab.tensor_utils import squeeze_scalar_feature
 
 
-class Sb3CompatiblePPO(PPO):
-    """RSL-RL PPO with the proven ForceBench/SB3 update semantics."""
-
-    def __init__(
-        self,
-        *args: Any,
-        clip_value_param: float | None = 0.2,
-        target_kl: float | None = None,
-        learning_rate_factor: float = 1.5,
-        min_learning_rate: float = 1.0e-5,
-        max_learning_rate: float = 3.0e-4,
-        lr_schedule_update_interval: str = "iteration",
-        adam_eps: float = 1.0e-5,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(*args, **kwargs)
-        self.clip_value_param = clip_value_param
-        self.target_kl = target_kl
-        self.learning_rate_factor = float(learning_rate_factor)
-        self.min_learning_rate = float(min_learning_rate)
-        self.max_learning_rate = float(max_learning_rate)
-        if lr_schedule_update_interval not in {"mini_batch", "iteration"}:
-            raise ValueError(
-                "lr_schedule_update_interval must be mini_batch or iteration"
-            )
-        self.lr_schedule_update_interval = lr_schedule_update_interval
-        self.optimizer = torch.optim.Adam(
-            chain(self.actor.parameters(), self.critic.parameters()),
-            lr=self.learning_rate,
-            eps=float(adam_eps),
-        )
+class ForceBenchPPO(PPO):
+    """GPU-native RSL-RL PPO with ForceBench timeout handling and metrics."""
 
     def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
         load_iteration = super().load(loaded_dict, load_cfg, strict)
@@ -62,15 +30,9 @@ class Sb3CompatiblePPO(PPO):
             return
         if not self.is_multi_gpu or self.gpu_global_rank == 0:
             if 0.0 < mean_kl < self.desired_kl / 2.0:
-                self.learning_rate = min(
-                    self.max_learning_rate,
-                    self.learning_rate * self.learning_rate_factor,
-                )
+                self.learning_rate = min(1.0e-2, self.learning_rate * 1.5)
             elif mean_kl > self.desired_kl * 2.0:
-                self.learning_rate = max(
-                    self.min_learning_rate,
-                    self.learning_rate / self.learning_rate_factor,
-                )
+                self.learning_rate = max(1.0e-5, self.learning_rate / 1.5)
         if self.is_multi_gpu:
             value = torch.tensor(self.learning_rate, device=self.device)
             torch.distributed.broadcast(value, src=0)
@@ -226,8 +188,7 @@ class Sb3CompatiblePPO(PPO):
                 approx_kl = float(kl_mean.item())
             mean_approx_kl += approx_kl
             num_kl_batches += 1
-            if self.lr_schedule_update_interval == "mini_batch":
-                self._adapt_learning_rate(approx_kl)
+            self._adapt_learning_rate(approx_kl)
 
             old_actions_log_prob = squeeze_scalar_feature(
                 batch.old_actions_log_prob, name="old_actions_log_prob"
@@ -254,13 +215,17 @@ class Sb3CompatiblePPO(PPO):
                 surrogate, surrogate_clipped
             ).mean()
 
-            if self.clip_value_param is None:
-                value_prediction = values
-            else:
-                value_prediction = batch.values + (
+            if self.use_clipped_value_loss:
+                value_clipped = batch.values + (
                     values - batch.values
-                ).clamp(-self.clip_value_param, self.clip_value_param)
-            value_loss = (batch.returns - value_prediction).square().mean()
+                ).clamp(-self.clip_param, self.clip_param)
+                value_losses = (values - batch.returns).square()
+                value_losses_clipped = (value_clipped - batch.returns).square()
+                value_loss = torch.maximum(
+                    value_losses, value_losses_clipped
+                ).mean()
+            else:
+                value_loss = (batch.returns - values).square().mean()
             loss = (
                 surrogate_loss
                 + self.value_loss_coef * value_loss
@@ -289,9 +254,14 @@ class Sb3CompatiblePPO(PPO):
                 rnd_loss.backward()
             if self.is_multi_gpu:
                 self.reduce_parameters()
-            gradient_norm = nn.utils.clip_grad_norm_(
-                chain(self.actor.parameters(), self.critic.parameters()),
-                self.max_grad_norm,
+            actor_gradient_norm = nn.utils.clip_grad_norm_(
+                self.actor.parameters(), self.max_grad_norm
+            )
+            critic_gradient_norm = nn.utils.clip_grad_norm_(
+                self.critic.parameters(), self.max_grad_norm
+            )
+            gradient_norm = torch.sqrt(
+                actor_gradient_norm.square() + critic_gradient_norm.square()
             )
             self.optimizer.step()
             if self.rnd:
@@ -321,9 +291,6 @@ class Sb3CompatiblePPO(PPO):
             mean_rnd_loss /= divisor
         if mean_symmetry_loss is not None:
             mean_symmetry_loss /= divisor
-        if self.lr_schedule_update_interval == "iteration":
-            self._adapt_learning_rate(mean_approx_kl)
-
         returns = self.storage.returns.detach().float().reshape(-1)
         values = self.storage.values.detach().float().reshape(-1)
         target_variance = torch.var(returns, unbiased=False)
@@ -350,11 +317,7 @@ class Sb3CompatiblePPO(PPO):
             "loss": last_loss,
             "explained_variance": explained_variance,
             "clip_range": float(self.clip_param),
-            "clip_range_vf": (
-                float(self.clip_value_param)
-                if self.clip_value_param is not None
-                else float("nan")
-            ),
+            "clip_range_vf": float(self.clip_param),
             "kl_adaptive_learning_rate": float(self.learning_rate),
         }
         if mean_rnd_loss is not None:
@@ -363,3 +326,8 @@ class Sb3CompatiblePPO(PPO):
             result["symmetry"] = mean_symmetry_loss
         self.storage.clear()
         return result
+
+
+# Old checkpoints only store tensor and optimizer state, but external analysis
+# scripts may still import the former class name.
+Sb3CompatiblePPO = ForceBenchPPO
