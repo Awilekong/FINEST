@@ -192,7 +192,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         global_step = self._global_step(iteration)
         summary["iteration"] = iteration
         summary["global_step"] = global_step
-        self._log_evaluation(summary, iteration)
+        self._log_evaluation(summary, checkpoint_iteration)
         self._promote_best(
             checkpoint,
             evaluation_dir / "summary.json",
