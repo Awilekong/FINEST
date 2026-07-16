@@ -27,7 +27,7 @@ from dexjoco.training.mjlab.config import (
 from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
 from eval_single_arm_insert_mjlab import _episode_summary
 from render_single_arm_insert_mjlab import _resolve_camera_name
-from train_single_arm_insert_mjlab import _configure_logging
+from train_single_arm_insert_mjlab import _configure_logging, _configure_run_logging
 
 
 def _config() -> dict:
@@ -185,9 +185,11 @@ def test_training_outputs_are_rooted_in_the_current_project_logs(
     monkeypatch.setenv("WANDB_DIR", "/tmp/previous-wandb-dir")
 
     _configure_logging(config)
+    run_dir = ROOT / "logs" / "single_arm_insert_mjlab" / "test-run"
+    _configure_run_logging(run_dir)
 
     assert config["run"]["log_root"] == "logs"
-    assert Path(os.environ["WANDB_DIR"]) == ROOT / "logs"
+    assert Path(os.environ["WANDB_DIR"]) == run_dir
 
 
 def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
