@@ -272,8 +272,7 @@ class CheckpointConfig:
 @dataclass
 class EvalVideoConfig:
     enabled: bool = False
-    every_timesteps: int = 5_000
-    max_evaluations: int = 10
+    evaluations_per_training: int = 5
     episodes: int = 1
     max_steps: int = 500
     cameras: list[str] = field(default_factory=lambda: ["front", "wrist"])
@@ -407,6 +406,19 @@ def compose_single_arm_config(config_name: str, overrides: list[str] | None = No
 def structure_single_arm_config(config_name: str, source: DictConfig) -> DictConfig:
     if config_name not in _SCHEMAS:
         raise ValueError(f"Unknown single-arm config: {config_name}")
+    if config_name == "train":
+        # Existing run params used an absolute interval plus a separate cap.
+        # They are runtime-only fields, so canonicalize them to the new
+        # budget-fraction schedule before applying the strict schema.
+        value = OmegaConf.to_container(source, resolve=False)
+        if not isinstance(value, dict):
+            raise TypeError("Expected a mapping configuration.")
+        eval_video = value.get("eval_video")
+        if isinstance(eval_video, dict):
+            eval_video.pop("every_timesteps", None)
+            eval_video.pop("max_evaluations", None)
+            eval_video.setdefault("evaluations_per_training", 5)
+        source = OmegaConf.create(value)
     cfg = OmegaConf.merge(OmegaConf.structured(_SCHEMAS[config_name]), source)
     OmegaConf.set_struct(cfg, True)
     validate_config(config_name, cfg)
@@ -534,10 +546,16 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
             raise ValueError(f"policy.asymmetric.critic_state_order contains unknown fields: {unknown_fields}")
         if str(cfg.wandb.mode) not in {"online", "offline", "disabled"}:
             raise ValueError("wandb.mode must be online, offline, or disabled")
-        if cfg.eval_video.enabled and int(cfg.eval_video.every_timesteps) <= 0:
-            raise ValueError("eval_video.every_timesteps must be positive")
-        if int(cfg.eval_video.max_evaluations) <= 0:
-            raise ValueError("eval_video.max_evaluations must be positive")
+        if int(cfg.eval_video.evaluations_per_training) <= 0:
+            raise ValueError("eval_video.evaluations_per_training must be positive")
+        if (
+            cfg.eval_video.enabled
+            and int(cfg.eval_video.evaluations_per_training)
+            > int(cfg.training.total_timesteps)
+        ):
+            raise ValueError(
+                "eval_video.evaluations_per_training must not exceed total_timesteps"
+            )
 
 
 def core_training_config(cfg: DictConfig) -> dict[str, Any]:

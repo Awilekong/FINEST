@@ -118,8 +118,7 @@ def test_yaml_periodic_eval_writes_local_video_and_metrics():
         run_dir = Path(tmpdir) / "run"
         cfg = _tiny_train_config(run_dir)
         cfg.eval_video.enabled = True
-        cfg.eval_video.every_timesteps = 8
-        cfg.eval_video.max_evaluations = 1
+        cfg.eval_video.evaluations_per_training = 1
         cfg.eval_video.episodes = 1
         cfg.eval_video.max_steps = 2
         cfg.eval_video.cameras = ["front"]

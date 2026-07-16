@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import subprocess
@@ -18,7 +19,6 @@ from dexjoco.training.mjlab.config import (
     EVAL_DEVICE,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
-    TRAIN_EVAL_INTERVAL_STEPS,
     VIDEO_CAMERAS,
     VIDEO_DEVICE,
     VIDEO_HEIGHT,
@@ -193,12 +193,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         summary["iteration"] = iteration
         summary["global_step"] = global_step
         self._log_evaluation(summary, iteration)
-        promoted = self._promote_best(
+        self._promote_best(
             checkpoint,
             evaluation_dir / "summary.json",
             summary,
         )
-        if promoted and bool(self.forcebench_config["video"]["enabled"]):
+        if bool(self.forcebench_config["video"]["enabled"]):
             self._run_video(checkpoint=checkpoint, iteration=iteration)
 
     def _should_evaluate(self, iteration: int) -> bool:
@@ -212,12 +212,17 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             ideal_index = float(step) / float(rollout) - 1.0
             return max(0, round(ideal_index / save_interval) * save_interval)
 
-        max_step = self._global_step(self._target_iterations)
-        targets = range(
-            TRAIN_EVAL_INTERVAL_STEPS,
-            max_step + TRAIN_EVAL_INTERVAL_STEPS,
-            TRAIN_EVAL_INTERVAL_STEPS,
-        )
+        evaluations = int(config["evaluations_per_training"])
+        target_steps = self.training_plan.get("target_timesteps")
+        if target_steps is None:
+            target_steps = self.forcebench_config["training"]["total_timesteps"]
+        target_steps = int(target_steps)
+        # save() always evaluates the final checkpoint.  Schedule the preceding
+        # N-1 events at equal fractions of the requested training budget.
+        targets = [
+            math.ceil(target_steps * index / evaluations)
+            for index in range(1, evaluations)
+        ]
         return iteration in {checkpoint_index(step) for step in targets}
 
     def _global_step(self, iteration: int) -> int:

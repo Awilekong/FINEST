@@ -21,7 +21,6 @@ NUM_LEARNING_EPOCHS = 4
 DEFAULT_NUM_ENVS_PER_GPU = 256
 DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
-TRAIN_EVAL_INTERVAL_STEPS = 1_000_000
 TRAIN_EVAL_EPISODES = 256
 EVAL_NUM_ENVS = 256
 EVAL_SEED = 100_000
@@ -624,7 +623,12 @@ def _canonical_legacy_train(value: Mapping[str, Any]) -> dict[str, Any]:
             "num_envs_per_gpu": value["runtime"]["num_envs_per_gpu"],
         },
         "training": {"total_timesteps": value["training"]["total_timesteps"]},
-        "evaluation": {"enabled": value["evaluation"]["enabled"]},
+        "evaluation": {
+            "enabled": value["evaluation"]["enabled"],
+            "evaluations_per_training": value["evaluation"].get(
+                "evaluations_per_training", 5
+            ),
+        },
         "video": {"enabled": value["video"]["enabled"]},
         "logging": {"mode": value["logging"]["mode"]},
     }
@@ -681,13 +685,25 @@ def _validate_train(value: Mapping[str, Any]) -> None:
     if int(training.get("total_timesteps", 0)) <= 0:
         raise ValueError("training.total_timesteps must be positive")
     evaluation = _require_mapping(value.get("evaluation"), "evaluation")
-    _require_exact_keys(evaluation, {"enabled"}, "evaluation")
+    _require_exact_keys(
+        evaluation,
+        {"enabled", "evaluations_per_training"},
+        "evaluation",
+    )
     if not isinstance(evaluation["enabled"], bool):
         raise ValueError("evaluation.enabled must be boolean")
+    if int(evaluation["evaluations_per_training"]) <= 0:
+        raise ValueError("evaluation.evaluations_per_training must be positive")
+    if int(evaluation["evaluations_per_training"]) > int(training["total_timesteps"]):
+        raise ValueError(
+            "evaluation.evaluations_per_training must not exceed total_timesteps"
+        )
     video = _require_mapping(value.get("video"), "video")
     _require_exact_keys(video, {"enabled"}, "video")
     if not isinstance(video["enabled"], bool):
         raise ValueError("video.enabled must be boolean")
+    if video["enabled"] and not evaluation["enabled"]:
+        raise ValueError("video.enabled requires evaluation.enabled")
     logging = value.get("logging")
     if not isinstance(logging, Mapping):
         raise ValueError("logging must be configured")

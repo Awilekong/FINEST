@@ -65,19 +65,20 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
     assert summary["mean_episode_return"] == 2.0
 
 
-def test_periodic_eval_schedule_aligns_with_runner_checkpoint_indices() -> None:
+def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner.forcebench_config = {"evaluation": _config()["evaluation"]}
     runner.env = type("Env", (), {"num_envs": 256})()
     runner.cfg = {"num_steps_per_env": 128, "save_interval": 4}
     runner.gpu_world_size = 4
     runner._target_iterations = 229
+    runner.training_plan = {"target_timesteps": 30_000_000}
     assert not runner._should_evaluate(0)
-    assert runner._should_evaluate(8)
-    assert runner._should_evaluate(16)
-    assert runner._should_evaluate(20)
-    assert not runner._should_evaluate(12)
-    assert not runner._should_evaluate(24)
+    assert runner._should_evaluate(44)
+    assert runner._should_evaluate(92)
+    assert runner._should_evaluate(136)
+    assert runner._should_evaluate(184)
+    assert not runner._should_evaluate(228)
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
@@ -155,7 +156,11 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     )
 
     assert set(environment) == {"reset_randomization", "observation_noise"}
-    assert set(train["evaluation"]) == {"enabled"}
+    assert set(train["evaluation"]) == {
+        "enabled",
+        "evaluations_per_training",
+    }
+    assert train["evaluation"]["evaluations_per_training"] == 5
     assert set(train["video"]) == {"enabled"}
     assert "environment" not in evaluation
     assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
