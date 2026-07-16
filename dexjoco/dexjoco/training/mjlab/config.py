@@ -14,12 +14,15 @@ from omegaconf import DictConfig, OmegaConf
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
-TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v1"
+TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v2"
 TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
 NUM_MINI_BATCHES = 4
 NUM_LEARNING_EPOCHS = 5
-LEARNING_RATE = 1.0e-3
+LEARNING_RATE = 3.0e-4
+MIN_LEARNING_RATE = 1.0e-5
+MAX_LEARNING_RATE = 3.0e-4
+LEARNING_RATE_FACTOR = 1.5
 DESIRED_KL = 1.0e-2
 ENTROPY_COEF = 5.0e-3
 DEFAULT_NUM_ENVS_PER_GPU = 256
@@ -393,9 +396,9 @@ def wandb_product_config(
                 "type": "kl_adaptive",
                 "kl_threshold": algorithm["desired_kl"],
                 "update_interval": "mini_batch",
-                "factor": 1.5,
-                "min_learning_rate": 1.0e-5,
-                "max_learning_rate": 1.0e-2,
+                "factor": LEARNING_RATE_FACTOR,
+                "min_learning_rate": MIN_LEARNING_RATE,
+                "max_learning_rate": MAX_LEARNING_RATE,
             },
         },
         "policy": policy,

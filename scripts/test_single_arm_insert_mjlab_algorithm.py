@@ -104,15 +104,15 @@ def test_gpu_native_kl_schedule_obeys_rsl_rl_bounds() -> None:
     algorithm.schedule = "adaptive"
     algorithm.desired_kl = 0.01
     algorithm.is_multi_gpu = False
-    algorithm.learning_rate = 1.0e-3
+    algorithm.learning_rate = 3.0e-4
     algorithm.optimizer = torch.optim.Adam(
-        [torch.nn.Parameter(torch.zeros(()))], lr=1.0e-3
+        [torch.nn.Parameter(torch.zeros(()))], lr=3.0e-4
     )
 
     algorithm._adapt_learning_rate(0.001)
-    assert algorithm.learning_rate == pytest.approx(1.5e-3)
+    assert algorithm.learning_rate == pytest.approx(3.0e-4)
     algorithm._adapt_learning_rate(0.1)
-    assert algorithm.learning_rate == pytest.approx(1.0e-3)
+    assert algorithm.learning_rate == pytest.approx(2.0e-4)
     for _ in range(20):
         algorithm._adapt_learning_rate(0.1)
     assert algorithm.learning_rate == pytest.approx(1.0e-5)

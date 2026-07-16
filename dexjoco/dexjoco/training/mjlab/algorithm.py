@@ -4,6 +4,11 @@ import torch
 from torch import nn
 from rsl_rl.algorithms import PPO
 
+from dexjoco.training.mjlab.config import (
+    LEARNING_RATE_FACTOR,
+    MAX_LEARNING_RATE,
+    MIN_LEARNING_RATE,
+)
 from dexjoco.training.mjlab.tensor_utils import squeeze_scalar_feature
 
 
@@ -30,9 +35,15 @@ class ForceBenchPPO(PPO):
             return
         if not self.is_multi_gpu or self.gpu_global_rank == 0:
             if 0.0 < mean_kl < self.desired_kl / 2.0:
-                self.learning_rate = min(1.0e-2, self.learning_rate * 1.5)
+                self.learning_rate = min(
+                    MAX_LEARNING_RATE,
+                    self.learning_rate * LEARNING_RATE_FACTOR,
+                )
             elif mean_kl > self.desired_kl * 2.0:
-                self.learning_rate = max(1.0e-5, self.learning_rate / 1.5)
+                self.learning_rate = max(
+                    MIN_LEARNING_RATE,
+                    self.learning_rate / LEARNING_RATE_FACTOR,
+                )
         if self.is_multi_gpu:
             value = torch.tensor(self.learning_rate, device=self.device)
             torch.distributed.broadcast(value, src=0)

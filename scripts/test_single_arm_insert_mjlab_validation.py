@@ -433,7 +433,10 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     assert product["algorithm"]["num_mini_batches"] == 4
     assert product["algorithm"]["n_epochs"] == 5
     assert product["algorithm"]["optimizer_steps_per_iteration"] == 20
-    assert product["algorithm"]["learning_rate"] == pytest.approx(1.0e-3)
+    assert product["algorithm"]["learning_rate"] == pytest.approx(3.0e-4)
+    assert product["algorithm"]["lr_schedule"]["max_learning_rate"] == pytest.approx(
+        3.0e-4
+    )
     assert product["algorithm"]["lr_schedule"]["update_interval"] == "mini_batch"
     assert product["policy"]["recurrent"]["hidden_size"] == 1024
     assert "env_cfg" not in product

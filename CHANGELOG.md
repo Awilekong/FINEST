@@ -18,7 +18,7 @@
 ### 变更
 
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
-- MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度，优化布局改用 RSL-RL 原生的 4 个大 minibatch、5 epochs、`1e-3` 初始学习率和逐 minibatch KL 自适应；移除按 CPU 512-transition batch 派生出的每轮 1,024 次单轨迹小 batch 更新。
+- MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度，优化布局改用 RSL-RL 原生的 4 个大 minibatch、5 epochs 和逐 minibatch KL 自适应；移除按 CPU 512-transition batch 派生出的每轮 1,024 次单轨迹小 batch 更新。受控实验发现官方 `[1e-5, 1e-2]` 宽学习率范围会令两层 1024 LSTM 出现 KL=12.33，产品 recipe 因此将初始值/上限收紧为 `3e-4`。
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡、任意 GPU 列表和 `all`，不固定为四卡。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
 - MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。

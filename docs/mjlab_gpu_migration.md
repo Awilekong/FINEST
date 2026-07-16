@@ -60,15 +60,15 @@ safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state �
 `dexjoco.training.mjlab.config` 中显式冻结。
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
-优化布局采用本机 MJLab 1.5.0 / RSL-RL 5.4.0 官方 recipe 的 4 个大 minibatch、5 epochs、
-`1e-3` 初始学习率和逐 minibatch KL 自适应：
+优化布局采用本机 MJLab 1.5.0 / RSL-RL 5.4.0 官方 recipe 的 4 个大 minibatch、5 epochs 和
+逐 minibatch KL 自适应；学习率上限根据本任务的两层 1024 LSTM 实验收紧：
 
 | 参数 | 值 |
 |---|---:|
 | rollout steps / env | 128 |
 | minibatches / update | 4（每个 rank 相同） |
 | PPO epochs | 5 |
-| learning rate | `1e-3`，adaptive KL 范围 `[1e-5, 1e-2]` |
+| learning rate | `3e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
 | schedule / desired KL | 每个 minibatch adaptive / `0.01` |
 | gamma / lambda | `0.995` / `0.95` |
 | PPO/value clip | RSL-RL clipped PPO，`0.2` |
@@ -199,7 +199,7 @@ python scripts/render_single_arm_insert_mjlab.py \
 ## 历史诊断与新 recipe 验收要求（2026-07-16）
 
 以下结果来自已经废弃的 CPU-shaped minibatch recipe，只用于解释为什么要改 recipe，不能作为
-当前 `mjlab_rsl_ppo_v1` 的验收结果。固定 4×A100、256 env/GPU、相同任务合同和评估 seed：
+当前 `mjlab_rsl_ppo_v2` 的验收结果。固定 4×A100、256 env/GPU、相同任务合同和评估 seed：
 
 | recipe | 评估步数 | episodes | success | invalid |
 |---|---:|---:|---:|---:|
@@ -226,7 +226,12 @@ training steps 才在 rollout 指标超过 80%，而 CPU 基线约 0.97M steps �
 W&B 点太稀，而是 `K=256` 令每卡每次反向传播只有一条 recurrent trajectory，并在一次采样后
 连续做 1,024 次小 batch 更新。
 
-新 `mjlab_rsl_ppo_v1` 必须重新执行受控验收：先跑 seed 0，固定在约 1M、2M、3.28M steps 做
+第一次 GPU 原生 v1 保留 `K=4`、5 epochs，但直接使用官方宽学习率范围
+`[1e-5, 1e-2]`。它在 655,360 steps 的 GPU eval 为 2/256，随后学习率升到 `1e-2`，在
+1,048,576 steps 出现 KL=12.33；1,179,648-step eval 降为 0/256。因此 v1 被实验否决，v2
+保留大 minibatch 和吞吐收益，但将初始值/上限收紧为 `3e-4`。
+
+新 `mjlab_rsl_ppo_v2` 必须重新执行受控验收：先跑 seed 0，固定在约 1M、2M、3.28M steps 做
 256-episode GPU eval；达到或超过 CPU 的 3.28M/83.5% 后，再补 seed 1/2 和 1,024-episode
 严格评估。除成功率外同时比较到 80% 的环境步数、墙钟时间、invalid physics、KL、clip
 fraction、学习率和端到端 steps/s。在这些实验完成前，不宣称新 recipe 已经全局最优。

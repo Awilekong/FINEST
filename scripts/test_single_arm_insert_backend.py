@@ -64,14 +64,14 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.actor.distribution_cfg["std_type"] == "log"
     assert runner.algorithm.num_mini_batches == 4
     assert runner.algorithm.num_learning_epochs == 5
-    assert runner.algorithm.learning_rate == pytest.approx(1.0e-3)
+    assert runner.algorithm.learning_rate == pytest.approx(3.0e-4)
     assert runner.algorithm.desired_kl == pytest.approx(0.01)
     assert runner.algorithm.entropy_coef == pytest.approx(0.005)
     assert runner.algorithm.gamma == pytest.approx(0.995)
     assert runner.algorithm.normalize_advantage_per_mini_batch is False
     assert runner.algorithm.class_name.endswith(":ForceBenchPPO")
     assert contract["algorithm"]["optimizer"] == "adam"
-    assert contract["recipe_version"] == "mjlab_rsl_ppo_v1"
+    assert contract["recipe_version"] == "mjlab_rsl_ppo_v2"
     assert isinstance(runner.logger, dict)
     assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
     assert runner.logger["global_steps_per_iteration"] == 4 * 256 * 128
