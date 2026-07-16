@@ -18,6 +18,7 @@ TOTAL_TIMESTEPS = 30_000_000
 NUM_STEPS_PER_ENV = 128
 EFFECTIVE_MINIBATCH_SIZE = 512
 NUM_LEARNING_EPOCHS = 4
+CPU_REFERENCE_LOG_INTERVAL_STEPS = 8_192
 DEFAULT_NUM_ENVS_PER_GPU = 256
 DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
@@ -35,7 +36,7 @@ CAPACITY_CANDIDATES = (128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
 WANDB_PROJECT = "insertjoco-single-arm"
-WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v1"
+WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v2"
 WANDB_TAGS = (
     "single_arm_insert",
     "mjlab",
@@ -376,6 +377,18 @@ def wandb_product_config(
             "vec_env": "mjlab_gpu",
             "n_steps": plan.num_steps_per_env,
             "global_batch_size": plan.global_batch_size,
+            "rollout_log_interval_timesteps": (
+                max(
+                    1,
+                    round(
+                        CPU_REFERENCE_LOG_INTERVAL_STEPS
+                        / (plan.world_size * plan.num_envs_per_gpu)
+                    ),
+                )
+                * plan.world_size
+                * plan.num_envs_per_gpu
+            ),
+            "optimization_interval_timesteps": plan.global_batch_size,
             "seed": int(config["runtime"]["seed"]),
             "device": "cuda",
             "progress_bar": False,

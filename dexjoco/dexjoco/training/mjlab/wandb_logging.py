@@ -168,6 +168,28 @@ class ForceBenchWandbLogWriter(LogWriter):
             value = -value
         self._pending_metrics[name] = float(value)
 
+    def log_rollout_metrics(
+        self,
+        metrics: Mapping[str, Any],
+        global_step: int,
+    ) -> None:
+        """Write one real CPU-sized environment window between PPO updates."""
+        self._flush()
+        payload: dict[str, float | int] = {
+            "time/total_timesteps": int(global_step),
+            "time/time_elapsed": int(time.monotonic() - self._started_at),
+        }
+        for tag, raw_value in metrics.items():
+            name = cpu_metric_name(tag)
+            value = (
+                raw_value.item()
+                if hasattr(raw_value, "item")
+                else raw_value
+            )
+            if name is not None and isinstance(value, Number):
+                payload[name] = float(value)
+        self._run.log(payload, step=int(global_step))
+
     def _flush(self) -> None:
         if self._pending_step is None or not self._pending_metrics:
             return
@@ -179,6 +201,7 @@ class ForceBenchWandbLogWriter(LogWriter):
         metrics["train/n_updates"] = iterations * self.num_learning_epochs
         self._run.log(metrics, step=self._pending_step)
         self._pending_metrics.clear()
+        self._pending_step = None
 
     def store_config(self, env_cfg: dict | object, train_cfg: dict) -> None:
         # W&B is initialized with the stable product configuration. Avoid the

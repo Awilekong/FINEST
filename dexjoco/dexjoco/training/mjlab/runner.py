@@ -18,6 +18,7 @@ import yaml
 from mjlab.rl import MjlabOnPolicyRunner
 
 from dexjoco.training.mjlab.config import (
+    CPU_REFERENCE_LOG_INTERVAL_STEPS,
     EVAL_DEVICE,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
@@ -62,12 +63,28 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         super().__init__(env, train_cfg, log_dir, device)
         self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
         self._evaluated_checkpoints: set[Path] = set()
+        self._global_env_count = self.env.num_envs * self.gpu_world_size
+        self._rollout_log_window_steps = max(
+            1,
+            round(
+                CPU_REFERENCE_LOG_INTERVAL_STEPS / self._global_env_count
+            ),
+        )
+        self._rollout_log_window_count = math.ceil(
+            int(self.cfg["num_steps_per_env"])
+            / self._rollout_log_window_steps
+        )
         self._rollout_metric_sums = torch.zeros(
+            self._rollout_log_window_count,
             len(REWARD_COMPONENT_KEYS),
             device=self.device,
             dtype=torch.float64,
         )
-        self._rollout_metric_count = 0
+        self._rollout_metric_counts = torch.zeros(
+            self._rollout_log_window_count,
+            device=self.device,
+            dtype=torch.float64,
+        )
         self._episode_returns = torch.zeros(
             self.env.num_envs, device=self.device, dtype=torch.float64
         )
@@ -116,10 +133,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 values = torch.stack(
                     [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
                 )
-                self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
-                self._rollout_metric_count += int(
-                    values.shape[1]
+                window_index = min(
+                    self._rollout_step_index // self._rollout_log_window_steps,
+                    self._rollout_log_window_count - 1,
                 )
+                self._rollout_metric_sums[window_index] += values.to(
+                    torch.float64
+                ).sum(dim=1)
+                self._rollout_metric_counts[window_index] += values.shape[1]
 
             logger_extras = extras
             episode_log = extras.get("log")
@@ -168,24 +189,21 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             self._rollout_step_index += 1
 
         def log_cpu_rollout_metrics(*args, **kwargs):
-            totals = torch.stack(
-                [
-                    *self._rollout_metric_sums,
-                    torch.tensor(
-                        float(self._rollout_metric_count),
-                        device=self.device,
-                        dtype=torch.float64,
-                    ),
-                ]
+            window_totals = torch.cat(
+                (
+                    self._rollout_metric_sums,
+                    self._rollout_metric_counts[:, None],
+                ),
+                dim=1,
             )
             distributed = (
                 torch.distributed.is_available()
                 and torch.distributed.is_initialized()
             )
             if distributed:
-                torch.distributed.all_reduce(totals)
+                torch.distributed.all_reduce(window_totals)
             local_records = (
-                torch.cat(self._iteration_episode_records)[-100:]
+                torch.cat(self._iteration_episode_records)
                 if self._iteration_episode_records
                 else torch.empty((0, 5), device=self.device, dtype=torch.float64)
             )
@@ -234,24 +252,43 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     ) in records.cpu().tolist()
                 ]
                 ordered_records.sort(key=lambda record: record[:3])
-                for (
-                    _,
-                    _,
-                    _,
-                    episode_return,
-                    episode_length,
-                    success,
-                ) in ordered_records:
-                    self._recent_episode_returns.append(float(episode_return))
-                    self._recent_episode_lengths.append(int(episode_length))
-                    self._terminal_successes.append(float(success))
+                record_index = 0
+                iteration = int(
+                    kwargs.get("it", args[0] if args else 0)
+                )
+                writer = self.logger.writer
+                direct_log = getattr(writer, "log_rollout_metrics", None)
+                rollout_steps = int(self.cfg["num_steps_per_env"])
+                for window_index in range(self._rollout_log_window_count):
+                    window_end = min(
+                        (window_index + 1) * self._rollout_log_window_steps,
+                        rollout_steps,
+                    )
+                    while (
+                        record_index < len(ordered_records)
+                        and ordered_records[record_index][0] < window_end
+                    ):
+                        (
+                            _,
+                            _,
+                            _,
+                            episode_return,
+                            episode_length,
+                            success,
+                        ) = ordered_records[record_index]
+                        self._recent_episode_returns.append(float(episode_return))
+                        self._recent_episode_lengths.append(int(episode_length))
+                        self._terminal_successes.append(float(success))
+                        record_index += 1
 
-            count = float(totals[-1].item())
-            if self.logger.writer is not None and count > 0.0:
-                self.logger.ep_extras.append(
-                    {
+                    count = float(window_totals[window_index, -1].item())
+                    if writer is None or count <= 0.0:
+                        continue
+                    metrics = {
                         **{
-                            f"ForceBench_Rollout/{key}": totals[index] / count
+                            f"ForceBench_Rollout/{key}": (
+                                window_totals[window_index, index] / count
+                            )
                             for index, key in enumerate(REWARD_COMPONENT_KEYS)
                         },
                         **(
@@ -279,12 +316,25 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                             else {}
                         ),
                     }
-                )
+                    is_final_window = (
+                        window_index == self._rollout_log_window_count - 1
+                    )
+                    if is_final_window or direct_log is None:
+                        if is_final_window:
+                            self.logger.ep_extras.append(metrics)
+                    else:
+                        global_step = (
+                            iteration
+                            * rollout_steps
+                            * self._global_env_count
+                            + window_end * self._global_env_count
+                        )
+                        direct_log(metrics, global_step)
             try:
                 return log_iteration(*args, **kwargs)
             finally:
                 self._rollout_metric_sums.zero_()
-                self._rollout_metric_count = 0
+                self._rollout_metric_counts.zero_()
                 self._rollout_step_index = 0
                 self._iteration_episode_records.clear()
 
@@ -335,6 +385,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             ),
             "scheduled_timesteps": self._global_step(self._target_iterations),
             "global_batch_size": self._global_step(1),
+            "rollout_log_interval_timesteps": (
+                self._rollout_log_window_steps * self._global_env_count
+            ),
+            "optimization_interval_timesteps": self._global_step(1),
             "effective_minibatch_size": int(
                 self.training_plan.get("effective_minibatch_size", 0)
             ),
