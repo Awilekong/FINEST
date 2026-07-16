@@ -1,0 +1,228 @@
+# 单臂插孔 MJLab GPU 训练
+
+## 迁移结论
+
+CPU 和 GPU 是两套独立训练栈，不在同一个 YAML 中切换后端：
+
+```text
+configs/single_arm_insert/          scripts/train_single_arm_insert.sh
+MuJoCo CPU + SB3                    CPU eval / CPU video
+
+configs/single_arm_insert_mjlab/    scripts/train_single_arm_insert_mjlab.sh
+MJLab + MuJoCo Warp + RSL-RL        GPU eval / GPU video
+```
+
+两套实现只共享任务合同和 XML 资产。GPU 训练不读取 CPU 的 PPO、VecNormalize、评估或续训
+字段，CPU 入口也不导入 MJLab。GPU 策略只用 GPU evaluator 形成主学习曲线；已知存在后端
+gap 的 CPU 评估不参与 GPU checkpoint 选择。
+
+## 经验教训与迁移原则
+
+迁移中先后出现过两个错误方向：一是逐字段照搬 CPU YAML，二是为了追求“GPU 原生”而完全
+丢弃已经被 CPU 实验验证的采样和优化尺度。前者会把实现细节误当成任务合同，后者会在并行
+batch 增大后改变每个样本获得的优化强度，并破坏 recurrent PPO 的时间尺度。
+
+当前原则如下：
+
+1. 冻结任务语义：环境、控制器、6D action、25D actor observation、71D asymmetric
+   critic、reward、randomization，以及 actor/critic 独立的 2×1024 LSTM + LayerNorm。
+2. CPU recipe 是校准锚点而不是待复制的字段集合。GPU 保持 rollout 时间尺度、有效
+   minibatch、epochs、学习率、GAE/PPO 和 normalization 语义，再按并行拓扑换算布局。
+3. 每卡环境数首先按完整 rollout + PPO update 的吞吐和显存确定；不能为了模拟 CPU 的环境
+   数量而闲置 GPU，也不能只看纯仿真 steps/s。
+4. recipe 常量留在代码中，YAML 只配置资源、总步数、日志、评估和视频。研究其他 recipe 时
+   应建立命名明确的实验 profile 和独立证据，不接受临时散落的 override。
+5. GPU 数量、每卡环境数和总步数决定 batch、minibatch 划分和 iterations；这些值统一由
+   `derive_training_plan()` 计算并写入 metadata，禁止手工维护相互矛盾的数值。
+6. resume 必须保持任务、recipe、每卡环境数和 world size 的配置指纹完全一致。
+
+## 固定任务与优化合同
+
+任务合同包括：`dt=0.002`、控制周期 `0.02`、500 control steps、6D `[-1,1]` action、
+EMA/工作空间裁剪、原控制器与 gains、reset/IK/抓取 settle、观测噪声、TacInsert reward 和
+safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state 字段顺序在
+`dexjoco.training.mjlab.config` 中显式冻结。
+
+GPU 使用 RSL-RL runner 和分布式通信，但 PPO、网络和 normalization 由 ForceBench 的
+task-calibrated 实现固定：
+
+| 参数 | 值 |
+|---|---:|
+| rollout steps / env | 128 |
+| global effective minibatch | 512（拓扑不允许时取最近合法值） |
+| PPO epochs | 4 |
+| learning rate | `1e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
+| schedule / desired KL | adaptive / `0.008` |
+| gamma / lambda | `0.995` / `0.95` |
+| PPO/value clip | `0.2` / `0.2` |
+| entropy coefficient | `0.0` |
+| maximum gradient norm | `1.0` |
+| optimizer | Adam，`eps=1e-5` |
+| observation/reward normalization | 外置、分布式同步、可随 checkpoint 恢复 |
+| actor output gain / critic output gain | `0.01` / `1.0` |
+
+这里不能把 rollout 从 128 随意缩短到 32：它不仅改变一次 batch 大小，还改变 GAE 的连续
+轨迹长度、LSTM 的时间上下文、timeout 附近的价值估计和策略刷新节奏。曾测试的 32-step
+方案即使增加 epochs 也没有恢复这部分信息，样本收敛明显变慢。
+
+MuJoCo Warp 不实现 CPU profile 的 noslip solver，且 GPU 物理使用 float32，因此不声称
+逐轨迹或逐 bit 等价。GPU 配置只接受显式校准过的
+`soft_contact_mjlab_v1` compatibility profile；其他 profile 直接报错。timeout episode 的
+终止观测会在自动 reset 前保存，并用对应 recurrent critic state 做 bootstrap，避免 GPU
+vector env 的 reset 语义污染 GAE。
+
+## 并行参数如何换算
+
+令 `G` 为 GPU 数，`E` 为每卡环境数，`H` 为 rollout steps，则一次策略更新前的全局数据量为：
+
+```text
+global_batch = G × E × H
+iterations   = ceil(total_timesteps / global_batch)
+```
+
+RSL-RL 每个 rank 将 local batch 切成相同数量 `K` 的 recurrent minibatch；梯度 all-reduce
+后一次 optimizer step 的有效样本数为：
+
+```text
+effective_minibatch = global_batch / K
+```
+
+`K` 必须满足 recurrent batch 的合法整除条件。实现会选择使有效 minibatch 最接近 512 的
+合法 divisor；若两个候选在对数尺度上等距，优先较小的 minibatch，以保留更多随机更新。
+
+在 `E=256, H=128` 时：
+
+| GPU 数 | global batch | K / rank | effective minibatch | 3.2768M 的 iterations |
+|---:|---:|---:|---:|---:|
+| 1 | 32,768 | 64 | 512 | 100 |
+| 2 | 65,536 | 128 | 512 | 50 |
+| 3 | 98,304 | 256 | 384 | 34（末轮会越过目标） |
+| 4 | 131,072 | 256 | 512 | 25 |
+
+CPU 基线在 3.2768M 步内执行 `400 × 4 × 16 = 25,600` 次 optimizer step；四卡方案执行
+`25 × 4 × 256 = 25,600` 次。因此四卡增加了并行采样量，却没有减少每个样本对应的总体
+优化强度。三卡因整除约束只能使用最近的合法有效 minibatch，启动日志和 metadata 会明确
+打印实际值，不会假装完全等价。
+
+默认 `training.total_timesteps=30,000,000`。四卡、每卡 256 环境时自动得到 229 iterations，
+实际计划步数为 30,015,488；GPU 数量不是写死的，改变可见卡数会重新计算全部派生量。
+
+## 安装、容量探测与启动
+
+```bash
+conda env create -f environment-mjlab.yaml
+conda activate forcejoco-mjlab
+pip install -e ./dexjoco
+
+# 在当前 recipe 下探测单卡完整 rollout + PPO update
+python scripts/benchmark_single_arm_insert_mjlab.py
+
+# 使用 CUDA_VISIBLE_DEVICES 中的所有可见 GPU
+bash scripts/train_single_arm_insert_mjlab.sh
+
+# 显式选择任意不重复 GPU 列表
+python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[0,2]'
+```
+
+`runtime.gpu_ids: all` 使用全部可见 GPU。多卡通过 MJLab 的 torchrunx launcher 启动，每个
+worker 注册相同任务，NCCL 同步梯度和 normalization 统计。容量探测依次运行
+`runtime.capacity_candidates`；每个候选包含 simulation、128-step rollout、两套两层 LSTM
+和完整 PPO update，忽略 warmup 后按有限且无 invalid 的 median aggregate steps/s 选择。
+
+本机 4×A100 的正式验证使用 256 env/GPU。320 和 384 env/GPU 的四卡完整 update smoke
+都在环境初始化阶段触发 CUDA illegal memory access，512 env/GPU 此前触发 Warp CUDA
+error 700；因此默认容量候选只保留已知安全的 `[128, 256]`。在其他硬件或 MJLab/Warp 版本
+上可以显式扩展候选重新探测。最终选择依据是可完成的端到端吞吐，而非显存占用率或纯
+physics kernel 利用率。
+
+## GPU 评估、验收与视频
+
+评估调度按真实环境步里程碑定义，而不是固定 iteration：默认在 1M、2M、3.28M，并在之后
+每 2M 步评估。四卡默认拓扑对应 `model_8`（1,179,648 步）、`model_16`（2,228,224 步）和
+`model_24`（3,276,800 步）。checkpoint 名中的索引从 0 开始，因此真实完成轮数为索引加一。
+
+rank 0 在 checkpoint 边界启动独立 GPU evaluator，其他 rank 在下一次 distributed
+collective 等待。screening 固定 256 episodes；达到 80% 后用固定 seed `100000` 运行
+1,024 episodes 严格验收。验收要求 success rate ≥ 83.5%、全部 episode 完成且 invalid
+physics 为 0。通过后原子生成 `accepted_model.pt` 和 `acceptance.json`；所有 screening
+按 success rate、mean return 维护 `best_model.pt`。每个已评估里程碑生成 `front` 与
+`wrist` GPU 视频。渲染仅把 env 0 同步给 MuJoCo/EGL renderer，策略推理和轨迹物理仍在 GPU。
+
+独立入口：
+
+```bash
+python scripts/eval_single_arm_insert_mjlab.py \
+  evaluation.run_dir=/absolute/path/to/run
+
+python scripts/render_single_arm_insert_mjlab.py \
+  video.run_dir=/absolute/path/to/run
+```
+
+评估和渲染优先选择 `accepted_model.pt`，其次是 `best_model.pt`，最后选择最新
+`model_<iteration>.pt`。
+
+## 受控实验结果（2026-07-16）
+
+固定 4×A100、256 env/GPU、相同任务合同和评估 seed。先用单种子否决错误的短 rollout：
+
+| recipe | 评估步数 | episodes | success | invalid |
+|---|---:|---:|---:|---:|
+| H=32、epochs=5、K=64 | 2,129,920 | 256 | 25.78% | 0 |
+| H=128、epochs=4、K=256（旧 timeout 修复前参考） | 3,276,800 | 1,024 | 83.50% | 0 |
+
+随后对最终 H=128 recipe 运行三个训练 seed。1.179648M 和 2.228224M 使用 256-episode
+screening；3.2768M 使用相同 eval seed 的 1,024-episode 严格评估：
+
+| 训练 seed | 1.179648M | 2.228224M | 3.2768M strict | invalid / 1,024 |
+|---:|---:|---:|---:|---:|
+| 0 | 0/256 (0%) | 223/256 (87.11%) | 865/1,024 (84.47%) | 0 |
+| 1 | 0/256 (0%) | 208/256 (81.25%) | 851/1,024 (83.11%) | 0 |
+| 2 | 0/256 (0%) | 103/256 (40.23%) | 852/1,024 (83.20%) | 0 |
+
+最终三种子合计 `2,568/3,072 = 83.59375%`，三种子均值同为 83.59375%，population standard
+deviation 为 0.6228 个百分点；在 3.2768M 步处超过旧 CPU 基线 83.5%，并且所有严格评估
+均为零 invalid physics。Seed 2 的中期滞后与 KL scheduler 将学习率降到 `2.96e-5` 同时发生，
+但它在固定预算内恢复，因此没有为了单条中期曲线改动已验证的 scheduler。每个 seed 的三个
+里程碑都保存了非空 `front` / `wrist` 视频。
+
+该结果证明当前 recipe 在定义的三种子验收集上达标，不代表对所有连续超参数做了数学意义的
+全局最优搜索。后续若改变任务合同、GPU 拓扑、MJLab/Warp 版本或有效 minibatch，必须重新
+执行同样的里程碑与多种子验收，不能沿用本表结论。
+
+## Checkpoint 与恢复
+
+正式 run 保存 MJLab/RSL-RL checkpoint、`params/{env,agent,forcebench}.yaml` 和
+`run_metadata.json`。metadata 记录 world size、每卡环境数、rollout、global batch、有效
+minibatch、epochs、目标/计划步数、iterations 和 SHA-256 配置指纹。
+
+```bash
+python scripts/train_single_arm_insert_mjlab.py \
+  run.resume_checkpoint=/absolute/path/to/model_24.pt
+```
+
+恢复前会校验源 run metadata。任务、agent recipe、每卡环境数或 GPU 数任一变化都会拒绝。
+`max_iterations` 表示整个 run 的总迭代上限，resume 不会再额外执行同样数量。旧 Playground、
+旧的实验性 custom PPO 和 CPU/SB3 checkpoint 均不兼容，也不应恢复。
+
+## 验证
+
+```bash
+conda run -n forcejoco-mjlab pytest -q \
+  scripts/test_single_arm_insert_backend.py \
+  scripts/test_single_arm_insert_mjlab_validation.py \
+  scripts/test_single_arm_insert_mjlab_algorithm.py \
+  scripts/test_single_arm_insert_mjlab_contract.py
+
+conda run -n forcejoco-mjlab ruff check dexjoco/dexjoco scripts
+git diff --check
+```
+
+测试覆盖 action/actor/critic shape、reset/IK/有限值、timeout terminal observation 与 recurrent
+bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生、配置隔离、验收、checkpoint
+promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
+总迭代语义和多卡 torchrunx smoke 的实际运行证据。
+
+最终代码另以 2×A100、256 env/GPU 运行 4 个 128-step rollout：启动计划自动派生
+`global_batch=65,536`、`K=128`、有效 minibatch 512；两个 worker 同步完成，跨过 500-step
+episode timeout，rank 0 报告 256 个 timeout 和零 invalid physics。四卡三种子正式训练则提供
+了相同 launcher、normalization 和 gradient all-reduce 路径下更完整的长期证据。

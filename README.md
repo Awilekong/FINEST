@@ -139,7 +139,7 @@ MUJOCO_GL=egl python scripts/test_headless_envs.py
 
 这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
 
-单臂 PPO 只使用 `configs/single_arm_insert/environment.yaml`、`train.yaml` 和 `eval.yaml`；随机化、观测噪声、WandB 和续训方式见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)。
+单臂 CPU/SB3 PPO 使用 `configs/single_arm_insert/` 和 `scripts/train_single_arm_insert.sh`；独立的 MJLab GPU/RSL-RL 工作流使用 `configs/single_arm_insert_mjlab/` 和 `scripts/train_single_arm_insert_mjlab.sh`。CPU 配置见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)，GPU 迁移原则、task-calibrated recipe、动态多卡、评估和视频见 [`docs/mjlab_gpu_migration.md`](docs/mjlab_gpu_migration.md)。
 
 ## 后续整理事项
 

@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_dir
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "dexjoco"))
+
+
+_MJLAB_AVAILABLE = importlib.util.find_spec("mjlab") is not None
+
+
+@pytest.fixture(scope="module")
+def gpu_env():
+    if not _MJLAB_AVAILABLE:
+        pytest.skip("MJLab is not installed in the CPU environment")
+    import torch
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is required for the MJLab contract test")
+    from dexjoco.training.mjlab.env import (
+        ForceBenchManagerBasedRlEnv,
+        make_single_arm_insert_env_cfg,
+    )
+    from dexjoco.training.mjlab.config import resolved_config, task_config
+
+    with initialize_config_dir(
+        version_base="1.3",
+        config_dir=str(ROOT / "configs" / "single_arm_insert_mjlab"),
+    ):
+        source = compose(
+            config_name="train",
+            overrides=["runtime.gpu_ids=[0]", "runtime.num_envs_per_gpu=64"],
+        )
+    config = resolved_config(source, mode="train")
+    env = ForceBenchManagerBasedRlEnv(
+        make_single_arm_insert_env_cfg(task_config(config), num_envs=8, seed=7),
+        device="cuda:0",
+    )
+    try:
+        yield env
+    finally:
+        env.close()
+
+
+def test_mjlab_reset_and_step_contract(gpu_env) -> None:
+    import torch
+
+    observations, _ = gpu_env.reset()
+    state = gpu_env.forcebench_state
+    assert observations["actor"].shape == (8, 25)
+    assert observations["critic"].shape == (8, 71)
+    assert all(torch.isfinite(value).all() for value in observations.values())
+    assert bool(torch.all(state.ik_solved))
+    assert float(
+        torch.linalg.vector_norm(
+            state.target_pos - state.data.site_xpos[:, state.pinch_site_id], dim=-1
+        ).max()
+    ) < 2.0e-3
+
+    actions = torch.zeros((8, 6), device=gpu_env.device)
+    for _ in range(3):
+        observations, rewards, terminated, truncated, _ = gpu_env.step(actions)
+        assert all(torch.isfinite(value).all() for value in observations.values())
+        assert bool(torch.isfinite(rewards).all())
+        assert not bool(torch.any(terminated))
+        assert not bool(torch.any(truncated))
+    assert state.raw_wrist_wrench().shape == (8, 6)
+    assert float(state.raw_wrist_wrench().abs().max()) > 1.0
+    assert float(state.processed_wrist_wrench.abs().max()) > 1.0e-7
+
+
+def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    gpu_env.episode_length_buf[:] = gpu_env.max_episode_length - 1
+    observations, rewards, terminated, truncated, extras = gpu_env.step(
+        torch.zeros((8, 6), device=gpu_env.device)
+    )
+
+    assert bool(torch.all(truncated))
+    assert not bool(torch.any(terminated))
+    assert extras["terminal_env_ids"].tolist() == list(range(8))
+    assert extras["terminal_success"].shape == (8,)
+    assert extras["terminal_invalid_physics"].shape == (8,)
+    assert all(torch.isfinite(value).all() for value in observations.values())
+    assert bool(torch.isfinite(rewards).all())
+
+
+def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
+    import mujoco
+    import torch
+    from scipy.spatial.transform import Rotation as R
+
+    from dexjoco.sim.controllers.opspace import opspace
+    from dexjoco.sim.envs import panda_bimanual_assembly_env as cpu_spec
+
+    state = gpu_env.forcebench_state
+    model = mujoco.MjModel.from_xml_path(
+        "dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_single.xml"
+    )
+    data = mujoco.MjData(model)
+    qpos_ids = np.asarray(
+        [model.joint(f"joint{index}").qposadr[0] for index in range(1, 8)]
+    )
+    dof_ids = np.asarray(
+        [model.joint(f"joint{index}").dofadr[0] for index in range(1, 8)]
+    )
+    site_id = model.site("pinch").id
+    joint_pos = np.asarray((-0.2, 0.3, 0.4, -1.8, -0.3, 2.1, 1.2))
+    joint_vel = np.asarray((0.1, -0.2, 0.05, 0.03, -0.04, 0.07, -0.02))
+    data.qpos[:] = model.qpos0
+    data.qpos[qpos_ids] = joint_pos
+    data.qvel[:] = 0.0
+    data.qvel[dof_ids] = joint_vel
+    mujoco.mj_forward(model, data)
+
+    state.data.qpos[0, :] = torch.as_tensor(
+        data.qpos, device=state.device, dtype=torch.float32
+    )
+    state.data.qvel[0, :] = torch.as_tensor(
+        data.qvel, device=state.device, dtype=torch.float32
+    )
+    gpu_env.sim.forward()
+    np.testing.assert_allclose(
+        state.data.site_xpos[0, state.pinch_site_id].cpu(),
+        data.site_xpos[site_id],
+        atol=3.0e-6,
+    )
+
+    jac_pos = np.zeros((3, model.nv))
+    jac_rot = np.zeros((3, model.nv))
+    mujoco.mj_jacSite(model, data, jac_pos, jac_rot, site_id)
+    cpu_jacobian = np.concatenate(
+        (jac_pos[:, dof_ids], jac_rot[:, dof_ids]), axis=0
+    )
+    np.testing.assert_allclose(
+        state.site_jacobian(torch.tensor([0], device=state.device)).squeeze().cpu(),
+        cpu_jacobian,
+        atol=3.0e-5,
+    )
+    full_mass = np.zeros((model.nv, model.nv))
+    mujoco.mj_fullM(model, data, full_mass)
+    cpu_mass = full_mass[np.ix_(dof_ids, dof_ids)]
+    np.testing.assert_allclose(
+        state.arm_mass_matrix()[0].cpu(), cpu_mass, atol=2.0e-4
+    )
+
+    target_pos = data.site_xpos[site_id] + np.asarray((0.005, -0.003, 0.004))
+    target_quat = (
+        R.from_euler("z", 0.2) * R.from_euler("x", np.pi)
+    ).as_quat(scalar_first=True)
+    state.target_pos[:] = torch.as_tensor(target_pos, device=state.device)
+    state.target_quat[:] = torch.as_tensor(target_quat, device=state.device)
+    pos_gains, ori_gains = cpu_spec._RL_CONTROLLER_PRESETS["current"]
+    cpu_torque = opspace(
+        model,
+        data,
+        site_id,
+        dof_ids,
+        pos=target_pos,
+        ori=target_quat,
+        joint=cpu_spec._PANDA_HOME,
+        gravity_comp=True,
+        pos_gains=pos_gains,
+        ori_gains=ori_gains,
+        damping_ratio=cpu_spec._RL_OPSPACE_DAMPING_RATIO,
+    )
+    state.controller_mode = "mujoco_opspace"
+    np.testing.assert_allclose(
+        state.arm_torque()[0].cpu(), cpu_torque, atol=2.0e-3
+    )
+
+    pose_error = np.concatenate(
+        (
+            target_pos - data.site_xpos[site_id],
+            (
+                R.from_quat(target_quat, scalar_first=True)
+                * R.from_matrix(data.site_xmat[site_id].reshape(3, 3)).inv()
+            ).as_rotvec(),
+        )
+    )
+    prop_gains = np.concatenate((pos_gains, ori_gains))
+    task_wrench = prop_gains * pose_error - 2.0 * np.sqrt(prop_gains) * (
+        cpu_jacobian @ joint_vel
+    )
+    cpu_jt_torque = cpu_jacobian.T @ task_wrench
+    joint_dist = (
+        cpu_spec._RL_ISAACLAB_DEFAULT_DOF_POS - joint_pos + np.pi
+    ) % (2.0 * np.pi) - np.pi
+    null_accel = (
+        cpu_spec._RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist
+        - cpu_spec._RL_ISAACLAB_NULLSPACE_DAMPING * joint_vel
+    )
+    mass_inv = np.linalg.pinv(cpu_mass, rcond=1.0e-6)
+    task_mass = np.linalg.pinv(
+        cpu_jacobian @ mass_inv @ cpu_jacobian.T, rcond=1.0e-4
+    )
+    jacobian_bar = mass_inv @ cpu_jacobian.T @ task_mass
+    null_filter = np.eye(7) - cpu_jacobian.T @ jacobian_bar.T
+    cpu_jt_torque += null_filter @ (cpu_mass @ null_accel)
+    cpu_jt_torque += data.qfrc_bias[dof_ids]
+    cpu_jt_torque = np.clip(
+        cpu_jt_torque,
+        -cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
+        cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
+    )
+    state.controller_mode = "isaaclab_jt"
+    np.testing.assert_allclose(
+        state.arm_torque()[0].cpu(), cpu_jt_torque, atol=2.0e-3
+    )

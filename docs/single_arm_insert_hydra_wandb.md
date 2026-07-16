@@ -1,12 +1,16 @@
-# 单臂插孔 Hydra 与 WandB 配置
+# 单臂插孔 CPU/SB3 Hydra 与 WandB 配置
 
-单臂 SB3 工作流统一使用 `configs/single_arm_insert/` 下的三个 Hydra YAML：
+单臂 CPU/SB3 工作流使用 `configs/single_arm_insert/` 下的三个 Hydra YAML：
 
 - `environment.yaml`：环境、控制器、reset/视觉/动力学随机化和观测噪声。
 - `train.yaml`：PPO、网络、归一化、checkpoint、评估视频、WandB 和续训。
 - `eval.yaml`：普通评估、矩阵评估、controller sweep、diagnostics 和 Phase E。
 
 `train.yaml` 和 `eval.yaml` 都通过 Hydra defaults 组合 `environment.yaml`，环境参数只维护一份。
+
+MJLab GPU 工作流使用独立目录 `configs/single_arm_insert_mjlab/` 和独立入口；本文件中的
+SB3 algorithm、VecNormalize、CPU eval 和 resume 字段不会被 GPU 训练读取。GPU 说明见
+[`mjlab_gpu_migration.md`](mjlab_gpu_migration.md)。
 
 ## 训练与覆盖参数
 
@@ -48,7 +52,7 @@ observation_noise:
 
 PPO 默认使用 KL 自适应学习率，不再通过 SB3 的 `target_kl` 提前停止一次更新。初始学习率为 `1e-4`；每次 PPO 更新完成后，将平均 KL 与阈值 `0.008` 比较：低于半阈值时乘以 `1.5`，高于两倍阈值时除以 `1.5`，并限制在 `[1e-5, 3e-4]`。将 `algorithm.lr_schedule.type` 设为 `constant` 可恢复固定学习率。
 
-## 评估视频
+## 评估与视频
 
 `eval_video` 配置是否启用、全局步间隔、最多次数、episode 数、最大步数、相机、seed、device、`compare_random` 和 `overlay_enabled`。评估严格复用训练环境随机化与噪声配置。启用叠加时，视频中的绿色点表示真实孔位、洋红色点表示 actor 观测孔位，右上角显示最近两秒、经过 VecNormalize 后的六维腕力输入。视频、CSV 和曲线保存在本地；WandB 只记录评估汇总指标。
 
