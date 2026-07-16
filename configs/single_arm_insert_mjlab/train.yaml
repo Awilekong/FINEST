@@ -5,7 +5,7 @@ defaults:
 experiment:
   name: single_arm_insert_mjlab
 run:
-  log_root: /home/dataset-local/ws_zpw/ForceBench/mjlab_runs
+  log_root: logs
   resume_checkpoint: null
 runtime:
   seed: 0
@@ -24,4 +24,4 @@ hydra:
   job:
     chdir: false
   run:
-    dir: outputs/single_arm_insert_mjlab/${now:%Y%m%d_%H%M%S}
+    dir: logs/hydra/single_arm_insert_mjlab/${now:%Y%m%d_%H%M%S}

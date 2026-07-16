@@ -22,6 +22,7 @@
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡、任意 GPU 列表和 `all`，不固定为四卡。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
 - MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。
+- MJLab run、Hydra 日志和 WandB offline 数据统一保存到当前项目的 `logs/`，移除旧工作区绝对路径。
 - 4×A100、256 env/GPU 的 task-calibrated recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375% 均值且零 invalid physics；320/384/512 env/GPU 初始化失败，因此保留 256 为本机默认安全容量。
 - 将单臂 Hydra 配置精简为 `environment.yaml`、`train.yaml` 和 `eval.yaml` 三个文件，评估、矩阵、扫描和诊断共享统一入口。
 - 单臂训练入口改名为 `train_single_arm_insert.sh`，并移除旧 flat checkpoint 的评估与续训兼容。
