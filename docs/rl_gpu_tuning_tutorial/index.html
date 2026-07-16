@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="面向 GPU 并行 PPO 的样本效率、资源利用率与收敛速度系统教程，含交互计算器和 ForceBench 实战。">
+    <title>GPU 并行强化学习调参实验室</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="core.js" defer></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">跳到正文</a>
+    <div class="ambient ambient-a" aria-hidden="true"></div>
+    <div class="ambient ambient-b" aria-hidden="true"></div>
+
+    <header class="topbar">
+        <a class="brand" href="#top" aria-label="返回教程顶部">
+            <span class="brand-mark">RL</span>
+            <span><strong>Parallel Lab</strong><small>GPU PPO 调参系统课</small></span>
+        </a>
+        <div class="topbar-status">
+            <span id="progress-label">学习进度 0%</span>
+            <div class="progress-track" aria-hidden="true"><span id="progress-bar"></span></div>
+            <button class="ghost-button compact" id="reset-progress" type="button">重置</button>
+        </div>
+    </header>
+
+    <div class="page-shell" id="top">
+        <aside class="sidebar" aria-label="课程目录">
+            <p class="eyebrow">学习路线</p>
+            <nav id="course-nav">
+                <a href="#north-star"><span>01</span>先定义“快”</a>
+                <a href="#batch-algebra"><span>02</span>并行批量代数</a>
+                <a href="#ppo-core"><span>03</span>PPO 更新力学</a>
+                <a href="#temporal-credit"><span>04</span>时间信用分配</a>
+                <a href="#scaling"><span>05</span>扩展策略实验室</a>
+                <a href="#diagnostics"><span>06</span>指标诊断系统</a>
+                <a href="#workflow"><span>07</span>科学调参流程</a>
+                <a href="#new-machine"><span>08</span>新机器向导</a>
+                <a href="#forcebench"><span>09</span>ForceBench 实战</a>
+                <a href="#exam"><span>10</span>结业挑战</a>
+                <a href="#cheatsheet"><span>11</span>速查与资料</a>
+            </nav>
+            <div class="sidebar-note">
+                <span class="signal-dot"></span>
+                <p>目标不是跑出最高 FPS，而是最短、稳定地达到可信质量门槛。</p>
+            </div>
+        </aside>
+
+        <main id="main">
+            <section class="hero course-section" data-module="intro" aria-labelledby="hero-title">
+                <div class="hero-copy">
+                    <p class="eyebrow">SYSTEMATIC · INTERACTIVE · HARDWARE-AWARE</p>
+                    <h1 id="hero-title">把 GPU 并行 PPO<br><span>调成一台收敛机器</span></h1>
+                    <p class="lead">从批量代数、策略更新与 GAE，到多卡通信、实验设计和故障诊断。学完后，你面对任意 GPU 数量、显存和任务，都能先算清、再测准、最后收敛。</p>
+                    <div class="hero-actions">
+                        <a class="primary-button" href="#north-star">开始系统学习</a>
+                        <a class="secondary-button" href="#new-machine">直接打开调参向导</a>
+                    </div>
+                    <div class="hero-pills" role="group" aria-label="课程特点">
+                        <span>11 个模块</span><span>5 个交互实验</span><span>真实四卡案例</span><span>离线可用</span>
+                    </div>
+                </div>
+                <div class="hero-console" role="img" aria-label="训练目标示意">
+                    <div class="console-header"><span></span><span></span><span></span><small>time_to_quality.monitor</small></div>
+                    <div class="console-body">
+                        <p><span class="prompt">$</span> optimize --objective time_to_quality</p>
+                        <div class="metric-row"><span>sample efficiency</span><strong class="cyan">↑</strong></div>
+                        <div class="metric-row"><span>hardware throughput</span><strong class="lime">↑</strong></div>
+                        <div class="metric-row"><span>physics validity</span><strong class="amber">= 100%</strong></div>
+                        <div class="spark" aria-hidden="true">
+                            <svg viewBox="0 0 420 150" role="img" aria-label="质量随墙钟时间提升的示意曲线">
+                                <path class="grid-line" d="M10 20H410M10 65H410M10 110H410"></path>
+                                <path class="target-line" d="M10 48H410"></path>
+                                <path class="spark-line slow" d="M10 132 C110 128 165 115 220 94 S320 58 410 42"></path>
+                                <path class="spark-line fast" d="M10 132 C70 130 105 108 150 78 S245 37 410 26"></path>
+                            </svg>
+                        </div>
+                        <div class="console-legend"><span><i class="legend-fast"></i>调优后</span><span><i class="legend-slow"></i>只追 FPS</span><span><i class="legend-target"></i>质量门槛</span></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="north-star" class="course-section" data-module="north-star">
+                <div class="section-heading">
+                    <p class="eyebrow">01 · NORTH STAR</p>
+                    <h2>第一原则：你优化的是达标时间，不是单个漂亮数字</h2>
+                    <p>GPU 训练有三个互相牵制的目标。任何只看其中一个的调参，都会把你带偏。</p>
+                </div>
+                <div class="triad-grid">
+                    <article class="concept-card accent-cyan">
+                        <span class="card-index">A</span><h3>样本效率</h3>
+                        <p>达到目标成功率需要多少环境 transition。它受 rollout 新鲜度、信用分配、优化强度和任务正确性影响。</p>
+                        <div class="mini-formula">N<sub>target</sub> ↓</div>
+                    </article>
+                    <article class="concept-card accent-lime">
+                        <span class="card-index">B</span><h3>系统吞吐</h3>
+                        <p>每秒能生成并消费多少有效 transition。它受并行环境、GPU kernel、策略网络和 all-reduce 影响。</p>
+                        <div class="mini-formula">FPS<sub>effective</sub> ↑</div>
+                    </article>
+                    <article class="concept-card accent-amber">
+                        <span class="card-index">C</span><h3>可信与稳定</h3>
+                        <p>物理不能穿模，评估必须固定协议，多种子不能崩。无效样本再快，也只是在高速制造假结论。</p>
+                        <div class="mini-formula">invalid = 0</div>
+                    </article>
+                </div>
+                <div class="equation-panel">
+                    <div>
+                        <span class="equation-label">真正的目标函数</span>
+                        <div class="formula large">T<sub>quality</sub> ≈ N<sub>quality</sub> ÷ Throughput<sub>end-to-end</sub> + T<sub>eval</sub></div>
+                    </div>
+                    <p>提高并行度通常让吞吐上升，但也可能让一次更新前积累的样本变多，使 <em>N<sub>quality</sub></em> 恶化。最优点常在硬件峰值之前。</p>
+                </div>
+                <div class="callout danger"><strong>常见误区</strong><span>“GPU 利用率 99%”只说明 GPU 忙，不说明它忙在产生能让策略更快达标的数据。</span></div>
+            </section>
+
+            <section id="batch-algebra" class="course-section" data-module="batch-algebra">
+                <div class="section-heading split-heading">
+                    <div><p class="eyebrow">02 · BATCH ALGEBRA</p><h2>先把一次 PPO 迭代算明白</h2></div>
+                    <p>下面五个量决定了“多久刷新一次策略、每次梯度看多少数据、旧数据被重复使用多少次”。它们不是互相独立的旋钮。</p>
+                </div>
+                <div class="symbol-strip" role="group" aria-label="符号定义">
+                    <span><b>G</b> GPU 数</span><span><b>E</b> 每卡环境数</span><span><b>H</b> rollout 长度</span><span><b>K</b> minibatch 数</span><span><b>P</b> PPO epochs</span>
+                </div>
+                <div class="formula-grid">
+                    <div class="formula-card"><span>全局 rollout</span><strong>B = G × E × H</strong><small>两次策略刷新之间采集的总样本</small></div>
+                    <div class="formula-card"><span>有效 minibatch</span><strong>M = B ÷ K</strong><small>一次同步梯度实际聚合的样本</small></div>
+                    <div class="formula-card"><span>每轮优化步</span><strong>S = K × P</strong><small>一次 rollout 后 optimizer.step 次数</small></div>
+                    <div class="formula-card"><span>预算内迭代</span><strong>U = ⌈N ÷ B⌉</strong><small>总步数不变时，B 越大策略刷新越少</small></div>
+                </div>
+
+                <div class="lab-card" id="recipe-lab">
+                    <div class="lab-header">
+                        <div><span class="lab-tag">交互实验 01</span><h3>并行训练配方计算器</h3><p>改变任意输入，观察优化语义怎样联动。预设不是“标准答案”，而是可解释的起点。</p></div>
+                        <div class="preset-buttons" role="group" aria-label="载入预设">
+                            <button type="button" data-recipe-preset="forcebench">ForceBench</button>
+                            <button type="button" data-recipe-preset="throughputTrap">吞吐陷阱</button>
+                            <button type="button" data-recipe-preset="singleGpu">单卡起点</button>
+                        </div>
+                    </div>
+                    <div class="lab-layout">
+                        <div class="control-grid" id="recipe-form">
+                            <label>GPU 数 G<input id="recipe-gpus" type="number" min="1" max="64" step="1" value="4"><small>world size</small></label>
+                            <label>每卡环境 E<input id="recipe-envs" type="number" min="1" max="16384" step="1" value="64"><small>每个 rank 独立持有</small></label>
+                            <label>rollout 长度 H<input id="recipe-horizon" type="number" min="1" max="4096" step="1" value="128"><small>每个环境的连续步数</small></label>
+                            <label>minibatch 数 K<input id="recipe-minibatches" type="number" min="1" max="1024" step="1" value="16"><small>每个 rank 的切分数</small></label>
+                            <label>PPO epochs P<input id="recipe-epochs" type="number" min="1" max="32" step="1" value="5"><small>同一 rollout 的遍历次数</small></label>
+                            <label>训练总步数 N<input id="recipe-total" type="number" min="1" step="1" value="30000000"><small>环境 transition 预算</small></label>
+                            <label>一次采样耗时<input id="recipe-collect-ms" type="number" min="0.1" step="0.1" value="260"><small>每轮，毫秒</small></label>
+                            <label>一次优化耗时<input id="recipe-learn-ms" type="number" min="0.1" step="0.1" value="90"><small>每轮，毫秒，含通信</small></label>
+                        </div>
+                        <div class="results-panel" aria-live="polite">
+                            <div class="result-hero"><span>全局 rollout / update</span><strong id="out-global-batch">32,768</strong></div>
+                            <div class="result-grid">
+                                <div><span>本地 batch</span><strong id="out-local-batch">8,192</strong></div>
+                                <div><span>有效 minibatch</span><strong id="out-effective-minibatch">2,048</strong></div>
+                                <div><span>每卡轨迹 / minibatch</span><strong id="out-trajectories">4</strong></div>
+                                <div><span>优化步 / update</span><strong id="out-optimizer-steps">80</strong></div>
+                                <div><span>预算内 updates</span><strong id="out-updates">916</strong></div>
+                                <div><span>估计端到端 FPS</span><strong id="out-fps">93,623</strong></div>
+                            </div>
+                            <div id="recipe-warnings" class="warning-list"></div>
+                        </div>
+                    </div>
+                    <div class="explain-row">
+                        <div><b>策略新鲜度</b><p>B 决定策略在收集多少新样本后才更新。B 放大 4 倍，固定总步数下更新机会变成 1/4。</p></div>
+                        <div><b>梯度统计量</b><p>M 决定一次同步更新的方差与计算强度。不同 M 下，“一步 optimizer step”不是同一件事。</p></div>
+                        <div><b>数据复用</b><p>P 决定每个 on-policy 样本被用几次。更多不是免费午餐：策略会逐渐远离采样它的旧策略。</p></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="ppo-core" class="course-section" data-module="ppo-core">
+                <div class="section-heading">
+                    <p class="eyebrow">03 · PPO MECHANICS</p>
+                    <h2>PPO 的本质：在“学得动”和“别跨太远”之间控步</h2>
+                    <p>PPO 先用旧策略采样，再对同一批数据做多轮更新。ratio 衡量新策略对已采动作的概率改变，clip 是软护栏，KL 是实际步幅的体检仪。</p>
+                </div>
+                <div class="equation-panel vertical">
+                    <div class="formula large">r<sub>t</sub>(θ) = π<sub>θ</sub>(a<sub>t</sub>|s<sub>t</sub>) ÷ π<sub>old</sub>(a<sub>t</sub>|s<sub>t</sub>)</div>
+                    <div class="formula large">L<sup>clip</sup> = 𝔼[min(r<sub>t</sub>Â<sub>t</sub>, clip(r<sub>t</sub>, 1−ε, 1+ε)Â<sub>t</sub>)]</div>
+                </div>
+                <div class="lab-card">
+                    <div class="lab-header"><div><span class="lab-tag">交互实验 02</span><h3>PPO clip 力场</h3><p>拖动 advantage 和 clip，观察正优势与负优势的护栏方向为什么不同。</p></div></div>
+                    <div class="objective-lab">
+                        <div class="range-controls">
+                            <label>优势 Â：<span class="value-output" id="advantage-output">+1.00</span><input id="advantage-range" type="range" min="-2" max="2" value="1" step="0.05"></label>
+                            <label>clip ε：<span class="value-output" id="clip-output">0.20</span><input id="clip-range" type="range" min="0.05" max="0.40" value="0.20" step="0.01"></label>
+                            <div id="objective-reading" class="reading-box"></div>
+                        </div>
+                        <div class="chart-wrap"><svg id="objective-chart" viewBox="0 0 720 330" role="img" aria-label="PPO clipped objective 交互曲线"></svg></div>
+                    </div>
+                </div>
+                <div class="metric-matrix">
+                    <article><span class="state good">合适</span><h3>KL 接近目标，clip fraction 中等</h3><p>更新产生有效变化又没有持续撞护栏。继续看 value loss、entropy 与最终成功率，不要仅凭一项宣布胜利。</p></article>
+                    <article><span class="state warn">学不动</span><h3>KL 极小，clip fraction 近零</h3><p>可能是学习率过低、梯度太小、优势归一化异常或大 minibatch 抹平了有用信号。先确认 reward/advantage，再逐步增大步幅。</p></article>
+                    <article><span class="state bad">跨太远</span><h3>KL 尖峰，clip fraction 长期很高</h3><p>学习率、epochs 或优势尺度过激；也可能出现数值/normalization 问题。降低更新强度并检查 loss 是否已失真。</p></article>
+                </div>
+                <div class="callout"><strong>关键直觉</strong><span>K 与 P 共同决定每轮 optimizer step 数，但 K 还改变每一步的样本统计；P 只改变同一批旧数据的复用次数。两者不能互换。</span></div>
+            </section>
+
+            <section id="temporal-credit" class="course-section" data-module="temporal-credit">
+                <div class="section-heading split-heading">
+                    <div><p class="eyebrow">04 · TEMPORAL CREDIT</p><h2>H、γ、λ 不是“批量参数”，它们在塑造时间</h2></div>
+                    <p>插孔、接触、长时序控制和 LSTM 特别依赖连续轨迹。缩短 H 会同时改变 batch、bootstrap 边界、RNN 展开长度和稀疏成功信号的传播。</p>
+                </div>
+                <div class="equation-panel vertical">
+                    <div class="formula">δ<sub>t</sub> = r<sub>t</sub> + γV(s<sub>t+1</sub>) − V(s<sub>t</sub>)</div>
+                    <div class="formula">Â<sup>GAE</sup><sub>t</sub> = Σ<sup>H−t−1</sup><sub>l=0</sub>(γλ)<sup>l</sup>δ<sub>t+l</sub></div>
+                </div>
+                <div class="timeline-card">
+                    <div class="timeline-labels"><span>局部接触</span><span>纠偏</span><span>对准</span><span>插入</span><span>终局成功</span></div>
+                    <div class="timeline-track"><span style="--start:0%;--width:18%"></span><span style="--start:18%;--width:23%"></span><span style="--start:41%;--width:26%"></span><span style="--start:67%;--width:22%"></span><span style="--start:89%;--width:11%"></span></div>
+                    <div class="horizon-window"><span>短 H：更频繁更新，但信用链被更多 bootstrap 边界截断</span></div>
+                    <div class="horizon-window long"><span>长 H：保留上下文，但一次更新前等待更多样本</span></div>
+                </div>
+                <div class="two-column">
+                    <article class="text-card"><h3>γ：你在乎多远的未来</h3><p>γ 越大，延迟 reward 的影响传播越远，但 value target 的方差和估计难度也会增加。它属于任务语义和回报时间尺度，不应为了凑 batch 随意改。</p></article>
+                    <article class="text-card"><h3>λ：bias–variance 调音台</h3><p>λ 越接近 1，GAE 更依赖长串实际 TD residual，偏差通常更小、方差更大；越低则更依赖 critic bootstrap。它与 critic 质量、H 和 timeout 处理联动。</p></article>
+                    <article class="text-card"><h3>timeout ≠ failure</h3><p>时间截断通常要用终止前状态 bootstrap；若自动 reset 后拿到的是新 episode 观测，GAE 会把两条轨迹错误拼接，吞吐再高也在训练错误目标。</p></article>
+                    <article class="text-card"><h3>RNN minibatch 按轨迹切</h3><p>recurrent PPO 不是把 transition 随机打散即可。每个 minibatch 需要足够多的连续 trajectory，并正确携带 hidden state 与 episode mask。</p></article>
+                </div>
+            </section>
+
+            <section id="scaling" class="course-section" data-module="scaling">
+                <div class="section-heading">
+                    <p class="eyebrow">05 · SCALING</p>
+                    <h2>三种扩展方式，优化的是三种不同问题</h2>
+                    <p>多卡没有自动的“等价扩展”。你必须明确：增加 GPU 后，是保持每卡工作量、保持全局 batch，还是折中。</p>
+                </div>
+                <div class="strategy-tabs" role="tablist" aria-label="并行扩展策略">
+                    <button type="button" role="tab" aria-selected="true" data-scaling-mode="weak">弱扩展 · 每卡 E 固定</button>
+                    <button type="button" role="tab" aria-selected="false" data-scaling-mode="strong">强扩展 · 全局 B 固定</button>
+                    <button type="button" role="tab" aria-selected="false" data-scaling-mode="hybrid">混合扩展 · 次线性增大 B</button>
+                </div>
+                <div class="scaling-explainer" id="scaling-explainer"></div>
+                <div class="lab-card">
+                    <div class="lab-header"><div><span class="lab-tag">交互实验 03</span><h3>多卡扩展沙盘</h3><p>这是一幅概念模型，用来训练方向感；真正数值必须用目标机器实测。</p></div></div>
+                    <div class="objective-lab">
+                        <div class="range-controls">
+                            <label>基准每卡环境：<span class="value-output" id="scale-env-output">64</span><input id="scale-env-range" type="range" min="16" max="512" value="64" step="16"></label>
+                            <label>通信惩罚：<span class="value-output" id="scale-comm-output">8%</span><input id="scale-comm-range" type="range" min="0" max="35" value="8" step="1"></label>
+                            <label>大 batch 样本惩罚：<span class="value-output" id="scale-sample-output">0.30</span><input id="scale-sample-range" type="range" min="0" max="0.8" value="0.3" step="0.05"></label>
+                            <div class="reading-box" id="scaling-reading"></div>
+                        </div>
+                        <div class="chart-wrap"><svg id="scaling-chart" viewBox="0 0 720 360" role="img" aria-label="不同 GPU 数下吞吐和达标时间的概念曲线"></svg></div>
+                    </div>
+                </div>
+                <div class="three-steps">
+                    <article><span>1</span><h3>先找单卡容量曲线</h3><p>对 E 做短 probe，记录显存、采样时间、优化时间、GPU 利用率。不要只测环境 step，要跑完整 rollout + update。</p></article>
+                    <article><span>2</span><h3>再做跨卡扩展</h3><p>测 1/2/4/... 卡的端到端效率，分解 collect、learn、communication、evaluation。识别 all-reduce 与 straggler。</p></article>
+                    <article><span>3</span><h3>最后测达标曲线</h3><p>对候选 B 做相同步数、固定 evaluator 的短收敛筛选。资源 winner 和学习 winner 都要进决赛。</p></article>
+                </div>
+                <div class="distributed-panel">
+                    <div class="distributed-copy">
+                        <span class="lab-tag">DDP 心智模型</span>
+                        <h3>每张卡先算本地梯度，再在每个 minibatch 同步平均</h3>
+                        <p>在 MJLab/RSL-RL 的数据并行里，各 rank 的物理环境、rollout buffer 和策略副本彼此独立；更新时 all-reduce 让所有策略重新一致。</p>
+                    </div>
+                    <div class="distributed-formulas">
+                        <div class="formula">g<sub>sync</sub> = (1/G) Σ<sup>G</sup><sub>r=1</sub> g<sub>r</sub></div>
+                        <div class="formula">M<sub>effective</sub> = G × M<sub>local</sub></div>
+                        <div class="formula">N<sub>all-reduce/update</sub> = K × P</div>
+                    </div>
+                    <div class="distributed-foot">
+                        <p><b>迭代时间</b><br>T<sub>iter</sub> ≈ max<sub>rank</sub>(T<sub>collect</sub>) + K·P·(T<sub>fwd+bwd</sub> + T<sub>all-reduce</sub>) + T<sub>I/O</sub></p>
+                        <p><b>扩展效率</b><br>η<sub>G</sub> = Throughput<sub>G</sub> ÷ (G · Throughput<sub>1</sub>)</p>
+                        <p><b>判断</b><br>η 下降不一定要减少卡：最终仍比较 η 带来的墙钟收益，是否大于 B 增大造成的样本惩罚。</p>
+                    </div>
+                </div>
+                <div class="telemetry-table-wrap parameter-map">
+                    <table>
+                        <thead><tr><th>旋钮</th><th>调大后直接发生什么</th><th>主要风险</th><th>核心观测</th></tr></thead>
+                        <tbody>
+                            <tr><td>G / E</td><td>并行采样与 global rollout 增大</td><td>策略刷新变少；通信/慢 rank</td><td>FPS、B、success-vs-steps、η</td></tr>
+                            <tr><td>H</td><td>连续上下文与 B 同时增大</td><td>更新变慢；GAE/RNN 语义变化</td><td>timeout、value、稀疏 reward 传播</td></tr>
+                            <tr><td>K</td><td>minibatch 变小，每 epoch 更新/同步更多次</td><td>梯度噪声、all-reduce 频繁</td><td>M、轨迹/MB、KL、update time</td></tr>
+                            <tr><td>P</td><td>每个样本复用更多次</td><td>过拟合旧 rollout、KL 漂移</td><td>分 epoch KL/loss、clip fraction</td></tr>
+                            <tr><td>learning rate</td><td>单步参数位移通常增大</td><td>KL 爆炸或数值失稳</td><td>KL、clip fraction、grad norm</td></tr>
+                            <tr><td>clip ε / desired KL</td><td>允许的策略变化区域改变</td><td>太紧学不动，太宽失去近端约束</td><td>actual KL、clipped samples、eval</td></tr>
+                            <tr><td>entropy / action std</td><td>探索更强、动作分布更宽</td><td>精细控制抖动或探索早衰</td><td>entropy、std、成功盆地进入率</td></tr>
+                            <tr><td>γ / λ</td><td>信用传播与 bias–variance 改变</td><td>改变任务时间语义和 critic 难度</td><td>return、advantage、value 质量</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="callout"><strong>学习率缩放提醒</strong><span>监督学习里的 linear LR scaling 不能未经验证直接套到 on-policy PPO。更大的 B 改变了策略新鲜度和采样分布；先用 actual KL/clip fraction 控制真实步幅，再通过固定 evaluator 选择 LR。</span></div>
+            </section>
+
+            <section id="diagnostics" class="course-section" data-module="diagnostics">
+                <div class="section-heading">
+                    <p class="eyebrow">06 · DIAGNOSTICS</p>
+                    <h2>不要凭感觉拧旋钮：从症状反推机制</h2>
+                    <p>选择最接近你的症状，诊断器会给出检查顺序。顺序很重要：先排正确性，再谈优化器。</p>
+                </div>
+                <div class="diagnostic-lab">
+                    <div class="symptom-list" role="group" aria-label="训练症状">
+                        <button type="button" data-diagnostic="highFpsLowLearning" aria-selected="true">FPS 很高，成功率升得慢</button>
+                        <button type="button" data-diagnostic="klSpike">KL/clip fraction 突然爆炸</button>
+                        <button type="button" data-diagnostic="noUpdate">KL 近零，loss 看似平稳但不学</button>
+                        <button type="button" data-diagnostic="scalingPlateau">加卡后吞吐几乎不涨</button>
+                        <button type="button" data-diagnostic="seedVariance">不同 seed 差异很大</button>
+                        <button type="button" data-diagnostic="invalidPhysics">成功率高，但视频穿模/invalid</button>
+                    </div>
+                    <div class="diagnostic-result" id="diagnostic-result" aria-live="polite"></div>
+                </div>
+                <div class="telemetry-table-wrap">
+                    <table>
+                        <thead><tr><th>指标组</th><th>最低必记</th><th>它回答的问题</th></tr></thead>
+                        <tbody>
+                            <tr><td>质量</td><td>固定协议 eval success、return、invalid、time-to-threshold</td><td>策略是否真的变好，结果是否可信？</td></tr>
+                            <tr><td>采样</td><td>global steps、episodes、rollout success/reward/length</td><td>采集到了什么分布，episode 是否正常结束？</td></tr>
+                            <tr><td>策略</td><td>KL、clip fraction、entropy/action std、policy loss</td><td>更新太弱、合适还是过猛？</td></tr>
+                            <tr><td>价值</td><td>value loss、explained variance、advantage mean/std</td><td>critic 是否能支撑可靠 GAE？</td></tr>
+                            <tr><td>系统</td><td>collect/update/comm/eval time、FPS、GPU util/memory</td><td>墙钟时间消耗在哪里？</td></tr>
+                            <tr><td>分布式</td><td>每 rank 时间/episode、world size、B/M/S</td><td>是否有慢 rank、配置漂移或错误聚合？</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="workflow" class="course-section" data-module="workflow">
+                <div class="section-heading split-heading">
+                    <div><p class="eyebrow">07 · EXPERIMENT DESIGN</p><h2>成熟调参是一套逐层缩小搜索空间的实验</h2></div>
+                    <p>没有跨任务永远最优的一组 PPO 参数；有的是大家反复验证过的默认区域，以及能快速找到任务最优点的流程。</p>
+                </div>
+                <ol class="workflow-list">
+                    <li><span>00</span><div><h3>冻结任务合同</h3><p>观测、动作、控制器、reward、randomization、termination、timeout、normalization、RNN/asymmetric critic 和 evaluator 全部版本化。GPU/CPU 差异先做 contract test 与视频核验。</p><b>退出条件：同一动作/状态语义；无穿模；reset、终止、bootstrap 正确。</b></div></li>
+                    <li><span>01</span><div><h3>容量与系统剖析</h3><p>单卡扫 E，执行完整 rollout + PPO update。记录显存、collect、learn、kernel/communication；找到安全上限，但暂不把它当产品 E。</p><b>退出条件：拿到可复现的端到端吞吐曲线和稳定容量边界。</b></div></li>
+                    <li><span>02</span><div><h3>rollout 拓扑筛选</h3><p>优先扫影响最大的 B：在保留任务需要的 H 后，调 E/G；每个候选保持 evaluator、seed、预算一致，比较达到中间门槛的样本数。</p><b>退出条件：找到吞吐与策略刷新频率的 Pareto 候选。</b></div></li>
+                    <li><span>03</span><div><h3>优化强度筛选</h3><p>围绕合理有效 minibatch 调 K，再调 P；观察 KL、clip fraction、value loss 和成功曲线。不要用 optimizer step 数去机械模仿另一后端。</p><b>退出条件：每次 rollout 能充分学习，又没有持续过拟合旧数据。</b></div></li>
+                    <li><span>04</span><div><h3>步幅与探索细调</h3><p>调 learning rate / adaptive KL / clip，再调 entropy 或 action std schedule。每次只回答一个机制问题。</p><b>退出条件：KL 可控、探索不早衰、time-to-quality 改善。</b></div></li>
+                    <li><span>05</span><div><h3>多种子与长程验收</h3><p>至少 3 个 seed，固定 256/1024 episode evaluator，报告均值、离散度、invalid 和墙钟。保留失败实验，因为它们定义了安全边界。</p><b>退出条件：所有 seed 达标，物理有效，结果可恢复、可复现。</b></div></li>
+                </ol>
+                <div class="experiment-rules">
+                    <h3>一次合格对照必须固定什么？</h3>
+                    <div><span>同一任务合同</span><span>同一总 transition</span><span>同一 evaluator seeds</span><span>同一评估 episodes</span><span>同一代码版本</span><span>同一硬件占用</span></div>
+                    <p>同时报告横轴为 environment steps 和 wall-clock 的两张图。前者看样本效率，后者看工程速度；只给其中一张会隐藏一半事实。</p>
+                </div>
+            </section>
+
+            <section id="new-machine" class="course-section" data-module="new-machine">
+                <div class="section-heading">
+                    <p class="eyebrow">08 · NEW MACHINE PLAYBOOK</p>
+                    <h2>换到任意机器：先生成候选，不盲猜最终答案</h2>
+                    <p>向导把硬件和任务约束翻译成第一轮实验矩阵。它不会伪装成自动超参神谕；最终 winner 仍由固定协议的收敛曲线决定。</p>
+                </div>
+                <div class="lab-card wizard-card">
+                    <div class="lab-header"><div><span class="lab-tag">交互实验 04</span><h3>新机器调参向导</h3></div><button class="ghost-button" id="copy-plan" type="button">复制实验计划</button></div>
+                    <div class="wizard-grid">
+                        <div id="machine-form" class="control-grid">
+                            <label>GPU 数<input id="machine-gpus" type="number" min="1" max="128" value="4"></label>
+                            <label>单卡显存 (GB)<input id="machine-memory" type="number" min="4" max="192" value="80"></label>
+                            <label>实测安全环境上限 / 卡<input id="machine-capacity" type="number" min="1" max="32768" value="256"><small>必须来自完整 update probe</small></label>
+                            <label>基准 global batch<input id="machine-baseline-batch" type="number" min="1" value="32768"><small>相似任务的已知样本高效点</small></label>
+                            <label>rollout H<input id="machine-horizon" type="number" min="1" value="128"></label>
+                            <label>目标有效 minibatch<input id="machine-minibatch" type="number" min="1" value="2048"></label>
+                            <label>任务结构<select id="machine-recurrent"><option value="true">Recurrent / LSTM</option><option value="false">Feed-forward</option></select></label>
+                            <label>卡间互联<select id="machine-interconnect"><option value="fast">NVLink / 高速互联</option><option value="pcie">PCIe</option><option value="network">跨节点网络</option></select></label>
+                        </div>
+                        <div id="machine-plan" class="machine-plan" aria-live="polite"></div>
+                    </div>
+                </div>
+                <div class="callout"><strong>没有 CPU 基线怎么办？</strong><span>先用单卡或较小 global batch 建立“能学”的参照，再扩展吞吐。没有任何收敛参照时直接上满所有卡，你无法区分任务 bug、优化 bug 和 batch scaling 问题。</span></div>
+            </section>
+
+            <section id="forcebench" class="course-section" data-module="forcebench">
+                <div class="section-heading">
+                    <p class="eyebrow">09 · FORCEBENCH CASE STUDY</p>
+                    <h2>本次实战：峰值吞吐的方向，恰好不是最快收敛的方向</h2>
+                    <p>任务合同固定：插孔环境、控制器、动作、观测、reward、randomization、2×1024 LSTM 与 asymmetric critic 均不变。只改变 GPU PPO rollout/optimization 拓扑。</p>
+                </div>
+                <div class="case-hero">
+                    <div><span>硬件</span><strong>4 × A100</strong><small>MJLab + MuJoCo Warp + RSL-RL</small></div>
+                    <div><span>最终配方</span><strong>E64 · H128 · K16 · P5</strong><small>B=32,768 · M=2,048 · 80 updates/rollout</small></div>
+                    <div><span>三种子终点</span><strong>90.76%</strong><small>697 / 768 @ 1.179648M steps</small></div>
+                    <div><span>旧目标</span><strong>83.5%</strong><small>CPU 参考：3.28M steps</small></div>
+                </div>
+                <div class="lab-card">
+                    <div class="lab-header"><div><span class="lab-tag">交互实验 05</span><h3>并行环境消融：选你要看的真相</h3><p>固定 seed 0、4 卡、H=128、同一 1.179648M-step 严格 GPU evaluator。</p></div>
+                        <div class="preset-buttons" role="group" aria-label="案例图表指标">
+                            <button type="button" data-case-metric="success" aria-pressed="true">严格成功率</button>
+                            <button type="button" data-case-metric="batch" aria-pressed="false">全局 rollout</button>
+                            <button type="button" data-case-metric="time" aria-pressed="false">纯训练时间</button>
+                        </div>
+                    </div>
+                    <div class="chart-wrap case-chart-wrap"><svg id="case-chart" viewBox="0 0 900 430" role="img" aria-label="ForceBench 不同并行环境配置的消融结果"></svg></div>
+                    <div id="case-reading" class="case-reading"></div>
+                </div>
+                <div class="lesson-timeline">
+                    <article><span class="lesson-tag bad-tag">失败方向 1</span><h3>照搬 CPU-shaped minibatch</h3><p>K=256 让每卡每次反向传播只有 1 条 recurrent trajectory，一次采样后做 1,024 次小 batch 更新。表面“更新很多”，实际上数据太旧、梯度噪声大。</p></article>
+                    <article><span class="lesson-tag bad-tag">失败方向 2</span><h3>直接采用宽 LR 上限</h3><p>初版允许 adaptive LR 升到 1e-2；1.048576M 步出现 KL=12.33，最终成功归零。默认区间必须由任务网络尺度和 KL 证据约束。</p></article>
+                    <article><span class="lesson-tag warn-tag">关键转折</span><h3>发现 global rollout 才是主矛盾</h3><p>K 从 4 改 16 并没有挽救 E256；把 E 降到 128、64 后，策略刷新明显加快。E96 的失败又证明关系不是简单单调。</p></article>
+                    <article><span class="lesson-tag good-tag">产品配方</span><h3>选择 E64，而不是容量上限</h3><p>单卡仍有 64 个环境，硬件保持高并行；全局 B 降到 32,768，在 1.179648M 步三种子全部超过 83.5%。</p></article>
+                </div>
+                <div class="evidence-grid">
+                    <article><h3>受控消融</h3><p>E256/K4：35.16%<br>E256/K16：30.86%<br>E128/K16：77.34%<br>E96/K16：3.13%<br>E64/K16：92.58%</p></article>
+                    <article><h3>多种子验证</h3><p>seed 0：92.58%<br>seed 1：93.36%<br>seed 2：86.33%<br>总体标准差：3.1465 pp</p></article>
+                    <article><h3>必须诚实的限制</h3><p>GPU 是固定 256-episode evaluator；CPU 的 85%@966,656 是 rollout 窗口，两者不是同一统计量。结论是 GPU 配方超过既定严格门槛，不应伪称完全同口径加速倍数。</p></article>
+                </div>
+                <div class="takeaway-banner"><span>这次调试最重要的知识</span><strong>GPU 并行度既是系统参数，也是学习算法参数。</strong><p>它通过 B 改变策略刷新频率，通过 M 改变梯度统计，通过墙钟吞吐改变实验速度。容量测试只能告诉你“跑不跑得动”，收敛测试才告诉你“该不该这样跑”。</p></div>
+            </section>
+
+            <section id="exam" class="course-section" data-module="exam">
+                <div class="section-heading">
+                    <p class="eyebrow">10 · MASTERY CHECK</p>
+                    <h2>结业挑战：能解释，才是真的会调</h2>
+                    <p>每题提交后都会解释机制。答错不是扣分，而是在真正烧 GPU 之前暴露盲区。</p>
+                </div>
+                <div id="quiz" class="quiz-grid"></div>
+                <div class="quiz-summary" id="quiz-summary" aria-live="polite">完成 0 / 5 题</div>
+            </section>
+
+            <section id="cheatsheet" class="course-section" data-module="cheatsheet">
+                <div class="section-heading split-heading">
+                    <div><p class="eyebrow">11 · FIELD GUIDE</p><h2>调参大师随身速查</h2></div>
+                    <p>遇到新任务时，按从上到下的顺序做；不要一开始就搜索 learning rate 的第三位小数。</p>
+                </div>
+                <div class="cheat-grid">
+                    <article><span>先保真</span><h3>任务合同</h3><p>动作/观测/控制器/reward/reset/termination/timeout/physics/video</p></article>
+                    <article><span>再算账</span><h3>批量代数</h3><p>B=G·E·H<br>M=B/K<br>S=K·P<br>U=⌈N/B⌉</p></article>
+                    <article><span>后剖析</span><h3>系统时间</h3><p>T = collect + learn + comm + eval<br>逐 rank 找慢点</p></article>
+                    <article><span>看学习</span><h3>更新健康</h3><p>eval、KL、clip fraction、entropy、value、advantage、invalid</p></article>
+                    <article><span>做对照</span><h3>实验纪律</h3><p>固定合同/预算/evaluator；先单变量筛选，再 3+ seeds 验收</p></article>
+                    <article><span>选 winner</span><h3>最终目标</h3><p>最短可信 time-to-quality，而非最大 FPS、最高 GPU util 或单 seed 峰值</p></article>
+                </div>
+                <div class="sources">
+                    <h3>一手资料与延伸阅读</h3>
+                    <p>本教程中的算法和分布式机制以论文与官方文档为依据；经验阈值均标记为诊断起点，而非普适定律。</p>
+                    <ul>
+                        <li><a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noreferrer">PPO 原论文：Proximal Policy Optimization Algorithms</a></li>
+                        <li><a href="https://arxiv.org/abs/1506.02438" target="_blank" rel="noreferrer">GAE 原论文：High-Dimensional Continuous Control Using GAE</a></li>
+                        <li><a href="https://arxiv.org/abs/2005.12729" target="_blank" rel="noreferrer">Implementation Matters in Deep Policy Gradients</a></li>
+                        <li><a href="https://mujocolab.github.io/mjlab/main/source/training/rsl_rl.html" target="_blank" rel="noreferrer">MJLab 官方：Training with RSL-RL</a></li>
+                        <li><a href="https://mujocolab.github.io/mjlab/main/source/training/distributed_training.html" target="_blank" rel="noreferrer">MJLab 官方：Distributed Training</a></li>
+                        <li><a href="https://github.com/leggedrobotics/rsl_rl" target="_blank" rel="noreferrer">RSL-RL 官方仓库</a></li>
+                        <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.parallel.DistributedDataParallel.html" target="_blank" rel="noreferrer">PyTorch 官方：DistributedDataParallel</a></li>
+                        <li><a href="../mjlab_gpu_migration.md">本项目 MJLab GPU 迁移与完整实验记录</a></li>
+                    </ul>
+                </div>
+            </section>
+        </main>
+    </div>
+    <footer><p>ForceBench · GPU Parallel RL Tuning Lab</p><p>教程进度和答题记录只保存在当前浏览器。</p></footer>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
