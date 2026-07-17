@@ -36,7 +36,7 @@ def gpu_env():
     ):
         source = compose(
             config_name="train",
-            overrides=["runtime.gpu_ids=[0]", "runtime.num_envs_per_gpu=64"],
+            overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
         )
     config = resolved_config(source, mode="train")
     env = ForceBenchManagerBasedRlEnv(

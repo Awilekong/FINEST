@@ -20,7 +20,7 @@ from dexjoco.training.mjlab.config import (
     CAPACITY_CANDIDATES,
     CAPACITY_MEASURE_ITERATIONS,
     CAPACITY_WARMUP_ITERATIONS,
-    DEFAULT_NUM_ENVS_PER_GPU,
+    DEFAULT_NUM_ENVS,
     resolved_config,
 )
 
@@ -43,7 +43,7 @@ def _probe(
         sys.executable,
         "scripts/train_single_arm_insert_mjlab.py",
         "runtime.gpu_ids=[0]",
-        f"runtime.num_envs_per_gpu={num_envs}",
+        f"runtime.num_envs={num_envs}",
         "evaluation.enabled=false",
         "video.enabled=false",
         "logging.mode=disabled",
@@ -72,7 +72,7 @@ def _probe(
     measured = samples[warmup : warmup + measure]
     lowered = result.stdout.lower()
     measurement = {
-        "num_envs_per_gpu": int(num_envs),
+        "num_envs": int(num_envs),
         "completed": result.returncode == 0 and len(measured) == measure,
         "steps_per_second": (
             float(statistics.median(measured)) if measured else 0.0
@@ -107,8 +107,8 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
     fastest = select_capacity_candidate(measurements)
     summary = {
         "physical_gpu": physical_gpu,
-        "fastest_safe_throughput_num_envs_per_gpu": fastest,
-        "recipe_num_envs_per_gpu": DEFAULT_NUM_ENVS_PER_GPU,
+        "fastest_safe_throughput_num_envs": fastest,
+        "recipe_num_envs": DEFAULT_NUM_ENVS,
         "note": (
             "The throughput winner is a hardware diagnostic only; the fixed "
             "recipe value is selected by convergence experiments."

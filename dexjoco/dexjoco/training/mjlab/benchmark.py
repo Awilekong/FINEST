@@ -21,7 +21,7 @@ def select_capacity_candidate(
         safe,
         key=lambda value: (
             float(value["steps_per_second"]),
-            int(value["num_envs_per_gpu"]),
+            int(value["num_envs"]),
         ),
     )
-    return int(winner["num_envs_per_gpu"])
+    return int(winner["num_envs"])

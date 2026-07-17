@@ -15,7 +15,7 @@ from omegaconf import DictConfig, OmegaConf
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
 TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v4"
-TOTAL_TIMESTEPS = 30_000_000
+TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
 NUM_MINI_BATCHES = 16
 NUM_LEARNING_EPOCHS = 5
@@ -25,8 +25,9 @@ MAX_LEARNING_RATE = 3.0e-4
 LEARNING_RATE_FACTOR = 1.5
 DESIRED_KL = 1.0e-2
 ENTROPY_COEF = 5.0e-3
-DEFAULT_NUM_ENVS_PER_GPU = 64
-DEFAULT_WORLD_SIZE = 4
+DEFAULT_NUM_ENVS = 256
+DEFAULT_WORLD_SIZE = 1
+LEGACY_DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
 TRAIN_EVAL_EPISODES = 256
 EVAL_NUM_ENVS = 256
@@ -50,14 +51,14 @@ WANDB_TAGS = (
     "gpu_native_ppo",
 )
 MAX_ITERATIONS = math.ceil(
-    TOTAL_TIMESTEPS
-    / (DEFAULT_WORLD_SIZE * DEFAULT_NUM_ENVS_PER_GPU * NUM_STEPS_PER_ENV)
+    TOTAL_TIMESTEPS / (DEFAULT_NUM_ENVS * NUM_STEPS_PER_ENV)
 )
 
 
 @dataclass(frozen=True)
 class TrainingPlan:
     world_size: int
+    num_envs: int
     num_envs_per_gpu: int
     num_steps_per_env: int
     global_batch_size: int
@@ -81,26 +82,36 @@ def derive_training_plan(
     """Derive the GPU-native recurrent PPO layout for the selected world."""
     if world_size <= 0:
         raise ValueError("world_size must be positive")
-    num_envs = int(config["runtime"]["num_envs_per_gpu"])
+    num_envs = int(config["runtime"]["num_envs"])
     if num_envs <= 0:
-        raise ValueError("runtime.num_envs_per_gpu must be positive")
+        raise ValueError("runtime.num_envs must be positive")
+    if num_envs % world_size != 0:
+        raise ValueError(
+            "runtime.num_envs must be evenly divisible by the selected GPU "
+            f"count: num_envs={num_envs}, world_size={world_size}"
+        )
+    num_envs_per_gpu = num_envs // world_size
     target_timesteps = int(
         config.get("training", {}).get("total_timesteps", TOTAL_TIMESTEPS)
     )
     if target_timesteps <= 0:
         raise ValueError("training.total_timesteps must be positive")
 
-    global_batch = world_size * num_envs * NUM_STEPS_PER_ENV
-    if num_envs % NUM_MINI_BATCHES != 0:
+    global_batch = num_envs * NUM_STEPS_PER_ENV
+    if num_envs_per_gpu % NUM_MINI_BATCHES != 0:
         raise ValueError(
-            "runtime.num_envs_per_gpu must be divisible by the fixed recurrent "
-            f"minibatch count ({NUM_MINI_BATCHES})"
+            "the evenly distributed environment count per GPU must be "
+            "divisible by the fixed recurrent minibatch count: "
+            f"num_envs={num_envs}, world_size={world_size}, "
+            f"num_envs_per_gpu={num_envs_per_gpu}, "
+            f"num_mini_batches={NUM_MINI_BATCHES}"
         )
     effective_minibatch = global_batch // NUM_MINI_BATCHES
     max_iterations = math.ceil(target_timesteps / global_batch)
     return TrainingPlan(
         world_size=world_size,
-        num_envs_per_gpu=num_envs,
+        num_envs=num_envs,
+        num_envs_per_gpu=num_envs_per_gpu,
         num_steps_per_env=NUM_STEPS_PER_ENV,
         global_batch_size=global_batch,
         effective_minibatch_size=effective_minibatch,
@@ -267,7 +278,9 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
     stable = {
         "task": task_config(config),
         "agent": task_calibrated_agent_contract(plan),
-        "num_envs_per_gpu": int(config["runtime"]["num_envs_per_gpu"]),
+        # Preserve the v4 fingerprint payload so an equivalent topology can
+        # resume checkpoints written before num_envs became the public field.
+        "num_envs_per_gpu": plan.num_envs_per_gpu,
         "world_size": int(world_size),
     }
     payload = json.dumps(stable, sort_keys=True, separators=(",", ":"))
@@ -287,7 +300,7 @@ def task_calibrated_agent_contract(
     if plan is None:
         plan = derive_training_plan(
             {
-                "runtime": {"num_envs_per_gpu": DEFAULT_NUM_ENVS_PER_GPU},
+                "runtime": {"num_envs": DEFAULT_NUM_ENVS},
                 "training": {"total_timesteps": TOTAL_TIMESTEPS},
             },
             world_size=DEFAULT_WORLD_SIZE,
@@ -368,9 +381,10 @@ def wandb_product_config(
             "total_timesteps": plan.target_timesteps,
             "max_total_timesteps": plan.target_timesteps,
             "scheduled_timesteps": plan.scheduled_timesteps,
-            "num_envs": plan.world_size * plan.num_envs_per_gpu,
+            "num_envs": plan.num_envs,
             "num_envs_per_gpu": plan.num_envs_per_gpu,
             "world_size": plan.world_size,
+            "gpu_ids": list(config["runtime"]["gpu_ids"]),
             "vec_env": "mjlab_gpu",
             "n_steps": plan.num_steps_per_env,
             "global_batch_size": plan.global_batch_size,
@@ -446,7 +460,36 @@ def load_run_config(run_dir: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"MJLab run is missing {path}")
     with path.open("r", encoding="utf-8") as stream:
         value = yaml.safe_load(stream) or {}
+    runtime = value.get("runtime")
+    if isinstance(runtime, Mapping):
+        runtime = copy.deepcopy(dict(runtime))
+        value["runtime"] = runtime
+        metadata_path = run_dir / "run_metadata.json"
+        metadata: dict[str, Any] = {}
+        if metadata_path.is_file():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if "num_envs" not in runtime and "num_envs_per_gpu" in runtime:
+            world_size = int(
+                metadata.get(
+                    "world_size",
+                    _legacy_world_size(runtime.get("gpu_ids")),
+                )
+            )
+            runtime["num_envs"] = (
+                int(runtime["num_envs_per_gpu"]) * world_size
+            )
+        if str(runtime.get("gpu_ids")) == "all":
+            world_size = int(
+                metadata.get("world_size", LEGACY_DEFAULT_WORLD_SIZE)
+            )
+            runtime["gpu_ids"] = list(range(world_size))
     return resolved_config(value, mode="train", allow_legacy=True)
+
+
+def _legacy_world_size(gpu_ids: Any) -> int:
+    if isinstance(gpu_ids, list) and gpu_ids:
+        return len(gpu_ids)
+    return LEGACY_DEFAULT_WORLD_SIZE
 
 
 def _require_mapping(value: Any, path: str) -> Mapping[str, Any]:
@@ -678,6 +721,13 @@ def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
 
 
 def _canonical_legacy_train(value: Mapping[str, Any]) -> dict[str, Any]:
+    runtime = _require_mapping(value.get("runtime"), "runtime")
+    gpu_ids = runtime["gpu_ids"]
+    if str(gpu_ids) == "all":
+        gpu_ids = list(range(LEGACY_DEFAULT_WORLD_SIZE))
+    num_envs = runtime.get("num_envs")
+    if num_envs is None:
+        num_envs = int(runtime["num_envs_per_gpu"]) * len(gpu_ids)
     return {
         "environment": copy.deepcopy(dict(value["environment"])),
         "experiment": {"name": value["experiment"]["name"]},
@@ -686,9 +736,9 @@ def _canonical_legacy_train(value: Mapping[str, Any]) -> dict[str, Any]:
             "resume_checkpoint": value["run"].get("resume_checkpoint"),
         },
         "runtime": {
-            "seed": value["runtime"]["seed"],
-            "gpu_ids": value["runtime"]["gpu_ids"],
-            "num_envs_per_gpu": value["runtime"]["num_envs_per_gpu"],
+            "seed": runtime["seed"],
+            "gpu_ids": gpu_ids,
+            "num_envs": num_envs,
         },
         "training": {"total_timesteps": value["training"]["total_timesteps"]},
         "evaluation": {
@@ -733,19 +783,18 @@ def _validate_train(value: Mapping[str, Any]) -> None:
     runtime = value.get("runtime")
     if not isinstance(runtime, Mapping):
         raise ValueError("runtime must be configured")
-    _require_exact_keys(runtime, {"seed", "gpu_ids", "num_envs_per_gpu"}, "runtime")
+    _require_exact_keys(runtime, {"seed", "gpu_ids", "num_envs"}, "runtime")
     if int(runtime["seed"]) < 0:
         raise ValueError("runtime.seed must be non-negative")
     gpu_ids = runtime.get("gpu_ids")
-    if str(gpu_ids) != "all":
-        if not isinstance(gpu_ids, list) or not gpu_ids:
-            raise ValueError("runtime.gpu_ids must be all or a non-empty list")
-        parsed = [int(item) for item in gpu_ids]
-        if min(parsed) < 0 or len(parsed) != len(set(parsed)):
-            raise ValueError("runtime.gpu_ids must contain unique non-negative IDs")
-    num_envs = int(runtime.get("num_envs_per_gpu", 0))
+    if not isinstance(gpu_ids, list) or not gpu_ids:
+        raise ValueError("runtime.gpu_ids must be a non-empty explicit list")
+    parsed = [int(item) for item in gpu_ids]
+    if min(parsed) < 0 or len(parsed) != len(set(parsed)):
+        raise ValueError("runtime.gpu_ids must contain unique non-negative IDs")
+    num_envs = int(runtime.get("num_envs", 0))
     if num_envs <= 0:
-        raise ValueError("runtime.num_envs_per_gpu must be positive")
+        raise ValueError("runtime.num_envs must be positive")
     training = value.get("training")
     if not isinstance(training, Mapping):
         raise ValueError("training must be configured")

@@ -45,7 +45,7 @@ def test_cpu_and_gpu_training_configs_are_independent() -> None:
     assert "physics_profile" not in gpu["environment"]
     assert "mjlab" not in gpu["environment"]
     assert "algorithm" not in gpu
-    assert gpu["training"] == {"total_timesteps": 30_000_000}
+    assert gpu["training"] == {"total_timesteps": 20_000_000}
 
 
 def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
@@ -54,7 +54,7 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     runner = make_runner_cfg(config)
 
     assert runner.num_steps_per_env == NUM_STEPS_PER_ENV == 128
-    assert runner.max_iterations == MAX_ITERATIONS == 916
+    assert runner.max_iterations == MAX_ITERATIONS == 611
     assert runner.actor.rnn_hidden_dim == 1_024
     assert runner.actor.rnn_num_layers == 2
     assert runner.actor.layer_norm_enabled is True
@@ -74,41 +74,50 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert contract["recipe_version"] == "mjlab_rsl_ppo_v4"
     assert isinstance(runner.logger, dict)
     assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
-    assert runner.logger["global_steps_per_iteration"] == 4 * 64 * 128
+    assert runner.logger["global_steps_per_iteration"] == 256 * 128
 
     disabled = make_runner_cfg(_gpu_config(["logging.mode=disabled"]))
     assert disabled.logger["class_name"].endswith(":ForceBenchNullLogWriter")
 
 
-def test_gpu_ids_all_and_explicit_lists_are_supported() -> None:
-    assert _gpu_config()["runtime"]["gpu_ids"] == "all"
+def test_gpu_ids_are_explicit_and_selectable() -> None:
+    assert _gpu_config()["runtime"]["gpu_ids"] == [0]
     assert _gpu_config(["runtime.gpu_ids=[1,3]"])["runtime"]["gpu_ids"] == [1, 3]
+    with pytest.raises(ValueError, match="explicit list"):
+        _gpu_config(["runtime.gpu_ids=all"])
 
 
 @pytest.mark.parametrize(
-    ("world_size", "effective_minibatch"),
-    [(1, 512), (2, 1_024), (4, 2_048), (3, 1_536)],
+    ("world_size", "num_envs_per_gpu"),
+    [(1, 256), (2, 128), (4, 64)],
 )
-def test_training_plan_adapts_to_gpu_world_size(
+def test_training_plan_evenly_distributes_total_environments(
     world_size: int,
-    effective_minibatch: int,
+    num_envs_per_gpu: int,
 ) -> None:
     plan = derive_training_plan(_gpu_config(), world_size=world_size)
     assert plan.num_mini_batches == 16
-    assert plan.effective_minibatch_size == effective_minibatch
-    assert plan.global_batch_size == world_size * 64 * 128
+    assert plan.num_envs == 256
+    assert plan.num_envs_per_gpu == num_envs_per_gpu
+    assert plan.effective_minibatch_size == 2_048
+    assert plan.global_batch_size == 256 * 128
     assert plan.optimizer_steps_per_iteration == 80
     assert plan.scheduled_timesteps >= plan.target_timesteps
+
+
+def test_total_environments_must_split_evenly_across_gpus() -> None:
+    with pytest.raises(ValueError, match="evenly divisible"):
+        derive_training_plan(_gpu_config(), world_size=3)
 
 
 @pytest.mark.parametrize("num_envs", [0, -1])
 def test_env_count_must_be_positive(num_envs: int) -> None:
     with pytest.raises(ValueError, match="positive"):
-        _gpu_config([f"runtime.num_envs_per_gpu={num_envs}"])
+        _gpu_config([f"runtime.num_envs={num_envs}"])
 
 
 def test_recurrent_env_count_must_split_into_four_large_minibatches() -> None:
-    config = _gpu_config(["runtime.num_envs_per_gpu=258"])
+    config = _gpu_config(["runtime.num_envs=258"])
     with pytest.raises(ValueError, match="divisible"):
         derive_training_plan(config, world_size=4)
 
@@ -123,21 +132,21 @@ def test_capacity_probe_reports_fastest_safe_full_ppo_run() -> None:
     selected = select_capacity_candidate(
         [
             {
-                "num_envs_per_gpu": 128,
+                "num_envs": 128,
                 "completed": True,
                 "steps_per_second": 1_000,
                 "nan_detected": False,
                 "invalid_physics": False,
             },
             {
-                "num_envs_per_gpu": 256,
+                "num_envs": 256,
                 "completed": True,
                 "steps_per_second": 1_800,
                 "nan_detected": False,
                 "invalid_physics": False,
             },
             {
-                "num_envs_per_gpu": 512,
+                "num_envs": 512,
                 "completed": False,
                 "steps_per_second": 2_000,
                 "nan_detected": False,

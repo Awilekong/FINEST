@@ -26,6 +26,7 @@ from dexjoco.training.mjlab.config import (
     compatible_config_fingerprints,
     config_fingerprint,
     derive_training_plan,
+    load_run_config,
     resolved_config,
     wandb_product_config,
 )
@@ -115,17 +116,17 @@ def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
 def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner.forcebench_config = {"evaluation": _config()["evaluation"]}
-    runner.env = type("Env", (), {"num_envs": 64})()
+    runner.env = type("Env", (), {"num_envs": 256})()
     runner.cfg = {"num_steps_per_env": 128, "save_interval": 4}
-    runner.gpu_world_size = 4
-    runner._target_iterations = 916
-    runner.training_plan = {"target_timesteps": 30_000_000}
+    runner.gpu_world_size = 1
+    runner._target_iterations = 611
+    runner.training_plan = {"target_timesteps": 20_000_000}
     assert not runner._should_evaluate(0)
-    assert runner._should_evaluate(184)
+    assert runner._should_evaluate(120)
+    assert runner._should_evaluate(244)
     assert runner._should_evaluate(364)
-    assert runner._should_evaluate(548)
-    assert runner._should_evaluate(732)
-    assert not runner._should_evaluate(915)
+    assert runner._should_evaluate(488)
+    assert not runner._should_evaluate(610)
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
@@ -189,6 +190,18 @@ def test_gpu_run_layout_uses_hydra_run_and_resolves_checkpoints(
     )
     assert latest_checkpoint(run_dir) == best
     assert _checkpoint_step(best, {}) == 1_572_864
+
+
+def test_checkpoint_step_prefers_total_environment_metadata(tmp_path: Path) -> None:
+    checkpoint = checkpoints_dir(tmp_path) / "model_4.pt"
+    checkpoint.parent.mkdir()
+    checkpoint.touch()
+    (tmp_path / "run_metadata.json").write_text(
+        json.dumps({"num_envs": 256, "num_steps_per_env": 128}),
+        encoding="utf-8",
+    )
+
+    assert _checkpoint_step(checkpoint, {}) == 5 * 256 * 128
 
 
 def test_runner_redirects_stock_rsl_checkpoint_to_product_directory(
@@ -304,6 +317,12 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     }
     assert train["evaluation"]["evaluations_per_training"] == 5
     assert set(train["video"]) == {"enabled"}
+    assert train["runtime"] == {
+        "seed": 0,
+        "gpu_ids": [0],
+        "num_envs": 256,
+    }
+    assert train["training"] == {"total_timesteps": 20_000_000}
     assert train_unresolved["hydra"]["run"]["dir"] == (
         "${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}"
     )
@@ -408,6 +427,7 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
 
 def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     config = _config()
+    config["runtime"]["gpu_ids"] = [0, 1, 2, 3]
     plan = derive_training_plan(config, world_size=4)
     product = wandb_product_config(config, plan)
 
@@ -429,6 +449,8 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     assert product["logging_contract_version"] == "cpu_aligned_v1"
     assert product["training"]["recipe_version"] == "mjlab_rsl_ppo_v4"
     assert product["training"]["num_envs"] == 256
+    assert product["training"]["num_envs_per_gpu"] == 64
+    assert product["training"]["gpu_ids"] == [0, 1, 2, 3]
     assert product["algorithm"]["n_steps"] == 128
     assert product["algorithm"]["batch_size"] == 2_048
     assert product["algorithm"]["num_mini_batches"] == 16
@@ -566,6 +588,35 @@ def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None
     canonical = resolved_config(legacy, mode="train", allow_legacy=True)
 
     assert canonical == current
+
+
+def test_legacy_per_gpu_runtime_uses_run_metadata_for_total_envs(
+    tmp_path: Path,
+) -> None:
+    legacy = _config()
+    legacy["runtime"] = {
+        "seed": 2,
+        "gpu_ids": "all",
+        "num_envs_per_gpu": 64,
+    }
+    params = tmp_path / "params"
+    params.mkdir()
+    (params / "forcebench.yaml").write_text(
+        OmegaConf.to_yaml(OmegaConf.create(legacy)),
+        encoding="utf-8",
+    )
+    (tmp_path / "run_metadata.json").write_text(
+        json.dumps({"world_size": 4}),
+        encoding="utf-8",
+    )
+
+    canonical = load_run_config(tmp_path)
+
+    assert canonical["runtime"] == {
+        "seed": 2,
+        "gpu_ids": [0, 1, 2, 3],
+        "num_envs": 256,
+    }
 
 
 def test_layer_norm_recurrent_model_preserves_batch_shape() -> None:
