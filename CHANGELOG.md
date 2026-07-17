@@ -38,6 +38,10 @@
 - CPU 与 MJLab GPU 训练的评估/视频统一按总预算五等分，在 20%、40%、60%、80%、100% 固定触发五次。
 - MJLab WandB offline run 改为保存在对应训练 run 的 `wandb/` 内，可直接在 run 目录执行同步。
 - MJLab WandB 恢复为每次真实 PPO optimize 后记录一次，不再为对齐 CPU 横轴密度而拆分虚假的 rollout 子窗口。
+- 修正同步 emergency reset 对 MJLab WandB episode 窗口的污染：健康 peer 的 timeout 轨迹不再
+  作为失败 episode 覆盖最近 100 回合，真实 invalid world 仍记录为失败；新增 actual invalid、
+  batch emergency、peer truncation 和八类 invalid reason 指标，日志合同升级为
+  `synchronized_episode_v2`。
 - 历史 4×A100、256 env/GPU recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375%
   均值且零 invalid physics；该结果证明物理稳定性和终点可达性，但随后被中期曲线证明样本效率
   不足，现仅作为废弃配方的对照证据。

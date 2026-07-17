@@ -49,11 +49,22 @@ REWARD_COMPONENT_KEYS = (
     "reward_success",
     "reward_force_limit",
 )
+INVALID_REASON_METRIC_KEYS = (
+    "invalid_non_finite_state",
+    "invalid_non_finite_reward",
+    "invalid_non_finite_qacc",
+    "invalid_qacc_limit",
+    "invalid_finger_peg_penetration",
+    "invalid_peg_socket_penetration",
+    "invalid_peg_tilt",
+    "invalid_grasp_separation",
+)
 DIAGNOSTIC_METRIC_KEYS = (
     "actual_invalid_envs",
     "batch_emergency_resets",
     "peer_truncations",
     "reset_invariant_violations",
+    *INVALID_REASON_METRIC_KEYS,
 )
 
 
@@ -206,6 +217,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_observation",
             "terminal_success",
             "terminal_invalid_physics",
+            "terminal_invalid_reason_code",
         ):
             self.extras.pop(key, None)
         result = super().step(action)
@@ -232,11 +244,33 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 ).to(torch.float32),
                 torch.zeros((), device=self.device),
             )
+        terminal_reason = self.extras.get("terminal_invalid_reason_code")
+        if terminal_reason is None:
+            invalid_reason_counts = torch.zeros(
+                len(INVALID_REASON_METRIC_KEYS), device=self.device
+            )
+        else:
+            invalid_reason_counts = torch.stack(
+                [
+                    torch.count_nonzero(terminal_reason == code).to(
+                        torch.float32
+                    )
+                    for code in range(1, len(INVALID_REASON_METRIC_KEYS) + 1)
+                ]
+            )
         self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
             "actual_invalid_envs": actual_invalid,
             "batch_emergency_resets": batch_emergency,
             "peer_truncations": peer_truncations,
             "reset_invariant_violations": torch.zeros((), device=self.device),
+            **{
+                key: count
+                for key, count in zip(
+                    INVALID_REASON_METRIC_KEYS,
+                    invalid_reason_counts,
+                    strict=True,
+                )
+            },
         }
         return result
 
@@ -281,6 +315,9 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             )
             self.extras["terminal_invalid_physics"] = (
                 self.forcebench_state.invalid_physics()[env_ids].clone()
+            )
+            self.extras["terminal_invalid_reason_code"] = (
+                self.forcebench_state.invalid_reason_code[env_ids].clone()
             )
         super()._reset_idx(env_ids)
 

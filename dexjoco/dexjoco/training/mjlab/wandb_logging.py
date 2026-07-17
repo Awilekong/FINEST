@@ -31,6 +31,20 @@ _EXACT_METRIC_NAMES = {
     "ForceBench_Rollout/ep_len_mean": "rollout/ep_len_mean",
     "ForceBench_Rollout/success": "rollout/success_rate",
 }
+_DIAGNOSTIC_METRIC_NAMES = {
+    "actual_invalid_envs",
+    "batch_emergency_resets",
+    "peer_truncations",
+    "reset_invariant_violations",
+    "invalid_non_finite_state",
+    "invalid_non_finite_reward",
+    "invalid_non_finite_qacc",
+    "invalid_qacc_limit",
+    "invalid_finger_peg_penetration",
+    "invalid_peg_socket_penetration",
+    "invalid_peg_tilt",
+    "invalid_grasp_separation",
+}
 
 
 def cpu_metric_name(tag: str) -> str | None:
@@ -42,6 +56,11 @@ def cpu_metric_name(tag: str) -> str | None:
     reward_prefix = "ForceBench_Rollout/reward_"
     if tag.startswith(reward_prefix):
         return f"rollout/{tag.removeprefix('ForceBench_Rollout/')}_mean"
+    diagnostic_prefix = "ForceBench_Rollout/"
+    if tag.startswith(diagnostic_prefix):
+        name = tag.removeprefix(diagnostic_prefix)
+        if name in _DIAGNOSTIC_METRIC_NAMES:
+            return f"rollout/{name}"
     if tag.startswith("EvalGPU/"):
         return f"eval/{tag.removeprefix('EvalGPU/')}"
     return None

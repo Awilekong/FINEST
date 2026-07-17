@@ -373,6 +373,14 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
         cpu_metric_name("ForceBench_Rollout/reward_xy")
         == "rollout/reward_xy_mean"
     )
+    assert (
+        cpu_metric_name("ForceBench_Rollout/actual_invalid_envs")
+        == "rollout/actual_invalid_envs"
+    )
+    assert (
+        cpu_metric_name("ForceBench_Rollout/invalid_qacc_limit")
+        == "rollout/invalid_qacc_limit"
+    )
     assert cpu_metric_name("Loss/approx_kl") == "train/approx_kl"
     assert cpu_metric_name("EvalGPU/success_rate") == "eval/success_rate"
     assert cpu_metric_name("Train/mean_reward/time") is None
@@ -448,7 +456,7 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
         "wandb",
     }
     assert product["backend"] == "mjlab_gpu"
-    assert product["logging_contract_version"] == "cpu_aligned_v1"
+    assert product["logging_contract_version"] == "synchronized_episode_v2"
     assert product["training"]["recipe_version"] == "mjlab_factory_ppo_v1"
     assert product["training"]["num_envs"] == 256
     assert product["training"]["num_envs_per_gpu"] == 64
@@ -545,12 +553,11 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
         {
             FORCEBENCH_STEP_METRICS_KEY: step_metrics,
             FORCEBENCH_DIAGNOSTIC_METRICS_KEY: {
-                "actual_invalid_envs": torch.tensor(1.0),
-                "batch_emergency_resets": torch.tensor(1.0),
-                "peer_truncations": torch.tensor(1.0),
-                "reset_invariant_violations": torch.tensor(0.0),
+                key: torch.tensor(0.0) for key in DIAGNOSTIC_METRIC_KEYS
             },
+            "terminal_env_ids": torch.tensor([0, 1]),
             "terminal_success": torch.tensor([True, False]),
+            "terminal_invalid_physics": torch.tensor([False, False]),
             Sb3VecNormalizeWrapper.RAW_REWARDS_KEY: torch.tensor([1.0, 2.0]),
             "log": {
                 "Episode_Metrics/success": torch.tensor(0.25),
@@ -567,10 +574,45 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
     assert float(rollout["ForceBench_Rollout/ep_rew_mean"]) == 1.5
     assert float(rollout["ForceBench_Rollout/ep_len_mean"]) == 1.0
     assert float(rollout["ForceBench_Rollout/reward_xy"]) == 1.0
+    assert float(rollout["ForceBench_Rollout/actual_invalid_envs"]) == 0.0
+    assert runner._rollout_metric_count == 0
+
+    emergency_metrics = {
+        key: torch.tensor(0.0) for key in DIAGNOSTIC_METRIC_KEYS
+    }
+    emergency_metrics.update(
+        {
+            "actual_invalid_envs": torch.tensor(1.0),
+            "batch_emergency_resets": torch.tensor(1.0),
+            "peer_truncations": torch.tensor(1.0),
+            "invalid_qacc_limit": torch.tensor(1.0),
+        }
+    )
+    logger.process_env_step(
+        torch.tensor([9.0, 9.0]),
+        torch.tensor([True, True]),
+        {
+            FORCEBENCH_STEP_METRICS_KEY: step_metrics,
+            FORCEBENCH_DIAGNOSTIC_METRICS_KEY: emergency_metrics,
+            "terminal_env_ids": torch.tensor([0, 1]),
+            "terminal_success": torch.tensor([True, False]),
+            "terminal_invalid_physics": torch.tensor([True, False]),
+            Sb3VecNormalizeWrapper.RAW_REWARDS_KEY: torch.tensor([3.0, 4.0]),
+        },
+    )
+    logger.log()
+
+    # The truly invalid world is retained as a failure. Its healthy timeout
+    # peer is censored, so it cannot replace the rolling window with a fake 0%.
+    rollout = captured["logged"][-1]
+    assert float(rollout["ForceBench_Rollout/success"]) == pytest.approx(1 / 3)
+    assert float(rollout["ForceBench_Rollout/ep_rew_mean"]) == 2.0
+    assert float(rollout["ForceBench_Rollout/ep_len_mean"]) == 1.0
     assert float(rollout["ForceBench_Rollout/actual_invalid_envs"]) == 1.0
     assert float(rollout["ForceBench_Rollout/batch_emergency_resets"]) == 1.0
     assert float(rollout["ForceBench_Rollout/peer_truncations"]) == 1.0
-    assert runner._rollout_metric_count == 0
+    assert float(rollout["ForceBench_Rollout/invalid_qacc_limit"]) == 1.0
+    assert runner._episode_returns.tolist() == [0.0, 0.0]
 
 
 def test_mjlab_launcher_prioritizes_the_current_project_source() -> None:

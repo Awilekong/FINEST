@@ -45,7 +45,7 @@ CAPACITY_CANDIDATES = (64, 128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
 WANDB_PROJECT = "insertjoco-single-arm"
-WANDB_LOGGING_CONTRACT_VERSION = "cpu_aligned_v1"
+WANDB_LOGGING_CONTRACT_VERSION = "synchronized_episode_v2"
 WANDB_TAGS = (
     "single_arm_insert",
     "mjlab",
