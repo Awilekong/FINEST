@@ -28,6 +28,22 @@ from dexjoco.training.mjlab.math import (
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
+_INTEGRATION_STATE_FIELDS = (
+    "time",
+    "qpos",
+    "qvel",
+    "act",
+    "history",
+    "qacc_warmstart",
+    "ctrl",
+    "qfrc_applied",
+    "xfrc_applied",
+    "eq_active",
+    "mocap_pos",
+    "mocap_quat",
+    "userdata",
+    "plugin_state",
+)
 
 
 def _plain(value: Any) -> Any:
@@ -497,6 +513,45 @@ class SingleArmInsertState:
         self.gpu_model.body_inertia[env_ids, self.socket_body_id] *= socket_scale[:, None]
         self.env.sim.recompute_constants(RecomputeLevel.set_const)
 
+    def _capture_integration_state(
+        self, env_ids: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Capture the MuJoCo integration state for worlds that must not advance."""
+        captured: dict[str, torch.Tensor] = {}
+        for field in _INTEGRATION_STATE_FIELDS:
+            value = getattr(self.data, field, None)
+            if value is not None and hasattr(value, "__getitem__"):
+                captured[field] = value[env_ids].clone()
+        return captured
+
+    def _restore_integration_state(
+        self,
+        env_ids: torch.Tensor,
+        captured: Mapping[str, torch.Tensor],
+    ) -> None:
+        for field, value in captured.items():
+            getattr(self.data, field)[env_ids] = value
+
+    def _settle_grasp(self, env_ids: torch.Tensor) -> None:
+        """Settle reset worlds without advancing the other parallel worlds."""
+        active_mask = torch.ones(
+            self.num_envs, device=self.device, dtype=torch.bool
+        )
+        active_mask[env_ids] = False
+        active_env_ids = active_mask.nonzero(as_tuple=False).squeeze(-1)
+        active_state = self._capture_integration_state(active_env_ids)
+        active_arm_tau = self.last_arm_tau[active_env_ids].clone()
+
+        settle_steps = max(1, int(0.25 / self.env.physics_dt))
+        for _ in range(settle_steps):
+            self.apply_control(reset_controller=True)
+            self.env.sim.step()
+
+        if len(active_env_ids):
+            self._restore_integration_state(active_env_ids, active_state)
+            self.last_arm_tau[active_env_ids] = active_arm_tau
+        self.env.sim.forward()
+
     def reset(self, env_ids: torch.Tensor) -> None:
         env_ids = env_ids.to(device=self.device, dtype=torch.long)
         socket_yaw = self._set_model_values(env_ids)
@@ -573,17 +628,7 @@ class SingleArmInsertState:
         self.data.mocap_quat[env_ids, self.mocap_id] = self.target_quat[env_ids]
         self.env.sim.forward()
         self._set_peg_from_grasp(env_ids)
-
-        if len(env_ids) == self.num_envs:
-            settle_steps = max(1, int(0.25 / self.env.physics_dt))
-            for _ in range(settle_steps):
-                self.apply_control(reset_controller=True)
-                self.env.sim.step()
-            self.env.sim.forward()
-        else:
-            closed = self.gripper_hold_width * 0.5
-            self.data.qpos[env_ids[:, None], self.finger_qpos_ids[None, :]] = closed
-            self.env.sim.forward()
+        self._settle_grasp(env_ids)
 
         # The CPU environment applies mass randomization after grasp settlement.
         self._apply_dynamics_randomization(env_ids)
