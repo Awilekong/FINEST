@@ -137,6 +137,7 @@ def train_from_config(source: DictConfig) -> None:
         )
     print(
         "[ForceBench/MJLab] training plan "
+        f"gpu_ids={list(config['runtime']['gpu_ids'])} "
         f"world_size={plan.world_size} "
         f"num_envs={plan.num_envs} "
         f"envs_per_gpu={plan.num_envs_per_gpu} "
