@@ -17,20 +17,19 @@
 
 ### 变更
 
-- MJLab 产品默认改为单张显式指定的 A100 和总计 256 个环境，GPU 列表与总环境数由 YAML
-  配置，多卡时等分总环境数并保持 32,768 global rollout 不变；默认训练上限改为 20M。
-  最终产品配置在单卡 1,179,648-step 回归中用时 5:33，严格评估达到 95.31%、0 invalid；
-  拓扑消融中的单卡 92.19%/5:35 与四卡每卡 64 的 92.58%/5:21 等价，但只占用四分之一
-  GPU 资源。
-- 通过 4×A100 受控消融将 MJLab 产品默认从每卡 256 环境改为每卡 64 环境：固定 K=16 时，
-  1.179648M-step 严格 GPU 评估由 E=256 的 30.86% 提升到 E=64 的 92.58%，超过旧 CPU
-  3.28M/83.5% 目标。三个独立训练 seed 的同预算结果为 92.58%、93.36%、86.33%，均超过
-  目标，合计 90.76%，invalid 合计 2/768；容量 benchmark 仅作为硬件吞吐诊断，不再用于
-  推荐收敛 recipe。
-- 验证 MJLab 4-minibatch 大批量配方在 1179648 步仅达到 35.16% GPU 评估成功率；保持 rollout
-  与 epochs 不变，将 recurrent minibatch 数增至 16，以提高每批样本的优化分辨率和策略更新强度。
+- MJLab 产品默认使用单张显式指定的 GPU 和总计 256 个环境；GPU 列表与总环境数由 YAML
+  配置，多卡时等分总环境数并保持 32,768 global rollout 不变，默认训练上限为 20M。
+- 参照 IsaacLab Factory 改为 rank-local 同步 episode/reset：抓取 settle 使用正常全局仿真步，
+  删除部分 world 积分状态快照/回填；真实 invalid world 终止且不 bootstrap，健康 peers 作为
+  timeout 截断并 bootstrap，随后整个 rank-local batch 同步 reset，并记录 emergency-reset 诊断。
+- GPU PPO 正式采用经三种子验证的 Factory-256 recipe：512-transition 全局 minibatch、4 epochs、
+  `1e-4` 初始学习率、每 mini-epoch `0.008` KL 自适应、零 entropy 和 `2.0` value loss coefficient。
+  三个 seed 在 3.2768M 步内均达到至少 99.61%，首次达到 97% 的墙钟中位数为 30:16；胜出
+  checkpoint 的 1,024-episode 验收为 99.707%、0 invalid。Factory-128 和旧 v4 均仅 1/3 seed
+  达标，未进入产品配置。
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
-- MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度，优化布局使用 16 个 recurrent minibatch、5 epochs 和逐 minibatch KL 自适应；移除按 CPU 512-transition batch 派生出的每轮 1,024 次单轨迹小 batch 更新。受控实验发现官方 `[1e-5, 1e-2]` 宽学习率范围会令两层 1024 LSTM 出现 KL=12.33，产品 recipe 因此将初始值/上限收紧为 `3e-4`。
+- MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度；minibatch 派生只切完整
+  recurrent sequences，并在不同 GPU 拓扑下选择最接近 512 transitions 的合法全局 batch。
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡和任意显式 GPU 列表，不固定为四卡；
   不再接受会随机器可见卡数改变训练语义的 `all`。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。

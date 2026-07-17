@@ -123,16 +123,23 @@ class ForceBenchPPO(PPO):
                         "required for SB3-compatible value bootstrapping"
                     )
                 terminal_env_ids = terminal_env_ids.to(self.device, torch.long)
-                if not bool(torch.all(time_outs[terminal_env_ids])):
+                if len(terminal_observation) != len(terminal_env_ids):
                     raise RuntimeError(
-                        "Terminal observation IDs do not match timeout IDs"
+                        "Terminal observations do not match reset environment IDs"
                     )
+                terminal_mask = torch.zeros_like(time_outs)
+                terminal_mask[terminal_env_ids] = True
+                if bool(torch.any(time_outs & ~terminal_mask)):
+                    raise RuntimeError("Timeout IDs are missing terminal observations")
+                bootstrap_mask = time_outs[terminal_env_ids]
+                bootstrap_env_ids = terminal_env_ids[bootstrap_mask]
+                bootstrap_observation = terminal_observation[bootstrap_mask]
                 with torch.inference_mode():
                     terminal_values = self._terminal_values(
-                        terminal_observation.to(self.device),
-                        terminal_env_ids,
+                        bootstrap_observation.to(self.device),
+                        bootstrap_env_ids,
                     )
-                self.transition.rewards[terminal_env_ids] += (
+                self.transition.rewards[bootstrap_env_ids] += (
                     self.gamma * terminal_values
                 )
         self.storage.add_transition(self.transition)
@@ -151,6 +158,8 @@ class ForceBenchPPO(PPO):
         mean_symmetry_loss = 0.0 if self.symmetry else None
         num_updates = 0
         num_kl_batches = 0
+        epoch_kl_sum = 0.0
+        epoch_kl_batches = 0
         last_loss = 0.0
 
         if self.actor.is_recurrent or self.critic.is_recurrent:
@@ -199,7 +208,8 @@ class ForceBenchPPO(PPO):
                 approx_kl = float(kl_mean.item())
             mean_approx_kl += approx_kl
             num_kl_batches += 1
-            self._adapt_learning_rate(approx_kl)
+            epoch_kl_sum += approx_kl
+            epoch_kl_batches += 1
 
             old_actions_log_prob = squeeze_scalar_feature(
                 batch.old_actions_log_prob, name="old_actions_log_prob"
@@ -290,6 +300,16 @@ class ForceBenchPPO(PPO):
             if mean_symmetry_loss is not None:
                 assert symmetry_loss is not None
                 mean_symmetry_loss += float(symmetry_loss.item())
+
+            if epoch_kl_batches == self.num_mini_batches:
+                self._adapt_learning_rate(epoch_kl_sum / epoch_kl_batches)
+                epoch_kl_sum = 0.0
+                epoch_kl_batches = 0
+
+        if epoch_kl_batches != 0:
+            raise RuntimeError(
+                "PPO generator ended before completing a recurrent mini-epoch"
+            )
 
         divisor = max(1, num_updates)
         mean_value_loss /= divisor

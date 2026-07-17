@@ -18,10 +18,15 @@ gap 的 CPU 评估不参与 GPU checkpoint 选择。
 
 ## 经验教训与迁移原则
 
-迁移中先后出现过两个错误方向：一是逐字段照搬 CPU YAML；二是虽然用了 GPU 并行环境，仍
-强行保持 CPU 的 512-transition minibatch。后者在 4×256 环境下把每卡 256 条 recurrent
-trajectory 切成 256 份，每次反向传播每卡只有一条轨迹，并在下一次采样前对同一份旧 rollout
-执行 1,024 次 optimizer step。这既不符合 MJLab/RSL-RL 的大 batch 用法，也没有发挥 A100。
+迁移中先后出现过两个错误方向：一是逐字段照搬 CPU YAML；二是只按 GPU 峰值吞吐放大 rollout，
+再凭短跑反复猜 optimizer 参数。前者把后端实现细节伪装成可调开关；后者降低策略刷新频率，
+而且没有以多 seed 的固定评估证明样本效率。最终实现以 IsaacLab Factory 的同步 reset 和 PPO
+recipe 为起点，再通过本任务三种子受控实验决定并行规模。
+
+上游依据为 IsaacLab 的
+[Factory 环境配置](https://github.com/isaac-sim/IsaacLab/blob/main/source/isaaclab_tasks/isaaclab_tasks/direct/factory/factory_env_cfg.py)、
+[Factory 环境实现](https://github.com/isaac-sim/IsaacLab/blob/main/source/isaaclab_tasks/isaaclab_tasks/direct/factory/factory_env.py)
+和 [RL-Games PPO 配置](https://github.com/isaac-sim/IsaacLab/blob/main/source/isaaclab_tasks/isaaclab_tasks/direct/factory/agents/rl_games_ppo_cfg.yaml)。
 
 当前原则如下：
 
@@ -33,10 +38,13 @@ trajectory 切成 256 份，每次反向传播每卡只有一条轨迹，并在�
    steps/s 确定。更大的总环境数会同时增大 global rollout，可能因策略刷新变慢而降低样本效率。
 4. recipe 常量留在代码中，YAML 只保留任务域、资源、总步数和运行入口等真实产品决策。
    研究其他 recipe 时应建立命名明确的实验 profile 和独立证据，不接受临时散落的 override。
-5. YAML 声明总环境数，GPU 数量只决定如何等分；固定的 16 个 recurrent minibatch 由
-   `derive_training_plan()` 校验并写入 metadata。产品默认是单卡总计 256 环境，选择多卡时
-   global batch 不会随卡数隐式增长。
+5. YAML 声明总环境数，GPU 数量只决定如何等分；`derive_training_plan()` 根据完整 recurrent
+   sequence 自动派生最接近 512 transitions 的全局 minibatch。产品默认是单卡总计 256 环境，
+   选择多卡时 global batch 不会随卡数隐式增长。
 6. resume 必须保持任务、recipe、总环境分配和 world size 的配置指纹完全一致。
+7. reset 采用 Factory 的 rank-local 同步 episode：reset settle 期间允许全局仿真步进，不保存和
+   回填部分 world 的积分器状态。一个 world 物理失效时，失效 world 真终止，健康 peers 以
+   timeout 截断并 bootstrap，然后整个 rank-local batch 一起 reset。
 
 ## 产品配置边界
 
@@ -61,24 +69,23 @@ safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state �
 `dexjoco.training.mjlab.config` 中显式冻结。
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
-优化布局采用 16 个 recurrent minibatch、5 epochs 和逐 minibatch KL 自适应。MJLab 常见的
-4-minibatch 配方在旧的四卡、每卡 256 环境布局中会形成 131,072 的 global rollout 和 32,768
-的有效 minibatch；受控实验在 1,179,648 步仅达到 35.16%（90/256）。仅把 minibatch 数增至
-16 仍不能解决策略每 131,072 样本才刷新的问题。最终验证把总环境数固定为 256，使
-global rollout 为 32,768、有效 minibatch 为 2,048；每轮遍历数据 5 次并执行 80 次梯度更新。
-单卡 256 与四卡每卡 64 的训练质量和墙钟相同，因此产品默认选择资源效率更高的单卡布局。
-学习率上限根据本任务的两层 1024 LSTM 实验收紧：
+优化参数以 IsaacLab Factory PPO 为基线：512-transition minibatch、4 epochs、`1e-4` 初始
+学习率、`0.008` desired KL、零 entropy bonus 和 `2.0` value loss coefficient。由于本任务
+保留两层 1024 LSTM，minibatch 必须由完整的 128-step environment sequence 组成；默认单卡
+256 环境时每批为 4 条 sequence、每轮 64 个 minibatch。KL 学习率只在一个 mini-epoch 的
+64 个 minibatch 完成后按均值更新一次，与 RL-Games 的 standard schedule 时机一致。
 
 | 参数 | 值 |
 |---|---:|
 | rollout steps / env | 128 |
-| minibatches / update | 16（每个 rank 相同） |
-| PPO epochs | 5 |
-| learning rate | `3e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
-| schedule / desired KL | 每个 minibatch adaptive / `0.01` |
+| global effective minibatch | 512 transitions（默认拓扑） |
+| minibatches / update | 64（默认 256 总环境） |
+| PPO epochs | 4 |
+| learning rate | `1e-4`，adaptive KL 范围 `[1e-5, 3e-4]` |
+| schedule / desired KL | 每个 mini-epoch adaptive / `0.008` |
 | gamma / lambda | `0.995` / `0.95` |
 | PPO/value clip | RSL-RL clipped PPO，`0.2` |
-| entropy coefficient | `0.005` |
+| entropy / value loss coefficient | `0.0` / `2.0` |
 | maximum gradient norm | `1.0` |
 | optimizer | RSL-RL Adam 默认值 |
 | observation/reward normalization | 外置、分布式同步、可随 checkpoint 恢复 |
@@ -106,27 +113,29 @@ global_batch = N × H
 iterations   = ceil(total_timesteps / global_batch)
 ```
 
-RSL-RL 每个 rank 将 local batch 切成固定 `K=16` 个 recurrent minibatch；梯度 all-reduce
-后一次 optimizer step 的有效样本数为：
+令 `S` 为每个 rank 的完整 environment sequence 数。代码从 `E` 的所有因数中选择使
+`S × G × H` 最接近 512 的值，然后派生：
 
 ```text
-effective_minibatch = global_batch / K
+K                   = E / S
+effective_minibatch = S × G × H
 ```
 
-`N` 必须能被 `G` 整除，且 `E` 必须能被 16 整除。代码不会静默增减环境数；不合法配置会在
-创建环境前报错。扩大 world size 只改变同一 global batch 的分布方式。
+`N` 必须能被 `G` 整除。代码不会拆开 recurrent sequence，也不会静默增减环境数；扩大
+world size 只改变同一 global batch 的分布方式。若拓扑不能精确形成 512 transitions，metadata
+会记录实际采用的最近合法值。
 
 在产品默认 `N=256, H=128` 时：
 
 | GPU 列表 | 每卡环境数 | global batch | effective minibatch | 每卡 trajectories/minibatch | 20M iterations |
 |---|---:|---:|---:|---:|---:|
-| `[0]` | 256 | 32,768 | 2,048 | 16 | 611 |
-| `[0,1]` | 128 | 32,768 | 2,048 | 8 | 611 |
-| `[0,1,2,3]` | 64 | 32,768 | 2,048 | 4 | 611 |
+| `[0]` | 256 | 32,768 | 512 | 4 | 611 |
+| `[0,1]` | 128 | 32,768 | 512 | 2 | 611 |
+| `[0,1,2,3]` | 64 | 32,768 | 512 | 1 | 611 |
 
-每轮固定执行 `16 × 5 = 80` 次 optimizer step，每个样本在 5 个 epoch 中使用 5 次。旧四卡
-recipe 的 1,024 次单轨迹小 batch 更新已经移除；不能再用“optimizer step 数与 CPU 相同”作为等价
-条件，因为不同 batch size 的一步不是同一种统计量。
+默认拓扑每轮执行 `64 × 4 = 256` 次 optimizer step，每个样本在 4 个 epoch 中使用 4 次。
+这个次数来自 Factory 的 batch/epoch 合同和 recurrent sequence 约束，不以“optimizer step 数
+与 CPU 相同”为目标。
 
 默认 `training.total_timesteps=20,000,000`，自动得到 611 iterations，实际计划步数为
 20,021,248。总步数是训练上限，不启用基于成功率的自动早停。
@@ -207,78 +216,33 @@ python scripts/render_single_arm_insert_mjlab.py \
 `best_model.pt`，不存在时选择最新 `model_<iteration>.pt`；两者共享 `run.checkpoint` 和
 `run.output_dir`，不在 eval/video 下重复路径字段。
 
-## Recipe 收敛验证（2026-07-16）
+## Factory 同步 reset 与 recipe 验证（2026-07-17）
 
-以下结果来自已经废弃的 CPU-shaped minibatch recipe，只用于解释为什么要改 recipe，不能作为
-当前 `mjlab_rsl_ppo_v4` 的验收结果。以下历史实验均固定 4×A100、相同任务合同和评估 seed：
+实现参照 IsaacLab Factory 的两个关键约束：所有 rank-local environments 同步结束 episode，
+reset 中通过正常全局 simulation step 完成 grasp settle。旧实现为部分 reset 保存并恢复
+`qpos/qvel/history/plugin_state` 等积分器字段，不是 Warp/MJLab 的标准并行模型，现已删除。
+实际物理失效 world 不做 value bootstrap；被同步 reset 的健康 peers 保存 terminal observation
+和对应 recurrent hidden state，按 timeout bootstrap。训练日志额外记录 actual invalid worlds、
+batch emergency resets 和 peer truncations。
 
-| recipe | 评估步数 | episodes | success | invalid |
-|---|---:|---:|---:|---:|
-| H=32、epochs=5、K=64 | 2,129,920 | 256 | 25.78% | 0 |
-| H=128、epochs=4、K=256（已废弃） | 3,276,800 | 1,024 | 83.50% | 0 |
+固定任务合同、256-episode evaluator、3.2768M-step 上限和三个训练 seed，对三组候选做了受控
+比较：
 
-随后对旧 H=128/K=256 recipe 运行三个训练 seed。以下是迁移阶段的一次性实验，不是产品
-训练流程或 YAML 参数：1.179648M 和 2.228224M 使用 256 episodes，3.2768M 使用相同 eval
-seed 的 1,024 episodes 严格评估：
+| 候选 | 达到 ≥97% 的 seeds | 最佳/最终 256-episode 结果 | 达标墙钟 |
+|---|---:|---:|---:|
+| 旧 v4 + 同步 reset | 1/3 | seed 2: 100% @ 2.654208M | 17:15（仅一个 seed） |
+| Factory recipe + 128 env | 1/3 | seed 0: 98.83% @ 1.982464M | 24:22（仅一个 seed） |
+| **Factory recipe + 256 env** | **3/3** | **三个 seed 均 ≥99.61%** | **中位 30:16** |
 
-| 训练 seed | 1.179648M | 2.228224M | 3.2768M strict | invalid / 1,024 |
-|---:|---:|---:|---:|---:|
-| 0 | 0/256 (0%) | 223/256 (87.11%) | 865/1,024 (84.47%) | 0 |
-| 1 | 0/256 (0%) | 208/256 (81.25%) | 851/1,024 (83.11%) | 0 |
-| 2 | 0/256 (0%) | 103/256 (40.23%) | 852/1,024 (83.20%) | 0 |
+Factory-256 的 seed 0/1/2 首次达到阈值的观测分别为 3.2768M、1.998848M、3.2768M；对应墙钟
+约 30:36、18:19、30:16。按“至少 2/3 seeds 达标”稳定性门槛，旧 v4 和 Factory-128 均被
+淘汰。胜出候选的 seed 2 最佳 checkpoint 又通过独立 1,024-episode 验收：
+`1,021/1,024 = 99.70703125%`、0 invalid。由此正式 recipe 固定为
+`mjlab_factory_ppo_v1`，默认总环境数保持 256。
 
-最终三种子合计 `2,568/3,072 = 83.59375%`，三种子均值同为 83.59375%，population standard
-deviation 为 0.6228 个百分点；在 3.2768M 步处超过旧 CPU 基线 83.5%，并且所有严格评估
-均为零 invalid physics。这个终点统计掩盖了 seed 间明显不同的中期学习速度，不能证明旧
-recipe 已经具有良好的样本效率。
-
-这批证据后来被真实训练推翻了“样本效率已经对齐”的解释：近期同配置 run 到约 4.72M
-training steps 才在 rollout 指标超过 80%，而 CPU 基线约 0.97M steps 已达到 85%。根因不是
-W&B 点太稀，而是 `K=256` 令每卡每次反向传播只有一条 recurrent trajectory，并在一次采样后
-连续做 1,024 次小 batch 更新。
-
-第一次 GPU 原生 v1 保留 `K=4`、5 epochs，但直接使用官方宽学习率范围
-`[1e-5, 1e-2]`。它在 655,360 steps 的 GPU eval 为 2/256，随后学习率升到 `1e-2`，在
-1,048,576 steps 出现 KL=12.33；1,179,648-step eval 降为 0/256。因此 v1 被实验否决，v2
-保留大 minibatch 和吞吐收益，但将初始值/上限收紧为 `3e-4`。
-
-在同一训练 seed 0、同一 1,179,648-step 预算下继续做了并行规模消融；全部结果均为固定
-256 episodes 的 GPU evaluator，而不是 rollout 窗口指标：
-
-| recipe / 每卡环境数 | global rollout | 中间评估 | 1.179648M success | invalid |
-|---|---:|---:|---:|---:|
-| K=4 / E=256 | 131,072 | 6/256 @ 655,360 | 90/256 (35.16%) | 0 |
-| K=16 / E=256 | 131,072 | 36/256 @ 655,360 | 79/256 (30.86%) | 0 |
-| K=16 / E=128 | 65,536 | 22/256 @ 589,824 | 198/256 (77.34%) | 0 |
-| K=16 / E=96 | 49,152 | 0/256 @ 638,976 | 8/256 (3.13%) | 0 |
-| K=16 / E=64 | 32,768 | 103/256 @ 557,056 | 237/256 (92.58%) | 0 |
-
-E=64 在 1.179648M 步超过旧 CPU 的 3.28M/83.5% 目标。E=96 虽然纯训练只需约 3 分 34 秒，
-但没有收敛，因此不能按峰值吞吐选择。随后用相同预算和 evaluator 做了三个独立训练 seed；
-seed 2 直接读取修改后的产品默认，没有覆盖每卡环境数：
-
-| 训练 seed | 557,056-step strict | 1,179,648-step strict | invalid / 256 | 纯训练时间 |
-|---:|---:|---:|---:|---:|
-| 0 | 103/256 (40.23%) | 237/256 (92.58%) | 0 | 5:21 |
-| 1 | 116/256 (45.31%) | 239/256 (93.36%) | 1 | 5:32 |
-| 2 | 未调度 | 221/256 (86.33%) | 1 | 5:36 |
-
-三种子终点合计 `697/768 = 90.7552%`，三种子均值同为 90.7552%，population standard
-deviation 为 3.1465 个百分点；每个 seed 都在 1.179648M 步超过 83.5%。invalid 合计为
-2/768（0.2604%），两次均是未成功 episode，不计为成功。旧 CPU seed 0 的 rollout 窗口在
-966,656 步到 85% 时记录了 912 秒；GPU 的严格 evaluator 与 CPU rollout 窗口不是同一种统计，
-因此墙钟只作工程参考，主验收以固定 256-episode GPU eval 为准。
-
-随后固定相同 seed、相同 256 总环境、相同 32,768 global rollout，对单卡 256 与四卡每卡 64
-做拓扑对照。单卡在 1,179,648 步用时 5:35，严格评估为 `236/256 = 92.19%`、0 invalid；四卡
-对应结果为 5:21、`237/256 = 92.58%`、0 invalid。两者成功率只差一个 episode，墙钟处于同一
-范围，而单卡只使用约 3.9 GiB 显存和四分之一 GPU 资源，因此产品默认改为单卡 256。四卡机器
-需要扩大实验吞吐时，优先并行运行四个独立 seed，而不是让一个同步 PPO run 占用四卡。
-
-完成总环境数 YAML 语义和显式 GPU 列表的产品化修改后，又用最终代码重跑相同 seed 与预算。
-单卡 1,179,648-step 纯训练用时 5:33，固定 seed 的严格评估为
-`244/256 = 95.3125%`、0 invalid、100% completed。该回归确认配置重构没有改变任务合同或
-PPO 数据布局，并以更少样本超过旧 CPU 的 3.28M/83.5% 基线。
+同步 emergency reset 会放大一次真实 invalid 的影响：一个 world 失效时，同 rank 的健康 peers
+也结束当前 episode，但只有健康 peers bootstrap。因此必须同时观察 success 和新增的 invalid /
+peer-reset diagnostics，不能把批量截断误判成 256 个物理失效。
 
 ## Checkpoint 与恢复
 
@@ -326,5 +290,5 @@ bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生
 总迭代语义和多卡 torchrunx smoke 的实际运行证据。
 
 多卡 smoke 必须确认 `[0,1]`、总计 256 环境自动派生为 128 env/GPU、
-`global_batch=32,768`、`K=16`、有效 minibatch 2,048、每轮 80 次 optimizer step，并能跨过
+`global_batch=32,768`、`K=64`、有效 minibatch 512、每轮 256 次 optimizer step，并能跨过
 500-step episode timeout。多卡只作为可选资源布局；正式收敛验收使用默认单卡 256。

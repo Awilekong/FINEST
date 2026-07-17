@@ -16,6 +16,7 @@ from dexjoco.training.mjlab.config import (
     ENTROPY_COEF,
     LEARNING_RATE,
     TASK_ID,
+    VALUE_LOSS_COEF,
     WANDB_PROJECT,
     WANDB_TAGS,
     derive_training_plan,
@@ -120,7 +121,7 @@ def make_runner_cfg(
         ),
         algorithm=RslRlPpoAlgorithmCfg(
             class_name="dexjoco.training.mjlab.algorithm:ForceBenchPPO",
-            value_loss_coef=1.0,
+            value_loss_coef=VALUE_LOSS_COEF,
             use_clipped_value_loss=True,
             clip_param=0.2,
             entropy_coef=ENTROPY_COEF,

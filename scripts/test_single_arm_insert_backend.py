@@ -62,16 +62,17 @@ def test_task_calibrated_gpu_recipe_is_fixed_in_code() -> None:
     assert runner.critic.obs_normalization is False
     assert runner.actor.output_init_gain == pytest.approx(0.01)
     assert runner.actor.distribution_cfg["std_type"] == "log"
-    assert runner.algorithm.num_mini_batches == 16
-    assert runner.algorithm.num_learning_epochs == 5
-    assert runner.algorithm.learning_rate == pytest.approx(3.0e-4)
-    assert runner.algorithm.desired_kl == pytest.approx(0.01)
-    assert runner.algorithm.entropy_coef == pytest.approx(0.005)
+    assert runner.algorithm.num_mini_batches == 64
+    assert runner.algorithm.num_learning_epochs == 4
+    assert runner.algorithm.learning_rate == pytest.approx(1.0e-4)
+    assert runner.algorithm.desired_kl == pytest.approx(0.008)
+    assert runner.algorithm.entropy_coef == pytest.approx(0.0)
+    assert runner.algorithm.value_loss_coef == pytest.approx(2.0)
     assert runner.algorithm.gamma == pytest.approx(0.995)
     assert runner.algorithm.normalize_advantage_per_mini_batch is False
     assert runner.algorithm.class_name.endswith(":ForceBenchPPO")
     assert contract["algorithm"]["optimizer"] == "adam"
-    assert contract["recipe_version"] == "mjlab_rsl_ppo_v4"
+    assert contract["recipe_version"] == "mjlab_factory_ppo_v1"
     assert isinstance(runner.logger, dict)
     assert runner.logger["class_name"].endswith(":ForceBenchWandbLogWriter")
     assert runner.logger["global_steps_per_iteration"] == 256 * 128
@@ -96,12 +97,12 @@ def test_training_plan_evenly_distributes_total_environments(
     num_envs_per_gpu: int,
 ) -> None:
     plan = derive_training_plan(_gpu_config(), world_size=world_size)
-    assert plan.num_mini_batches == 16
+    assert plan.num_mini_batches == 64
     assert plan.num_envs == 256
     assert plan.num_envs_per_gpu == num_envs_per_gpu
-    assert plan.effective_minibatch_size == 2_048
+    assert plan.effective_minibatch_size == 512
     assert plan.global_batch_size == 256 * 128
-    assert plan.optimizer_steps_per_iteration == 80
+    assert plan.optimizer_steps_per_iteration == 256
     assert plan.scheduled_timesteps >= plan.target_timesteps
 
 
@@ -116,10 +117,12 @@ def test_env_count_must_be_positive(num_envs: int) -> None:
         _gpu_config([f"runtime.num_envs={num_envs}"])
 
 
-def test_recurrent_env_count_must_split_into_four_large_minibatches() -> None:
+def test_recurrent_minibatch_uses_closest_complete_sequence_layout() -> None:
     config = _gpu_config(["runtime.num_envs=258"])
-    with pytest.raises(ValueError, match="divisible"):
-        derive_training_plan(config, world_size=4)
+    plan = derive_training_plan(config, world_size=3)
+    assert plan.num_envs_per_gpu == 86
+    assert plan.num_mini_batches == 86
+    assert plan.effective_minibatch_size == 384
 
 
 def test_cpu_yaml_has_no_gpu_backend_switch() -> None:

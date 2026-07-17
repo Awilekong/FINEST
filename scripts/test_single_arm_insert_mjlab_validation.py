@@ -31,6 +31,8 @@ from dexjoco.training.mjlab.config import (
     wandb_product_config,
 )
 from dexjoco.training.mjlab.env import (
+    DIAGNOSTIC_METRIC_KEYS,
+    FORCEBENCH_DIAGNOSTIC_METRICS_KEY,
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
@@ -447,20 +449,22 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     }
     assert product["backend"] == "mjlab_gpu"
     assert product["logging_contract_version"] == "cpu_aligned_v1"
-    assert product["training"]["recipe_version"] == "mjlab_rsl_ppo_v4"
+    assert product["training"]["recipe_version"] == "mjlab_factory_ppo_v1"
     assert product["training"]["num_envs"] == 256
     assert product["training"]["num_envs_per_gpu"] == 64
     assert product["training"]["gpu_ids"] == [0, 1, 2, 3]
     assert product["algorithm"]["n_steps"] == 128
-    assert product["algorithm"]["batch_size"] == 2_048
-    assert product["algorithm"]["num_mini_batches"] == 16
-    assert product["algorithm"]["n_epochs"] == 5
-    assert product["algorithm"]["optimizer_steps_per_iteration"] == 80
-    assert product["algorithm"]["learning_rate"] == pytest.approx(3.0e-4)
+    assert product["algorithm"]["batch_size"] == 512
+    assert product["algorithm"]["num_mini_batches"] == 64
+    assert product["algorithm"]["n_epochs"] == 4
+    assert product["algorithm"]["optimizer_steps_per_iteration"] == 256
+    assert product["algorithm"]["learning_rate"] == pytest.approx(1.0e-4)
+    assert product["algorithm"]["target_kl"] is None
+    assert product["algorithm"]["vf_coef"] == pytest.approx(2.0)
     assert product["algorithm"]["lr_schedule"]["max_learning_rate"] == pytest.approx(
         3.0e-4
     )
-    assert product["algorithm"]["lr_schedule"]["update_interval"] == "mini_batch"
+    assert product["algorithm"]["lr_schedule"]["update_interval"] == "epoch"
     assert product["policy"]["recurrent"]["hidden_size"] == 1024
     assert "env_cfg" not in product
     assert "train_cfg" not in product
@@ -519,6 +523,9 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
         len(REWARD_COMPONENT_KEYS), dtype=torch.float64
     )
     runner._rollout_metric_count = 0
+    runner._diagnostic_metric_sums = torch.zeros(
+        len(DIAGNOSTIC_METRIC_KEYS), dtype=torch.float64
+    )
     runner._episode_returns = torch.zeros(2, dtype=torch.float64)
     runner._episode_lengths = torch.zeros(2, dtype=torch.int64)
     runner._rollout_step_index = 0
@@ -537,6 +544,12 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
         torch.tensor([True, True]),
         {
             FORCEBENCH_STEP_METRICS_KEY: step_metrics,
+            FORCEBENCH_DIAGNOSTIC_METRICS_KEY: {
+                "actual_invalid_envs": torch.tensor(1.0),
+                "batch_emergency_resets": torch.tensor(1.0),
+                "peer_truncations": torch.tensor(1.0),
+                "reset_invariant_violations": torch.tensor(0.0),
+            },
             "terminal_success": torch.tensor([True, False]),
             Sb3VecNormalizeWrapper.RAW_REWARDS_KEY: torch.tensor([1.0, 2.0]),
             "log": {
@@ -554,6 +567,9 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
     assert float(rollout["ForceBench_Rollout/ep_rew_mean"]) == 1.5
     assert float(rollout["ForceBench_Rollout/ep_len_mean"]) == 1.0
     assert float(rollout["ForceBench_Rollout/reward_xy"]) == 1.0
+    assert float(rollout["ForceBench_Rollout/actual_invalid_envs"]) == 1.0
+    assert float(rollout["ForceBench_Rollout/batch_emergency_resets"]) == 1.0
+    assert float(rollout["ForceBench_Rollout/peer_truncations"]) == 1.0
     assert runner._rollout_metric_count == 0
 
 

@@ -14,17 +14,19 @@ from omegaconf import DictConfig, OmegaConf
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
-TRAINING_RECIPE_VERSION = "mjlab_rsl_ppo_v4"
+TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
-NUM_MINI_BATCHES = 16
-NUM_LEARNING_EPOCHS = 5
-LEARNING_RATE = 3.0e-4
+TARGET_EFFECTIVE_MINIBATCH_SIZE = 512
+NUM_LEARNING_EPOCHS = 4
+LEARNING_RATE = 1.0e-4
 MIN_LEARNING_RATE = 1.0e-5
 MAX_LEARNING_RATE = 3.0e-4
 LEARNING_RATE_FACTOR = 1.5
-DESIRED_KL = 1.0e-2
-ENTROPY_COEF = 5.0e-3
+DESIRED_KL = 8.0e-3
+ENTROPY_COEF = 0.0
+VALUE_LOSS_COEF = 2.0
+KL_ADAPTATION_INTERVAL = "epoch"
 DEFAULT_NUM_ENVS = 256
 DEFAULT_WORLD_SIZE = 1
 LEGACY_DEFAULT_WORLD_SIZE = 4
@@ -98,15 +100,28 @@ def derive_training_plan(
         raise ValueError("training.total_timesteps must be positive")
 
     global_batch = num_envs * NUM_STEPS_PER_ENV
-    if num_envs_per_gpu % NUM_MINI_BATCHES != 0:
-        raise ValueError(
-            "the evenly distributed environment count per GPU must be "
-            "divisible by the fixed recurrent minibatch count: "
-            f"num_envs={num_envs}, world_size={world_size}, "
-            f"num_envs_per_gpu={num_envs_per_gpu}, "
-            f"num_mini_batches={NUM_MINI_BATCHES}"
-        )
-    effective_minibatch = global_batch // NUM_MINI_BATCHES
+    # RSL-RL's recurrent generator keeps complete environment sequences in a
+    # minibatch. Select the rank-local sequence count that produces the closest
+    # valid global minibatch to Factory's 512-transition recipe.
+    sequence_candidates = (
+        count
+        for count in range(1, num_envs_per_gpu + 1)
+        if num_envs_per_gpu % count == 0
+    )
+    sequences_per_rank = min(
+        sequence_candidates,
+        key=lambda count: (
+            abs(
+                count * world_size * NUM_STEPS_PER_ENV
+                - TARGET_EFFECTIVE_MINIBATCH_SIZE
+            ),
+            count,
+        ),
+    )
+    num_mini_batches = num_envs_per_gpu // sequences_per_rank
+    effective_minibatch = (
+        sequences_per_rank * world_size * NUM_STEPS_PER_ENV
+    )
     max_iterations = math.ceil(target_timesteps / global_batch)
     return TrainingPlan(
         world_size=world_size,
@@ -115,10 +130,10 @@ def derive_training_plan(
         num_steps_per_env=NUM_STEPS_PER_ENV,
         global_batch_size=global_batch,
         effective_minibatch_size=effective_minibatch,
-        num_mini_batches=NUM_MINI_BATCHES,
+        num_mini_batches=num_mini_batches,
         num_learning_epochs=NUM_LEARNING_EPOCHS,
         optimizer_steps_per_iteration=(
-            NUM_MINI_BATCHES * NUM_LEARNING_EPOCHS
+            num_mini_batches * NUM_LEARNING_EPOCHS
         ),
         target_timesteps=target_timesteps,
         max_iterations=max_iterations,
@@ -278,8 +293,8 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
     stable = {
         "task": task_config(config),
         "agent": task_calibrated_agent_contract(plan),
-        # Preserve the v4 fingerprint payload so an equivalent topology can
-        # resume checkpoints written before num_envs became the public field.
+        # Keep topology in the fingerprint because it changes the recurrent
+        # minibatch layout even though total environments are user-configurable.
         "num_envs_per_gpu": plan.num_envs_per_gpu,
         "world_size": int(world_size),
     }
@@ -341,7 +356,7 @@ def task_calibrated_agent_contract(
             "entropy_coef": ENTROPY_COEF,
             "desired_kl": DESIRED_KL,
             "max_grad_norm": 1.0,
-            "value_loss_coef": 1.0,
+            "value_loss_coef": VALUE_LOSS_COEF,
             "use_clipped_value_loss": True,
             "clip_param": 0.2,
             "normalize_advantage_per_mini_batch": False,
@@ -410,7 +425,7 @@ def wandb_product_config(
             "lr_schedule": {
                 "type": "kl_adaptive",
                 "kl_threshold": algorithm["desired_kl"],
-                "update_interval": "mini_batch",
+                "update_interval": KL_ADAPTATION_INTERVAL,
                 "factor": LEARNING_RATE_FACTOR,
                 "min_learning_rate": MIN_LEARNING_RATE,
                 "max_learning_rate": MAX_LEARNING_RATE,

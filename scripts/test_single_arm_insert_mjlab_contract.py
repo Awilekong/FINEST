@@ -165,6 +165,54 @@ def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     assert bool(torch.isfinite(rewards).all())
 
 
+def test_mjlab_rejects_partial_reset(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    with pytest.raises(RuntimeError, match="every rank-local"):
+        gpu_env.reset(env_ids=torch.tensor([0, 2, 5], device=gpu_env.device))
+
+
+def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    state = gpu_env.forcebench_state
+    invalid = torch.zeros(gpu_env.num_envs, device=gpu_env.device, dtype=torch.bool)
+    invalid[0] = True
+    original_invalid_physics = state.invalid_physics
+    state.invalid_physics = lambda: invalid
+    try:
+        _, _, terminated, truncated, extras = gpu_env.step(
+            torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
+        )
+    finally:
+        state.invalid_physics = original_invalid_physics
+
+    assert terminated.tolist() == [True, False, False, False, False, False, False, False]
+    assert truncated.tolist() == [False, True, True, True, True, True, True, True]
+    assert extras["terminal_env_ids"].tolist() == list(range(gpu_env.num_envs))
+    assert extras["terminal_invalid_physics"].tolist() == invalid.tolist()
+    diagnostics = extras["forcebench_diagnostic_metrics"]
+    assert diagnostics["actual_invalid_envs"].item() == 1
+    assert diagnostics["batch_emergency_resets"].item() == 1
+    assert diagnostics["peer_truncations"].item() == gpu_env.num_envs - 1
+    assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
+
+
+def test_mjlab_stays_synchronized_across_repeated_horizons(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    actions = torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
+    for _ in range(3):
+        gpu_env.episode_length_buf[:] = gpu_env.max_episode_length - 1
+        _, _, terminated, truncated, _ = gpu_env.step(actions)
+        assert not bool(torch.any(terminated))
+        assert bool(torch.all(truncated))
+        assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
+
+
 def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     import mujoco
     import torch

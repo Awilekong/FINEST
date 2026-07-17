@@ -38,6 +38,7 @@ _XML_PATH = (
 )
 
 FORCEBENCH_STEP_METRICS_KEY = "forcebench_step_metrics"
+FORCEBENCH_DIAGNOSTIC_METRICS_KEY = "forcebench_diagnostic_metrics"
 REWARD_COMPONENT_KEYS = (
     "reward_xy",
     "reward_z",
@@ -47,6 +48,12 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+)
+DIAGNOSTIC_METRIC_KEYS = (
+    "actual_invalid_envs",
+    "batch_emergency_resets",
+    "peer_truncations",
+    "reset_invariant_violations",
 )
 
 
@@ -139,6 +146,18 @@ def invalid_physics(env: Any) -> torch.Tensor:
     return env.forcebench_state.invalid_physics()
 
 
+def peer_invalid_time_out(env: Any) -> torch.Tensor:
+    """Truncate healthy peers when any world requires an emergency reset."""
+    invalid = invalid_physics(env)
+    return torch.any(invalid).expand_as(invalid) & ~invalid
+
+
+def synchronized_time_out(env: Any) -> torch.Tensor:
+    """Keep horizon exits as timeouts without bootstrapping invalid worlds."""
+    invalid = invalid_physics(env)
+    return time_out(env) & ~invalid
+
+
 def success_metric(env: Any) -> torch.Tensor:
     return env.forcebench_state.success().float()
 
@@ -196,6 +215,29 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             key: self.forcebench_state.reward_components[key]
             for key in REWARD_COMPONENT_KEYS
         }
+        terminal_invalid = self.extras.get("terminal_invalid_physics")
+        if terminal_invalid is None:
+            actual_invalid = torch.zeros((), device=self.device)
+            batch_emergency = torch.zeros((), device=self.device)
+            peer_truncations = torch.zeros((), device=self.device)
+        else:
+            invalid_count = torch.count_nonzero(terminal_invalid)
+            emergency = invalid_count > 0
+            actual_invalid = invalid_count.to(torch.float32)
+            batch_emergency = emergency.to(torch.float32)
+            peer_truncations = torch.where(
+                emergency,
+                torch.count_nonzero(
+                    self.reset_time_outs & ~self.reset_terminated
+                ).to(torch.float32),
+                torch.zeros((), device=self.device),
+            )
+        self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
+            "actual_invalid_envs": actual_invalid,
+            "batch_emergency_resets": batch_emergency,
+            "peer_truncations": peer_truncations,
+            "reset_invariant_violations": torch.zeros((), device=self.device),
+        }
         return result
 
     def _reset_idx(self, env_ids: torch.Tensor | None = None) -> None:
@@ -204,6 +246,21 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 self.num_envs,
                 device=self.device,
                 dtype=torch.long,
+            )
+        else:
+            env_ids = env_ids.to(device=self.device, dtype=torch.long)
+        expected = torch.arange(
+            self.num_envs,
+            device=self.device,
+            dtype=torch.long,
+        )
+        if len(env_ids) != self.num_envs or not torch.equal(
+            torch.sort(env_ids).values, expected
+        ):
+            raise RuntimeError(
+                "Single-arm MJLab reset must include every rank-local "
+                "environment; partial reset would advance active worlds during "
+                "grasp settlement"
             )
         if (
             len(env_ids) > 0
@@ -273,13 +330,21 @@ def make_single_arm_insert_env_cfg(
         },
         rewards={"task": RewardTermCfg(func=task_reward, weight=1.0)},
         terminations={
-            # The CPU environment reports both horizon and physics-invalid exits
-            # as Gymnasium truncations (never as task terminations).
+            # Factory-style rank-local synchronous episodes: the truly invalid
+            # worlds terminate without value bootstrap, while healthy peers are
+            # truncated and bootstrapped before the whole local batch resets.
             "invalid_physics": TerminationTermCfg(
                 func=invalid_physics,
+                time_out=False,
+            ),
+            "peer_invalid_time_out": TerminationTermCfg(
+                func=peer_invalid_time_out,
                 time_out=True,
             ),
-            "time_out": TerminationTermCfg(func=time_out, time_out=True),
+            "time_out": TerminationTermCfg(
+                func=synchronized_time_out,
+                time_out=True,
+            ),
         },
         metrics={
             "success": MetricsTermCfg(func=success_metric),
