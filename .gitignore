@@ -6,6 +6,7 @@ __pycache__/
 .worktrees/
 
 /outputs
+scripts/outputs/
 /checkpoints
 /datasets
 /_replay_test/
