@@ -84,7 +84,7 @@ def _launch_training(
         if metadata.get("config_fingerprint") not in expected:
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "
-                "num_envs_per_gpu, or GPU world size"
+                "total environment allocation, or GPU world size"
             )
     os.environ["CUDA_VISIBLE_DEVICES"] = (
         "" if selected_gpus is None else ",".join(map(str, selected_gpus))
@@ -138,6 +138,7 @@ def train_from_config(source: DictConfig) -> None:
     print(
         "[ForceBench/MJLab] training plan "
         f"world_size={plan.world_size} "
+        f"num_envs={plan.num_envs} "
         f"envs_per_gpu={plan.num_envs_per_gpu} "
         f"rollout={plan.num_steps_per_env} "
         f"global_batch={plan.global_batch_size} "

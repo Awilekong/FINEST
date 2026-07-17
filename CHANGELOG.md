@@ -17,6 +17,11 @@
 
 ### 变更
 
+- MJLab 产品默认改为单张显式指定的 A100 和总计 256 个环境，GPU 列表与总环境数由 YAML
+  配置，多卡时等分总环境数并保持 32,768 global rollout 不变；默认训练上限改为 20M。
+  最终产品配置在单卡 1,179,648-step 回归中用时 5:33，严格评估达到 95.31%、0 invalid；
+  拓扑消融中的单卡 92.19%/5:35 与四卡每卡 64 的 92.58%/5:21 等价，但只占用四分之一
+  GPU 资源。
 - 通过 4×A100 受控消融将 MJLab 产品默认从每卡 256 环境改为每卡 64 环境：固定 K=16 时，
   1.179648M-step 严格 GPU 评估由 E=256 的 30.86% 提升到 E=64 的 92.58%，超过旧 CPU
   3.28M/83.5% 目标。三个独立训练 seed 的同预算结果为 92.58%、93.36%、86.33%，均超过
@@ -26,7 +31,8 @@
   与 epochs 不变，将 recurrent minibatch 数增至 16，以提高每批样本的优化分辨率和策略更新强度。
 - CPU/SB3 与 GPU/MJLab 改为独立配置、独立入口和独立 checkpoint；二者只共享任务合同和 XML 资产。
 - MJLab recurrent PPO 保留任务所需的 128-step LSTM/GAE 时间尺度，优化布局使用 16 个 recurrent minibatch、5 epochs 和逐 minibatch KL 自适应；移除按 CPU 512-transition batch 派生出的每轮 1,024 次单轨迹小 batch 更新。受控实验发现官方 `[1e-5, 1e-2]` 宽学习率范围会令两层 1024 LSTM 出现 KL=12.33，产品 recipe 因此将初始值/上限收紧为 `3e-4`。
-- MJLab 多卡通过官方 torchrunx worker 语义支持单卡、任意 GPU 列表和 `all`，不固定为四卡。
+- MJLab 多卡通过官方 torchrunx worker 语义支持单卡和任意显式 GPU 列表，不固定为四卡；
+  不再接受会随机器可见卡数改变训练语义的 `all`。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
 - MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。
 - MJLab run、Hydra 日志和 WandB offline 数据统一保存到当前项目的 `logs/`，移除旧工作区绝对路径。

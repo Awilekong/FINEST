@@ -40,7 +40,7 @@ class ForceBenchRunnerCfg(RslRlOnPolicyRunnerCfg):
 def make_runner_cfg(
     config: Mapping[str, Any],
     *,
-    world_size: int = 4,
+    world_size: int = 1,
     max_iterations: int | None = None,
 ) -> ForceBenchRunnerCfg:
     plan = derive_training_plan(config, world_size=world_size)
@@ -142,12 +142,13 @@ def make_runner_cfg(
 def register_task(
     config: Mapping[str, Any],
     *,
-    world_size: int = 4,
+    world_size: int = 1,
     max_iterations: int | None = None,
 ) -> str:
     if TASK_ID in list_tasks():
         return TASK_ID
-    num_envs = int(config["runtime"]["num_envs_per_gpu"])
+    plan = derive_training_plan(config, world_size=world_size)
+    num_envs = plan.num_envs_per_gpu
     seed = int(config["runtime"]["seed"])
     contract = task_config(config)
     env_cfg = make_single_arm_insert_env_cfg(contract, num_envs=num_envs, seed=seed)

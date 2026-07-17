@@ -80,12 +80,13 @@ def _checkpoint_step(checkpoint: Path, params: dict[str, Any]) -> int:
     if not metadata_path.is_file():
         raise FileNotFoundError("MJLab run is missing run_metadata.json")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    return (
-        (iteration + 1)
-        * int(metadata["num_envs_per_gpu"])
-        * int(metadata["world_size"])
-        * int(metadata["num_steps_per_env"])
-    )
+    if "num_envs" in metadata:
+        num_envs = int(metadata["num_envs"])
+    else:
+        num_envs = int(metadata["num_envs_per_gpu"]) * int(
+            metadata["world_size"]
+        )
+    return (iteration + 1) * num_envs * int(metadata["num_steps_per_env"])
 
 
 def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:

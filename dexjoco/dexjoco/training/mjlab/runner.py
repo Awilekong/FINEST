@@ -325,7 +325,13 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         metadata = {
             "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
             "training_recipe_version": TRAINING_RECIPE_VERSION,
+            "gpu_ids": list(self.forcebench_config["runtime"]["gpu_ids"]),
             "world_size": self.gpu_world_size,
+            "num_envs": int(
+                self.training_plan.get(
+                    "num_envs", self.env.num_envs * self.gpu_world_size
+                )
+            ),
             "num_envs_per_gpu": self.env.num_envs,
             "num_steps_per_env": int(self.cfg["num_steps_per_env"]),
             "target_iterations": self._target_iterations,
