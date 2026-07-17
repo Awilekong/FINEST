@@ -30,6 +30,10 @@ from dexjoco.training.mjlab.config import (
     resolved_config,
     wandb_product_config,
 )
+from dexjoco.training.mjlab.console import (
+    format_evaluation_summary,
+    format_training_summary,
+)
 from dexjoco.training.mjlab.env import (
     DIAGNOSTIC_METRIC_KEYS,
     FORCEBENCH_DIAGNOSTIC_METRICS_KEY,
@@ -70,6 +74,100 @@ def _config() -> dict:
     ):
         source = compose(config_name="train")
     return resolved_config(source, mode="train")
+
+
+def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
+    text = format_training_summary(
+        iteration=54,
+        total_iterations=611,
+        total_steps=1_769_472,
+        target_steps=20_000_000,
+        session_elapsed_seconds=808.0,
+        eta_seconds=8_000.0,
+        fps=2_377,
+        collection_seconds=5.2,
+        learning_seconds=8.8,
+        success_rate=0.99,
+        episode_return=1_306.8,
+        episode_length=500.0,
+        episode_window=100,
+        losses={
+            "approx_kl": 0.00873,
+            "clip_fraction": 0.1179,
+            "explained_variance": 0.9798,
+            "value": 0.00255,
+            "surrogate": -0.0104,
+            "gradient_norm": 25.7,
+        },
+        learning_rate=1.975e-5,
+        action_std=0.953,
+        desired_kl=0.008,
+        diagnostics={},
+        color=False,
+    )
+
+    assert "[TASK]    SUCCESS 99.0% | raw return 1306.80" in text
+    assert "[OPT]     KL 0.00873/0.00800" in text
+    assert "[VALUE]   explained 98.0%" in text
+    assert "[PERF]    2,377 steps/s" in text
+    assert "[PHYSICS] OK | invalid 0 | emergency 0 | peer truncations 0" in text
+    assert "Mean reward" not in text
+    assert "reward_xy" not in text
+    assert "Mean loss loss" not in text
+
+
+def test_terminal_training_summary_surfaces_physics_reason() -> None:
+    text = format_training_summary(
+        iteration=1,
+        total_iterations=1,
+        total_steps=32_768,
+        target_steps=32_768,
+        session_elapsed_seconds=10.0,
+        eta_seconds=0.0,
+        fps=3_000,
+        collection_seconds=4.0,
+        learning_seconds=6.0,
+        success_rate=None,
+        episode_return=None,
+        episode_length=None,
+        episode_window=0,
+        losses={},
+        learning_rate=1.0e-4,
+        action_std=1.0,
+        desired_kl=0.008,
+        diagnostics={
+            "actual_invalid_envs": 1.0,
+            "batch_emergency_resets": 1.0,
+            "peer_truncations": 255.0,
+            "invalid_qacc_limit": 1.0,
+        },
+        color=False,
+    )
+
+    assert "waiting for the first completed episode" in text
+    assert "[PHYSICS] WARNING | invalid 1 | emergency 1 | peer truncations 255" in text
+    assert "reason qacc_limit=1" in text
+
+
+def test_terminal_evaluation_summary_highlights_fixed_gpu_result() -> None:
+    text = format_evaluation_summary(
+        {
+            "success_rate": 0.97265625,
+            "successes": 249,
+            "episodes": 256,
+            "invalid_physics_episodes": 0,
+            "mean_episode_return": 1_280.5,
+            "mean_episode_length": 500.0,
+            "elapsed_seconds": 31.2,
+        },
+        promoted=True,
+        color=False,
+    )
+
+    assert text == (
+        "[EVAL]    SUCCESS 97.27% (249/256) | invalid 0/256 | "
+        "return 1280.50 | length 500.0 | 31.2s | BEST UPDATED"
+    )
 
 
 def test_gpu_episode_summary_reports_exact_counts() -> None:

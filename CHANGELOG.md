@@ -42,6 +42,9 @@
   作为失败 episode 覆盖最近 100 回合，真实 invalid world 仍记录为失败；新增 actual invalid、
   batch emergency、peer truncation 和八类 invalid reason 指标，日志合同升级为
   `synchronized_episode_v2`。
+- MJLab 终端日志改为紧凑的任务级摘要：突出真实终局成功率和固定 GPU 评估，明确显示 raw
+  episode return、KL/clip/LR、价值拟合、全局吞吐及物理异常；完整 reward 与诊断指标仍写入
+  W&B，不再在终端混入归一化 reward 和容易误读的逐项 loss 文案。
 - 历史 4×A100、256 env/GPU recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375%
   均值且零 invalid physics；该结果证明物理稳定性和终点可达性，但随后被中期曲线证明样本效率
   不足，现仅作为废弃配方的对照证据。

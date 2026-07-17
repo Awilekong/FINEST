@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 from collections import deque
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ import yaml
 from mjlab.rl import MjlabOnPolicyRunner
 
 from dexjoco.training.mjlab.config import (
+    DESIRED_KL,
     EVAL_DEVICE,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
@@ -28,6 +31,10 @@ from dexjoco.training.mjlab.config import (
     VIDEO_WIDTH,
     WANDB_LOGGING_CONTRACT_VERSION,
     config_fingerprint,
+)
+from dexjoco.training.mjlab.console import (
+    format_evaluation_summary,
+    format_training_summary,
 )
 from dexjoco.training.mjlab.env import (
     DIAGNOSTIC_METRIC_KEYS,
@@ -49,6 +56,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         log_dir: str | None = None,
         device: str = "cpu",
     ) -> None:
+        self._session_started_at = time.monotonic()
         extension = train_cfg.get("forcebench") or {}
         self.forcebench_config = dict(extension.get("config") or {})
         self.training_plan = dict(extension.get("training_plan") or {})
@@ -302,6 +310,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     self._terminal_successes.append(float(success))
 
             count = float(totals[-1].item())
+            diagnostic_totals = {
+                key: float(value.item())
+                for key, value in zip(
+                    DIAGNOSTIC_METRIC_KEYS,
+                    self._diagnostic_metric_sums,
+                    strict=True,
+                )
+            }
             if self.logger.writer is not None and count > 0.0:
                 self.logger.ep_extras.append(
                     {
@@ -344,7 +360,101 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     }
                 )
             try:
-                return log_iteration(*args, **kwargs)
+                required = {
+                    "it",
+                    "start_it",
+                    "total_it",
+                    "collect_time",
+                    "learn_time",
+                    "loss_dict",
+                    "learning_rate",
+                    "action_std",
+                }
+                print_summary = (
+                    self.gpu_global_rank == 0
+                    and self.logger.writer is not None
+                    and required.issubset(kwargs)
+                )
+                if not print_summary:
+                    return log_iteration(*args, **kwargs)
+
+                logger_kwargs = dict(kwargs)
+                logger_kwargs["print_minimal"] = True
+                # RSL-RL still owns scalar persistence and timing state. Hide
+                # only its verbose console block, then print a stable task-level
+                # summary below.
+                with redirect_stdout(StringIO()):
+                    result = log_iteration(*args, **logger_kwargs)
+
+                iteration = int(kwargs["it"]) + 1
+                start_iteration = int(kwargs["start_it"])
+                total_iterations = int(kwargs["total_it"])
+                completed_in_session = max(1, iteration - start_iteration)
+                remaining_iterations = max(0, total_iterations - iteration)
+                elapsed = time.monotonic() - self._session_started_at
+                eta = elapsed / completed_in_session * remaining_iterations
+                collect_time = float(kwargs["collect_time"])
+                learn_time = float(kwargs["learn_time"])
+                collection_size = self._global_step(1)
+                fps = int(collection_size / (collect_time + learn_time))
+                losses = {
+                    str(key): float(value)
+                    for key, value in kwargs["loss_dict"].items()
+                }
+                success_rate = (
+                    sum(self._terminal_successes) / len(self._terminal_successes)
+                    if self._terminal_successes
+                    else None
+                )
+                episode_return = (
+                    sum(self._recent_episode_returns)
+                    / len(self._recent_episode_returns)
+                    if self._recent_episode_returns
+                    else None
+                )
+                episode_length = (
+                    sum(self._recent_episode_lengths)
+                    / len(self._recent_episode_lengths)
+                    if self._recent_episode_lengths
+                    else None
+                )
+                action_std = kwargs["action_std"]
+                mean_action_std = float(
+                    action_std.mean().item()
+                    if hasattr(action_std, "mean")
+                    else action_std
+                )
+                target_steps = int(
+                    self.training_plan.get(
+                        "target_timesteps",
+                        self.forcebench_config["training"]["total_timesteps"],
+                    )
+                )
+                print(
+                    format_training_summary(
+                        iteration=iteration,
+                        total_iterations=total_iterations,
+                        total_steps=self._global_step(iteration),
+                        target_steps=target_steps,
+                        session_elapsed_seconds=elapsed,
+                        eta_seconds=eta,
+                        fps=fps,
+                        collection_seconds=collect_time,
+                        learning_seconds=learn_time,
+                        success_rate=success_rate,
+                        episode_return=episode_return,
+                        episode_length=episode_length,
+                        episode_window=len(self._terminal_successes),
+                        losses=losses,
+                        learning_rate=float(kwargs["learning_rate"]),
+                        action_std=mean_action_std,
+                        desired_kl=DESIRED_KL,
+                        diagnostics=diagnostic_totals,
+                        color="NO_COLOR" not in os.environ,
+                    ),
+                    flush=True,
+                )
+                return result
             finally:
                 self._rollout_metric_sums.zero_()
                 self._diagnostic_metric_sums.zero_()
@@ -490,10 +600,18 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         summary["iteration"] = iteration
         summary["global_step"] = global_step
         self._log_evaluation(summary, checkpoint_iteration)
-        self._promote_best(
+        promoted = self._promote_best(
             checkpoint,
             evaluation_dir / "summary.json",
             summary,
+        )
+        print(
+            format_evaluation_summary(
+                summary,
+                promoted=promoted,
+                color="NO_COLOR" not in os.environ,
+            ),
+            flush=True,
         )
         if bool(self.forcebench_config["video"]["enabled"]):
             self._run_video(checkpoint=checkpoint, iteration=iteration)
@@ -555,7 +673,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         command: list[str],
         output_dir: Path,
         device: str,
-    ) -> None:
+    ) -> float:
         output_dir.mkdir(parents=True, exist_ok=True)
         log_path = output_dir / f"{label}.log"
         start = time.perf_counter()
@@ -574,10 +692,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
             )
             raise RuntimeError(f"{label} failed: {log_path}\n{tail}")
-        print(
-            f"[{label}] elapsed_sec={time.perf_counter() - start:.2f} output={output_dir}",
-            flush=True,
-        )
+        return time.perf_counter() - start
 
     def _run_evaluator(
         self,
@@ -595,6 +710,11 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             f"evaluation.episodes={TRAIN_EVAL_EPISODES}",
             f"hydra.run.dir={output_dir / 'hydra'}",
         ]
+        print(
+            f"[EVAL]    running {TRAIN_EVAL_EPISODES} GPU episodes for "
+            f"{checkpoint.name} ...",
+            flush=True,
+        )
         self._run_tool(
             label="gpu-eval",
             command=command,
@@ -621,11 +741,15 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             f"hydra.run.dir={output_dir / 'hydra'}",
         ]
         try:
-            self._run_tool(
+            elapsed = self._run_tool(
                 label="gpu-video",
                 command=command,
                 output_dir=output_dir,
                 device=VIDEO_DEVICE,
+            )
+            print(
+                f"[VIDEO]   front+wrist saved | {elapsed:.1f}s | {output_dir}",
+                flush=True,
             )
         except RuntimeError as exc:
             print(f"[gpu-video] non-fatal failure: {exc}", flush=True)
