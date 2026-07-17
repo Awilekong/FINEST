@@ -427,6 +427,20 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     "Cannot resume MJLab training after changing the task, agent, "
                     "environment count, or GPU world size"
                 )
+            if (
+                previous.get("wandb_logging_contract_version")
+                != WANDB_LOGGING_CONTRACT_VERSION
+            ):
+                # The writer has already selected a fresh W&B run for the new
+                # metric semantics. Persist the migration so later resumes
+                # continue that run instead of creating another one.
+                previous["wandb_logging_contract_version"] = (
+                    WANDB_LOGGING_CONTRACT_VERSION
+                )
+                metadata_path.write_text(
+                    json.dumps(previous, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
         else:
             metadata_path.write_text(
                 json.dumps(metadata, indent=2, sort_keys=True) + "\n",
