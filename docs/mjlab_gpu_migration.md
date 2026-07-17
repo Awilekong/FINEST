@@ -195,6 +195,12 @@ trajectories，不属于已完成任务 episode，因此不会进入最近 100 �
 计数，避免把单个物理异常放大成策略成功率从 1 跳到 0。该语义使用独立日志合同版本，旧 run
 续训时不会把两种口径写进同一个 W&B run。
 
+终端每次真实 PPO update 只打印一组稳定摘要：`TASK` 是最近 100 个真实完成 episode 的终局
+成功率、原始回报和长度，`OPT`/`VALUE` 是本次优化质量，`PERF` 是所有训练 rank 合计吞吐，
+`PHYSICS` 是本次 rollout 的真实 invalid、同步 emergency reset、健康 peer truncation 和具体
+invalid reason。归一化训练 reward、全部 reward 分项和完整诊断仍保存在 W&B，但不再铺满终端。
+周期 GPU 评估结束后会单独突出固定种子成功率、invalid 数和 best checkpoint 是否更新。
+
 ## GPU 评估与视频
 
 训练期评估调度按总预算比例定义，而不是固定 iteration 或固定 step 间隔。
