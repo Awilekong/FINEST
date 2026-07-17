@@ -28,22 +28,6 @@ from dexjoco.training.mjlab.math import (
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
-_INTEGRATION_STATE_FIELDS = (
-    "time",
-    "qpos",
-    "qvel",
-    "act",
-    "history",
-    "qacc_warmstart",
-    "ctrl",
-    "qfrc_applied",
-    "xfrc_applied",
-    "eq_active",
-    "mocap_pos",
-    "mocap_quat",
-    "userdata",
-    "plugin_state",
-)
 
 
 def _plain(value: Any) -> Any:
@@ -399,7 +383,11 @@ class SingleArmInsertState:
         self.invalid_reason_code = torch.zeros(
             self.num_envs, device=self.device, dtype=torch.int64
         )
+        self._invalid_physics_mask = torch.zeros(
+            self.num_envs, device=self.device, dtype=torch.bool
+        )
         self._prepared_step = -1
+        self._invalid_physics_step = -1
         self._noise_step = -1
         self.reward_components: dict[str, torch.Tensor] = {}
         noise_dims = cpu_spec._RL_OBSERVATION_NOISE_DIMS
@@ -513,47 +501,27 @@ class SingleArmInsertState:
         self.gpu_model.body_inertia[env_ids, self.socket_body_id] *= socket_scale[:, None]
         self.env.sim.recompute_constants(RecomputeLevel.set_const)
 
-    def _capture_integration_state(
-        self, env_ids: torch.Tensor
-    ) -> dict[str, torch.Tensor]:
-        """Capture the MuJoCo integration state for worlds that must not advance."""
-        captured: dict[str, torch.Tensor] = {}
-        for field in _INTEGRATION_STATE_FIELDS:
-            value = getattr(self.data, field, None)
-            if value is not None and hasattr(value, "__getitem__"):
-                captured[field] = value[env_ids].clone()
-        return captured
-
-    def _restore_integration_state(
-        self,
-        env_ids: torch.Tensor,
-        captured: Mapping[str, torch.Tensor],
-    ) -> None:
-        for field, value in captured.items():
-            getattr(self.data, field)[env_ids] = value
-
     def _settle_grasp(self, env_ids: torch.Tensor) -> None:
-        """Settle reset worlds without advancing the other parallel worlds."""
-        active_mask = torch.ones(
-            self.num_envs, device=self.device, dtype=torch.bool
-        )
-        active_mask[env_ids] = False
-        active_env_ids = active_mask.nonzero(as_tuple=False).squeeze(-1)
-        active_state = self._capture_integration_state(active_env_ids)
-        active_arm_tau = self.last_arm_tau[active_env_ids].clone()
-
+        """Settle a synchronized rank-local reset using global simulation steps."""
+        if len(env_ids) != self.num_envs:
+            raise RuntimeError("Grasp settlement requires a full rank-local reset")
         settle_steps = max(1, int(0.25 / self.env.physics_dt))
         for _ in range(settle_steps):
             self.apply_control(reset_controller=True)
             self.env.sim.step()
-
-        if len(active_env_ids):
-            self._restore_integration_state(active_env_ids, active_state)
-            self.last_arm_tau[active_env_ids] = active_arm_tau
         self.env.sim.forward()
 
     def reset(self, env_ids: torch.Tensor) -> None:
         env_ids = env_ids.to(device=self.device, dtype=torch.long)
+        expected = torch.arange(
+            self.num_envs, device=self.device, dtype=torch.long
+        )
+        if len(env_ids) != self.num_envs or not torch.equal(
+            torch.sort(env_ids).values, expected
+        ):
+            raise RuntimeError(
+                "Single-arm task reset requires every rank-local environment"
+            )
         socket_yaw = self._set_model_values(env_ids)
         self.socket_yaw[env_ids] = socket_yaw
         self.env.sim.recompute_constants(RecomputeLevel.set_const)
@@ -651,6 +619,7 @@ class SingleArmInsertState:
         self.processed_wrist_wrench[env_ids] = 0.0
         self.invalid_reason_code[env_ids] = 0
         self._prepared_step = -1
+        self._invalid_physics_step = -1
         self._noise_step = -1
 
     def _ik(
@@ -1133,9 +1102,14 @@ class SingleArmInsertState:
         return output
 
     def invalid_physics(self) -> torch.Tensor:
+        step = int(self.env.common_step_counter)
+        if self._invalid_physics_step == step:
+            return self._invalid_physics_mask
         if str(self.cfg["safety_profile"]) == "current":
             self.invalid_reason_code[:] = 0
-            return torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+            self._invalid_physics_mask[:] = False
+            self._invalid_physics_step = step
+            return self._invalid_physics_mask
         self.prepare_post_step()
         code = torch.zeros(self.num_envs, device=self.device, dtype=torch.int64)
         state_finite = (
@@ -1170,4 +1144,6 @@ class SingleArmInsertState:
             code,
         )
         self.invalid_reason_code[:] = code
-        return code != 0
+        self._invalid_physics_mask[:] = code != 0
+        self._invalid_physics_step = step
+        return self._invalid_physics_mask

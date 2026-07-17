@@ -160,3 +160,65 @@ def test_terminal_value_uses_matching_recurrent_hidden_states() -> None:
             strict=True,
         )
     )
+
+
+def test_emergency_reset_bootstraps_only_healthy_timeout_peers() -> None:
+    class Model:
+        def update_normalization(self, observations) -> None:
+            del observations
+
+        def reset(self, dones) -> None:
+            self.last_dones = dones.clone()
+
+    class Transition:
+        def clear(self) -> None:
+            pass
+
+    class Storage:
+        def add_transition(self, transition) -> None:
+            self.rewards = transition.rewards.clone()
+            self.dones = transition.dones.clone()
+
+    algorithm = object.__new__(ForceBenchPPO)
+    algorithm.actor = Model()
+    algorithm.critic = Model()
+    algorithm.device = torch.device("cpu")
+    algorithm.rnd = None
+    algorithm.gamma = 0.9
+    algorithm.transition = Transition()
+    algorithm.storage = Storage()
+    captured: dict[str, torch.Tensor] = {}
+
+    def terminal_values(observations, env_ids):
+        captured["env_ids"] = env_ids.clone()
+        captured["observations"] = observations["critic"].clone()
+        return torch.tensor([10.0])
+
+    algorithm._terminal_values = terminal_values
+    observations = TensorDict(
+        {"critic": torch.zeros(2, 1), "actor": torch.zeros(2, 1)},
+        batch_size=[2],
+    )
+    terminal_observations = TensorDict(
+        {
+            "critic": torch.tensor([[100.0], [200.0]]),
+            "actor": torch.zeros(2, 1),
+        },
+        batch_size=[2],
+    )
+
+    algorithm.process_env_step(
+        observations,
+        torch.tensor([1.0, 2.0]),
+        torch.tensor([True, True]),
+        {
+            "time_outs": torch.tensor([False, True]),
+            "terminal_env_ids": torch.tensor([0, 1]),
+            "terminal_observation": terminal_observations,
+        },
+    )
+
+    assert captured["env_ids"].tolist() == [1]
+    assert captured["observations"].tolist() == [[200.0]]
+    assert algorithm.storage.rewards.tolist() == pytest.approx([1.0, 11.0])
+    assert algorithm.storage.dones.tolist() == [True, True]

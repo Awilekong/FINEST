@@ -165,35 +165,52 @@ def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     assert bool(torch.isfinite(rewards).all())
 
 
-def test_mjlab_partial_reset_settles_grasp_without_advancing_active_worlds(
-    gpu_env,
-) -> None:
+def test_mjlab_rejects_partial_reset(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    with pytest.raises(RuntimeError, match="every rank-local"):
+        gpu_env.reset(env_ids=torch.tensor([0, 2, 5], device=gpu_env.device))
+
+
+def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
     import torch
 
     gpu_env.reset()
     state = gpu_env.forcebench_state
-    reset_ids = torch.tensor([0, 2, 5], device=state.device)
-    active_ids = torch.tensor([1, 3, 4, 6, 7], device=state.device)
-    active_qpos = state.data.qpos[active_ids].clone()
-    active_qvel = state.data.qvel[active_ids].clone()
-    active_time = state.data.time[active_ids].clone()
+    invalid = torch.zeros(gpu_env.num_envs, device=gpu_env.device, dtype=torch.bool)
+    invalid[0] = True
+    original_invalid_physics = state.invalid_physics
+    state.invalid_physics = lambda: invalid
+    try:
+        _, _, terminated, truncated, extras = gpu_env.step(
+            torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
+        )
+    finally:
+        state.invalid_physics = original_invalid_physics
 
-    gpu_env.reset(env_ids=reset_ids)
+    assert terminated.tolist() == [True, False, False, False, False, False, False, False]
+    assert truncated.tolist() == [False, True, True, True, True, True, True, True]
+    assert extras["terminal_env_ids"].tolist() == list(range(gpu_env.num_envs))
+    assert extras["terminal_invalid_physics"].tolist() == invalid.tolist()
+    diagnostics = extras["forcebench_diagnostic_metrics"]
+    assert diagnostics["actual_invalid_envs"].item() == 1
+    assert diagnostics["batch_emergency_resets"].item() == 1
+    assert diagnostics["peer_truncations"].item() == gpu_env.num_envs - 1
+    assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
 
-    torch.testing.assert_close(state.data.qpos[active_ids], active_qpos)
-    torch.testing.assert_close(state.data.qvel[active_ids], active_qvel)
-    torch.testing.assert_close(state.data.time[active_ids], active_time)
-    peg_qacc = state.data.qacc[
-        reset_ids, state.peg_qvel_adr : state.peg_qvel_adr + 6
-    ].abs().amax(dim=-1)
-    assert float(peg_qacc.max()) < state.invalid_qacc_threshold
-    assert not bool(torch.any(state.invalid_physics()[reset_ids]))
 
-    _, _, _, truncated, extras = gpu_env.step(
-        torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
-    )
-    assert not bool(torch.any(truncated[reset_ids]))
-    assert "terminal_invalid_physics" not in extras
+def test_mjlab_stays_synchronized_across_repeated_horizons(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    actions = torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
+    for _ in range(3):
+        gpu_env.episode_length_buf[:] = gpu_env.max_episode_length - 1
+        _, _, terminated, truncated, _ = gpu_env.step(actions)
+        assert not bool(torch.any(terminated))
+        assert bool(torch.all(truncated))
+        assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
 
 
 def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:

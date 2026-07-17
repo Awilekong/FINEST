@@ -30,6 +30,8 @@ from dexjoco.training.mjlab.config import (
     config_fingerprint,
 )
 from dexjoco.training.mjlab.env import (
+    DIAGNOSTIC_METRIC_KEYS,
+    FORCEBENCH_DIAGNOSTIC_METRICS_KEY,
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
@@ -69,6 +71,11 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             dtype=torch.float64,
         )
         self._rollout_metric_count = 0
+        self._diagnostic_metric_sums = torch.zeros(
+            len(DIAGNOSTIC_METRIC_KEYS),
+            device=self.device,
+            dtype=torch.float64,
+        )
         self._episode_returns = torch.zeros(
             self.env.num_envs, device=self.device, dtype=torch.float64
         )
@@ -120,6 +127,18 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
                 self._rollout_metric_count += int(
                     values.shape[1]
+                )
+            diagnostic_metrics = extras.get(
+                FORCEBENCH_DIAGNOSTIC_METRICS_KEY, {}
+            )
+            if diagnostic_metrics:
+                self._diagnostic_metric_sums += torch.stack(
+                    [
+                        diagnostic_metrics[key].detach().to(
+                            device=self.device, dtype=torch.float64
+                        )
+                        for key in DIAGNOSTIC_METRIC_KEYS
+                    ]
                 )
 
             logger_extras = extras
@@ -185,6 +204,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             )
             if distributed:
                 torch.distributed.all_reduce(totals)
+                torch.distributed.all_reduce(self._diagnostic_metric_sums)
             local_records = (
                 torch.cat(self._iteration_episode_records)[-100:]
                 if self._iteration_episode_records
@@ -255,6 +275,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                             f"ForceBench_Rollout/{key}": totals[index] / count
                             for index, key in enumerate(REWARD_COMPONENT_KEYS)
                         },
+                        **{
+                            f"ForceBench_Rollout/{key}": value.clone()
+                            for key, value in zip(
+                                DIAGNOSTIC_METRIC_KEYS,
+                                self._diagnostic_metric_sums,
+                                strict=True,
+                            )
+                        },
                         **(
                             {
                                 "ForceBench_Rollout/ep_rew_mean": sum(
@@ -285,6 +313,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 return log_iteration(*args, **kwargs)
             finally:
                 self._rollout_metric_sums.zero_()
+                self._diagnostic_metric_sums.zero_()
                 self._rollout_metric_count = 0
                 self._rollout_step_index = 0
                 self._iteration_episode_records.clear()
