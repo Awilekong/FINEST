@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import shutil
@@ -292,6 +293,21 @@ def _save_resume_config(run_dir: Path, cfg, step: int) -> None:
         yaml.safe_dump(resolved_config(cfg), f, sort_keys=False)
 
 
+def fractional_evaluation_milestones(
+    *, total_timesteps: int, evaluations: int, start_timestep: int = 0
+) -> tuple[int, ...]:
+    """Return equal-budget evaluation targets, including the final timestep."""
+    if total_timesteps <= 0 or evaluations <= 0 or evaluations > total_timesteps:
+        raise ValueError(
+            "evaluations and total_timesteps must be positive, with evaluations "
+            "not exceeding total_timesteps"
+        )
+    return tuple(
+        int(start_timestep) + math.ceil(total_timesteps * index / evaluations)
+        for index in range(1, evaluations + 1)
+    )
+
+
 def train(cfg) -> Path:
     run_dir = Path(cfg.run.dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -395,12 +411,17 @@ def train(cfg) -> Path:
         if get_kl_adaptive_schedule(model.lr_schedule) is not None:
             callbacks.append(KLAdaptiveLearningRateCallback())
         if cfg.eval_video.enabled:
+            evaluation_count = int(cfg.eval_video.evaluations_per_training)
+            evaluation_start = int(model.num_timesteps)
             callbacks.append(
                 EvalVideoCallback(
                     run_dir=run_dir,
                     params_path=run_dir / "params.yaml",
-                    eval_freq_timesteps=int(cfg.eval_video.every_timesteps),
-                    max_evals=int(cfg.eval_video.max_evaluations),
+                    milestones=fractional_evaluation_milestones(
+                        total_timesteps=int(cfg.training.total_timesteps),
+                        evaluations=evaluation_count,
+                        start_timestep=evaluation_start,
+                    ),
                     episodes=int(cfg.eval_video.episodes),
                     max_steps=int(cfg.eval_video.max_steps),
                     cameras=tuple(cfg.eval_video.cameras),
@@ -524,8 +545,7 @@ class EvalVideoCallback(BaseCallback):
         *,
         run_dir: Path,
         params_path: Path,
-        eval_freq_timesteps: int,
-        max_evals: int,
+        milestones: Sequence[int],
         episodes: int,
         max_steps: int | None,
         cameras: Sequence[str],
@@ -539,8 +559,16 @@ class EvalVideoCallback(BaseCallback):
         super().__init__(verbose=verbose)
         self.run_dir = Path(run_dir)
         self.params_path = Path(params_path)
-        self.eval_freq_timesteps = max(1, int(eval_freq_timesteps))
-        self.max_evals = max(1, int(max_evals))
+        self.milestones = tuple(int(value) for value in milestones)
+        if not self.milestones or any(value <= 0 for value in self.milestones):
+            raise ValueError("evaluation milestones must be positive")
+        if any(
+            current <= previous
+            for previous, current in zip(
+                self.milestones, self.milestones[1:], strict=False
+            )
+        ):
+            raise ValueError("evaluation milestones must be strictly increasing")
         self.episodes = int(episodes)
         self.max_steps = max_steps
         self.cameras = tuple(cameras)
@@ -549,21 +577,23 @@ class EvalVideoCallback(BaseCallback):
         self.compare_random = bool(compare_random)
         self.overlay_enabled = bool(overlay_enabled)
         self.wandb_run = wandb_run
-        self._next_eval_timestep = self.eval_freq_timesteps
-        self._eval_index = 1
+        self._milestone_index = 0
 
     def _on_training_start(self) -> None:
         current = int(self.num_timesteps)
-        self._next_eval_timestep = (current // self.eval_freq_timesteps + 1) * self.eval_freq_timesteps
+        while (
+            self._milestone_index < len(self.milestones)
+            and self.milestones[self._milestone_index] <= current
+        ):
+            self._milestone_index += 1
 
     def _on_step(self) -> bool:
-        if self._eval_index > self.max_evals:
+        if self._milestone_index >= len(self.milestones):
             return True
-        if self.num_timesteps < self._next_eval_timestep:
+        if self.num_timesteps < self.milestones[self._milestone_index]:
             return True
         self._write_eval_video()
-        self._eval_index += 1
-        self._next_eval_timestep += self.eval_freq_timesteps
+        self._milestone_index += 1
         return True
 
     def _write_eval_video(self) -> None:
@@ -574,7 +604,8 @@ class EvalVideoCallback(BaseCallback):
         checkpoint_dir = eval_dir / "checkpoint"
         if self.verbose:
             print(
-                f"[eval-video] start step={self.num_timesteps} eval={self._eval_index}/{self.max_evals} "
+                f"[eval-video] start step={self.num_timesteps} "
+                f"eval={self._milestone_index + 1}/{len(self.milestones)} "
                 f"episodes={self.episodes} max_steps={self.max_steps} cameras={','.join(self.cameras)} "
                 f"output={eval_dir}",
                 flush=True,
@@ -592,7 +623,7 @@ class EvalVideoCallback(BaseCallback):
             max_steps=self.max_steps,
             compare_random=self.compare_random,
             cameras=self.cameras,
-            seed=self.seed + self._eval_index,
+            seed=self.seed + self._milestone_index + 1,
             device=self.device,
             overlay_enabled=self.overlay_enabled,
         )

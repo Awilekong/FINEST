@@ -1,0 +1,600 @@
+from __future__ import annotations
+
+# ruff: noqa: E402
+
+import json
+import os
+import sys
+from collections import deque
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+from hydra import compose, initialize_config_dir
+from hydra.core.hydra_config import HydraConfig
+from omegaconf import OmegaConf
+
+pytest.importorskip("mjlab")
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "dexjoco"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from dexjoco.training.mjlab.config import (
+    compatible_config_fingerprints,
+    config_fingerprint,
+    derive_training_plan,
+    resolved_config,
+    wandb_product_config,
+)
+from dexjoco.training.mjlab.env import (
+    FORCEBENCH_STEP_METRICS_KEY,
+    REWARD_COMPONENT_KEYS,
+)
+from dexjoco.training.mjlab.layout import (
+    checkpoints_dir,
+    latest_checkpoint,
+    run_dir_from_checkpoint,
+)
+from dexjoco.training.mjlab.normalization import Sb3VecNormalizeWrapper
+from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
+from dexjoco.training.mjlab.task import make_runner_cfg
+from dexjoco.training.mjlab.wandb_logging import (
+    ForceBenchWandbLogWriter,
+    compatible_resume_run_id,
+    cpu_metric_name,
+)
+from eval_single_arm_insert_mjlab import (
+    _checkpoint_step,
+    _episode_summary,
+    _reward_component_summary,
+    _resolve_checkpoint,
+)
+from render_single_arm_insert_mjlab import _resolve_camera_name
+from train_single_arm_insert_mjlab import (
+    _configure_logging,
+    _configure_run_logging,
+    _training_log_dir,
+)
+
+
+def _config() -> dict:
+    with initialize_config_dir(
+        version_base="1.3",
+        config_dir=str(ROOT / "configs" / "single_arm_insert_mjlab"),
+    ):
+        source = compose(config_name="train")
+    return resolved_config(source, mode="train")
+
+
+def test_gpu_episode_summary_reports_exact_counts() -> None:
+    summary = _episode_summary(
+        [
+            {
+                "return": 1.0,
+                "length": 10,
+                "success": True,
+                "invalid_physics": False,
+                "completed": True,
+            },
+            {
+                "return": 3.0,
+                "length": 20,
+                "success": False,
+                "invalid_physics": True,
+                "completed": True,
+            },
+        ]
+    )
+
+    assert summary["successes"] == 1
+    assert summary["success_rate"] == 0.5
+    assert summary["invalid_physics_rate"] == 0.5
+    assert summary["mean_episode_return"] == 2.0
+
+
+def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
+    rows = [
+        {
+            "length": 1,
+            **{key: 1.0 for key in REWARD_COMPONENT_KEYS},
+        },
+        {
+            "length": 3,
+            **{key: 3.0 for key in REWARD_COMPONENT_KEYS},
+        },
+    ]
+    summary = _reward_component_summary(rows)
+    assert summary == {
+        f"{key}_mean": 2.5 for key in REWARD_COMPONENT_KEYS
+    }
+
+
+def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.forcebench_config = {"evaluation": _config()["evaluation"]}
+    runner.env = type("Env", (), {"num_envs": 64})()
+    runner.cfg = {"num_steps_per_env": 128, "save_interval": 4}
+    runner.gpu_world_size = 4
+    runner._target_iterations = 916
+    runner.training_plan = {"target_timesteps": 30_000_000}
+    assert not runner._should_evaluate(0)
+    assert runner._should_evaluate(184)
+    assert runner._should_evaluate(364)
+    assert runner._should_evaluate(548)
+    assert runner._should_evaluate(732)
+    assert not runner._should_evaluate(915)
+
+
+def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner._run_dir = tmp_path
+    checkpoint_dir = checkpoints_dir(tmp_path)
+    checkpoint_dir.mkdir()
+    first = checkpoint_dir / "model_1.pt"
+    second = checkpoint_dir / "model_2.pt"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    summary_path = tmp_path / "summary.json"
+
+    first_summary = {"success_rate": 0.8, "mean_episode_return": 10.0}
+    assert runner._promote_best(first, summary_path, first_summary)
+    best = checkpoint_dir / "best_model.pt"
+    assert best.read_bytes() == b"first"
+    assert not best.is_symlink()
+
+    second_summary = {"success_rate": 0.7, "mean_episode_return": 20.0}
+    assert not runner._promote_best(second, summary_path, second_summary)
+    assert best.read_bytes() == b"first"
+
+
+def test_gpu_run_layout_uses_hydra_run_and_resolves_checkpoints(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_root = tmp_path / "single_arm_insert_mjlab"
+    run_dir = log_root / "test-run"
+    hydra_dir = run_dir / ".hydra"
+    hydra_dir.mkdir(parents=True)
+    for name in ("config.yaml", "hydra.yaml", "overrides.yaml"):
+        (hydra_dir / name).write_text(f"name: {name}\n", encoding="utf-8")
+
+    hydra_config = SimpleNamespace(
+        runtime=SimpleNamespace(output_dir=str(run_dir))
+    )
+    monkeypatch.setattr(HydraConfig, "get", staticmethod(lambda: hydra_config))
+    assert _training_log_dir(log_root) == run_dir.resolve()
+    assert sorted(path.name for path in (run_dir / ".hydra").iterdir()) == [
+        "config.yaml",
+        "hydra.yaml",
+        "overrides.yaml",
+    ]
+
+    checkpoint_dir = checkpoints_dir(run_dir)
+    checkpoint_dir.mkdir()
+    first = checkpoint_dir / "model_4.pt"
+    latest = checkpoint_dir / "model_12.pt"
+    first.touch()
+    latest.touch()
+    assert latest_checkpoint(run_dir) == latest
+    assert _resolve_checkpoint(run_dir, "model_4.pt") == first
+    assert run_dir_from_checkpoint(first) == run_dir.resolve()
+
+    best = checkpoint_dir / "best_model.pt"
+    best.write_bytes(b"best")
+    (run_dir / "best_gpu_eval.json").write_text(
+        json.dumps({"global_step": 1_572_864}), encoding="utf-8"
+    )
+    assert latest_checkpoint(run_dir) == best
+    assert _checkpoint_step(best, {}) == 1_572_864
+
+
+def test_runner_redirects_stock_rsl_checkpoint_to_product_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mjlab.rl import MjlabOnPolicyRunner
+
+    saved: dict[str, object] = {}
+
+    def fake_save(self, path, infos):
+        saved["path"] = Path(path)
+        saved["infos"] = infos
+
+    monkeypatch.setattr(MjlabOnPolicyRunner, "save", fake_save)
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner._run_dir = tmp_path.resolve()
+    runner.gpu_global_rank = 1
+    runner.env = type(
+        "Env",
+        (),
+        {"normalization_state_dict": lambda self: {"count": 1}},
+    )()
+    runner.save(str(tmp_path / "model_8.pt"))
+
+    assert saved["path"] == checkpoints_dir(tmp_path) / "model_8.pt"
+    assert saved["infos"] == {"vecnormalize": {"count": 1}}
+    assert checkpoints_dir(tmp_path).is_dir()
+
+
+def test_nested_checkpoint_resume_uses_run_root_and_custom_loader(
+    tmp_path: Path,
+) -> None:
+    config = _config()
+    run_dir = tmp_path / "source-run"
+    checkpoint = checkpoints_dir(run_dir) / "model_8.pt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.touch()
+    config["run"]["resume_checkpoint"] = str(checkpoint)
+
+    runner_cfg = make_runner_cfg(config, world_size=4, max_iterations=10)
+    assert runner_cfg.resume is False
+    assert runner_cfg.logger["resume_from"] == str(run_dir.resolve())
+
+
+def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
+    config = _config()
+    baseline = config_fingerprint(config, world_size=4)
+    assert baseline != config_fingerprint(config, world_size=2)
+    config["environment"]["reward"]["tacinsert"]["xy_dist_scale"] += 0.1
+    assert baseline != config_fingerprint(config, world_size=4)
+
+
+def test_pre_v3_fingerprints_are_not_resume_compatible() -> None:
+    config = _config()
+    unsafe_fingerprints = {
+        # v1 compatibility fingerprint.
+        "8c74a08b6c13250ab14f1a0072fc2babc51e3376b1cccf2a3aab02ff1fe37b0d",
+        # v2 four-GPU/256-env contract used by the collision-unsafe run.
+        "66b317feaea814e7ff5e0bb5d2f8c2da25c8305320cc8a90ca0371dac2824634",
+    }
+    compatible = compatible_config_fingerprints(config, world_size=4)
+    assert compatible == {config_fingerprint(config, world_size=4)}
+    assert unsafe_fingerprints.isdisjoint(compatible)
+
+
+def test_gpu_video_resolves_entity_prefixed_camera_aliases() -> None:
+    class Camera:
+        def __init__(self, name):
+            self.name = name
+
+    class Model:
+        names = ("task/front", "task/handcam_rgb")
+        ncam = len(names)
+
+        def camera(self, index):
+            return Camera(self.names[index])
+
+    class Simulation:
+        mj_model = Model()
+
+    class Environment:
+        sim = Simulation()
+
+    environment = Environment()
+    assert _resolve_camera_name(environment, "front") == "task/front"
+    assert _resolve_camera_name(environment, "wrist") == "task/handcam_rgb"
+
+
+def test_atomic_json_never_leaves_a_partial_target(tmp_path: Path) -> None:
+    path = tmp_path / "result.json"
+    ForceBenchOnPolicyRunner._atomic_json(path, {"success_rate": 0.9})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"success_rate": 0.9}
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_product_yaml_contains_only_public_runtime_decisions() -> None:
+    root = ROOT / "configs" / "single_arm_insert_mjlab"
+    train_source = OmegaConf.load(root / "train.yaml")
+    train_unresolved = OmegaConf.to_container(train_source, resolve=False)
+    environment = OmegaConf.to_container(
+        OmegaConf.load(root / "environment.yaml"), resolve=True
+    )["environment"]
+    train = OmegaConf.to_container(train_source, resolve=True)
+    evaluation = OmegaConf.to_container(
+        OmegaConf.load(root / "eval.yaml"), resolve=True
+    )
+
+    assert set(environment) == {"reset_randomization", "observation_noise"}
+    assert set(train["evaluation"]) == {
+        "enabled",
+        "evaluations_per_training",
+    }
+    assert train["evaluation"]["evaluations_per_training"] == 5
+    assert set(train["video"]) == {"enabled"}
+    assert train_unresolved["hydra"]["run"]["dir"] == (
+        "${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}"
+    )
+    assert "environment" not in evaluation
+    assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
+    assert set(evaluation["evaluation"]) == {"episodes"}
+    forbidden = {
+        "physics_profile",
+        "screening_episodes",
+        "acceptance_episodes",
+        "acceptance_trigger",
+        "acceptance_success_rate",
+        "require_zero_invalid",
+    }
+    serialized = json.dumps({"environment": environment, "train": train})
+    assert all(key not in serialized for key in forbidden)
+
+
+def test_training_outputs_are_rooted_in_the_current_project_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("WANDB_DIR", "/tmp/previous-wandb-dir")
+
+    _configure_logging(config)
+    run_dir = ROOT / "logs" / "single_arm_insert_mjlab" / "test-run"
+    _configure_run_logging(run_dir)
+
+    assert config["run"]["log_root"] == "logs"
+    assert Path(os.environ["WANDB_DIR"]) == run_dir
+
+
+def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert (
+        cpu_metric_name("ForceBench_Rollout/ep_rew_mean")
+        == "rollout/ep_rew_mean"
+    )
+    assert (
+        cpu_metric_name("ForceBench_Rollout/success")
+        == "rollout/success_rate"
+    )
+    assert (
+        cpu_metric_name("ForceBench_Rollout/reward_xy")
+        == "rollout/reward_xy_mean"
+    )
+    assert cpu_metric_name("Loss/approx_kl") == "train/approx_kl"
+    assert cpu_metric_name("EvalGPU/success_rate") == "eval/success_rate"
+    assert cpu_metric_name("Train/mean_reward/time") is None
+    assert cpu_metric_name("Perf/collection_time") is None
+    assert cpu_metric_name("Loss/gradient_norm") is None
+
+    class Run:
+        def __init__(self) -> None:
+            self.rows = []
+
+        def log(self, metrics, step) -> None:
+            self.rows.append((metrics, step))
+
+    writer = object.__new__(ForceBenchWandbLogWriter)
+    writer.global_steps_per_iteration = 131_072
+    writer.num_learning_epochs = 5
+    writer._started_at = 100.0
+    writer._run = Run()
+    writer._pending_step = None
+    writer._pending_metrics = {}
+    monkeypatch.setattr(
+        "dexjoco.training.mjlab.wandb_logging.time.monotonic",
+        lambda: 105.0,
+    )
+    writer.add_scalar("ForceBench_Rollout/ep_rew_mean", 12.5, 0)
+    writer.add_scalar("Loss/entropy", 3.0, 0)
+    writer.add_scalar("Loss/approx_kl", 0.008, 1)
+
+    assert writer._run.rows == [
+        (
+            {
+                "rollout/ep_rew_mean": 12.5,
+                "train/entropy_loss": -3.0,
+                "time/total_timesteps": 131_072,
+                "time/iterations": 1,
+                "time/time_elapsed": 5,
+                "train/n_updates": 5,
+            },
+            131_072,
+        )
+    ]
+    writer._flush()
+    assert writer._run.rows[-1] == (
+        {
+            "train/approx_kl": 0.008,
+            "time/total_timesteps": 262_144,
+            "time/iterations": 2,
+            "time/time_elapsed": 5,
+            "train/n_updates": 10,
+        },
+        262_144,
+    )
+
+
+def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
+    config = _config()
+    plan = derive_training_plan(config, world_size=4)
+    product = wandb_product_config(config, plan)
+
+    assert set(product) == {
+        "backend",
+        "logging_contract_version",
+        "experiment",
+        "run",
+        "training",
+        "algorithm",
+        "policy",
+        "normalization",
+        "checkpoint",
+        "environment",
+        "eval_video",
+        "wandb",
+    }
+    assert product["backend"] == "mjlab_gpu"
+    assert product["logging_contract_version"] == "cpu_aligned_v1"
+    assert product["training"]["recipe_version"] == "mjlab_rsl_ppo_v4"
+    assert product["training"]["num_envs"] == 256
+    assert product["algorithm"]["n_steps"] == 128
+    assert product["algorithm"]["batch_size"] == 2_048
+    assert product["algorithm"]["num_mini_batches"] == 16
+    assert product["algorithm"]["n_epochs"] == 5
+    assert product["algorithm"]["optimizer_steps_per_iteration"] == 80
+    assert product["algorithm"]["learning_rate"] == pytest.approx(3.0e-4)
+    assert product["algorithm"]["lr_schedule"]["max_learning_rate"] == pytest.approx(
+        3.0e-4
+    )
+    assert product["algorithm"]["lr_schedule"]["update_interval"] == "mini_batch"
+    assert product["policy"]["recurrent"]["hidden_size"] == 1024
+    assert "env_cfg" not in product
+    assert "train_cfg" not in product
+
+
+def test_gpu_wandb_resume_separates_legacy_metric_contract(tmp_path: Path) -> None:
+    (tmp_path / "wandb_run_id.txt").write_text("legacy-id\n", encoding="utf-8")
+    (tmp_path / "run_metadata.json").write_text(
+        json.dumps({"config_fingerprint": "unchanged"}),
+        encoding="utf-8",
+    )
+    assert (
+        compatible_resume_run_id(
+            tmp_path,
+            logging_contract_version="cpu_aligned_v1",
+        )
+        is None
+    )
+
+    (tmp_path / "run_metadata.json").write_text(
+        json.dumps(
+            {"wandb_logging_contract_version": "cpu_aligned_v1"}
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        compatible_resume_run_id(
+            tmp_path,
+            logging_contract_version="cpu_aligned_v1",
+        )
+        == "legacy-id"
+    )
+
+
+def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
+    captured: dict[str, object] = {}
+
+    def process_env_step(rewards, dones, extras, intrinsic_rewards=None):
+        captured["rewards"] = rewards
+        captured["extras"] = extras
+
+    logger = SimpleNamespace(
+        writer=object(),
+        ep_extras=[],
+        process_env_step=process_env_step,
+        log=lambda *args, **kwargs: captured.update(
+            logged=list(logger.ep_extras)
+        ),
+    )
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.logger = logger
+    runner.device = "cpu"
+    runner.gpu_global_rank = 0
+    runner.cfg = {"num_steps_per_env": 1}
+    runner._rollout_metric_sums = torch.zeros(
+        len(REWARD_COMPONENT_KEYS), dtype=torch.float64
+    )
+    runner._rollout_metric_count = 0
+    runner._episode_returns = torch.zeros(2, dtype=torch.float64)
+    runner._episode_lengths = torch.zeros(2, dtype=torch.int64)
+    runner._rollout_step_index = 0
+    runner._iteration_episode_records = []
+    runner._recent_episode_returns = deque(maxlen=100)
+    runner._recent_episode_lengths = deque(maxlen=100)
+    runner._terminal_successes = deque(maxlen=100)
+    runner._log_raw_environment_rewards()
+
+    step_metrics = {
+        key: torch.tensor([float(index), float(index + 2)])
+        for index, key in enumerate(REWARD_COMPONENT_KEYS)
+    }
+    logger.process_env_step(
+        torch.tensor([9.0, 9.0]),
+        torch.tensor([True, True]),
+        {
+            FORCEBENCH_STEP_METRICS_KEY: step_metrics,
+            "terminal_success": torch.tensor([True, False]),
+            Sb3VecNormalizeWrapper.RAW_REWARDS_KEY: torch.tensor([1.0, 2.0]),
+            "log": {
+                "Episode_Metrics/success": torch.tensor(0.25),
+                "unrelated": torch.tensor(3.0),
+            },
+        },
+    )
+    logger.log()
+
+    assert torch.equal(captured["rewards"], torch.tensor([1.0, 2.0]))
+    assert set(captured["extras"]["log"]) == {"unrelated"}
+    rollout = captured["logged"][-1]
+    assert float(rollout["ForceBench_Rollout/success"]) == 0.5
+    assert float(rollout["ForceBench_Rollout/ep_rew_mean"]) == 1.5
+    assert float(rollout["ForceBench_Rollout/ep_len_mean"]) == 1.0
+    assert float(rollout["ForceBench_Rollout/reward_xy"]) == 1.0
+    assert runner._rollout_metric_count == 0
+
+
+def test_mjlab_launcher_prioritizes_the_current_project_source() -> None:
+    expected = str(ROOT / "dexjoco")
+    assert os.environ["PYTHONPATH"].split(os.pathsep)[0] == expected
+
+
+def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
+    current = _config()
+    legacy = json.loads(json.dumps(current))
+    legacy["environment"].update(
+        {
+            "task_id": "bimanual_assembly_single",
+            "physics_profile": "soft_contact",
+            "cameras": ["front"],
+            "mjlab": {
+                "compatibility_profile": "soft_contact_mjlab_v1",
+                "unsupported_feature_policy": "calibrated",
+            },
+        }
+    )
+    legacy["evaluation"].update(
+        {
+            "screening_episodes": 256,
+            "acceptance_episodes": 1024,
+            "acceptance_trigger": 0.80,
+            "acceptance_success_rate": 0.835,
+            "require_zero_invalid": True,
+        }
+    )
+    canonical = resolved_config(legacy, mode="train", allow_legacy=True)
+
+    assert canonical == current
+
+
+def test_layer_norm_recurrent_model_preserves_batch_shape() -> None:
+    from dexjoco.training.mjlab.model import LayerNormRNNModel
+
+    assert issubclass(LayerNormRNNModel, torch.nn.Module)
+
+
+def test_recurrent_model_uses_sb3_orthogonal_mlp_gains() -> None:
+    from tensordict import TensorDict
+
+    from dexjoco.training.mjlab.model import LayerNormRNNModel
+
+    observations = TensorDict(
+        {"actor": torch.zeros(4, 3)}, batch_size=[4]
+    )
+    model = LayerNormRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        2,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        output_init_gain=0.01,
+    )
+    linear_layers = [
+        module for module in model.mlp if isinstance(module, torch.nn.Linear)
+    ]
+    assert linear_layers[0].weight.norm().item() == pytest.approx(12**0.5)
+    assert linear_layers[1].weight.norm().item() == pytest.approx(8**0.5)
+    assert linear_layers[-1].weight.norm().item() == pytest.approx(2**0.5 * 0.01)
+    assert all(torch.count_nonzero(layer.bias) == 0 for layer in linear_layers)

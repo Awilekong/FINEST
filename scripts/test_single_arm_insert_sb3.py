@@ -255,8 +255,7 @@ def test_train_eval_video_callback_writes_fractional_videos():
         with contextlib.redirect_stdout(stdout):
             cfg = _tiny_config(run_dir, total_timesteps=16)
             cfg.eval_video.enabled = True
-            cfg.eval_video.every_timesteps = 8
-            cfg.eval_video.max_evaluations = 2
+            cfg.eval_video.evaluations_per_training = 2
             cfg.eval_video.episodes = 1
             cfg.eval_video.max_steps = 2
             cfg.eval_video.cameras = ["front"]
@@ -264,7 +263,7 @@ def test_train_eval_video_callback_writes_fractional_videos():
             train(cfg)
 
         eval_dirs = sorted((run_dir / "eval_videos").glob("step_*"))
-        assert eval_dirs
+        assert len(eval_dirs) == 2
         assert any((path / "trained_front.mp4").is_file() for path in eval_dirs)
         assert any((path / "eval_metrics.csv").is_file() for path in eval_dirs)
         eval_log = stdout.getvalue()
@@ -273,7 +272,19 @@ def test_train_eval_video_callback_writes_fractional_videos():
         with (run_dir / "params.yaml").open("r", encoding="utf-8") as f:
             params = yaml.safe_load(f)
         assert params["eval_video"]["enabled"] is True
-        assert params["eval_video"]["max_evaluations"] == 2
+        assert params["eval_video"]["evaluations_per_training"] == 2
+
+
+def test_fractional_evaluation_milestones_always_include_five_equal_parts():
+    assert train_script.fractional_evaluation_milestones(
+        total_timesteps=30_000_000,
+        evaluations=5,
+    ) == (6_000_000, 12_000_000, 18_000_000, 24_000_000, 30_000_000)
+    assert train_script.fractional_evaluation_milestones(
+        total_timesteps=10,
+        evaluations=5,
+        start_timestep=8,
+    ) == (10, 12, 14, 16, 18)
 
 
 def test_recurrent_ppo_model_can_be_constructed():

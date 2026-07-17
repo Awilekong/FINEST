@@ -68,7 +68,9 @@ def test_evaluation_extracts_complete_nested_training_environment():
 
     assert environment["randomization"]["visual"]["enabled"] is False
     assert environment["randomization"]["dynamics"]["mass_scale_range"] == [0.75, 1.25]
-    assert environment["observation_noise"]["socket_position"]["episode_bias_std"] == [0.002, 0.002, 0.002]
+    socket_noise = environment["observation_noise"]["socket_position"]
+    assert socket_noise["episode_bias_std"] == [0.0, 0.0, 0.0]
+    assert socket_noise["step_noise_std"] == [0.004, 0.004, 0.004]
 
 
 def test_eval_hydra_config_forwards_yaml_options(monkeypatch, tmp_path):
@@ -103,7 +105,9 @@ def test_tiny_hydra_training_saves_resolved_config_without_legacy_event_files():
         assert (run_dir / "model.zip").is_file()
         assert (run_dir / "vecnormalize.pkl").is_file()
         params = OmegaConf.load(run_dir / "params.yaml")
-        assert params.environment.observation_noise.socket_position.episode_bias_std == [0.002, 0.002, 0.002]
+        socket_noise = params.environment.observation_noise.socket_position
+        assert socket_noise.episode_bias_std == [0.0, 0.0, 0.0]
+        assert socket_noise.step_noise_std == [0.004, 0.004, 0.004]
         assert params.wandb.mode == "disabled"
         assert not (run_dir / "tb").exists()
         assert not list(run_dir.rglob("events.out.tfevents.*"))
@@ -114,8 +118,7 @@ def test_yaml_periodic_eval_writes_local_video_and_metrics():
         run_dir = Path(tmpdir) / "run"
         cfg = _tiny_train_config(run_dir)
         cfg.eval_video.enabled = True
-        cfg.eval_video.every_timesteps = 8
-        cfg.eval_video.max_evaluations = 1
+        cfg.eval_video.evaluations_per_training = 1
         cfg.eval_video.episodes = 1
         cfg.eval_video.max_steps = 2
         cfg.eval_video.cameras = ["front"]

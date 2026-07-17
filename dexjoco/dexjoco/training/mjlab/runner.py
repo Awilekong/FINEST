@@ -1,0 +1,605 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import yaml
+from mjlab.rl import MjlabOnPolicyRunner
+
+from dexjoco.training.mjlab.config import (
+    EVAL_DEVICE,
+    MAX_ITERATIONS,
+    TRAIN_EVAL_EPISODES,
+    TRAINING_RECIPE_VERSION,
+    VIDEO_CAMERAS,
+    VIDEO_DEVICE,
+    VIDEO_HEIGHT,
+    VIDEO_WIDTH,
+    WANDB_LOGGING_CONTRACT_VERSION,
+    config_fingerprint,
+)
+from dexjoco.training.mjlab.env import (
+    FORCEBENCH_STEP_METRICS_KEY,
+    REWARD_COMPONENT_KEYS,
+)
+from dexjoco.training.mjlab.normalization import Sb3VecNormalizeWrapper
+from dexjoco.training.mjlab.layout import checkpoints_dir
+
+
+class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
+    """Task-calibrated RSL-RL runner with rank-zero evaluation and video hooks."""
+
+    def __init__(
+        self,
+        env,
+        train_cfg: dict[str, Any],
+        log_dir: str | None = None,
+        device: str = "cpu",
+    ) -> None:
+        extension = train_cfg.get("forcebench") or {}
+        self.forcebench_config = dict(extension.get("config") or {})
+        self.training_plan = dict(extension.get("training_plan") or {})
+        self._target_iterations = int(train_cfg.get("max_iterations", MAX_ITERATIONS))
+        env = Sb3VecNormalizeWrapper(
+            env,
+            norm_obs=True,
+            norm_reward=True,
+            clip_obs=5.0,
+            clip_reward=float("inf"),
+            gamma=0.995,
+            epsilon=1.0e-8,
+        )
+        super().__init__(env, train_cfg, log_dir, device)
+        self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
+        self._evaluated_checkpoints: set[Path] = set()
+        self._rollout_metric_sums = torch.zeros(
+            len(REWARD_COMPONENT_KEYS),
+            device=self.device,
+            dtype=torch.float64,
+        )
+        self._rollout_metric_count = 0
+        self._episode_returns = torch.zeros(
+            self.env.num_envs, device=self.device, dtype=torch.float64
+        )
+        self._episode_lengths = torch.zeros(
+            self.env.num_envs, device=self.device, dtype=torch.int64
+        )
+        self._rollout_step_index = 0
+        self._iteration_episode_records: list[torch.Tensor] = []
+        self._recent_episode_returns: deque[float] = deque(maxlen=100)
+        self._recent_episode_lengths: deque[int] = deque(maxlen=100)
+        self._terminal_successes: deque[float] = deque(maxlen=100)
+        self._protect_logger_rng()
+        self._log_raw_environment_rewards()
+        if self.gpu_global_rank == 0 and self._run_dir is not None:
+            self._initialize_run_metadata()
+        resume_checkpoint = self.forcebench_config.get("run", {}).get(
+            "resume_checkpoint"
+        )
+        if self._run_dir is not None and resume_checkpoint:
+            self.load(str(Path(str(resume_checkpoint)).expanduser().resolve()))
+
+    def load(
+        self,
+        path: str,
+        load_cfg: dict | None = None,
+        strict: bool = True,
+        map_location: str | None = None,
+    ) -> dict:
+        """Restore a checkpoint and continue after its completed iteration."""
+        infos = super().load(path, load_cfg, strict, map_location)
+        if not isinstance(infos, dict) or "vecnormalize" not in infos:
+            raise ValueError(
+                "MJLab checkpoint is missing the task-calibrated VecNormalize state"
+            )
+        self.env.load_normalization_state_dict(infos["vecnormalize"])
+        self.current_learning_iteration += 1
+        return infos
+
+    def _log_raw_environment_rewards(self) -> None:
+        process_env_step = self.logger.process_env_step
+        log_iteration = self.logger.log
+
+        def process_raw_reward(rewards, dones, extras, intrinsic_rewards=None):
+            step_metrics = extras.get(FORCEBENCH_STEP_METRICS_KEY, {})
+            if step_metrics:
+                values = torch.stack(
+                    [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
+                )
+                self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
+                self._rollout_metric_count += int(
+                    values.shape[1]
+                )
+
+            logger_extras = extras
+            episode_log = extras.get("log")
+            if episode_log:
+                logger_extras = dict(extras)
+                logger_extras["log"] = {
+                    key: value
+                    for key, value in episode_log.items()
+                    if not key.startswith(
+                        ("Episode_Metrics/", "Episode_Reward/")
+                    )
+                }
+            raw_rewards = extras.get(Sb3VecNormalizeWrapper.RAW_REWARDS_KEY, rewards)
+            self._episode_returns += raw_rewards.detach().to(torch.float64)
+            self._episode_lengths += 1
+            terminal_success = extras.get("terminal_success")
+            if terminal_success is not None:
+                done_mask = dones.detach().to(device=self.device, dtype=torch.bool)
+                returns = self._episode_returns[done_mask]
+                lengths = self._episode_lengths[done_mask]
+                successes = terminal_success.detach().to(
+                    device=self.device, dtype=torch.float64
+                )
+                if successes.shape[0] != returns.shape[0]:
+                    raise RuntimeError(
+                        "MJLab terminal_success does not match the completed episodes"
+                    )
+                env_ids = done_mask.nonzero(as_tuple=False).squeeze(-1)
+                self._iteration_episode_records.append(
+                    torch.stack(
+                        (
+                            torch.full_like(
+                                returns, float(self._rollout_step_index)
+                            ),
+                            env_ids.to(torch.float64),
+                            returns,
+                            lengths.to(torch.float64),
+                            successes,
+                        ),
+                        dim=-1,
+                    )
+                )
+                self._episode_returns[done_mask] = 0.0
+                self._episode_lengths[done_mask] = 0
+            process_env_step(raw_rewards, dones, logger_extras, intrinsic_rewards)
+            self._rollout_step_index += 1
+
+        def log_cpu_rollout_metrics(*args, **kwargs):
+            totals = torch.stack(
+                [
+                    *self._rollout_metric_sums,
+                    torch.tensor(
+                        float(self._rollout_metric_count),
+                        device=self.device,
+                        dtype=torch.float64,
+                    ),
+                ]
+            )
+            distributed = (
+                torch.distributed.is_available()
+                and torch.distributed.is_initialized()
+            )
+            if distributed:
+                torch.distributed.all_reduce(totals)
+            local_records = (
+                torch.cat(self._iteration_episode_records)[-100:]
+                if self._iteration_episode_records
+                else torch.empty((0, 5), device=self.device, dtype=torch.float64)
+            )
+            if distributed:
+                local_count = torch.tensor(
+                    local_records.shape[0], device=self.device, dtype=torch.int64
+                )
+                rank_counts = [
+                    torch.zeros_like(local_count)
+                    for _ in range(torch.distributed.get_world_size())
+                ]
+                torch.distributed.all_gather(rank_counts, local_count)
+                max_count = max(int(value.item()) for value in rank_counts)
+                if max_count > 0:
+                    padded = torch.zeros(
+                        (max_count, 5),
+                        device=self.device,
+                        dtype=torch.float64,
+                    )
+                    padded[: local_records.shape[0]] = local_records
+                    gathered_records = [
+                        torch.zeros_like(padded) for _ in rank_counts
+                    ]
+                    torch.distributed.all_gather(gathered_records, padded)
+                    rank_records = [
+                        values[: int(count.item())]
+                        for values, count in zip(
+                            gathered_records, rank_counts, strict=True
+                        )
+                    ]
+                else:
+                    rank_records = [local_records for _ in rank_counts]
+            else:
+                rank_records = [local_records]
+
+            if self.gpu_global_rank == 0:
+                ordered_records = [
+                    (step, rank, env_id, episode_return, episode_length, success)
+                    for rank, records in enumerate(rank_records)
+                    for (
+                        step,
+                        env_id,
+                        episode_return,
+                        episode_length,
+                        success,
+                    ) in records.cpu().tolist()
+                ]
+                ordered_records.sort(key=lambda record: record[:3])
+                for (
+                    _,
+                    _,
+                    _,
+                    episode_return,
+                    episode_length,
+                    success,
+                ) in ordered_records:
+                    self._recent_episode_returns.append(float(episode_return))
+                    self._recent_episode_lengths.append(int(episode_length))
+                    self._terminal_successes.append(float(success))
+
+            count = float(totals[-1].item())
+            if self.logger.writer is not None and count > 0.0:
+                self.logger.ep_extras.append(
+                    {
+                        **{
+                            f"ForceBench_Rollout/{key}": totals[index] / count
+                            for index, key in enumerate(REWARD_COMPONENT_KEYS)
+                        },
+                        **(
+                            {
+                                "ForceBench_Rollout/ep_rew_mean": sum(
+                                    self._recent_episode_returns
+                                )
+                                / len(self._recent_episode_returns),
+                                "ForceBench_Rollout/ep_len_mean": sum(
+                                    self._recent_episode_lengths
+                                )
+                                / len(self._recent_episode_lengths),
+                            }
+                            if self._recent_episode_returns
+                            else {}
+                        ),
+                        **(
+                            {
+                                "ForceBench_Rollout/success": (
+                                    sum(self._terminal_successes)
+                                    / len(self._terminal_successes)
+                                )
+                            }
+                            if self._terminal_successes
+                            else {}
+                        ),
+                    }
+                )
+            try:
+                return log_iteration(*args, **kwargs)
+            finally:
+                self._rollout_metric_sums.zero_()
+                self._rollout_metric_count = 0
+                self._rollout_step_index = 0
+                self._iteration_episode_records.clear()
+
+        self.logger.process_env_step = process_raw_reward
+        self.logger.log = log_cpu_rollout_metrics
+
+    def _protect_logger_rng(self) -> None:
+        initialize = self.logger.init_logging_writer
+
+        def stable_initialize() -> None:
+            python_state = random.getstate()
+            numpy_state = np.random.get_state()
+            torch_state = torch.random.get_rng_state()
+            cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []
+            initialize()
+            random.setstate(python_state)
+            np.random.set_state(numpy_state)
+            torch.random.set_rng_state(torch_state)
+            if cuda_states:
+                torch.cuda.set_rng_state_all(cuda_states)
+
+        self.logger.init_logging_writer = stable_initialize
+
+    def _initialize_run_metadata(self) -> None:
+        assert self._run_dir is not None
+        params_dir = self._run_dir / "params"
+        params_dir.mkdir(parents=True, exist_ok=True)
+        forcebench_path = params_dir / "forcebench.yaml"
+        if not forcebench_path.exists():
+            with forcebench_path.open("w", encoding="utf-8") as stream:
+                yaml.safe_dump(self.forcebench_config, stream, sort_keys=False)
+        metadata_path = self._run_dir / "run_metadata.json"
+        fingerprint = config_fingerprint(
+            self.forcebench_config,
+            world_size=self.gpu_world_size,
+        )
+        metadata = {
+            "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
+            "training_recipe_version": TRAINING_RECIPE_VERSION,
+            "world_size": self.gpu_world_size,
+            "num_envs_per_gpu": self.env.num_envs,
+            "num_steps_per_env": int(self.cfg["num_steps_per_env"]),
+            "target_iterations": self._target_iterations,
+            "target_timesteps": int(
+                self.training_plan.get(
+                    "target_timesteps",
+                    self._global_step(self._target_iterations),
+                )
+            ),
+            "scheduled_timesteps": self._global_step(self._target_iterations),
+            "global_batch_size": self._global_step(1),
+            "effective_minibatch_size": int(
+                self.training_plan.get("effective_minibatch_size", 0)
+            ),
+            "num_mini_batches": int(self.cfg["algorithm"]["num_mini_batches"]),
+            "num_learning_epochs": int(
+                self.cfg["algorithm"]["num_learning_epochs"]
+            ),
+            "optimizer_steps_per_iteration": int(
+                self.cfg["algorithm"]["num_mini_batches"]
+                * self.cfg["algorithm"]["num_learning_epochs"]
+            ),
+            "wandb_logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
+            "config_fingerprint": fingerprint,
+        }
+        if metadata_path.is_file():
+            previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if previous.get("config_fingerprint") != fingerprint:
+                raise ValueError(
+                    "Cannot resume MJLab training after changing the task, agent, "
+                    "environment count, or GPU world size"
+                )
+        else:
+            metadata_path.write_text(
+                json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
+    def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
+        del num_learning_iterations
+        remaining = max(0, self._target_iterations - self.current_learning_iteration)
+        if remaining == 0:
+            return
+        super().learn(
+            num_learning_iterations=remaining,
+            init_at_random_ep_len=init_at_random_ep_len,
+        )
+
+    def save(self, path: str, infos: dict | None = None) -> None:
+        infos = dict(infos or {})
+        infos["vecnormalize"] = self.env.normalization_state_dict()
+        requested = Path(path).expanduser().resolve()
+        if self._run_dir is not None and requested.parent == self._run_dir:
+            checkpoint_dir = checkpoints_dir(self._run_dir)
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            requested = checkpoint_dir / requested.name
+        super().save(str(requested), infos)
+        if self.gpu_global_rank != 0 or self._run_dir is None:
+            return
+        if not bool(self.forcebench_config["evaluation"]["enabled"]):
+            return
+        checkpoint = requested
+        if checkpoint in self._evaluated_checkpoints:
+            return
+        self._evaluated_checkpoints.add(checkpoint)
+        checkpoint_iteration = self.current_learning_iteration
+        iteration = checkpoint_iteration + 1
+        if (
+            not self._should_evaluate(checkpoint_iteration)
+            and iteration != self._target_iterations
+        ):
+            return
+        evaluation_dir = self._run_dir / "gpu_eval" / f"iteration_{iteration:05d}"
+        summary = self._run_evaluator(
+            checkpoint=checkpoint,
+            output_dir=evaluation_dir,
+        )
+        global_step = self._global_step(iteration)
+        summary["iteration"] = iteration
+        summary["global_step"] = global_step
+        self._log_evaluation(summary, checkpoint_iteration)
+        self._promote_best(
+            checkpoint,
+            evaluation_dir / "summary.json",
+            summary,
+        )
+        if bool(self.forcebench_config["video"]["enabled"]):
+            self._run_video(checkpoint=checkpoint, iteration=iteration)
+
+    def _should_evaluate(self, iteration: int) -> bool:
+        config = self.forcebench_config["evaluation"]
+        if not bool(config["enabled"]):
+            return False
+        rollout = self._global_step(1)
+        save_interval = int(self.cfg["save_interval"])
+
+        def checkpoint_index(step: int) -> int:
+            ideal_index = float(step) / float(rollout) - 1.0
+            return max(0, round(ideal_index / save_interval) * save_interval)
+
+        evaluations = int(config["evaluations_per_training"])
+        target_steps = self.training_plan.get("target_timesteps")
+        if target_steps is None:
+            target_steps = self.forcebench_config["training"]["total_timesteps"]
+        target_steps = int(target_steps)
+        # save() always evaluates the final checkpoint.  Schedule the preceding
+        # N-1 events at equal fractions of the requested training budget.
+        targets = [
+            math.ceil(target_steps * index / evaluations)
+            for index in range(1, evaluations)
+        ]
+        return iteration in {checkpoint_index(step) for step in targets}
+
+    def _global_step(self, iteration: int) -> int:
+        return (
+            int(iteration)
+            * int(self.env.num_envs)
+            * int(self.cfg["num_steps_per_env"])
+            * int(self.gpu_world_size)
+        )
+
+    def _tool_environment(self, device: str) -> dict[str, str]:
+        environment = os.environ.copy()
+        environment["MUJOCO_GL"] = "egl"
+        environment["HYDRA_FULL_ERROR"] = "1"
+        index = torch.device(device).index
+        environment["MUJOCO_EGL_DEVICE_ID"] = str(0 if index is None else index)
+        for key in (
+            "RANK",
+            "LOCAL_RANK",
+            "GROUP_RANK",
+            "LOCAL_WORLD_SIZE",
+            "WORLD_SIZE",
+            "MASTER_ADDR",
+            "MASTER_PORT",
+        ):
+            environment.pop(key, None)
+        return environment
+
+    def _run_tool(
+        self,
+        *,
+        label: str,
+        command: list[str],
+        output_dir: Path,
+        device: str,
+    ) -> None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        log_path = output_dir / f"{label}.log"
+        start = time.perf_counter()
+        with log_path.open("w", encoding="utf-8", buffering=1) as stream:
+            result = subprocess.run(
+                command,
+                cwd=Path(__file__).resolve().parents[4],
+                env=self._tool_environment(device),
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+        if result.returncode != 0:
+            tail = "\n".join(
+                log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+            )
+            raise RuntimeError(f"{label} failed: {log_path}\n{tail}")
+        print(
+            f"[{label}] elapsed_sec={time.perf_counter() - start:.2f} output={output_dir}",
+            flush=True,
+        )
+
+    def _run_evaluator(
+        self,
+        *,
+        checkpoint: Path,
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        assert self._run_dir is not None
+        command = [
+            sys.executable,
+            "scripts/eval_single_arm_insert_mjlab.py",
+            f"run.dir={self._run_dir}",
+            f"run.checkpoint={checkpoint}",
+            f"run.output_dir={output_dir}",
+            f"evaluation.episodes={TRAIN_EVAL_EPISODES}",
+            f"hydra.run.dir={output_dir / 'hydra'}",
+        ]
+        self._run_tool(
+            label="gpu-eval",
+            command=command,
+            output_dir=output_dir,
+            device=EVAL_DEVICE,
+        )
+        return json.loads(
+            (output_dir / "summary.json").read_text(encoding="utf-8")
+        )
+
+    def _run_video(self, *, checkpoint: Path, iteration: int) -> None:
+        assert self._run_dir is not None
+        output_dir = self._run_dir / "gpu_videos" / f"iteration_{iteration:05d}"
+        cameras = ",".join(VIDEO_CAMERAS)
+        command = [
+            sys.executable,
+            "scripts/render_single_arm_insert_mjlab.py",
+            f"run.dir={self._run_dir}",
+            f"run.checkpoint={checkpoint}",
+            f"run.output_dir={output_dir}",
+            f"video.cameras=[{cameras}]",
+            f"video.width={VIDEO_WIDTH}",
+            f"video.height={VIDEO_HEIGHT}",
+            f"hydra.run.dir={output_dir / 'hydra'}",
+        ]
+        try:
+            self._run_tool(
+                label="gpu-video",
+                command=command,
+                output_dir=output_dir,
+                device=VIDEO_DEVICE,
+            )
+        except RuntimeError as exc:
+            print(f"[gpu-video] non-fatal failure: {exc}", flush=True)
+
+    def _log_evaluation(self, summary: dict[str, Any], iteration: int) -> None:
+        writer = self.logger.writer
+        if writer is None:
+            return
+        for key in (
+            "success_rate",
+            "mean_episode_return",
+            "invalid_physics_rate",
+            *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
+        ):
+            writer.add_scalar(f"EvalGPU/{key}", float(summary[key]), iteration)
+
+    def _promote_best(
+        self,
+        checkpoint: Path,
+        summary_path: Path,
+        summary: dict[str, Any],
+    ) -> bool:
+        assert self._run_dir is not None
+        metadata_path = self._run_dir / "best_gpu_eval.json"
+        score = (float(summary["success_rate"]), float(summary["mean_episode_return"]))
+        if metadata_path.is_file():
+            previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+            previous_score = (
+                float(previous["success_rate"]),
+                float(previous["mean_episode_return"]),
+            )
+            if score <= previous_score:
+                return False
+        payload = {
+            **summary,
+            "checkpoint": str(checkpoint),
+            "summary": str(summary_path),
+        }
+        self._atomic_copy(
+            checkpoints_dir(self._run_dir) / "best_model.pt", checkpoint
+        )
+        self._atomic_json(metadata_path, payload)
+        return True
+
+    @staticmethod
+    def _atomic_copy(destination: Path, source: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.tmp")
+        temporary.unlink(missing_ok=True)
+        shutil.copy2(source, temporary)
+        os.replace(temporary, destination)
+
+    @staticmethod
+    def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
+        temporary = path.with_name(f".{path.name}.tmp")
+        temporary.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
