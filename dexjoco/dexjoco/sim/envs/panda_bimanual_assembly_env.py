@@ -17,6 +17,7 @@ from ..rendering import MujocoRenderer
 _HERE = Path(__file__).parent
 _BIMANUAL_XML_PATH = _HERE / "xmls" / "arena_insertjoco_bimanual.xml"
 _SINGLE_XML_PATH = _HERE / "xmls" / "arena_insertjoco_single.xml"
+_SINGLE_GEAR_XML_PATH = _HERE / "xmls" / "arena_insertjoco_single_gear.xml"
 
 _PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64)
 _GRIPPER_HOME_WIDTH = 0.08
@@ -230,6 +231,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
         config=None,
         hz=30,
         camera_keys: Tuple[str, ...] | None = None,
+        xml_path: Path | str | None = None,
     ):
         self.bimanual = bimanual
         self.hz = hz
@@ -238,7 +240,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._randomize_dynamics = randomize_dynamics
 
         super().__init__(
-            xml_path=_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH,
+            xml_path=xml_path or (_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH),
             seed=seed,
             control_dt=control_dt,
             physics_dt=physics_dt,
@@ -326,7 +328,9 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._peg_body_z0 = float(self._peg_init_pos[2])
         self._socket_body_z0 = float(self._socket_init_pos[2])
 
-        self._peg_geom_id = self._model.geom("industreal_round_peg_8mm_collision").id
+        # The peg (medium gear) collides through many per-tooth/hub mesh geoms, so
+        # match its contacts by body rather than by a single geom id.
+        self._peg_geom_ids = frozenset(self._geom_ids_for_bodies({self._peg_body_id}))
         self._socket_bottom_geom_id = self._model.geom(
             "industreal_tray_insert_round_peg_8mm_bottom_contact"
         ).id
@@ -735,8 +739,8 @@ class _PandaAssemblyBase(MujocoGymEnv):
             g1 = int(c.geom1)
             g2 = int(c.geom2)
             if (
-                (g1 == self._peg_geom_id and g2 == self._socket_bottom_geom_id)
-                or (g2 == self._peg_geom_id and g1 == self._socket_bottom_geom_id)
+                (g1 in self._peg_geom_ids and g2 == self._socket_bottom_geom_id)
+                or (g2 in self._peg_geom_ids and g1 == self._socket_bottom_geom_id)
             ):
                 contact_count += 1
 
@@ -990,7 +994,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             self._model.body("right_finger").id,
         }
         profile_geom_ids = {
-            int(self._peg_geom_id),
+            *self._peg_geom_ids,
             int(self._socket_bottom_geom_id),
             *[int(gid) for gid in self._socket_wall_geom_ids],
             *self._geom_ids_for_bodies(self._finger_body_ids),
@@ -1880,6 +1884,63 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         socket_quat = self._body_rot(self._socket_body_id).as_quat(scalar_first=True)
         self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, socket_root, socket_quat)
         self._peg_ori_pose = np.concatenate([socket_root, socket_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
+
+
+class PandaSingleGearAssemblyRLEnv(PandaSingleAssemblyRLEnv):
+    """Single-arm gear assembly variant using the Factory GearMesh assets."""
+
+    _GEAR_GRASP_LOCAL = np.asarray([0.0, 0.0, 0.012], dtype=np.float64)
+    _GEAR_STAGING_POS = np.asarray([0.02, -0.21, 0.935], dtype=np.float64)
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("xml_path", _SINGLE_GEAR_XML_PATH)
+        super().__init__(*args, **kwargs)
+
+    def _randomize_table_height(self) -> None:
+        self.delta_h = np.float64(0.0)
+        self._model.body_pos[self._table_body_id, 2] = self._table_z
+        for gid in self._table_leg_geom_ids:
+            self._model.geom_size[gid, 1] = self._table_leg_half_len0[gid]
+
+    def _randomize_socket_pose(self) -> float:
+        socket_pos = self._socket_init_pos.copy()
+        socket_quat = self._socket_init_quat.copy()
+        self._set_socket_pose(socket_pos, socket_quat)
+        self._socket_ori_pose = np.concatenate([socket_pos, socket_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
+        self._fixed_pos_obs_frame = self._fixed_tip_pos()
+        return 0.0
+
+    def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
+        self._set_seed(seed)
+        mujoco.mj_resetData(self._model, self._data)
+        self._configure_single_rl_physics()
+        self._randomize_table_height()
+        self._randomize_socket_pose()
+        self._fixed_pos_obs_noise = self._random.randn(3) * _RL_FIXED_POS_OBS_NOISE
+        self._reset_single_robot_pregrasp()
+
+        peg_quat = R.from_euler("z", 0.0).as_quat(scalar_first=True)
+        self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, self._GEAR_STAGING_POS, peg_quat)
+        self._peg_ori_pose = np.concatenate([self._GEAR_STAGING_POS, peg_quat]).astype(np.float64)
+        mujoco.mj_forward(self._model, self._data)
+
+        self.env_step = 0
+        self._actions[:] = 0.0
+        self._prev_actions[:] = 0.0
+        self._success_started = False
+        self._success_counter = 0
+        self._reset_velocity_buffers()
+        return self._compute_observation(), {"succeed": False}
+
+    def _set_peg_pose_from_grasp(self, grasp_pos: np.ndarray, yaw: float, pos_noise: np.ndarray | None = None) -> None:
+        peg_rot = R.from_euler("z", yaw)
+        peg_quat = peg_rot.as_quat(scalar_first=True)
+        noise = np.zeros((3,), dtype=np.float64) if pos_noise is None else np.asarray(pos_noise, dtype=np.float64)
+        peg_pos = np.asarray(grasp_pos, dtype=np.float64) + noise - peg_rot.apply(self._GEAR_GRASP_LOCAL)
+        self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, peg_pos, peg_quat)
+        self._peg_ori_pose = np.concatenate([peg_pos, peg_quat]).astype(np.float64)
         mujoco.mj_forward(self._model, self._data)
 
 
