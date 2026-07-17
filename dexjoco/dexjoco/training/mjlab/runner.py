@@ -158,30 +158,64 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             terminal_success = extras.get("terminal_success")
             if terminal_success is not None:
                 done_mask = dones.detach().to(device=self.device, dtype=torch.bool)
-                returns = self._episode_returns[done_mask]
-                lengths = self._episode_lengths[done_mask]
+                done_env_ids = done_mask.nonzero(as_tuple=False).squeeze(-1)
+                terminal_env_ids = extras.get("terminal_env_ids", done_env_ids)
+                terminal_env_ids = terminal_env_ids.detach().to(
+                    device=self.device, dtype=torch.long
+                )
                 successes = terminal_success.detach().to(
-                    device=self.device, dtype=torch.float64
+                    device=self.device, dtype=torch.bool
                 )
-                if successes.shape[0] != returns.shape[0]:
+                terminal_invalid = extras.get("terminal_invalid_physics")
+                if terminal_invalid is None:
+                    terminal_invalid = torch.zeros_like(successes)
+                else:
+                    terminal_invalid = terminal_invalid.detach().to(
+                        device=self.device, dtype=torch.bool
+                    )
+                if not (
+                    len(terminal_env_ids)
+                    == len(successes)
+                    == len(terminal_invalid)
+                    == len(done_env_ids)
+                ) or not torch.equal(
+                    torch.sort(terminal_env_ids).values, done_env_ids
+                ):
                     raise RuntimeError(
-                        "MJLab terminal_success does not match the completed episodes"
+                        "MJLab terminal records do not match the completed episodes"
                     )
-                env_ids = done_mask.nonzero(as_tuple=False).squeeze(-1)
-                self._iteration_episode_records.append(
-                    torch.stack(
-                        (
-                            torch.full_like(
-                                returns, float(self._rollout_step_index)
-                            ),
-                            env_ids.to(torch.float64),
-                            returns,
-                            lengths.to(torch.float64),
-                            successes,
-                        ),
-                        dim=-1,
-                    )
+                # A rank-local emergency reset truncates every healthy peer.
+                # Those censored trajectories are valid PPO timeouts, but they
+                # are not completed task episodes and must not replace the
+                # rolling success/return window. Keep only the truly invalid
+                # worlds, recorded as failures, from an emergency batch.
+                record_selector = (
+                    terminal_invalid
+                    if bool(torch.any(terminal_invalid))
+                    else torch.ones_like(terminal_invalid)
                 )
+                record_env_ids = terminal_env_ids[record_selector]
+                if len(record_env_ids):
+                    returns = self._episode_returns[record_env_ids]
+                    lengths = self._episode_lengths[record_env_ids]
+                    recorded_successes = successes[record_selector].to(
+                        torch.float64
+                    )
+                    recorded_successes[terminal_invalid[record_selector]] = 0.0
+                    self._iteration_episode_records.append(
+                        torch.stack(
+                            (
+                                torch.full_like(
+                                    returns, float(self._rollout_step_index)
+                                ),
+                                record_env_ids.to(torch.float64),
+                                returns,
+                                lengths.to(torch.float64),
+                                recorded_successes,
+                            ),
+                            dim=-1,
+                        )
+                    )
                 self._episode_returns[done_mask] = 0.0
                 self._episode_lengths[done_mask] = 0
             process_env_step(raw_rewards, dones, logger_extras, intrinsic_rewards)

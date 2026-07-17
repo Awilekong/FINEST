@@ -161,6 +161,7 @@ def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     assert extras["terminal_env_ids"].tolist() == list(range(8))
     assert extras["terminal_success"].shape == (8,)
     assert extras["terminal_invalid_physics"].shape == (8,)
+    assert extras["terminal_invalid_reason_code"].shape == (8,)
     assert all(torch.isfinite(value).all() for value in observations.values())
     assert bool(torch.isfinite(rewards).all())
 
@@ -181,7 +182,13 @@ def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
     invalid = torch.zeros(gpu_env.num_envs, device=gpu_env.device, dtype=torch.bool)
     invalid[0] = True
     original_invalid_physics = state.invalid_physics
-    state.invalid_physics = lambda: invalid
+
+    def invalid_qacc_limit():
+        state.invalid_reason_code[:] = 0
+        state.invalid_reason_code[0] = 4
+        return invalid
+
+    state.invalid_physics = invalid_qacc_limit
     try:
         _, _, terminated, truncated, extras = gpu_env.step(
             torch.zeros((gpu_env.num_envs, 6), device=gpu_env.device)
@@ -193,10 +200,12 @@ def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
     assert truncated.tolist() == [False, True, True, True, True, True, True, True]
     assert extras["terminal_env_ids"].tolist() == list(range(gpu_env.num_envs))
     assert extras["terminal_invalid_physics"].tolist() == invalid.tolist()
+    assert extras["terminal_invalid_reason_code"].tolist() == [4] + [0] * 7
     diagnostics = extras["forcebench_diagnostic_metrics"]
     assert diagnostics["actual_invalid_envs"].item() == 1
     assert diagnostics["batch_emergency_resets"].item() == 1
     assert diagnostics["peer_truncations"].item() == gpu_env.num_envs - 1
+    assert diagnostics["invalid_qacc_limit"].item() == 1
     assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
 
 

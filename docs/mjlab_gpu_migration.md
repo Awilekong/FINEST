@@ -188,6 +188,13 @@ W&B 使用与 CPU/SB3 相同的 product config 层级和指标命名。`rollout/
 不把一次真实 rollout 人工拆成更密的 W&B 点，也不重复或插值指标。比较曲线时统一使用
 `time/total_timesteps` 横轴，并以同 step 的 GPU eval 作为主成功率。
 
+同步 emergency reset 中，健康 peers 是为了保持 rank-local 仿真同步而被截断的 censored
+trajectories，不属于已完成任务 episode，因此不会进入最近 100 回合的 success/return/length
+窗口；真实 invalid worlds 仍以失败记录。W&B 同时记录 `rollout/actual_invalid_envs`、
+`rollout/batch_emergency_resets`、`rollout/peer_truncations` 和八类 `rollout/invalid_*` reason
+计数，避免把单个物理异常放大成策略成功率从 1 跳到 0。该语义使用独立日志合同版本，旧 run
+续训时不会把两种口径写进同一个 W&B run。
+
 ## GPU 评估与视频
 
 训练期评估调度按总预算比例定义，而不是固定 iteration 或固定 step 间隔。
