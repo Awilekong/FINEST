@@ -718,6 +718,26 @@ def test_mjlab_launcher_prioritizes_the_current_project_source() -> None:
     assert os.environ["PYTHONPATH"].split(os.pathsep)[0] == expected
 
 
+def test_mjlab_launcher_does_not_print_misleading_outer_environment() -> None:
+    launcher = (ROOT / "scripts" / "train_single_arm_insert_mjlab.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'echo "CUDA_VISIBLE_DEVICES=' not in launcher
+    assert 'echo "CONDA_ENV=' not in launcher
+
+
+def test_mjlab_git_snapshot_only_scans_the_product_repository() -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.logger = SimpleNamespace(
+        git_status_repos=["/installed/rsl_rl/__init__.py", "/installed/mjlab/train.py"]
+    )
+    runner._configure_git_snapshot_sources()
+
+    assert runner.logger.git_status_repos == [
+        str((ROOT / "dexjoco/dexjoco/training/mjlab/runner.py").resolve())
+    ]
+
+
 def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
     current = _config()
     legacy = json.loads(json.dumps(current))

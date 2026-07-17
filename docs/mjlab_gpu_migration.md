@@ -200,6 +200,9 @@ trajectories，不属于已完成任务 episode，因此不会进入最近 100 �
 `PHYSICS` 是本次 rollout 的真实 invalid、同步 emergency reset、健康 peer truncation 和具体
 invalid reason。归一化训练 reward、全部 reward 分项和完整诊断仍保存在 W&B，但不再铺满终端。
 周期 GPU 评估结束后会单独突出固定种子成功率、invalid 数和 best checkpoint 是否更新。
+启动时的 training plan 会打印 YAML 最终选择的 `gpu_ids`；外层 shell 是否已激活其他 Conda
+环境不会改变脚本通过 `conda run` 使用 `forcejoco-mjlab`。代码状态快照只记录当前产品 Git
+仓库，不扫描 Conda 中没有 Git 元数据的 RSL-RL/MJLab 安装目录。
 
 ## GPU 评估与视频
 

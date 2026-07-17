@@ -45,6 +45,9 @@
 - MJLab 终端日志改为紧凑的任务级摘要：突出真实终局成功率和固定 GPU 评估，明确显示 raw
   episode return、KL/clip/LR、价值拟合、全局吞吐及物理异常；完整 reward 与诊断指标仍写入
   W&B，不再在终端混入归一化 reward 和容易误读的逐项 loss 文案。
+- 清理 MJLab 启动噪声：training plan 直接报告 YAML 选择的 GPU，启动脚本不再打印可能误导的
+  外层 `CUDA_VISIBLE_DEVICES`/Conda 环境；Git 状态快照仅扫描当前产品仓库，不再探测无 `.git`
+  元数据的 Conda 依赖包。
 - 历史 4×A100、256 env/GPU recipe 在 3.2768M 步三种子严格 GPU 评估达到 83.59375%
   均值且零 invalid physics；该结果证明物理稳定性和终点可达性，但随后被中期曲线证明样本效率
   不足，现仅作为废弃配方的对照证据。

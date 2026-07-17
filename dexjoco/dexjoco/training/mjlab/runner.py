@@ -562,10 +562,19 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         remaining = max(0, self._target_iterations - self.current_learning_iteration)
         if remaining == 0:
             return
+        self._configure_git_snapshot_sources()
         super().learn(
             num_learning_iterations=remaining,
             init_at_random_ep_len=init_at_random_ep_len,
         )
+
+    def _configure_git_snapshot_sources(self) -> None:
+        """Limit RSL-RL's code snapshot to the checked-out product repository."""
+        # RSL-RL and MJLab register their installed package files as Git
+        # snapshot sources. Wheels/Conda packages have no .git directory, so
+        # keep the useful product repository snapshot and avoid two harmless
+        # but noisy "Could not find git repository" warnings.
+        self.logger.git_status_repos = [str(Path(__file__).resolve())]
 
     def save(self, path: str, infos: dict | None = None) -> None:
         infos = dict(infos or {})
