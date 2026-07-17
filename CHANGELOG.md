@@ -8,6 +8,8 @@
 
 ### 新增
 
+- 新增 `gear_assembly_single` 单臂齿轮装配任务，复用 Franka Panda 单臂机械臂与现有
+  CPU/SB3 训练脚本，增加对应 Hydra 配置入口（`configs/gear_assembly_single/`）。
 - 增加独立的单臂插孔 MJLab/MuJoCo Warp GPU 训练栈、完整 PPO 容量探测和 MJLab Conda 环境。
 - 增加 MJLab checkpoint 的 GPU 批量评估、最佳模型提升和 GPU 前视/腕视视频。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。

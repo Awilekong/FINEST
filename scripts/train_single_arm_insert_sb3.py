@@ -71,7 +71,12 @@ def _make_single_env(
     policy_config=None,
 ):
     def _init():
-        config = CONFIG_MAPPING["bimanual_assembly_single"]()
+        task_id = (
+            environment_config["task_id"]
+            if environment_config is not None
+            else "bimanual_assembly_single"
+        )
+        config = CONFIG_MAPPING[task_id]()
         environment_kwargs = {}
         if environment_config is not None:
             environment_kwargs = {
