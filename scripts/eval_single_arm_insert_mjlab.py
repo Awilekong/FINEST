@@ -31,12 +31,28 @@ from dexjoco.training.mjlab.env import (
     REWARD_COMPONENT_KEYS,
     make_single_arm_insert_env_cfg,
 )
+from dexjoco.training.mjlab.state import (
+    CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
+    CONNECTOR_STRICT_YAW_TOLERANCE_RAD,
+)
 from dexjoco.training.mjlab.inference import MjlabInferencePolicy
 from dexjoco.training.mjlab.layout import (
     checkpoints_dir,
     latest_checkpoint,
     run_dir_from_checkpoint,
 )
+
+
+TERMINAL_DIAGNOSTIC_KEYS = {
+    "root_xy_m": "terminal_root_to_socket_xy_m",
+    "root_z_m": "terminal_root_to_socket_z_m",
+    "tip_xy_m": "terminal_tip_to_socket_xy_m",
+    "tip_z_m": "terminal_tip_to_socket_z_m",
+    "yaw_error_rad": "terminal_connector_yaw_error_rad",
+    "penetration_m": "terminal_peg_socket_penetration_m",
+    "peg_tilt_deg": "terminal_peg_tilt_deg",
+    "wrist_force_n": "terminal_wrist_force_n",
+}
 
 
 def _load_training_params(run_dir: Path) -> dict[str, Any]:
@@ -97,17 +113,71 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         [row["invalid_physics"] for row in rows], dtype=torch.float64
     )
     completed = torch.tensor([row["completed"] for row in rows], dtype=torch.float64)
+    strict_success = torch.tensor(
+        [row["strict_connector_success"] for row in rows], dtype=torch.float64
+    )
     return {
         "episodes": len(rows),
         "successes": int(success.sum().item()),
         "success_rate": float(success.mean().item()),
+        "strict_connector_successes": int(strict_success.sum().item()),
+        "strict_connector_success_rate": float(strict_success.mean().item()),
+        "legacy_strict_false_positives": int(
+            torch.count_nonzero((success > 0.0) & (strict_success == 0.0)).item()
+        ),
         "invalid_physics_episodes": int(invalid.sum().item()),
         "invalid_physics_rate": float(invalid.mean().item()),
         "completed_rate": float(completed.mean().item()),
         "mean_episode_return": float(returns.mean().item()),
         "std_episode_return": float(returns.std(unbiased=False).item()),
         "mean_episode_length": float(lengths.mean().item()),
+        "mean_final_root_xy_m": float(
+            torch.tensor([row["final_root_xy_m"] for row in rows]).mean().item()
+        ),
+        "mean_final_root_z_m": float(
+            torch.tensor([row["final_root_z_m"] for row in rows]).mean().item()
+        ),
+        "mean_final_tip_xy_m": float(
+            torch.tensor([row["final_tip_xy_m"] for row in rows]).mean().item()
+        ),
+        "mean_final_tip_z_m": float(
+            torch.tensor([row["final_tip_z_m"] for row in rows]).mean().item()
+        ),
+        "mean_final_yaw_error_deg": float(
+            torch.rad2deg(
+                torch.tensor([row["final_yaw_error_rad"] for row in rows])
+            ).mean().item()
+        ),
+        "max_peg_socket_penetration_m": float(
+            max(row["max_peg_socket_penetration_m"] for row in rows)
+        ),
+        "max_wrist_force_n": float(max(row["max_wrist_force_n"] for row in rows)),
     }
+
+
+def _failure_reason(
+    *,
+    legacy_success: bool,
+    strict_success: bool,
+    final_root_xy_m: float,
+    final_root_z_m: float,
+    final_yaw_error_rad: float,
+    max_penetration_m: float,
+    invalid_physics: bool,
+) -> str:
+    if strict_success:
+        return "strict_success"
+    if invalid_physics:
+        return "invalid_physics"
+    if legacy_success and final_yaw_error_rad > CONNECTOR_STRICT_YAW_TOLERANCE_RAD:
+        return "legacy_false_positive_yaw"
+    if legacy_success and max_penetration_m > CONNECTOR_STRICT_PENETRATION_THRESHOLD_M:
+        return "legacy_false_positive_penetration"
+    if final_root_xy_m >= 0.0025:
+        return "xy_not_aligned"
+    if final_root_z_m >= 0.0015:
+        return "not_fully_inserted"
+    return "other_failure"
 
 
 def _reward_component_summary(rows: list[dict[str, Any]]) -> dict[str, float]:
@@ -178,7 +248,25 @@ def evaluate_checkpoint(
             episode_success = torch.zeros(
                 vector_width, device=torch_device, dtype=torch.bool
             )
+            episode_strict_success = torch.zeros_like(episode_success)
             invalid_physics = torch.zeros_like(episode_success)
+            max_penetration = torch.zeros(
+                vector_width, device=torch_device, dtype=torch.float32
+            )
+            max_wrist_force = torch.zeros_like(max_penetration)
+            final_metrics = {
+                key: torch.zeros_like(max_penetration)
+                for key in (
+                    "root_xy_m",
+                    "root_z_m",
+                    "tip_xy_m",
+                    "tip_z_m",
+                    "yaw_error_rad",
+                    "penetration_m",
+                    "peg_tilt_deg",
+                    "wrist_force_n",
+                )
+            }
             episode_components = {
                 key: torch.zeros(
                     vector_width,
@@ -209,18 +297,58 @@ def evaluate_checkpoint(
                     )
 
                 step_success = environment.forcebench_state.success().clone()
+                step_strict_success = (
+                    environment.forcebench_state.strict_connector_success().clone()
+                )
                 step_invalid = environment.forcebench_state.invalid_physics().clone()
+                root_xy, root_z = environment.forcebench_state.root_to_socket_metrics()
+                tip_xy, tip_z = environment.forcebench_state.tip_to_socket_metrics()
+                step_metrics = {
+                    "root_xy_m": root_xy,
+                    "root_z_m": root_z,
+                    "tip_xy_m": tip_xy,
+                    "tip_z_m": tip_z,
+                    "yaw_error_rad": (
+                        environment.forcebench_state.connector_yaw_error_rad()
+                    ),
+                    "penetration_m": (
+                        environment.forcebench_state.peg_socket_penetration_m()
+                    ),
+                    "peg_tilt_deg": environment.forcebench_state.peg_tilt_deg(),
+                    "wrist_force_n": torch.linalg.vector_norm(
+                        environment.forcebench_state.processed_wrist_wrench[:, :3],
+                        dim=-1,
+                    ),
+                }
                 terminal_ids = extras.get("terminal_env_ids")
                 if terminal_ids is not None:
                     terminal_ids = terminal_ids.to(torch_device, dtype=torch.long)
                     step_success[terminal_ids] = extras["terminal_success"].to(
                         torch_device, dtype=torch.bool
                     )
+                    step_strict_success[terminal_ids] = extras[
+                        "terminal_strict_connector_success"
+                    ].to(torch_device, dtype=torch.bool)
                     step_invalid[terminal_ids] = extras[
                         "terminal_invalid_physics"
                     ].to(torch_device, dtype=torch.bool)
+                    for key, terminal_key in TERMINAL_DIAGNOSTIC_KEYS.items():
+                        step_metrics[key][terminal_ids] = extras[terminal_key].to(
+                            torch_device
+                        )
                 episode_success |= active & step_success
+                episode_strict_success |= active & step_strict_success
                 invalid_physics |= active & step_invalid
+                max_penetration = torch.maximum(
+                    max_penetration,
+                    torch.where(active, step_metrics["penetration_m"], max_penetration),
+                )
+                max_wrist_force = torch.maximum(
+                    max_wrist_force,
+                    torch.where(active, step_metrics["wrist_force_n"], max_wrist_force),
+                )
+                for key, value in step_metrics.items():
+                    final_metrics[key][active] = value[active]
                 finished |= active & dones
                 episode_start = dones
 
@@ -228,28 +356,54 @@ def evaluate_checkpoint(
             host_return = episode_return[:batch_size].cpu().tolist()
             host_length = episode_length[:batch_size].cpu().tolist()
             host_success = episode_success[:batch_size].cpu().tolist()
+            host_strict_success = episode_strict_success[:batch_size].cpu().tolist()
             host_invalid = invalid_physics[:batch_size].cpu().tolist()
             host_completed = completed[:batch_size].cpu().tolist()
             host_components = {
                 key: values[:batch_size].cpu().tolist()
                 for key, values in episode_components.items()
             }
+            host_final_metrics = {
+                key: values[:batch_size].cpu().tolist()
+                for key, values in final_metrics.items()
+            }
+            host_max_penetration = max_penetration[:batch_size].cpu().tolist()
+            host_max_wrist_force = max_wrist_force[:batch_size].cpu().tolist()
             for local_index in range(batch_size):
                 length = int(host_length[local_index])
-                rows.append(
-                    {
-                        "episode": episode_offset + local_index,
-                        "return": float(host_return[local_index]),
-                        "length": length,
-                        "success": bool(host_success[local_index]),
-                        "invalid_physics": bool(host_invalid[local_index]),
-                        "completed": bool(host_completed[local_index]),
-                        **{
-                            key: float(values[local_index]) / max(1, length)
-                            for key, values in host_components.items()
-                        },
-                    }
+                row = {
+                    "episode": episode_offset + local_index,
+                    "return": float(host_return[local_index]),
+                    "length": length,
+                    "success": bool(host_success[local_index]),
+                    "strict_connector_success": bool(
+                        host_strict_success[local_index]
+                    ),
+                    "invalid_physics": bool(host_invalid[local_index]),
+                    "completed": bool(host_completed[local_index]),
+                    **{
+                        key: float(values[local_index]) / max(1, length)
+                        for key, values in host_components.items()
+                    },
+                    **{
+                        f"final_{key}": float(values[local_index])
+                        for key, values in host_final_metrics.items()
+                    },
+                    "max_peg_socket_penetration_m": float(
+                        host_max_penetration[local_index]
+                    ),
+                    "max_wrist_force_n": float(host_max_wrist_force[local_index]),
+                }
+                row["failure_reason"] = _failure_reason(
+                    legacy_success=row["success"],
+                    strict_success=row["strict_connector_success"],
+                    final_root_xy_m=row["final_root_xy_m"],
+                    final_root_z_m=row["final_root_z_m"],
+                    final_yaw_error_rad=row["final_yaw_error_rad"],
+                    max_penetration_m=row["max_peg_socket_penetration_m"],
+                    invalid_physics=row["invalid_physics"],
                 )
+                rows.append(row)
             episode_offset += batch_size
             batch_index += 1
             print(
@@ -258,6 +412,17 @@ def evaluate_checkpoint(
                 f"episodes={episode_offset}/{episodes} batches={batch_index}",
                 flush=True,
             )
+        connector_applicable = bool(
+            environment.forcebench_state.connector_diagnostics_applicable
+        )
+        insertion_depth_m = float(
+            environment.forcebench_state.insertion_depth_m
+        )
+        reward_cfg = environment.forcebench_state.cfg["reward"]["tacinsert"]
+        milestone_thresholds_m = {
+            name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
+            for name in ("engage_half", "engage", "success")
+        }
     finally:
         env.close()
 
@@ -270,12 +435,26 @@ def evaluate_checkpoint(
         "num_envs": vector_width,
         "seed": int(seed),
         "max_steps": int(max_steps),
+        "asset_id": params["environment"].get("asset_id"),
+        "strict_connector_applicable": connector_applicable,
+        "insertion_depth_m": insertion_depth_m,
+        "engage_half_root_z_threshold_m": milestone_thresholds_m["engage_half"],
+        "engage_root_z_threshold_m": milestone_thresholds_m["engage"],
+        "success_root_z_threshold_m": milestone_thresholds_m["success"],
+        "strict_yaw_tolerance_deg": float(
+            torch.rad2deg(torch.tensor(CONNECTOR_STRICT_YAW_TOLERANCE_RAD)).item()
+        ),
+        "strict_penetration_threshold_m": CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
         "elapsed_seconds": elapsed,
         "simulated_steps_per_second": (
             sum(row["length"] for row in rows) / elapsed if elapsed > 0.0 else 0.0
         ),
         **_episode_summary(rows),
         **_reward_component_summary(rows),
+    }
+    summary["failure_reason_counts"] = {
+        reason: sum(row["failure_reason"] == reason for row in rows)
+        for reason in sorted({row["failure_reason"] for row in rows})
     }
     with (output_dir / "episode_metrics.csv").open(
         "w", encoding="utf-8", newline=""

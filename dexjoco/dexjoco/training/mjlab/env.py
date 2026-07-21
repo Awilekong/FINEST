@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -26,6 +27,7 @@ from mjlab.scene import SceneCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.viewer import ViewerConfig
 
+from dexjoco.sim.envs import panda_bimanual_assembly_env as cpu_spec
 from dexjoco.training.mjlab.state import SingleArmInsertState
 
 
@@ -68,15 +70,47 @@ DIAGNOSTIC_METRIC_KEYS = (
 )
 
 
-def _task_spec() -> mujoco.MjSpec:
-    spec = mujoco.MjSpec.from_file(str(_XML_PATH))
+def _task_spec(asset_id: str | None = None) -> mujoco.MjSpec:
+    metadata = cpu_spec._load_insert_asset_metadata(asset_id) if asset_id else None
+    xml_path = (
+        cpu_spec._ensure_generated_arena_xml(asset_id, metadata, bimanual=False)
+        if asset_id
+        else _XML_PATH
+    )
+    spec = mujoco.MjSpec.from_file(str(xml_path))
     # MuJoCo Warp initializes static geom transforms once when the GPU model is
     # created.  Runtime writes to model.body_pos/body_quat therefore move the
     # rendered body without moving its collision geometry.  The socket and
     # height-randomized table are fixed-base kinematic props, so model them as
     # mocap bodies and randomize their per-world mjData poses instead.
-    for body_name in ("industreal_tray_insert_round_peg_8mm", "table"):
-        spec.body(body_name).mocap = True
+    socket_body_name = (
+        metadata["names"]["socket_body"]
+        if metadata
+        else "industreal_tray_insert_round_peg_8mm"
+    )
+    for body_name in (socket_body_name, "table"):
+        body = spec.body(body_name)
+        for joint in list(body.joints):
+            spec.delete(joint)
+        body.mocap = True
+    if metadata:
+        socket_body = spec.body(socket_body_name)
+        socket_body.pos = cpu_spec._GENERATED_SOCKET_INIT_POS
+        socket_body.quat = cpu_spec._GENERATED_SOCKET_INIT_QUAT
+        # Generated CPU arenas drop the upstream keyframe while replacing the
+        # round asset includes. Once the socket is represented as a GPU-safe
+        # mocap body, the qpos layout matches the round baseline again. Restore
+        # the same 7 arm + 2 finger + 7 peg-pose home state required by MJLab.
+        spec.add_key(
+            name="home",
+            qpos=[
+                *cpu_spec._PANDA_HOME,
+                0.04,
+                0.04,
+                *cpu_spec._GENERATED_PEG_INIT_POS,
+                *cpu_spec._GENERATED_PEG_INIT_QUAT,
+            ],
+        )
     # MuJoCo Warp does not implement the CPU XML's noslip pass.  Make the
     # task-contract override explicit before MJLab attaches the Entity, instead
     # of relying on its parent-option conflict policy.
@@ -216,6 +250,15 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_env_ids",
             "terminal_observation",
             "terminal_success",
+            "terminal_strict_connector_success",
+            "terminal_connector_yaw_error_rad",
+            "terminal_peg_socket_penetration_m",
+            "terminal_root_to_socket_xy_m",
+            "terminal_root_to_socket_z_m",
+            "terminal_tip_to_socket_xy_m",
+            "terminal_tip_to_socket_z_m",
+            "terminal_peg_tilt_deg",
+            "terminal_wrist_force_n",
             "terminal_invalid_physics",
             "terminal_invalid_reason_code",
         ):
@@ -313,6 +356,33 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             self.extras["terminal_success"] = (
                 self.forcebench_state.success()[env_ids].clone()
             )
+            self.extras["terminal_strict_connector_success"] = (
+                self.forcebench_state.strict_connector_success()[env_ids].clone()
+            )
+            root_xy, root_z = self.forcebench_state.root_to_socket_metrics()
+            tip_xy, tip_z = self.forcebench_state.tip_to_socket_metrics()
+            terminal_metrics = {
+                "terminal_connector_yaw_error_rad": (
+                    self.forcebench_state.connector_yaw_error_rad()
+                ),
+                "terminal_peg_socket_penetration_m": (
+                    self.forcebench_state.peg_socket_penetration_m()
+                ),
+                "terminal_root_to_socket_xy_m": root_xy,
+                "terminal_root_to_socket_z_m": root_z,
+                "terminal_tip_to_socket_xy_m": tip_xy,
+                "terminal_tip_to_socket_z_m": tip_z,
+                "terminal_peg_tilt_deg": self.forcebench_state.peg_tilt_deg(),
+                "terminal_wrist_force_n": torch.linalg.vector_norm(
+                    self.forcebench_state.processed_wrist_wrench[:, :3], dim=-1
+                ),
+            }
+            self.extras.update(
+                {
+                    key: value[env_ids].clone()
+                    for key, value in terminal_metrics.items()
+                }
+            )
             self.extras["terminal_invalid_physics"] = (
                 self.forcebench_state.invalid_physics()[env_ids].clone()
             )
@@ -337,6 +407,7 @@ def make_single_arm_insert_env_cfg(
         {"state": ObservationTermCfg(func=critic_observation)},
         enable_corruption=False,
     )
+    asset_id = config["environment"].get("asset_id")
     return ManagerBasedRlEnvCfg(
         decimation=10,
         scene=SceneCfg(
@@ -344,7 +415,7 @@ def make_single_arm_insert_env_cfg(
             env_spacing=2.0,
             entities={
                 "task": EntityCfg(
-                    spec_fn=_task_spec,
+                    spec_fn=partial(_task_spec, asset_id=asset_id),
                     # MJLab rewrites the root body pose from ``init_state`` while
                     # attaching an entity.  Preserve the Panda base transform
                     # authored in insertjoco_panda_hand.xml instead of accepting

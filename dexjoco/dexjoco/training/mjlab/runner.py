@@ -530,6 +530,22 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "wandb_logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
             "config_fingerprint": fingerprint,
         }
+        unwrapped = getattr(self.env, "unwrapped", None)
+        state = getattr(unwrapped, "forcebench_state", None)
+        if state is not None:
+            insertion_depth_m = float(state.insertion_depth_m)
+            reward_cfg = state.cfg["reward"]["tacinsert"]
+            metadata.update(
+                {
+                    "asset_id": state.asset_id,
+                    "insertion_depth_m": insertion_depth_m,
+                    "root_z_milestones_m": {
+                        name: insertion_depth_m
+                        * float(reward_cfg[f"{name}_fraction"])
+                        for name in ("engage_half", "engage", "success")
+                    },
+                }
+            )
         if metadata_path.is_file():
             previous = json.loads(metadata_path.read_text(encoding="utf-8"))
             if previous.get("config_fingerprint") != fingerprint:
@@ -769,6 +785,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             return
         for key in (
             "success_rate",
+            "strict_connector_success_rate",
             "mean_episode_return",
             "invalid_physics_rate",
             *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
@@ -783,10 +800,21 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
     ) -> bool:
         assert self._run_dir is not None
         metadata_path = self._run_dir / "best_gpu_eval.json"
-        score = (float(summary["success_rate"]), float(summary["mean_episode_return"]))
+        primary = (
+            float(summary["strict_connector_success_rate"])
+            if bool(summary.get("strict_connector_applicable", False))
+            else float(summary["success_rate"])
+        )
+        score = (primary, float(summary["success_rate"]), float(summary["mean_episode_return"]))
         if metadata_path.is_file():
             previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+            previous_primary = (
+                float(previous["strict_connector_success_rate"])
+                if bool(previous.get("strict_connector_applicable", False))
+                else float(previous["success_rate"])
+            )
             previous_score = (
+                previous_primary,
                 float(previous["success_rate"]),
                 float(previous["mean_episode_return"]),
             )

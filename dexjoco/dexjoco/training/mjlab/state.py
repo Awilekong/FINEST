@@ -28,6 +28,8 @@ from dexjoco.training.mjlab.math import (
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
+CONNECTOR_STRICT_YAW_TOLERANCE_RAD = float(np.deg2rad(10.0))
+CONNECTOR_STRICT_PENETRATION_THRESHOLD_M = 0.001
 
 
 def _plain(value: Any) -> Any:
@@ -66,6 +68,13 @@ class SingleArmInsertState:
         self.num_envs = env.num_envs
         self.config = _plain(config)
         self.cfg = self.config["environment"]
+        self.asset_id = self.cfg.get("asset_id")
+        self.asset_metadata = (
+            cpu_spec._load_insert_asset_metadata(self.asset_id)
+            if self.asset_id
+            else None
+        )
+        self.asset_names = self.asset_metadata["names"] if self.asset_metadata else {}
         self.model = env.sim.mj_model
         self.data = env.sim.data
         self.gpu_model = env.sim.model
@@ -118,31 +127,53 @@ class SingleArmInsertState:
             device=self.device,
             dtype=torch.long,
         )
-        peg_joint = self._id(
-            mujoco.mjtObj.mjOBJ_JOINT, "industreal_round_peg_8mm_joint"
+        peg_joint_name = (
+            f"{self.asset_id}_peg_joint"
+            if self.asset_id
+            else "industreal_round_peg_8mm_joint"
         )
+        peg_joint = self._id(mujoco.mjtObj.mjOBJ_JOINT, peg_joint_name)
         self.peg_qpos_adr = int(self.model.jnt_qposadr[peg_joint])
         self.peg_qvel_adr = int(self.model.jnt_dofadr[peg_joint])
 
         self.pinch_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "pinch")
         self.peg_grasp_site_id = self._id(
-            mujoco.mjtObj.mjOBJ_SITE, "industreal_round_peg_8mm_rl_grasp_site"
+            mujoco.mjtObj.mjOBJ_SITE,
+            self.asset_names.get(
+                "grasp_site", "industreal_round_peg_8mm_rl_grasp_site"
+            ),
         )
         self.peg_tip_site_id = self._id(
-            mujoco.mjtObj.mjOBJ_SITE, "industreal_round_peg_8mm_insert_tip_site"
+            mujoco.mjtObj.mjOBJ_SITE,
+            self.asset_names.get(
+                "tip_site", "industreal_round_peg_8mm_insert_tip_site"
+            ),
         )
         self.socket_site_id = self._id(
             mujoco.mjtObj.mjOBJ_SITE,
-            "industreal_tray_insert_round_peg_8mm_socket_site",
+            self.asset_names.get(
+                "socket_bottom_site",
+                "industreal_tray_insert_round_peg_8mm_socket_site",
+            ),
+        )
+        socket_entry_site_name = self.asset_names.get("socket_entry_site")
+        self.socket_entry_site_id = (
+            self._id(mujoco.mjtObj.mjOBJ_SITE, socket_entry_site_name)
+            if socket_entry_site_name
+            else None
         )
         target_body = self._id(mujoco.mjtObj.mjOBJ_BODY, "target")
         self.mocap_id = int(self.model.body_mocapid[target_body])
 
         self.peg_body_id = self._id(
-            mujoco.mjtObj.mjOBJ_BODY, "industreal_round_peg_8mm"
+            mujoco.mjtObj.mjOBJ_BODY,
+            self.asset_names.get("peg_body", "industreal_round_peg_8mm"),
         )
         self.socket_body_id = self._id(
-            mujoco.mjtObj.mjOBJ_BODY, "industreal_tray_insert_round_peg_8mm"
+            mujoco.mjtObj.mjOBJ_BODY,
+            self.asset_names.get(
+                "socket_body", "industreal_tray_insert_round_peg_8mm"
+            ),
         )
         self.table_body_id = self._id(mujoco.mjtObj.mjOBJ_BODY, "table")
         self.socket_mocap_id = int(self.model.body_mocapid[self.socket_body_id])
@@ -166,21 +197,54 @@ class SingleArmInsertState:
         self._socket_geom_mask = self._geom_mask_for_bodies({self.socket_body_id})
 
         self.peg_geom_id = self._id(
-            mujoco.mjtObj.mjOBJ_GEOM, "industreal_round_peg_8mm_collision"
+            mujoco.mjtObj.mjOBJ_GEOM,
+            self.asset_names.get(
+                "peg_collision_geom", "industreal_round_peg_8mm_collision"
+            ),
+        )
+        self.peg_geom_ids = tuple(
+            self._id(mujoco.mjtObj.mjOBJ_GEOM, name)
+            for name in self.asset_names.get(
+                "peg_collision_geoms",
+                ["industreal_round_peg_8mm_collision"],
+            )
         )
         self.socket_bottom_geom_id = self._id(
             mujoco.mjtObj.mjOBJ_GEOM,
-            "industreal_tray_insert_round_peg_8mm_bottom_contact",
+            self.asset_names.get(
+                "socket_bottom_contact_geom",
+                "industreal_tray_insert_round_peg_8mm_bottom_contact",
+            ),
         )
-        self.socket_wall_geom_ids = tuple(
-            self._id(mujoco.mjtObj.mjOBJ_GEOM, name)
-            for name in (
-                "industreal_tray_insert_round_peg_8mm_wall_pos_y",
-                "industreal_tray_insert_round_peg_8mm_wall_neg_y",
-                "industreal_tray_insert_round_peg_8mm_wall_pos_x",
-                "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+        if self.asset_id:
+            wall_prefix = f"{self.asset_id}_socket_wall_"
+            wall_ids = []
+            for index in range(self.model.ngeom):
+                name = (
+                    mujoco.mj_id2name(
+                        self.model, mujoco.mjtObj.mjOBJ_GEOM, index
+                    )
+                    or ""
+                ).removeprefix(_PREFIX)
+                suffix = name.removeprefix(wall_prefix)
+                if name.startswith(wall_prefix) and suffix.isdigit():
+                    wall_ids.append(index)
+            tongue_name = self.asset_names.get("socket_tongue_collision_geom")
+            if tongue_name:
+                wall_ids.append(self._id(mujoco.mjtObj.mjOBJ_GEOM, tongue_name))
+            self.socket_wall_geom_ids = tuple(wall_ids)
+        else:
+            self.socket_wall_geom_ids = tuple(
+                self._id(mujoco.mjtObj.mjOBJ_GEOM, name)
+                for name in (
+                    "industreal_tray_insert_round_peg_8mm_wall_pos_y",
+                    "industreal_tray_insert_round_peg_8mm_wall_neg_y",
+                    "industreal_tray_insert_round_peg_8mm_wall_pos_x",
+                    "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+                )
             )
-        )
+        if not self.socket_wall_geom_ids:
+            raise RuntimeError("Socket collision profile contains no wall geoms")
         self.table_leg_geom_ids = torch.tensor(
             [
                 index
@@ -194,7 +258,7 @@ class SingleArmInsertState:
         self.profile_geom_ids = torch.tensor(
             sorted(
                 {
-                    self.peg_geom_id,
+                    *self.peg_geom_ids,
                     self.socket_bottom_geom_id,
                     *self.socket_wall_geom_ids,
                     *torch.nonzero(self._finger_geom_mask, as_tuple=False)
@@ -268,9 +332,20 @@ class SingleArmInsertState:
         self.profile_solimp0 = tensor(
             self.model.geom_solimp[self.profile_geom_ids.cpu().numpy()]
         ).clone()
-        self.socket_top_local_z = max(
-            float(self.model.geom_pos[index, 2] + self.model.geom_size[index, 2])
-            for index in self.socket_wall_geom_ids
+        if self.socket_entry_site_id is not None:
+            self.socket_top_local_z = float(
+                self.model.site_pos[self.socket_entry_site_id, 2]
+            )
+        else:
+            self.socket_top_local_z = max(
+                float(self.model.geom_pos[index, 2] + self.model.geom_size[index, 2])
+                for index in self.socket_wall_geom_ids
+            )
+        self.insertion_depth_m = cpu_spec._rl_insertion_depth_m(
+            self.model,
+            self.asset_metadata,
+            self.socket_entry_site_id,
+            self.socket_site_id,
         )
         self.arm_joint_lower = tensor(
             self.model.jnt_range[self.arm_joint_ids.cpu().numpy(), 0]
@@ -354,8 +429,98 @@ class SingleArmInsertState:
             dtype=torch.float32,
         )
         self.peg_grasp_local = torch.tensor(
-            cpu_spec._RL_PEG_GRASP_LOCAL, device=self.device, dtype=torch.float32
+            self.model.site_pos[self.peg_grasp_site_id],
+            device=self.device,
+            dtype=torch.float32,
         )
+        self.peg_tip_local = torch.tensor(
+            self.model.site_pos[self.peg_tip_site_id],
+            device=self.device,
+            dtype=torch.float32,
+        )
+        grasp_to_tip = float(
+            torch.linalg.vector_norm(self.peg_tip_local - self.peg_grasp_local)
+        )
+        self.initial_hand_pos = torch.tensor(
+            cpu_spec._RL_HAND_INIT_POS, device=self.device, dtype=torch.float32
+        )
+        if self.asset_id:
+            self.initial_hand_pos[2] = grasp_to_tip + (
+                float(cpu_spec._RL_HAND_INIT_POS[2])
+                - float(cpu_spec._RL_PEG_GRASP_TO_TIP)
+            )
+        peg_grip_width = self._infer_peg_grip_width()
+        explicit_grip_width = (self.asset_metadata or {}).get("peg_grip_width_m")
+        pregrasp_width = peg_grip_width * 1.25
+        if explicit_grip_width is None:
+            pregrasp_width = max(
+                float(cpu_spec._RL_GRIPPER_PREGRASP_WIDTH), pregrasp_width
+            )
+        self.pregrasp_width = float(
+            np.clip(
+                pregrasp_width,
+                0.0,
+                cpu_spec._GRIPPER_HOME_WIDTH,
+            )
+        )
+
+    def _geom_xy_width(self, geom_id: int) -> float:
+        geom_type = int(self.model.geom_type[geom_id])
+        geom_size = self.model.geom_size[geom_id]
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_MESH):
+            mesh_id = int(self.model.geom_dataid[geom_id])
+            if mesh_id < 0:
+                return 0.0
+            start = int(self.model.mesh_vertadr[mesh_id])
+            count = int(self.model.mesh_vertnum[mesh_id])
+            vertices = self.model.mesh_vert[start : start + count].copy()
+            rotation = np.empty(9, dtype=np.float64)
+            mujoco.mju_quat2Mat(rotation, self.model.geom_quat[geom_id])
+            vertices = vertices @ rotation.reshape(3, 3).T
+            vertices += self.model.geom_pos[geom_id]
+            return float(np.max(np.ptp(vertices[:, :2], axis=0)))
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_BOX):
+            return float(2.0 * max(geom_size[0], geom_size[1]))
+        if geom_type in {
+            int(mujoco.mjtGeom.mjGEOM_SPHERE),
+            int(mujoco.mjtGeom.mjGEOM_CAPSULE),
+            int(mujoco.mjtGeom.mjGEOM_CYLINDER),
+        }:
+            return float(2.0 * geom_size[0])
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_ELLIPSOID):
+            return float(2.0 * max(geom_size[0], geom_size[1]))
+        return 0.0
+
+    def _infer_peg_grip_width(self) -> float:
+        metadata_width = (self.asset_metadata or {}).get("peg_grip_width_m")
+        if metadata_width is not None:
+            metadata_width = float(metadata_width)
+            if np.isfinite(metadata_width) and metadata_width > 0.0:
+                return metadata_width
+        if self.asset_id:
+            handle_name = f"{self.asset_id}_peg_handle_collision"
+            try:
+                width = self._geom_xy_width(
+                    self._id(mujoco.mjtObj.mjOBJ_GEOM, handle_name)
+                )
+                if np.isfinite(width) and width > 0.0:
+                    return width
+            except KeyError:
+                pass
+        widths = [
+            self._geom_xy_width(index)
+            for index in range(self.model.ngeom)
+            if int(self.model.geom_bodyid[index]) == self.peg_body_id
+            and "collision"
+            in (
+                mujoco.mj_id2name(
+                    self.model, mujoco.mjtObj.mjOBJ_GEOM, index
+                )
+                or ""
+            )
+        ]
+        finite = [width for width in widths if np.isfinite(width) and width > 0.0]
+        return float(max(finite)) if finite else float(cpu_spec._RL_PEG_DIAMETER)
 
     def _allocate_buffers(self) -> None:
         def zeros(*shape: int) -> torch.Tensor:
@@ -528,7 +693,7 @@ class SingleArmInsertState:
 
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
-        pregrasp = float(cpu_spec._RL_GRIPPER_PREGRASP_WIDTH) * 0.5
+        pregrasp = self.pregrasp_width * 0.5
         self.data.qpos[env_ids[:, None], self.finger_qpos_ids[None, :]] = pregrasp
         self.data.qvel[env_ids, self.peg_qvel_adr : self.peg_qvel_adr + 6] = 0.0
         self.env.sim.forward()
@@ -562,11 +727,7 @@ class SingleArmInsertState:
             )
             grasp_target = (
                 self.fixed_pos_obs_frame[unresolved]
-                + torch.tensor(
-                    cpu_spec._RL_HAND_INIT_POS,
-                    device=self.device,
-                    dtype=torch.float32,
-                )
+                + self.initial_hand_pos
                 + hand_noise
             )
             target_yaw = self.socket_yaw[unresolved] + yaw_noise
@@ -969,7 +1130,40 @@ class SingleArmInsertState:
                 else float(cpu_spec._RL_SUCCESS_XY_THRESHOLD)
             )
         xy, z = self.root_to_socket_metrics()
-        return (xy < xy_threshold) & (z < float(cpu_spec._RL_SOCKET_HEIGHT) * fraction)
+        return (xy < xy_threshold) & (z < self.insertion_depth_m * fraction)
+
+    @property
+    def connector_diagnostics_applicable(self) -> bool:
+        return bool(
+            self.asset_metadata
+            and self.asset_metadata.get("family") == "connector_profile"
+        )
+
+    def connector_yaw_error_rad(self) -> torch.Tensor:
+        if not self.connector_diagnostics_applicable:
+            return torch.zeros(self.num_envs, device=self.device)
+        peg_rotation = self.data.xmat[:, self.peg_body_id]
+        socket_rotation = self.data.xmat[:, self.socket_body_id]
+        relative = socket_rotation.transpose(-1, -2) @ peg_rotation
+        yaw = torch.atan2(relative[:, 1, 0], relative[:, 0, 0])
+        period = np.pi if self.asset_metadata["shape"] == "type_c" else 2.0 * np.pi
+        return torch.abs(torch.remainder(yaw + period / 2.0, period) - period / 2.0)
+
+    def peg_socket_penetration_m(self) -> torch.Tensor:
+        return self.max_penetration(self._peg_geom_mask, self._socket_geom_mask)
+
+    def strict_connector_success(self) -> torch.Tensor:
+        legacy = self.success()
+        if not self.connector_diagnostics_applicable:
+            return legacy
+        return (
+            legacy
+            & (self.connector_yaw_error_rad() <= CONNECTOR_STRICT_YAW_TOLERANCE_RAD)
+            & (
+                self.peg_socket_penetration_m()
+                <= CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
+            )
+        )
 
     def keypoint_distance(self) -> torch.Tensor:
         offsets = (

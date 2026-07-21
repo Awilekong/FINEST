@@ -1,5 +1,6 @@
 environment:
   task_id: bimanual_assembly_single
+  asset_id: null
   cameras: [front]
   controller_mode: mujoco_opspace
   controller_preset: current
@@ -38,6 +39,17 @@ environment:
         enabled: true
         threshold_n: 30.0
         excess_squared_scale: 0.01
+      yaw_alignment:
+        enabled: false
+        mode: gaussian_local
+        scale: 0.5
+        sigma_deg: 10.0
+        xy_gate_sigma_m: 0.005
+        coef: [50.0, 2.0]
+        z_gate_enabled: false
+        z_gate_threshold_deg: 5.0
+        milestone_gate_enabled: false
+        milestone_threshold_deg: 3.0
   randomization:
     reset:
       table_height: {enabled: true, low: 0.0, high: 0.05}

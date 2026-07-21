@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-forcejoco-mjlab}"
 DEVICE="${DEVICE:-cuda}"
 RESUME_FROM="${RESUME_FROM:-}"
 RUN_DIR="${RUN_DIR:-}"

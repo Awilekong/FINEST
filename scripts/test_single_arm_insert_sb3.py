@@ -27,6 +27,11 @@ from dexjoco.training.single_arm_insert_policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
 )
+from dexjoco.training.rollout_success import (
+    append_rollout_success,
+    plot_rollout_success_csv,
+    read_rollout_success,
+)
 
 import train_single_arm_insert_sb3 as train_script
 import eval_single_arm_insert_sb3 as eval_script
@@ -78,6 +83,38 @@ def test_eval_params_require_current_hydra_checkpoint_format(tmp_path):
     )
     params = _load_params(tmp_path)
     assert params["policy"]["recurrent"]["enabled"] is True
+
+
+def test_eval_resets_each_episode_with_a_distinct_reproducible_seed():
+    class FakeVec:
+        def __init__(self):
+            self.seeds = []
+            self.reset_count = 0
+
+        def seed(self, seed):
+            self.seeds.append(seed)
+
+        def reset(self):
+            self.reset_count += 1
+            return f"observation-{self.reset_count}"
+
+    vec = FakeVec()
+    assert eval_script._reset_seeded_episode(vec, seed=120000, episode=0) == "observation-1"
+    assert eval_script._reset_seeded_episode(vec, seed=120000, episode=3) == "observation-2"
+    assert vec.seeds == [120000, 120003]
+
+
+def test_rollout_success_artifacts_append_deduplicate_and_plot(tmp_path):
+    csv_path = tmp_path / "rollout_success.csv"
+    plot_path = tmp_path / "rollout_success.png"
+    append_rollout_success(csv_path, 128, 0.25)
+    append_rollout_success(csv_path, 256, 0.50)
+    append_rollout_success(csv_path, 256, 0.75)
+
+    assert read_rollout_success(csv_path) == [(128, 0.25), (256, 0.75)]
+    assert plot_rollout_success_csv(csv_path, plot_path)
+    assert plot_path.is_file()
+    assert plot_path.stat().st_size > 0
 
 
 def test_success_does_not_terminate_episode():
@@ -219,6 +256,7 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         )
         assert (eval_dir / "eval_metrics.csv").is_file()
         assert (eval_dir / "reward_curve.png").is_file()
+        assert (eval_dir / "yaw_diagnostics.png").is_file()
         assert (eval_dir / "trained_front.mp4").is_file()
         assert (eval_dir / "trained_wrist.mp4").is_file()
         assert (eval_dir / "random_front.mp4").is_file()
@@ -228,6 +266,9 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         assert "root_to_socket_xy" in header
         assert "root_to_socket_z" in header
         assert "peg_tilt_deg" in header
+        assert "signed_yaw_error_deg" in header
+        assert "raw_yaw_action" in header
+        assert "filtered_yaw_action" in header
         assert "finger_peg_max_penetration" in header
         assert "peg_socket_max_penetration" in header
         assert "arm_tau_max_abs" in header

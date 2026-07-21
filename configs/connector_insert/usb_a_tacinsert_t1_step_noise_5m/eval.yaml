@@ -1,0 +1,21 @@
+# Exact resolved configuration split from: docs/reports/rlscale1p5/usb_a_tacinsert_t1_20260720/runs/usb_a_tacinsert_t1_5m/params.yaml
+defaults:
+- environment
+- _self_
+eval:
+  run_dir: docs/reports/rlscale1p5/usb_a_tacinsert_t1_20260720/runs/usb_a_tacinsert_t1_5m
+  output_dir: null
+  episodes: 5
+  max_steps: 500
+  cameras:
+  - front
+  - wrist
+  seed: 100000
+  device: cpu
+  compare_random: false
+  overlay_enabled: true
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/single_arm_insert_tools/${now:%Y%m%d_%H%M%S}

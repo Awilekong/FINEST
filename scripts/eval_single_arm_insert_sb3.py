@@ -186,6 +186,7 @@ def _load_params(run_dir: Path) -> dict[str, Any]:
 def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
     environment = params["environment"]
     return {
+        "asset_id": environment.get("asset_id"),
         "controller_mode": environment["controller_mode"],
         "controller_preset": environment["controller_preset"],
         "gripper_hold_width": environment["gripper_hold_width"],
@@ -258,7 +259,15 @@ def _close_writers(writers) -> None:
         writer.close()
 
 
-def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[str, Any]) -> dict[str, Any]:
+def _metric_row(
+    policy: str,
+    episode: int,
+    step: int,
+    reward: float,
+    info: dict[str, Any],
+    action: np.ndarray | None = None,
+) -> dict[str, Any]:
+    action_values = np.asarray(action).reshape(-1) if action is not None else np.asarray([])
     return {
         "policy": policy,
         "episode": episode,
@@ -272,6 +281,10 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "root_to_socket_xy": float(info.get("root_to_socket_xy", np.nan)),
         "root_to_socket_z": float(info.get("root_to_socket_z", np.nan)),
         "peg_tilt_deg": float(info.get("peg_tilt_deg", np.nan)),
+        "signed_yaw_error_rad": float(info.get("signed_yaw_error_rad", np.nan)),
+        "signed_yaw_error_deg": float(info.get("signed_yaw_error_deg", np.nan)),
+        "yaw_error_rad": float(info.get("yaw_error_rad", np.nan)),
+        "yaw_error_deg": float(info.get("yaw_error_deg", np.nan)),
         "peg_angvel_norm": float(info.get("peg_angvel_norm", np.nan)),
         "peg_qacc_max": float(info.get("peg_qacc_max", np.nan)),
         "pinch_to_grasp_dist": float(info.get("pinch_to_grasp_dist", np.nan)),
@@ -284,6 +297,8 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "arm_tau_saturation_frac": float(info.get("arm_tau_saturation_frac", np.nan)),
         "action_norm": float(info.get("action_norm", np.nan)),
         "action_delta_norm": float(info.get("action_delta_norm", np.nan)),
+        "raw_yaw_action": float(action_values[5]) if action_values.size > 5 else np.nan,
+        "filtered_yaw_action": float(info.get("filtered_yaw_action", np.nan)),
         "step_wall_time": float(info.get("step_wall_time", np.nan)),
         "mujoco_warning": bool(info.get("mujoco_warning", False)),
         "invalid_physics": bool(info.get("invalid_physics", False)),
@@ -308,6 +323,7 @@ def _metric_row(policy: str, episode: int, step: int, reward: float, info: dict[
         "reward_engage": float(info.get("reward_engage", np.nan)),
         "reward_success": float(info.get("reward_success", np.nan)),
         "reward_force_limit": float(info.get("reward_force_limit", np.nan)),
+        "reward_yaw_alignment": float(info.get("reward_yaw_alignment", np.nan)),
     }
 
 
@@ -325,6 +341,10 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "root_to_socket_xy",
         "root_to_socket_z",
         "peg_tilt_deg",
+        "signed_yaw_error_rad",
+        "signed_yaw_error_deg",
+        "yaw_error_rad",
+        "yaw_error_deg",
         "peg_angvel_norm",
         "peg_qacc_max",
         "pinch_to_grasp_dist",
@@ -337,6 +357,8 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "arm_tau_saturation_frac",
         "action_norm",
         "action_delta_norm",
+        "raw_yaw_action",
+        "filtered_yaw_action",
         "step_wall_time",
         "mujoco_warning",
         "invalid_physics",
@@ -361,6 +383,7 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "reward_engage",
         "reward_success",
         "reward_force_limit",
+        "reward_yaw_alignment",
     ]
     with (output_dir / "eval_metrics.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -384,11 +407,58 @@ def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
     plt.close()
 
 
+def _plot_yaw_diagnostics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
+    selected = [row for row in rows if row["policy"] == "trained"]
+    if not selected or not np.isfinite(
+        np.asarray([row["signed_yaw_error_deg"] for row in selected], dtype=np.float64)
+    ).any():
+        return
+
+    x = np.arange(len(selected))
+    episode_boundaries = [
+        index
+        for index in range(1, len(selected))
+        if selected[index]["episode"] != selected[index - 1]["episode"]
+    ]
+    figure, axes = plt.subplots(3, 1, figsize=(10.0, 8.5), sharex=True)
+    axes[0].plot(x, [row["signed_yaw_error_deg"] for row in selected], linewidth=1.0)
+    axes[0].axhline(0.0, color="black", linewidth=0.7)
+    axes[0].set_ylabel("Signed yaw error (deg)")
+
+    axes[1].plot(x, [row["raw_yaw_action"] for row in selected], label="raw", alpha=0.7)
+    axes[1].plot(
+        x,
+        [row["filtered_yaw_action"] for row in selected],
+        label="EMA filtered",
+        linewidth=1.2,
+    )
+    axes[1].axhline(0.0, color="black", linewidth=0.7)
+    axes[1].set_ylabel("Yaw action")
+    axes[1].legend(loc="upper right")
+
+    axes[2].plot(x, [row["peg_angvel_norm"] for row in selected], color="#d95f02")
+    axes[2].set_ylabel("Peg angular speed (rad/s)")
+    axes[2].set_xlabel("Concatenated evaluation step")
+
+    for axis in axes:
+        axis.grid(alpha=0.2)
+        for boundary in episode_boundaries:
+            axis.axvline(boundary, color="gray", linewidth=0.6, alpha=0.5)
+    figure.tight_layout()
+    figure.savefig(output_dir / "yaw_diagnostics.png", dpi=170)
+    plt.close(figure)
+
+
 def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
     if bool(params["policy"]["recurrent"]["enabled"]):
         recurrent_ppo = _import_recurrent_ppo()
         return recurrent_ppo.load(run_dir / "model.zip", env=env, device=device)
     return PPO.load(run_dir / "model.zip", env=env, device=device)
+
+
+def _reset_seeded_episode(vec, seed: int, episode: int):
+    vec.seed(seed + episode)
+    return vec.reset()
 
 
 def _rollout_trained(
@@ -440,7 +510,7 @@ def _rollout_trained(
     writers = _open_writers(output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
     try:
         for episode in range(episodes):
-            obs = vec.reset()
+            obs = _reset_seeded_episode(vec, seed, episode)
             if overlay is not None:
                 overlay.reset()
             state = None
@@ -461,7 +531,16 @@ def _rollout_trained(
                     if overlay is not None:
                         frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
-                rows.append(_metric_row("trained", episode, step, float(reward[0]), info))
+                rows.append(
+                    _metric_row(
+                        "trained",
+                        episode,
+                        step,
+                        float(reward[0]),
+                        info,
+                        action=action,
+                    )
+                )
                 episode_start = done
                 if bool(done[0]):
                     break
@@ -519,8 +598,7 @@ def _rollout_random(
     writers = _open_writers(output_dir, "random", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
     try:
         for episode in range(episodes):
-            vec.seed(seed + episode)
-            obs = vec.reset()
+            obs = _reset_seeded_episode(vec, seed, episode)
             if overlay is not None:
                 overlay.reset()
             for step in range(horizon):
@@ -534,7 +612,16 @@ def _rollout_random(
                     if overlay is not None:
                         frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
-                rows.append(_metric_row("random", episode, step, float(reward[0]), info))
+                rows.append(
+                    _metric_row(
+                        "random",
+                        episode,
+                        step,
+                        float(reward[0]),
+                        info,
+                        action=action,
+                    )
+                )
                 if bool(done[0]):
                     break
     finally:
@@ -587,6 +674,7 @@ def evaluate_checkpoint(
         )
     _write_metrics(output_dir, rows)
     _plot_reward_curve(output_dir, rows)
+    _plot_yaw_diagnostics(output_dir, rows)
     return output_dir
 
 

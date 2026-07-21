@@ -37,6 +37,10 @@ from dexjoco.training.single_arm_insert_policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
 )
+from dexjoco.training.rollout_success import (
+    append_rollout_success,
+    plot_rollout_success_csv,
+)
 from dexjoco.training.wandb_logging import WandbKVWriter, init_wandb_run
 
 
@@ -51,6 +55,7 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+    "reward_yaw_alignment",
 )
 
 
@@ -75,6 +80,7 @@ def _make_single_env(
         environment_kwargs = {}
         if environment_config is not None:
             environment_kwargs = {
+                "asset_id": environment_config.get("asset_id"),
                 "controller_mode": environment_config["controller_mode"],
                 "controller_preset": environment_config["controller_preset"],
                 "gripper_hold_width": environment_config["gripper_hold_width"],
@@ -406,6 +412,7 @@ def train(cfg) -> Path:
                 name_prefix="model",
                 save_vecnormalize=True,
             ),
+            RolloutSuccessArtifactCallback(run_dir),
             RewardComponentLoggingCallback(),
         ]
         if get_kl_adaptive_schedule(model.lr_schedule) is not None:
@@ -537,6 +544,31 @@ class RewardComponentLoggingCallback(BaseCallback):
             if values:
                 self.logger.record(f"rollout/{key}_mean", float(np.mean(values)))
                 values.clear()
+
+
+class RolloutSuccessArtifactCallback(BaseCallback):
+    """Persist the same rolling success metric shown in the SB3 rollout table."""
+
+    def __init__(self, run_dir: str | Path):
+        super().__init__(verbose=0)
+        self.run_dir = Path(run_dir)
+        self.csv_path = self.run_dir / "rollout_success.csv"
+        self.plot_path = self.run_dir / "rollout_success.png"
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:
+        successes = getattr(self.model, "ep_success_buffer", ())
+        if successes:
+            append_rollout_success(
+                self.csv_path,
+                int(self.num_timesteps),
+                float(np.mean(successes)),
+            )
+
+    def _on_training_end(self) -> None:
+        plot_rollout_success_csv(self.csv_path, self.plot_path)
 
 
 class EvalVideoCallback(BaseCallback):
