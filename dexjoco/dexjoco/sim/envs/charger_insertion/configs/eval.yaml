@@ -1,0 +1,89 @@
+defaults:
+- environment
+- _self_
+eval:
+  run_dir: ''
+  output_dir: null
+  episodes: 3
+  max_steps: null
+  cameras:
+  - front
+  - wrist
+  seed: 0
+  device: cpu
+  compare_random: true
+  overlay_enabled: true
+matrix_eval:
+  run_dir: ''
+  checkpoint: null
+  output_dir: null
+  episodes: 9
+  rows: 3
+  cols: 3
+  max_steps: 500
+  seed: 200000
+  cameras:
+  - front
+  - wrist
+  cell_size: 320
+  device: cpu
+  plot_wrist_force: false
+  force_mode: raw
+  force_plot_height: 224
+sweep:
+  output_dir: logs/charger_insertion/controller_sweep
+  episodes: 1
+  steps: 100
+  seeds:
+  - 0
+  policies:
+  - zero
+  - scripted
+  controller_modes:
+  - mujoco_opspace
+  - isaaclab_jt
+  controller_presets:
+  - current
+  - isaaclab_default
+  gripper_hold_widths:
+  - 0.0
+  - 0.006
+  cameras:
+  - front
+diagnostics:
+  output_dir: logs/charger_insertion/diagnostics
+  doc_path: null
+  phases:
+  - A
+  - B
+  - C
+  - D
+  episodes: 3
+  steps: 200
+  seeds:
+  - 0
+  - 1
+  - 2
+  policies:
+  - zero
+  - random
+  - scripted
+  parallel_workers: 1
+  max_hours: 20.0
+  resume: false
+  phase_e_candidates: 2
+  phase_e_eval_episodes: 20
+  phase_e_eval_steps: 500
+  phase_e_eval_seed: 50000
+phase_e_train:
+  total_timesteps: 250000
+  num_envs: 16
+  n_steps: 128
+  batch_size: 512
+  vec_env: subproc
+  device: cpu
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/charger_insertion_tools/${now:%Y%m%d_%H%M%S}
