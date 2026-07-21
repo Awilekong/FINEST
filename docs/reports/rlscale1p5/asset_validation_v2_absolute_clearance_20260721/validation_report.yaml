@@ -1,0 +1,2725 @@
+results:
+- asset_id: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 0.01
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4061
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6855
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4787
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-06
+      offset_mm_nominal: 0.004
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -7.525795258663209e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -5.196957037216303e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.038611238377001e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -2.0043770086526193e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.4072734750447736e-09
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -2.709912411814897e-08
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -1.4477380097648725e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -4.223382732646978e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -6.477206713099852e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -8.186449538906184e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -9.335492243445402e-07
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -9.912094630624971e-07
+    bottom:
+    - geom1: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244058177e-06
+  passed: true
+- asset_id: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 0.02
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4091
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6862
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4776
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 1.2e-05
+      offset_mm_nominal: 0.008
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -1.5727317472538313e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -1.4244769335030899e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.2239520448518741e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -8.801025860590129e-07
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -3.947028247380786e-07
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -1.7466855308354893e-07
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -2.908655731974671e-07
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -8.461203695294559e-07
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -1.2969089190762403e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -1.6387347682119969e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -1.8685657377237745e-06
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -1.9840545788769908e-06
+    bottom:
+    - geom1: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244066852e-06
+  passed: true
+- asset_id: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 0.05
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4128
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6857
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4793
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 3.0e-05
+      offset_mm_nominal: 0.02
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -4.556100289614481e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -4.263526336012049e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -3.652066050163758e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -3.002268722232122e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -1.6574485948359555e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -2.9784103829290365e-07
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -7.279924807491243e-07
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -2.116579982349268e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -3.243792933431603e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -4.0989290811034835e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -4.6736310561193855e-06
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -4.9622891518363265e-06
+    bottom:
+    - geom1: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.00005662440842e-06
+  passed: true
+- asset_id: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 0.1
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4155
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6849
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4804
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-05
+      offset_mm_nominal: 0.04
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -9.528584192997153e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -8.94345852318818e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.785303030657583e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.029248596136313e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -3.7613533236382333e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -1.2049792830294103e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -1.4560984993544582e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -4.232862690215887e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -6.487062803924207e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -8.198215711252471e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -9.348364936215034e-06
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -9.926174935665149e-06
+    bottom:
+    - geom1: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244075526e-06
+  passed: true
+- asset_id: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4178
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6851
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4767
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -4.930682782358379e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -4.63878940308574e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.0554553776939186e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -3.218250548102766e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -2.0571156709994716e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -7.2443122787681734e-06
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -7.19245683393859e-06
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -2.1112547816885025e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -3.241220745232553e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -4.098243311585294e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -4.674115460675516e-05
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -4.9634887583144575e-05
+    bottom:
+    - geom1: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244040832e-06
+  passed: true
+- asset_id: circle_clearance_1mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 1.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4197
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6839
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4848
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0006
+      offset_mm_nominal: 0.39999999999999997
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -9.90967393916187e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -9.320281290589953e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -8.176970912982426e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.459834304052214e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -4.200275145692492e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -1.4633714016992374e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -1.4635157552661094e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -4.2392349216651836e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -6.46917516533906e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -8.190610976001127e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -9.346667014914928e-05
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -9.926939507987017e-05
+    bottom:
+    - geom1: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566243980116e-06
+  passed: true
+- asset_id: circle_clearance_2mm_rect_fixture_rlscale1p5_v2
+  shape: circle
+  clearance_mm: 2.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 71
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/circle_clearance_2mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4216
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/circle_clearance_2mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6877
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/circle_clearance_2mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4853
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0012
+      offset_mm_nominal: 0.7999999999999999
+      num_contacts: 12
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+      dist: -0.0001983939894812007
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -0.00018683312694186052
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -0.00016376612867727769
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -0.0001292280536032664
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -8.477621224615353e-05
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -2.925060950301649e-05
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_59
+      dist: -2.9174225695749726e-05
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_60
+      dist: -8.476774922356272e-05
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_61
+      dist: -0.00012969935796541726
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_62
+      dist: -0.00016403572537352336
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_63
+      dist: -0.00018683782140201102
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+      dist: -0.0001985347029000512
+    bottom:
+    - geom1: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244101545e-06
+  passed: true
+- asset_id: octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 0.01
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3931
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6345
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4270
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-06
+      offset_mm_nominal: 0.004
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.0000521540737275e-06
+    bottom:
+    - geom1: octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.001181662081685e-06
+  passed: true
+- asset_id: octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 0.02
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3931
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6348
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4236
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 1.2e-05
+      offset_mm_nominal: 0.008
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -2.0000521540608496e-06
+    bottom:
+    - geom1: octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620851544e-06
+  passed: true
+- asset_id: octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 0.05
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3931
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6341
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4263
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 3.0e-05
+      offset_mm_nominal: 0.02
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -5.000052154077728e-06
+    bottom:
+    - geom1: octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 0.1
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3931
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6354
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4246
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-05
+      offset_mm_nominal: 0.04
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.000005215406885e-05
+    bottom:
+    - geom1: octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620808175e-06
+  passed: true
+- asset_id: octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3986
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6333
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4225
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -5.000005215406722e-05
+    bottom:
+    - geom1: octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620842868e-06
+  passed: true
+- asset_id: octagon_clearance_1mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 1.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4006
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6344
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4264
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0006
+      offset_mm_nominal: 0.39999999999999997
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -0.0001000000521540756
+    bottom:
+    - geom1: octagon_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620816847e-06
+  passed: true
+- asset_id: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2
+  shape: octagon
+  clearance_mm: 2.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 15
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/octagon_clearance_2mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4013
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/octagon_clearance_2mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 6351
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/octagon_clearance_2mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4299
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0012
+      offset_mm_nominal: 0.7999999999999999
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_8
+      geom2: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -0.00020000005215407848
+    bottom:
+    - geom1: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620834196e-06
+  passed: true
+- asset_id: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 0.01
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4073
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4802
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4502
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-06
+      offset_mm_nominal: 0.004
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -7.064864581227258e-07
+    bottom:
+    - geom1: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.99319016941995e-07
+  passed: true
+- asset_id: pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 0.02
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4109
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4803
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4514
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 1.2e-05
+      offset_mm_nominal: 0.008
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.412804345911898e-06
+    bottom:
+    - geom1: pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.99319016941995e-07
+  passed: true
+- asset_id: pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 0.05
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4124
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4792
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4534
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 3.0e-05
+      offset_mm_nominal: 0.02
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -3.5318531149476325e-06
+    bottom:
+    - geom1: pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.993190169428623e-07
+  passed: true
+- asset_id: pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 0.1
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4122
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4811
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4533
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-05
+      offset_mm_nominal: 0.04
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -7.063568561253289e-06
+    bottom:
+    - geom1: pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.993190169428623e-07
+  passed: true
+- asset_id: pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4198
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4816
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4511
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -3.531713522267412e-05
+    bottom:
+    - geom1: pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.993190169437294e-07
+  passed: true
+- asset_id: pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 1.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4178
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4812
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4566
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0006
+      offset_mm_nominal: 0.39999999999999997
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -7.063403767108259e-05
+    bottom:
+    - geom1: pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.993190169437297e-07
+  passed: true
+- asset_id: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2
+  shape: pentagon
+  clearance_mm: 2.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 12
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4172
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4824
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4575
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0012
+      offset_mm_nominal: 0.7999999999999999
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -0.00014126800187748298
+    bottom:
+    - geom1: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -9.993190169437297e-07
+  passed: true
+- asset_id: square_clearance_0p01mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 0.01
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_0p01mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3657
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_0p01mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4517
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_0p01mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3677
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-06
+      offset_mm_nominal: 0.004
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.000052154073727e-06
+    bottom:
+    - geom1: square_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620790826e-06
+  passed: true
+- asset_id: square_clearance_0p02mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 0.02
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_0p02mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3657
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_0p02mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4532
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_0p02mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3668
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 1.2e-05
+      offset_mm_nominal: 0.008
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -2.000052154060849e-06
+    bottom:
+    - geom1: square_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620799502e-06
+  passed: true
+- asset_id: square_clearance_0p05mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 0.05
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_0p05mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3671
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_0p05mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4524
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_0p05mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3683
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 3.0e-05
+      offset_mm_nominal: 0.02
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -5.0000521540777285e-06
+    bottom:
+    - geom1: square_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620782155e-06
+  passed: true
+- asset_id: square_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 0.1
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_0p1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3671
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_0p1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4520
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_0p1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3690
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-05
+      offset_mm_nominal: 0.04
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.0000052154068849e-05
+    bottom:
+    - geom1: square_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620782155e-06
+  passed: true
+- asset_id: square_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3681
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4500
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3691
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -5.000005215406723e-05
+    bottom:
+    - geom1: square_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620808175e-06
+  passed: true
+- asset_id: square_clearance_1mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 1.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3692
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4541
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3653
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0006
+      offset_mm_nominal: 0.39999999999999997
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -0.0001000000521540756
+    bottom:
+    - geom1: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620799502e-06
+  passed: true
+- asset_id: square_clearance_2mm_rect_fixture_rlscale1p5_v2
+  shape: square
+  clearance_mm: 2.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 11
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/square_clearance_2mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3689
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/square_clearance_2mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4523
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/square_clearance_2mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3683
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0012
+      offset_mm_nominal: 0.7999999999999999
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: square_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      geom2: square_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -0.00020000005215407843
+    bottom:
+    - geom1: square_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: square_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620790828e-06
+  passed: true
+- asset_id: triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 0.01
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4272
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5465
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 5008
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-06
+      offset_mm_nominal: 0.004
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.9618086401958447e-07
+    bottom:
+    - geom1: triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 0.02
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4264
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5460
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4996
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 1.2e-05
+      offset_mm_nominal: 0.008
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -3.923566857378527e-07
+    bottom:
+    - geom1: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 0.05
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4279
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5465
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 5013
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 3.0e-05
+      offset_mm_nominal: 0.02
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -9.807975484073494e-07
+    bottom:
+    - geom1: triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_0p05mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 0.1
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4307
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5457
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4991
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 6.0e-05
+      offset_mm_nominal: 0.04
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.9615900545402407e-06
+    bottom:
+    - geom1: triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_0p1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4323
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5450
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 5040
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -9.807670295901616e-06
+    bottom:
+    - geom1: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 1.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4343
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5428
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 5046
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0006
+      offset_mm_nominal: 0.39999999999999997
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -1.9615335549527706e-05
+    bottom:
+    - geom1: triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825523e-06
+  passed: true
+- asset_id: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2
+  shape: triangle_upright
+  clearance_mm: 2.0
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 10
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 4316
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 5475
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 5057
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.015175000000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0012
+      offset_mm_nominal: 0.7999999999999999
+      num_contacts: 1
+      z_m: 0.015175000000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 1
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      geom2: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      dist: -3.9230579454246225e-05
+    bottom:
+    - geom1: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0011816620825525e-06
+  passed: true
+- asset_id: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: type_c
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 45
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 45
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3859
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 3798
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 4044
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.009487500000000001
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 16
+      z_m: 0.009487500000000001
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 10
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -4.6193915270904135e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -4.6193915270904135e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816449224315285e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816449224315285e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816449224315285e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+      dist: -7.816449224315285e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -7.816451956156676e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.6193915270904135e-05
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.6193915270904135e-05
+    bottom:
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.000056624412757e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_8
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_9
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244127568e-06
+    - geom1: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_10
+      geom2: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.000056624412757e-06
+  passed: true
+- asset_id: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  shape: usb_a
+  clearance_mm: 0.5
+  checks:
+    compile_mjcf:
+      passed: true
+      nbody: 3
+      ngeom: 55
+    compile_preview_scene:
+      passed: true
+      nbody: 3
+      ngeom: 55
+    preview_files:
+      passed: true
+      files:
+        profile:
+          path: docs/pics/generated_insert_assets/usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2/profile.png
+          exists: true
+          size_bytes: 3839
+          passed: true
+        front:
+          path: docs/pics/generated_insert_assets/usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2/front.png
+          exists: true
+          size_bytes: 4087
+          passed: true
+        top:
+          path: docs/pics/generated_insert_assets/usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2/top.png
+          exists: true
+          size_bytes: 3790
+          passed: true
+    centered_peg_fit_check:
+      passed: true
+      wall_contact: false
+      internal_contact: false
+      num_contacts: 0
+      z_m: 0.013837500000000003
+    small_offset_collision_check:
+      passed: true
+      wall_contact: true
+      offset_m: 0.0003
+      offset_mm_nominal: 0.19999999999999998
+      num_contacts: 48
+      z_m: 0.013837500000000003
+    bottom_contact_success_check:
+      passed: true
+      bottom_contact: true
+      num_contacts: 21
+      z_m: 0.005175000000000001
+      probe_penetration_m: 1.0e-06
+  contact_samples:
+    centered: []
+    small_offset:
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214540762967433e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214540762967433e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200926975755665e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200926975755665e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.127068480149943e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.127068480149943e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.244554875016521e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+      dist: -4.244554875016521e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.661199216428262e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -1.1739072109044556e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.661199216428262e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -1.1739072109044556e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200925744116753e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+      dist: -6.200925744116753e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -4.9999999999996445e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -4.9999999999996445e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -4.9999999999996445e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -4.9999999999996445e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200925744116753e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200925744116753e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.661199216428262e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -1.1739072109044556e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.661199216428262e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -1.1739072109044556e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200924016446988e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -4.244554875016521e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -4.244554875016521e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.127068480149943e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+      dist: -5.127068480149943e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200926975755665e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_6
+      dist: -6.200926975755665e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214550816253545e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_8
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214540762967433e-05
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_8
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_7
+      dist: -1.7214540762967433e-05
+    bottom:
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_collision
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118896e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_2
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_3
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244136241e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_4
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_5
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244170936e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_6
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_7
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244136241e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_8
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_9
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_10
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_11
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118896e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_12
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_13
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244136241e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_14
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_15
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244170936e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_16
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_17
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244136241e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_18
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_19
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_shell_collision_20
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0000566244118894e-06
+    - geom1: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_peg_tongue_collision
+      geom2: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+      dist: -1.0002503395304882e-06
+  passed: true

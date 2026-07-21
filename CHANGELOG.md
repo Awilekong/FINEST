@@ -10,6 +10,9 @@
 
 - 增加独立的单臂插孔 MJLab/MuJoCo Warp GPU 训练栈、完整 PPO 容量探测和 MJLab Conda 环境。
 - 增加 MJLab checkpoint 的 GPU 批量评估、最佳模型提升和 GPU 前视/腕视视频。
+- 单臂 Hydra 训练与评估支持通过 `environment.asset_id` 加载多边形、USB-A 和 Type-C 生成资产。
+- 生成资产使用独立 1.5-scale 规格，并与原始 round 的 body root、insert tip 和 RL grasp site 坐标约定对齐。
+- USB-A / Type-C 使用空心 shell wall pieces 与 socket tongue 碰撞模型。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。
 - 增加可配置的 reset、视觉、动力学随机化，以及按观测分组的回合级偏差和逐步噪声。
 - 单臂评估视频增加真实/观测孔位 MuJoCo 标记，以及归一化后六维 actor 腕力输入曲线。
@@ -17,6 +20,8 @@
 
 ### 变更
 
+- 1.5-scale V2 资产改为仅缩放主体几何，benchmark clearance 保持缩放后的绝对毫米值；
+  重新生成并验证 35 个 regular variants 与 USB-A/Type-C 两个 connector。
 - MJLab 产品默认使用单张显式指定的 GPU 和总计 256 个环境；GPU 列表与总环境数由 YAML
   配置，多卡时等分总环境数并保持 32,768 global rollout 不变，默认训练上限为 20M。
 - 参照 IsaacLab Factory 改为 rank-local 同步 episode/reset：抓取 settle 使用正常全局仿真步，

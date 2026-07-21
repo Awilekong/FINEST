@@ -96,6 +96,13 @@ scripts/serve_pi05.bash
 - `scripts/test_headless_envs.py`：无头渲染测试，并输出测试视频。
 - `scripts/test_insertjoco_contract.py`：检查 InsertJoco 当前两个任务的 action/state/image contract。
 - `scripts/replay_demos_zarr.py`：回放已有 Zarr demo，并重新保存 Zarr 和 MP4 视频。
+- `scripts/generate_insert_assets.py`：生成 peg-in-hole benchmark 资产。
+- `scripts/validate_insert_assets.py`：编译、渲染并验证生成资产。
+- `scripts/smoke_insertjoco_asset_env.py`：把指定生成资产接入 InsertJoco 环境做 smoke test。
+- `scripts/smoke_insertjoco_asset_batch.py`：批量执行生成资产环境 smoke test。
+- `scripts/diagnose_single_arm_insert_grasp.py`：诊断 single-arm reset/grasp 稳定性，输出夹持、倾角、接触和 invalid physics 指标。
+- `scripts/smoke_single_arm_insert_sb3_assets.py`：批量执行生成资产 single-arm SB3 短训练 smoke test。
+- `scripts/train_single_arm_insert_sb3.py`、`scripts/eval_single_arm_insert_sb3.py`、`scripts/eval_single_arm_insert_matrix.py`：单臂 state-based RL 训练和评估入口；通过 Hydra override `environment.asset_id=<asset_id>` 选择生成资产。
 
 ### `dexjoco-data-converter/`
 
@@ -114,6 +121,8 @@ scripts/serve_pi05.bash
 文档和参考代码目录。当前仍包含部分 DexJoCo 历史材料：
 
 - `docs/custom_policy_integration.md`：自定义策略集成说明，仍有参考价值，但部分内容带有历史上下文。
+- `docs/insert_asset_benchmark_summary.md`：插入资产 benchmark 的阶段性总结，包含 regular polygon、USB-A、Type-C 资产、文件位置、生成命令和验证方式。
+- `docs/asset_spec_notes.md`：资产规格设计说明和外部参考整理。
 - `docs/reference_code/`：旧策略评测/客户端参考代码。
 - `docs/pics/`：原 DexJoCo 图片资源。
 

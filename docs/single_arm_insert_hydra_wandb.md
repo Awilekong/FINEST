@@ -12,6 +12,11 @@ MJLab GPU 工作流使用独立目录 `configs/single_arm_insert_mjlab/` 和独�
 SB3 algorithm、VecNormalize、CPU eval 和 resume 字段不会被 GPU 训练读取。GPU 说明见
 [`mjlab_gpu_migration.md`](mjlab_gpu_migration.md)。
 
+CPU/SB3 与 GPU/MJLab 两个入口默认共用 `forcejoco-mjlab` Conda 环境。旧 CPU 环境仍可作为
+回退环境显式指定，例如 `CONDA_ENV=insertjoco-rl-py311-cu121 bash scripts/train_single_arm_insert.sh`。
+这里的“CPU”指 MuJoCo CPU 仿真后端；SB3 policy 默认仍可在 CUDA 上优化，也可以设置
+`DEVICE=cpu` 强制完全使用 CPU。
+
 ## 训练与覆盖参数
 
 ```bash

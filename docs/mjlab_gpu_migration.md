@@ -160,6 +160,12 @@ python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[2]'
 python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[0,1]'
 ```
 
+`environment-mjlab.yaml` 固定使用官方 PyTorch `2.8.0+cu126` 和 TorchVision
+`0.23.0+cu126`。该组合同时满足 MJLab 1.5、SB3 2.9，并已在本机 535 驱动与 A100 上验证；
+不要改回无 CUDA 后缀的 `torch==2.12.1`，否则 pip 镜像可能解析到需要 CUDA 13 驱动的构建。
+CPU/SB3 入口 `scripts/train_single_arm_insert.sh` 默认也使用这个环境，但仍走原有 MuJoCo CPU
+向量环境，不会切换到 MJLab 后端。
+
 `runtime.gpu_ids` 只接受显式列表，保证相同 YAML 不会因机器卡数变化而改变训练语义。多卡通过
 MJLab 的 torchrunx launcher 启动，每个 worker 注册相同任务，NCCL 同步梯度和 normalization 统计。容量探测使用代码中的
 `[64, 128, 256]` 做完整 rollout + PPO update，只报告硬件安全性和峰值吞吐；它不会改写
