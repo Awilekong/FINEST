@@ -1,0 +1,9 @@
+policy:
+  checkpoint: act/logs/training/single_arm_insert_act_native640_target100_all_train/checkpoints/step_000010000.ckpt
+  inference_contract:
+    max_history_chunks: 16
+    aggregation_decay: 0.01
+
+server:
+  host: 127.0.0.1
+  port: 10093

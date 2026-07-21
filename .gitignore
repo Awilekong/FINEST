@@ -4,6 +4,10 @@ __pycache__/
 .DS_Store
 .vscode/
 .worktrees/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.claude/settings.local.json
 
 /outputs
 /checkpoints
@@ -33,4 +37,7 @@ test/
 .repomixignore
 repomix-output.xml
 repomix.config.json
-converted_datasets/
+/converted_datasets/
+/demos/
+/docs/debug_docs/
+/wandb/

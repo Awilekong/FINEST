@@ -1,0 +1,22 @@
+experiment:
+  name: single_arm_insert_act
+  seed: 0
+
+dataset:
+  directory: act/datasets/processed/single_arm_insert_act/act
+
+optimization:
+  policy_learning_rate: 0.00001
+  backbone_learning_rate: 0.00001
+  micro_batch_size: 8
+  gradient_accumulation_steps: 1
+
+training:
+  num_workers: 4
+  max_optimizer_steps: 100000
+  checkpoint_every_steps: 2000
+
+wandb:
+  enabled: true
+  project: single_arm_insert_act
+  mode: online

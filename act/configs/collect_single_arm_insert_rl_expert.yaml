@@ -1,0 +1,8 @@
+expert:
+  checkpoint: act/rl_expert_ckp/model_4499712_steps.zip
+
+collection:
+  dataset_name: single_arm_insert_rl_expert_4mm_seed0_4499712
+  target_success_episodes: 300
+  num_workers: 4
+  egl_device_ids: [0, 1]

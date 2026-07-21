@@ -186,6 +186,9 @@ _RL_DEFAULT_TACINSERT_REWARD = {
         "excess_squared_scale": 0.01,
     },
 }
+"""Critic：71 维 privileged state
+这些字段直接从 simulator 和当前控制器参数构建,不是 MuJoCo 完整的 qpos/qvel/contact，而是从 simulator truth 中选择并构造的 71 维 privileged state
+"""
 _RL_CRITIC_STATE_DIMS = {
     "fingertip_pos": 3,
     "fingertip_pos_rel_fixed": 3,
@@ -776,6 +779,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
         f2 = float(self._data.sensor(f"panda/finger_joint2_pos{suffix}").data[0])
         return f1 + f2
 
+    # 直接拼接 MuJoCo 的 wrist force 和 wrist torque 传感器
     def _arm_wrist_wrench(self, arm: str) -> np.ndarray:
         suffix = self._suffix[arm]
         return np.concatenate(
@@ -1165,6 +1169,20 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         }
 
     def _build_policy_observation_slices(self) -> dict[str, slice]:
+        """ actor 的 25 维 policy observation（加噪）
+        索引	维度	信息
+        0–2	    3	fingertip 相对 socket 顶部参考点的位置，单位 m
+        3–6	    4	fingertip 世界坐标系四元数 [qw,qx,qy,qz]
+        7–9	    3	fingertip 线速度 [vx,vy,vz]，单位 m/s
+        10–12	3	fingertip 角速度 [ωx,ωy,ωz]，单位 rad/s
+        13–15	3	wrist force [Fx,Fy,Fz]
+        16–18	3	wrist torque [Tx,Ty,Tz]
+        19–24	6	上一时刻经过 EMA 的 6 维 action
+        wrist wrench（wrench 是机器人学术语，表示力和力矩组成的六维空间向量，翻译成腕部 6 维力） 会先做 reset tare（把 reset 后“机器人已经夹住 peg 并处于稳定状态”时的腕力当成零点）
+        再以 ema_alpha=0.25 滤波，注意 reset 时还会把滤波结果直接置零，所以 episode 的第一个 observation 中 wrist wrench 为零
+        滤波的方式：ema，即指数移动平均，使用当前新测量值的 25%，保留上一时刻滤波值的 75%，让力/力矩信号“更平滑、更适合学习”
+        socket 噪声只作用于索引 0–2：实现上等价于给原始 relative position 减去 socket noise
+        """
         fields = [
             ("fingertip_position", 3),
             ("fingertip_orientation", 4),
@@ -1200,7 +1218,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         self._fixed_pos_obs_noise = self._observation_noise_value("socket_position")
 
     def _observation_noise_value(self, name: str) -> np.ndarray:
-        return self._observation_episode_bias[name] + self._observation_step_noise[name]
+        return self._observation_episode_bias[name] + self._observation_step_noise[name]    # 同时添加 episode + step 噪声
 
     def _reset_robot_home(self) -> None:
         self._data.qpos[self._panda_qpos_ids["single"]] = _PANDA_HOME
@@ -1817,20 +1835,33 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         return info
 
     def _target_pose_from_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """输出的 action space 是 6 维，但控制目标实际上只使用其中四维
+        a[0]	fingertip x 位移增量
+        a[1]	fingertip y 位移增量
+        a[2]	fingertip z 位移增量
+        a[3]	当前目标姿态计算未使用，绕 x 轴的旋转增量，近似对应 roll；
+        a[4]	当前目标姿态计算未使用，绕 y 轴的旋转增量，近似对应 pitch；
+        a[5]	yaw 旋转增量，绕 z 轴的旋转增量，近似对应 yaw。
+        当前实际策略是：
+            roll 固定为向下姿态；
+            pitch 固定；
+            只允许改变 yaw；
+            a[3]、a[4] 不影响机械臂目标姿态，也没有真正定义它们的旋转参考系。
+        """
         fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
         pos_action = action[:3] * self._pos_action_threshold
         target_pos = fingertip_pos + pos_action
         fixed_pos_action_frame = self._noisy_fixed_pos_obs_frame()
-        delta_from_socket = np.clip(
+        delta_from_socket = np.clip( # 当前末端位置基础上的 xyz 增量目标
             target_pos - fixed_pos_action_frame,
             -self._pos_action_bounds,
             self._pos_action_bounds,
         )
         target_pos = fixed_pos_action_frame + delta_from_socket
 
-        yaw_delta = float(action[5] * self._rot_action_threshold[2])
-        self._current_yaw += yaw_delta
-        target_quat = self._down_quat(self._current_yaw)
+        yaw_delta = float(action[5] * self._rot_action_threshold[2]) # 累积 yaw 增量目标
+        self._current_yaw += yaw_delta # 末端目标 position
+        target_quat = self._down_quat(self._current_yaw) # 末端目标 quaternion
         return target_pos, target_quat
 
     def step(self, action) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
@@ -1840,7 +1871,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             raise ValueError(f"Expected single-arm RL action shape ({_RL_ACTION_DIM},), got {action.shape}.")
         action = np.clip(action, -1.0, 1.0)
         self._prev_actions = self._actions.copy()
-        self._actions = self._ema_factor * action + (1.0 - self._ema_factor) * self._actions
+        self._actions = self._ema_factor * action + (1.0 - self._ema_factor) * self._actions # 数据采集脚本中采集的经过EMA后的action：action_applied_ema_6d
 
         target_pos, target_quat = self._target_pose_from_action(self._actions)
         self._data.mocap_pos[self._mocap_ids["single"]] = target_pos

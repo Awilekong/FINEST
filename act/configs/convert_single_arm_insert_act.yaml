@@ -1,0 +1,8 @@
+source:
+  dataset_dir: act/datasets/raw/single_arm_insert_rl_expert_4mm_seed0_4499712
+
+split:
+  train_ratio: 1.0
+
+output:
+  root_dir: act/datasets/processed/single_arm_insert_act

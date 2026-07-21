@@ -155,6 +155,10 @@ class TacInsertRecurrentPolicy(RecurrentActorCriticPolicy):
             self.parameters(), lr=lr_schedule(1), **self.optimizer_kwargs
         )
 
+    """custom policy 中明确将两者分流：
+    actor  <- obs["policy"]
+    critic <- obs["critic"]
+    """
     def _policy_features(self, obs: th.Tensor | dict[str, th.Tensor]) -> th.Tensor:
         if isinstance(obs, dict):
             return obs["policy"]

@@ -1,0 +1,6 @@
+evaluation:
+  seed_start: 200000
+  episodes: 100
+  max_steps: 500
+  save_videos: true
+  output_dir: act/logs/evaluation/single_arm_insert_act_native640_step10000_seed200000/act
