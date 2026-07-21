@@ -1,0 +1,124 @@
+<mujocoinclude>
+  <asset>
+    <material name="recess_material" rgba="0.25 0.29 0.34 1"/>
+    <material name="recess_inner_material" rgba="0.065 0.075 0.095 1"/>
+    <mesh name="recess_wall_visual_mesh" file="../meshes/recess_wall_visual.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_00_collision_mesh" file="../meshes/recess_outer_sector_00_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_01_collision_mesh" file="../meshes/recess_outer_sector_01_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_02_collision_mesh" file="../meshes/recess_outer_sector_02_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_03_collision_mesh" file="../meshes/recess_outer_sector_03_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_04_collision_mesh" file="../meshes/recess_outer_sector_04_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_05_collision_mesh" file="../meshes/recess_outer_sector_05_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_06_collision_mesh" file="../meshes/recess_outer_sector_06_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_07_collision_mesh" file="../meshes/recess_outer_sector_07_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_08_collision_mesh" file="../meshes/recess_outer_sector_08_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_09_collision_mesh" file="../meshes/recess_outer_sector_09_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_10_collision_mesh" file="../meshes/recess_outer_sector_10_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_11_collision_mesh" file="../meshes/recess_outer_sector_11_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_12_collision_mesh" file="../meshes/recess_outer_sector_12_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_13_collision_mesh" file="../meshes/recess_outer_sector_13_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_14_collision_mesh" file="../meshes/recess_outer_sector_14_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_15_collision_mesh" file="../meshes/recess_outer_sector_15_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_16_collision_mesh" file="../meshes/recess_outer_sector_16_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_outer_sector_17_collision_mesh" file="../meshes/recess_outer_sector_17_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_00_inner_collision_mesh" file="../meshes/recess_blocker_00_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_00_outer_collision_mesh" file="../meshes/recess_blocker_00_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_01_inner_collision_mesh" file="../meshes/recess_blocker_01_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_01_outer_collision_mesh" file="../meshes/recess_blocker_01_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_02_inner_collision_mesh" file="../meshes/recess_blocker_02_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_02_outer_collision_mesh" file="../meshes/recess_blocker_02_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_03_inner_collision_mesh" file="../meshes/recess_blocker_03_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_03_outer_collision_mesh" file="../meshes/recess_blocker_03_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_04_inner_collision_mesh" file="../meshes/recess_blocker_04_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_04_outer_collision_mesh" file="../meshes/recess_blocker_04_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_05_inner_collision_mesh" file="../meshes/recess_blocker_05_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_05_outer_collision_mesh" file="../meshes/recess_blocker_05_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_06_inner_collision_mesh" file="../meshes/recess_blocker_06_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_06_outer_collision_mesh" file="../meshes/recess_blocker_06_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_07_inner_collision_mesh" file="../meshes/recess_blocker_07_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_07_outer_collision_mesh" file="../meshes/recess_blocker_07_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_08_inner_collision_mesh" file="../meshes/recess_blocker_08_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_08_outer_collision_mesh" file="../meshes/recess_blocker_08_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_09_inner_collision_mesh" file="../meshes/recess_blocker_09_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_09_outer_collision_mesh" file="../meshes/recess_blocker_09_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_10_inner_collision_mesh" file="../meshes/recess_blocker_10_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_10_outer_collision_mesh" file="../meshes/recess_blocker_10_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_11_inner_collision_mesh" file="../meshes/recess_blocker_11_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_11_outer_collision_mesh" file="../meshes/recess_blocker_11_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_12_inner_collision_mesh" file="../meshes/recess_blocker_12_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_12_outer_collision_mesh" file="../meshes/recess_blocker_12_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_13_inner_collision_mesh" file="../meshes/recess_blocker_13_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_13_outer_collision_mesh" file="../meshes/recess_blocker_13_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_14_inner_collision_mesh" file="../meshes/recess_blocker_14_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_14_outer_collision_mesh" file="../meshes/recess_blocker_14_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_15_inner_collision_mesh" file="../meshes/recess_blocker_15_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_15_outer_collision_mesh" file="../meshes/recess_blocker_15_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_16_inner_collision_mesh" file="../meshes/recess_blocker_16_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_16_outer_collision_mesh" file="../meshes/recess_blocker_16_outer_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_17_inner_collision_mesh" file="../meshes/recess_blocker_17_inner_collision.obj" scale="1 1 1"/>
+    <mesh name="recess_blocker_17_outer_collision_mesh" file="../meshes/recess_blocker_17_outer_collision.obj" scale="1 1 1"/>
+  </asset>
+  <worldbody>
+    <body name="recess" pos="0 0 0">
+      <geom name="recess_wall_visual" type="mesh" mesh="recess_wall_visual_mesh" group="1" contype="0" conaffinity="0" density="0" material="recess_material"/>
+      <geom name="recess_outer_sector_00_collision" type="mesh" mesh="recess_outer_sector_00_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_01_collision" type="mesh" mesh="recess_outer_sector_01_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_02_collision" type="mesh" mesh="recess_outer_sector_02_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_03_collision" type="mesh" mesh="recess_outer_sector_03_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_04_collision" type="mesh" mesh="recess_outer_sector_04_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_05_collision" type="mesh" mesh="recess_outer_sector_05_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_06_collision" type="mesh" mesh="recess_outer_sector_06_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_07_collision" type="mesh" mesh="recess_outer_sector_07_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_08_collision" type="mesh" mesh="recess_outer_sector_08_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_09_collision" type="mesh" mesh="recess_outer_sector_09_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_10_collision" type="mesh" mesh="recess_outer_sector_10_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_11_collision" type="mesh" mesh="recess_outer_sector_11_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_12_collision" type="mesh" mesh="recess_outer_sector_12_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_13_collision" type="mesh" mesh="recess_outer_sector_13_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_14_collision" type="mesh" mesh="recess_outer_sector_14_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_15_collision" type="mesh" mesh="recess_outer_sector_15_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_16_collision" type="mesh" mesh="recess_outer_sector_16_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_outer_sector_17_collision" type="mesh" mesh="recess_outer_sector_17_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_00_inner_collision" type="mesh" mesh="recess_blocker_00_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_00_outer_collision" type="mesh" mesh="recess_blocker_00_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_01_inner_collision" type="mesh" mesh="recess_blocker_01_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_01_outer_collision" type="mesh" mesh="recess_blocker_01_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_02_inner_collision" type="mesh" mesh="recess_blocker_02_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_02_outer_collision" type="mesh" mesh="recess_blocker_02_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_03_inner_collision" type="mesh" mesh="recess_blocker_03_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_03_outer_collision" type="mesh" mesh="recess_blocker_03_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_04_inner_collision" type="mesh" mesh="recess_blocker_04_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_04_outer_collision" type="mesh" mesh="recess_blocker_04_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_05_inner_collision" type="mesh" mesh="recess_blocker_05_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_05_outer_collision" type="mesh" mesh="recess_blocker_05_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_06_inner_collision" type="mesh" mesh="recess_blocker_06_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_06_outer_collision" type="mesh" mesh="recess_blocker_06_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_07_inner_collision" type="mesh" mesh="recess_blocker_07_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_07_outer_collision" type="mesh" mesh="recess_blocker_07_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_08_inner_collision" type="mesh" mesh="recess_blocker_08_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_08_outer_collision" type="mesh" mesh="recess_blocker_08_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_09_inner_collision" type="mesh" mesh="recess_blocker_09_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_09_outer_collision" type="mesh" mesh="recess_blocker_09_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_10_inner_collision" type="mesh" mesh="recess_blocker_10_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_10_outer_collision" type="mesh" mesh="recess_blocker_10_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_11_inner_collision" type="mesh" mesh="recess_blocker_11_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_11_outer_collision" type="mesh" mesh="recess_blocker_11_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_12_inner_collision" type="mesh" mesh="recess_blocker_12_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_12_outer_collision" type="mesh" mesh="recess_blocker_12_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_13_inner_collision" type="mesh" mesh="recess_blocker_13_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_13_outer_collision" type="mesh" mesh="recess_blocker_13_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_14_inner_collision" type="mesh" mesh="recess_blocker_14_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_14_outer_collision" type="mesh" mesh="recess_blocker_14_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_15_inner_collision" type="mesh" mesh="recess_blocker_15_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_15_outer_collision" type="mesh" mesh="recess_blocker_15_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_16_inner_collision" type="mesh" mesh="recess_blocker_16_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_16_outer_collision" type="mesh" mesh="recess_blocker_16_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_17_inner_collision" type="mesh" mesh="recess_blocker_17_inner_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_blocker_17_outer_collision" type="mesh" mesh="recess_blocker_17_outer_collision_mesh" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <geom name="recess_bottom_visual" type="cylinder" pos="0 0 -0.01175" size="0.035 0.00125" group="1" contype="0" conaffinity="0" density="0" material="recess_inner_material"/>
+      <geom name="recess_bottom_collision" type="cylinder" pos="0 0 -0.01175" size="0.035 0.00125" group="3" contype="1" conaffinity="1" density="0" friction="0.8 0.02 0.001"/>
+      <site name="recess_entry_site" pos="0 0 0" size="0.0005" rgba="1 0 0 0"/>
+      <site name="recess_bottom_site" pos="0 0 -0.0105" size="0.0005" rgba="0 0 1 0"/>
+    </body>
+  </worldbody>
+</mujocoinclude>
