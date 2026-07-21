@@ -12,6 +12,50 @@ __pycache__/
 /logs/
 /render_insertjoco_env/
 MUJOCO_LOG.TXT
+dexjoco/dexjoco/sim/envs/xmls/generated_insert_arenas/
+
+# Local RL runs and generated experiment output. Keep curated summaries only.
+/docs/reports/**/runs/
+/docs/reports/**/cache/
+/docs/reports/**/*.log
+/docs/reports/**/*.pid
+/docs/reports/**/*.status
+/docs/reports/**/*.lock
+/docs/reports/**/*.exit
+/docs/reports/**/*.mp4
+/docs/reports/**/*.wandb
+/docs/reports/rlscale1p5_old/
+/experiments/
+/scripts/archive_rlscale1p5_old/
+
+# Only the active 1.5-scale V2 benchmark assets belong in Git.
+/configs/assets/asset_spec.yaml
+/dexjoco/dexjoco/sim/envs/xmls/insertjoco_assets/*
+!/dexjoco/dexjoco/sim/envs/xmls/insertjoco_assets/*_rect_fixture_rlscale1p5_v2/
+!/dexjoco/dexjoco/sim/envs/xmls/insertjoco_assets/*_rect_fixture_rlscale1p5_v2/**
+/dexjoco/dexjoco/sim/envs/xmls/generated_insert_scenes/*
+!/dexjoco/dexjoco/sim/envs/xmls/generated_insert_scenes/*_rect_fixture_rlscale1p5_v2_preview.xml
+
+# Keep all PNG/GIF outputs for seven representative active V2 assets only.
+/docs/pics/chamfer_insert_asset_samples/
+/docs/pics/reference_socket_comparison/
+/docs/pics/socket_visual_strategy_comparison/
+/docs/pics/texture_material_samples/
+/docs/pics/generated_insert_assets/*
+!/docs/pics/generated_insert_assets/circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/square_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/square_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
+!/docs/pics/generated_insert_assets/type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2/
+!/docs/pics/generated_insert_assets/type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2/**
 
 teleoperation/GeoRT/checkpoint/**/*.pth
 !teleoperation/GeoRT/checkpoint/fk_model_allegro_left.pth
