@@ -65,6 +65,8 @@ scripts/serve_pi05.bash
 - `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_single.xml`：单臂插接场景。
 - `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand*.xml`：Panda 机械臂与手爪组合模型。
 - `dexjoco/dexjoco/sim/envs/xmls/industreal_*`：圆柱 peg 和 tray/socket 相关资产。
+- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_assets/`：37 个可选 V2 插接资产，覆盖五类常规截面及 USB-A、Type-C 连接器。
+- `dexjoco/dexjoco/sim/insert_assets.py`：CPU 与 MJLab 共用的资产元数据合同、场景缓存和几何运行时辅助。
 
 ### `dexjoco/dexjoco/tasks/`
 
@@ -140,6 +142,29 @@ MUJOCO_GL=egl python scripts/test_headless_envs.py
 这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
 
 单臂 CPU/SB3 PPO 使用 `configs/single_arm_insert/` 和 `scripts/train_single_arm_insert.sh`；独立的 MJLab GPU/RSL-RL 工作流使用 `configs/single_arm_insert_mjlab/` 和 `scripts/train_single_arm_insert_mjlab.sh`。CPU 配置见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)，GPU 迁移原则、task-calibrated recipe、动态多卡、评估和视频见 [`docs/mjlab_gpu_migration.md`](docs/mjlab_gpu_migration.md)。
+
+## 可选插接资产
+
+基础配置中的 `environment.asset_id: null` 继续使用原圆柱资产；设置为生成资产 ID 即可在 CPU 和 MJLab 使用同一套几何合同。例如：
+
+```bash
+python scripts/train_single_arm_insert_sb3.py \
+  environment.asset_id=circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+
+python scripts/train_single_arm_insert_mjlab.py \
+  environment.asset_id=usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+```
+
+仓库还提供两个三文件参考配置：`configs/regular_shape_insert/circle_clearance_0p5mm_step_noise_4mm_20m/` 和 `configs/connector_insert/usb_a_mjlab_5m/`。可通过 Hydra 的 `--config-path`、`--config-name` 选择。生成与验证命令如下：
+
+```bash
+python scripts/generate_insert_assets_rectangular_fixture.py \
+  --shape all --all-clearances --skip-render
+python scripts/validate_insert_assets.py
+python scripts/smoke_insertjoco_asset_batch.py --steps 2
+```
+
+预览 PNG/GIF、验证报告和训练输出属于可再生成产物，默认写入已忽略的 `docs/pics/generated_insert_assets/` 或 `logs/`，不提交到仓库。运行时组合场景缓存写入 `${DEXJOCO_CACHE_DIR:-/tmp/dexjoco}/generated_insert_arenas/`，不会修改源码树。
 
 ## 后续整理事项
 

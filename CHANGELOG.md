@@ -8,6 +8,8 @@
 
 ### 新增
 
+- 增加 37 个 V2 插接资产：五类常规截面的七档间隙，以及 USB-A、Type-C 连接器；CPU 与 MJLab 均可通过 `environment.asset_id` 选择。
+- 增加资产生成、几何验证、环境批量 smoke、连接器诊断和评估汇总工具，并提供常规圆形与 USB-A 两个维护中的参考配置。
 - 增加独立的单臂插孔 MJLab/MuJoCo Warp GPU 训练栈、完整 PPO 容量探测和 MJLab Conda 环境。
 - 增加 MJLab checkpoint 的 GPU 批量评估、最佳模型提升和 GPU 前视/腕视视频。
 - 为单臂插孔训练、评估、矩阵评估、控制器 sweep 和 diagnostics 增加 Hydra/OmegaConf YAML 配置入口。
@@ -17,6 +19,9 @@
 
 ### 变更
 
+- CPU 与 MJLab 统一读取显式资产元数据合同，不再分别扫描命名规则；生成场景改为源码树外的指纹缓存，并区分位置成功与连接器严格成功指标。
+- 保持默认 MJLab 任务的历史配置指纹不变，已有圆柱任务 checkpoint 可继续恢复；MuJoCo 包版本支持范围扩展为 3.4 至 3.10。
+- 资产预览改为可选验证项，默认验证 37 个资产的 MJCF 编译、居中间隙、偏移碰撞和底部接触，使用 `--require-previews` 可启用发布素材检查。
 - MJLab 产品默认使用单张显式指定的 GPU 和总计 256 个环境；GPU 列表与总环境数由 YAML
   配置，多卡时等分总环境数并保持 32,768 global rollout 不变，默认训练上限为 20M。
 - 参照 IsaacLab Factory 改为 rank-local 同步 episode/reset：抓取 settle 使用正常全局仿真步，
