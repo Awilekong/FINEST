@@ -29,7 +29,7 @@ dependencies = [
     "dm-robotics-transformations",
     "glfw",
     "gymnasium==1.0.0",
-    "mujoco==3.4.0",
+    "mujoco>=3.4.0,<=3.10.0",
     "numcodecs",
     "numpy==1.26.4",
     "scipy",

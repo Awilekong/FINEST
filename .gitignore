@@ -11,6 +11,9 @@ __pycache__/
 /_replay_test/
 /logs/
 /render_insertjoco_env/
+/docs/pics/generated_insert_assets/
+/docs/reports/**/runs/
+/dexjoco/dexjoco/sim/envs/xmls/generated_insert_arenas/
 MUJOCO_LOG.TXT
 
 teleoperation/GeoRT/checkpoint/**/*.pth

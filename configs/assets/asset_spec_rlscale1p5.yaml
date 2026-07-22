@@ -1,0 +1,233 @@
+schema_version: "0.3"
+name: insertjoco_insertion_assets_rlscale1p5
+status: active
+
+units:
+  authoring_lengths: millimeter
+  mujoco_lengths: meter
+  angles: degree
+  mass: kilogram
+  conversion:
+    mm_to_m: 0.001
+
+dimension_policy:
+  reported_clearance_unit: millimeter
+  reported_size_unit: millimeter
+  sim_scale: 1.5
+  clearance_scale: 1.0
+  export_rule:
+    mujoco_geometry_length_m: "nominal_mm * 0.001 * sim_scale"
+    mujoco_clearance_m: "clearance_mm * 0.001 * clearance_scale"
+    socket_inner_size_m: "scaled_peg_outer_size_m + mujoco_clearance_m"
+    metadata_must_record: [nominal_mm, sim_scale, clearance_scale, exported_m]
+
+coordinate_convention:
+  name: industreal_round_compatible_v1
+  body_root: socket_base_underside
+  peg_tip: base_plate_top
+  success_pose: "peg body root aligned with socket body root"
+  note: "At scale 1.5, tip z=4.5 mm and regular grasp z=64.5 mm, matching the original round RL asset."
+
+benchmark:
+  asset_id_suffix: rect_fixture_rlscale1p5_v2
+  active_regular_shapes: [circle, square, triangle_upright, pentagon, octagon]
+  default_regular_clearance_mm: 1.0
+  supported_regular_clearance_mm: [2.0, 1.0, 0.5, 0.1, 0.05, 0.02, 0.01]
+  connector_clearance_mm: 0.5
+
+clearance:
+  name: insertion_clearance
+  definition: "socket_inner_exported_profile_size - peg_exported_outer_profile_size"
+  scaling_policy: "absolute_after_geometry_scale"
+  size_metric_by_shape:
+    circle: diameter
+    regular_polygon: inradius_diameter
+    connector_profile: profile_offset_distance
+  levels_mm: [2.0, 1.0, 0.5, 0.1, 0.05, 0.02, 0.01]
+  connector_levels_mm: [0.5]
+  socket_offset_rule:
+    circle: "socket_radius = peg_radius + clearance / 2"
+    regular_polygon: "socket_apothem = peg_apothem + clearance / 2"
+    connector_profile: "offset every inward-facing socket boundary by clearance / 2"
+
+base_geometry:
+  peg:
+    nominal_outer_profile_size_mm: 8.0
+    insertable_length_mm: 30.0
+    handle_length_mm: 20.0
+    handle_profile_scale: 1.0
+    local_insertion_axis: "+z"
+    sites:
+      tip_site:
+        z_mm: 3.0
+      grasp_site:
+        offset_from_tip_mm: 40.0
+  socket:
+    fixed_body: true
+    outer_style: rectangular_tray
+    visual_strategy: base_plate_with_rectangular_fixture_visual
+    depth_mm: 25.0
+    wall_height_mm: 25.0
+    wall_thickness_mm: 8.0
+    base_plate_size_mm: [40.0, 40.0]
+    fixture_visual_size_mm: [28.0, 28.0]
+    base_plate_thickness_mm: 3.0
+    bottom_contact_thickness_mm: 0.45
+    target_total_mass_kg: 0.06
+    sites:
+      entry_site:
+        z_mm: 28.0
+      bottom_site:
+        z_mm: 3.0
+  contact:
+    friction_peg: [0.7, 0.2, 0.005]
+    friction_socket: [0.8, 0.02, 0.002]
+    solref: [0.0015, 1.0]
+    solimp: [0.995, 0.999, 0.0001]
+
+shapes:
+  - id: circle
+    benchmark_enabled: true
+    family: circular
+    peg_collision: {strategy: cylinder}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 64}
+    visual_profile: true_circle
+
+  - id: square
+    benchmark_enabled: true
+    family: regular_polygon
+    sides: 4
+    rotation_deg: 45.0
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 4}
+    visual_profile: regular_polygon
+
+  - id: triangle_upright
+    benchmark_id: triangle
+    benchmark_enabled: true
+    family: regular_polygon
+    sides: 3
+    rotation_deg: 90.0
+    grasp_handle: {profile: circle, collision_profile: circle}
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 3}
+    visual_profile: regular_polygon
+
+  - id: triangle_inverted
+    benchmark_enabled: false
+    legacy_note: "Rotation-equivalent to triangle_upright; retained only for explicit legacy generation."
+    family: regular_polygon
+    sides: 3
+    rotation_deg: -90.0
+    grasp_handle: {profile: circle, collision_profile: circle}
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 3}
+    visual_profile: regular_polygon
+
+  - id: pentagon
+    benchmark_enabled: true
+    family: regular_polygon
+    sides: 5
+    rotation_deg: 90.0
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 5}
+    visual_profile: regular_polygon
+
+  - id: octagon
+    benchmark_enabled: true
+    family: regular_polygon
+    sides: 8
+    rotation_deg: 22.5
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 8}
+    visual_profile: regular_polygon
+
+  - id: usb_a
+    benchmark_enabled: true
+    family: connector_profile
+    mujoco_memory: 64M
+    profile_dimensions_mm: {width: 12.0, height: 4.5, corner_radius: 0.5, arc_segments: 4}
+    gripper_closing_profile_dimension: height
+    connector_lengths_mm:
+      insertable_length: 14.0
+      rear_body_length: 6.0
+      grasp_site_from_tip: 17.0
+    socket_wall_height_mm: 12.0
+    connector_handle_profile_scale: 1.2
+    connector_handle_collision_profile_scale: 1.0
+    connector_collision:
+      peg_shell: wall_pieces
+      peg_tongue: true
+      socket_tongue: true
+      contact_pads: false
+    peg_collision: {strategy: shell_wall_pieces}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: dynamic_from_profile}
+    visual_profile: connector_shell
+
+  - id: type_c
+    benchmark_enabled: true
+    family: connector_profile
+    mujoco_memory: 64M
+    profile_dimensions_mm: {width: 8.4, height: 2.6, corner_radius: 1.3, arc_segments: 8}
+    gripper_closing_profile_dimension: height
+    collision_arc_segments: 2
+    connector_lengths_mm:
+      insertable_length: 7.0
+      rear_body_length: 5.0
+      grasp_site_from_tip: 9.5
+    socket_wall_height_mm: 6.2
+    connector_handle_profile_scale: 1.25
+    connector_handle_collision_profile_scale: 1.0
+    connector_collision:
+      peg_shell: wall_pieces
+      peg_tongue: false
+      socket_tongue: true
+      contact_pads: false
+    peg_collision: {strategy: shell_wall_pieces}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: dynamic_from_profile}
+    visual_profile: connector_shell
+
+mujoco_export:
+  asset_root: "dexjoco/dexjoco/sim/envs/xmls/insertjoco_assets"
+  generated_scene_root: "dexjoco/dexjoco/sim/envs/xmls/generated_insert_scenes"
+  preview_root: "docs/pics/generated_insert_assets"
+  formats:
+    mjcf_xml: true
+    stl_mesh: true
+    obj_mesh_optional: true
+    png_preview: true
+    profile_png: true
+    per_variant_metadata_yaml: true
+  naming:
+    asset_id_pattern: "{shape}_clearance_{clearance_token}mm"
+    clearance_token_rule: "format with %g, then replace decimal point with p"
+    peg_body: "{asset_id}_peg"
+    socket_body: "{asset_id}_socket"
+    peg_collision_geom: "{asset_id}_peg_collision"
+    socket_bottom_contact_geom: "{asset_id}_socket_bottom_contact"
+    grasp_site: "{asset_id}_grasp_site"
+    tip_site: "{asset_id}_tip_site"
+    socket_entry_site: "{asset_id}_socket_entry_site"
+    socket_bottom_site: "{asset_id}_socket_bottom_site"
+  geom_groups: {visual: 1, collision: 3}
+  visual_collision_policy:
+    visual_mesh_geoms: {contype: 0, conaffinity: 0, density: 0}
+    collision_geoms:
+      must_be_convex_or_primitive: true
+      prefer_primitives_for_socket_walls: true
+      avoid_single_nonconvex_socket_mesh: true
+
+validation:
+  required_for_each_variant:
+    - compile_mjcf
+    - render_profile_png
+    - render_front_png
+    - render_top_png
+    - centered_peg_fit_check
+    - small_offset_collision_check
+    - bottom_contact_success_check
+  centered_peg_fit_check: {max_lateral_offset_mm: 0.0, expected_side_wall_contact: false}
+  small_offset_collision_check:
+    lateral_offset_multiplier_of_half_clearance: 1.2
+    expected_side_wall_contact: true
+  bottom_contact_success_check: {required_contact_geom: socket_bottom_contact_geom}
