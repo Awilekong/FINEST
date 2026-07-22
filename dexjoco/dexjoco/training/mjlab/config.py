@@ -185,6 +185,7 @@ POLICY_CONTRACT: dict[str, Any] = {
 # the training domain.  Keeping this expanded form in run metadata makes the
 # exact contract fingerprinted and preserves old checkpoint evaluation.
 _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
+    "asset_id": None,
     "controller_mode": "mujoco_opspace",
     "controller_preset": "current",
     "gripper_hold_width": 0.0,
@@ -281,9 +282,15 @@ def resolved_config(
 
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    environment = copy.deepcopy(dict(config["environment"]))
+    # ``asset_id: null`` is the historical round-peg contract. Omitting that
+    # no-op field keeps existing checkpoints resumable with their original
+    # fingerprint, while selected generated assets remain fingerprinted.
+    if environment.get("asset_id") is None:
+        environment.pop("asset_id", None)
     return {
         "contract_version": TASK_CONTRACT_VERSION,
-        "environment": copy.deepcopy(dict(config["environment"])),
+        "environment": environment,
         "policy": copy.deepcopy(POLICY_CONTRACT),
     }
 
@@ -554,9 +561,14 @@ def _vector_bounds(value: Any, path: str) -> tuple[list[float], list[float]]:
 def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     _require_exact_keys(
         value,
-        {"reset_randomization", "observation_noise"},
+        {"asset_id", "reset_randomization", "observation_noise"},
         "environment",
     )
+    asset_id = value["asset_id"]
+    if asset_id is not None and (
+        not isinstance(asset_id, str) or not asset_id.strip()
+    ):
+        raise ValueError("environment.asset_id must be null or a non-empty string")
     reset = _require_mapping(
         value["reset_randomization"], "environment.reset_randomization"
     )
@@ -617,6 +629,7 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("socket position noise std values must be non-negative")
 
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
+    expanded["asset_id"] = asset_id
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,
@@ -674,6 +687,7 @@ def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]
     if not bool(noise["enabled"]) or not bool(socket_noise["enabled"]):
         raise ValueError("legacy socket position observation noise must be enabled")
     return {
+        "asset_id": value.get("asset_id"),
         "reset_randomization": {
             "table_height_m": [
                 reset["table_height"]["low"],
@@ -711,20 +725,25 @@ def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]
 
 def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
     mapping = _require_mapping(value, "environment")
-    if {str(key) for key in mapping} == {
+    minimal_keys = {
         "reset_randomization",
         "observation_noise",
-    }:
-        return _expand_environment(mapping)
+    }
+    keys = {str(key) for key in mapping}
+    if keys in (minimal_keys, minimal_keys | {"asset_id"}):
+        minimal = copy.deepcopy(dict(mapping))
+        minimal.setdefault("asset_id", None)
+        return _expand_environment(minimal)
     if not allow_legacy:
         _require_exact_keys(
             mapping,
-            {"reset_randomization", "observation_noise"},
+            {"asset_id", "reset_randomization", "observation_noise"},
             "environment",
         )
     minimal = _minimal_environment_from_legacy(mapping)
     expected = _expand_environment(minimal)
     legacy = copy.deepcopy(dict(mapping))
+    legacy.setdefault("asset_id", None)
     for obsolete_key in ("cameras", "task_id", "physics_profile", "mjlab"):
         legacy.pop(obsolete_key, None)
     if legacy != expected:

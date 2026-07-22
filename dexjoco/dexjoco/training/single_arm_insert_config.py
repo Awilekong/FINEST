@@ -94,6 +94,20 @@ class ForceLimitRewardConfig:
 
 
 @dataclass
+class YawAlignmentRewardConfig:
+    enabled: bool = False
+    mode: str = "gaussian_local"
+    scale: float = 0.5
+    sigma_deg: float = 10.0
+    xy_gate_sigma_m: float = 0.005
+    coef: list[float] = field(default_factory=lambda: [50.0, 2.0])
+    z_gate_enabled: bool = False
+    z_gate_threshold_deg: float = 5.0
+    milestone_gate_enabled: bool = False
+    milestone_threshold_deg: float = 3.0
+
+
+@dataclass
 class TacInsertRewardConfig:
     enabled: bool = True
     xy_dist_coef: list[float] = field(default_factory=lambda: [50.0, 2.0])
@@ -111,6 +125,7 @@ class TacInsertRewardConfig:
     engage_scale: float = 1.0
     success_scale: float = 1.0
     force_limit: ForceLimitRewardConfig = field(default_factory=ForceLimitRewardConfig)
+    yaw_alignment: YawAlignmentRewardConfig = field(default_factory=YawAlignmentRewardConfig)
 
 
 @dataclass
@@ -163,6 +178,7 @@ class RandomizationConfig:
 @dataclass
 class EnvironmentConfig:
     task_id: str = "bimanual_assembly_single"
+    asset_id: str | None = None
     cameras: list[str] = field(default_factory=lambda: ["front"])
     controller_mode: str = "mujoco_opspace"
     controller_preset: str = "current"
@@ -480,6 +496,21 @@ def _validate_environment(cfg: DictConfig) -> None:
         raise ValueError("reward.tacinsert.force_limit.threshold_n must be non-negative")
     if float(reward.force_limit.excess_squared_scale) < 0.0:
         raise ValueError("reward.tacinsert.force_limit.excess_squared_scale must be non-negative")
+    if float(reward.yaw_alignment.scale) < 0.0:
+        raise ValueError("reward.tacinsert.yaw_alignment.scale must be non-negative")
+    if str(reward.yaw_alignment.mode) not in {"gaussian_local", "tacinsert_squashing"}:
+        raise ValueError(
+            "reward.tacinsert.yaw_alignment.mode must be gaussian_local or tacinsert_squashing"
+        )
+    for name in ("sigma_deg", "xy_gate_sigma_m"):
+        if float(reward.yaw_alignment[name]) <= 0.0:
+            raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
+    yaw_coef = reward.yaw_alignment.coef
+    if len(yaw_coef) != 2 or any(float(value) <= 0.0 for value in yaw_coef):
+        raise ValueError("reward.tacinsert.yaw_alignment.coef must contain two positive values")
+    for name in ("z_gate_threshold_deg", "milestone_threshold_deg"):
+        if float(reward.yaw_alignment[name]) <= 0.0:
+            raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
     mass_range = cfg.randomization.dynamics.mass_scale_range
     if len(mass_range) != 2 or mass_range[0] <= 0 or mass_range[0] > mass_range[1]:
         raise ValueError("dynamics.mass_scale_range must be two positive ordered values")

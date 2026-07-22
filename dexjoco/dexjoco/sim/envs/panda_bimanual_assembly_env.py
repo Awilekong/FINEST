@@ -9,18 +9,31 @@ import numpy as np
 from gymnasium import spaces
 from scipy.spatial.transform import Rotation as R
 
+from .. import insert_assets
 from ..controllers import opspace
 from ..mujoco_gym_env import GymRenderingSpec, MujocoGymEnv
 from ..rendering import MujocoRenderer
 
 
 _HERE = Path(__file__).parent
-_BIMANUAL_XML_PATH = _HERE / "xmls" / "arena_insertjoco_bimanual.xml"
-_SINGLE_XML_PATH = _HERE / "xmls" / "arena_insertjoco_single.xml"
-
-_PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64)
+_BIMANUAL_XML_PATH = insert_assets.BIMANUAL_XML_PATH
+_SINGLE_XML_PATH = insert_assets.SINGLE_XML_PATH
+_PANDA_HOME = insert_assets.PANDA_HOME
 _GRIPPER_HOME_WIDTH = 0.08
 _GRIPPER_CTRL_MAX = 0.04
+_DEFAULT_PEG_BODY = insert_assets.DEFAULT_PEG_BODY
+_DEFAULT_SOCKET_BODY = insert_assets.DEFAULT_SOCKET_BODY
+_DEFAULT_PEG_JOINT = insert_assets.DEFAULT_PEG_JOINT
+_DEFAULT_SOCKET_JOINT = insert_assets.DEFAULT_SOCKET_JOINT
+_DEFAULT_PEG_GEOM = insert_assets.DEFAULT_PEG_GEOM
+_DEFAULT_SOCKET_BOTTOM_GEOM = insert_assets.DEFAULT_SOCKET_BOTTOM_GEOM
+_DEFAULT_PEG_GRASP_SITE = insert_assets.DEFAULT_PEG_GRASP_SITE
+_DEFAULT_PEG_TIP_SITE = insert_assets.DEFAULT_PEG_TIP_SITE
+_DEFAULT_SOCKET_SITE = insert_assets.DEFAULT_SOCKET_SITE
+_GENERATED_PEG_INIT_POS = insert_assets.GENERATED_PEG_INIT_POS
+_GENERATED_PEG_INIT_QUAT = insert_assets.GENERATED_PEG_INIT_QUAT
+_GENERATED_SOCKET_INIT_POS = insert_assets.GENERATED_SOCKET_INIT_POS
+_GENERATED_SOCKET_INIT_QUAT = insert_assets.GENERATED_SOCKET_INIT_QUAT
 
 _PEG_SAMPLING_BOUNDS = np.asarray([[-0.30, -0.25], [-0.25, -0.20]], dtype=np.float64)
 _SOCKET_SAMPLING_BOUNDS = np.asarray([[-0.30, 0.15], [-0.20, 0.25]], dtype=np.float64)
@@ -115,6 +128,7 @@ _RL_KEYPOINT_COEF_BASELINE = (5.0, 4.0)
 _RL_KEYPOINT_COEF_COARSE = (50.0, 2.0)
 _RL_KEYPOINT_COEF_FINE = (100.0, 0.0)
 
+
 _RL_OBSERVATION_NOISE_DIMS = {
     "socket_position": 3,
     "fingertip_position": 3,
@@ -185,6 +199,18 @@ _RL_DEFAULT_TACINSERT_REWARD = {
         "threshold_n": 30.0,
         "excess_squared_scale": 0.01,
     },
+    "yaw_alignment": {
+        "enabled": False,
+        "mode": "gaussian_local",
+        "scale": 0.5,
+        "sigma_deg": 10.0,
+        "xy_gate_sigma_m": 0.005,
+        "coef": [50.0, 2.0],
+        "z_gate_enabled": False,
+        "z_gate_threshold_deg": 5.0,
+        "milestone_gate_enabled": False,
+        "milestone_threshold_deg": 3.0,
+    },
 }
 _RL_CRITIC_STATE_DIMS = {
     "fingertip_pos": 3,
@@ -230,15 +256,24 @@ class _PandaAssemblyBase(MujocoGymEnv):
         config=None,
         hz=30,
         camera_keys: Tuple[str, ...] | None = None,
+        asset_id: str | None = None,
     ):
         self.bimanual = bimanual
+        self.asset_id = asset_id
+        self._asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
+        self._asset_metadata = self._asset.metadata if self._asset else None
+        self._asset_names = self._asset.names if self._asset else {}
         self.hz = hz
         self._action_scale = action_scale
         self.randomize = randomize
         self._randomize_dynamics = randomize_dynamics
 
         super().__init__(
-            xml_path=_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH,
+            xml_path=(
+                insert_assets.build_insert_arena_xml(self._asset, bimanual=bimanual)
+                if self._asset
+                else (_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH)
+            ),
             seed=seed,
             control_dt=control_dt,
             physics_dt=physics_dt,
@@ -302,12 +337,25 @@ class _PandaAssemblyBase(MujocoGymEnv):
                 int(self._model.jnt_qposadr[self._model.joint(f"finger_joint2{suffix}").id]),
             )
 
-        self._peg_joint_id = self._model.joint("industreal_round_peg_8mm_joint").id
+        peg_joint_name = self._asset.peg_joint if self._asset else _DEFAULT_PEG_JOINT
+        socket_joint_name = (
+            self._asset.socket_joint if self._asset else _DEFAULT_SOCKET_JOINT
+        )
+        peg_body_name = self._asset_names.get("peg_body", _DEFAULT_PEG_BODY)
+        socket_body_name = self._asset_names.get("socket_body", _DEFAULT_SOCKET_BODY)
+        peg_geom_name = self._asset_names.get("peg_collision_geom", _DEFAULT_PEG_GEOM)
+        socket_bottom_geom_name = self._asset_names.get(
+            "socket_bottom_contact_geom", _DEFAULT_SOCKET_BOTTOM_GEOM
+        )
+
+        self._peg_joint_id = self._model.joint(peg_joint_name).id
         self._peg_qpos_adr = int(self._model.jnt_qposadr[self._peg_joint_id])
         self._peg_qvel_adr = int(self._model.jnt_dofadr[self._peg_joint_id])
 
         try:
-            self._socket_joint_id = self._model.joint("industreal_tray_insert_round_peg_8mm_joint").id
+            if socket_joint_name is None:
+                raise KeyError("fixed socket")
+            self._socket_joint_id = self._model.joint(socket_joint_name).id
             self._socket_qpos_adr = int(self._model.jnt_qposadr[self._socket_joint_id])
             self._socket_qvel_adr = int(self._model.jnt_dofadr[self._socket_joint_id])
             self._socket_free = True
@@ -317,32 +365,51 @@ class _PandaAssemblyBase(MujocoGymEnv):
             self._socket_qvel_adr = None
             self._socket_free = False
 
-        self._peg_body_id = self._model.body("industreal_round_peg_8mm").id
-        self._socket_body_id = self._model.body("industreal_tray_insert_round_peg_8mm").id
-        self._peg_init_pos = self._model.body_pos[self._peg_body_id].copy()
-        self._peg_init_quat = self._model.body_quat[self._peg_body_id].copy()
-        self._socket_init_pos = self._model.body_pos[self._socket_body_id].copy()
-        self._socket_init_quat = self._model.body_quat[self._socket_body_id].copy()
+        self._peg_body_id = self._model.body(peg_body_name).id
+        self._socket_body_id = self._model.body(socket_body_name).id
+        if self._asset:
+            self._peg_init_pos = _GENERATED_PEG_INIT_POS.copy()
+            self._peg_init_quat = _GENERATED_PEG_INIT_QUAT.copy()
+            self._socket_init_pos = _GENERATED_SOCKET_INIT_POS.copy()
+            self._socket_init_quat = _GENERATED_SOCKET_INIT_QUAT.copy()
+        else:
+            self._peg_init_pos = self._model.body_pos[self._peg_body_id].copy()
+            self._peg_init_quat = self._model.body_quat[self._peg_body_id].copy()
+            self._socket_init_pos = self._model.body_pos[self._socket_body_id].copy()
+            self._socket_init_quat = self._model.body_quat[self._socket_body_id].copy()
         self._peg_body_z0 = float(self._peg_init_pos[2])
         self._socket_body_z0 = float(self._socket_init_pos[2])
 
-        self._peg_geom_id = self._model.geom("industreal_round_peg_8mm_collision").id
-        self._socket_bottom_geom_id = self._model.geom(
-            "industreal_tray_insert_round_peg_8mm_bottom_contact"
-        ).id
-        self._socket_wall_geom_ids = tuple(
-            self._model.geom(name).id
-            for name in (
-                "industreal_tray_insert_round_peg_8mm_wall_pos_y",
-                "industreal_tray_insert_round_peg_8mm_wall_neg_y",
-                "industreal_tray_insert_round_peg_8mm_wall_pos_x",
-                "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+        self._peg_geom_id = self._model.geom(peg_geom_name).id
+        peg_geom_names = self._asset_names.get("peg_collision_geoms", [peg_geom_name])
+        self._peg_geom_ids = tuple(self._model.geom(name).id for name in peg_geom_names)
+        self._socket_bottom_geom_id = self._model.geom(socket_bottom_geom_name).id
+        if self._asset:
+            wall_ids = [self._model.geom(name).id for name in self._asset.socket_wall_geoms]
+            socket_tongue_name = self._asset_names.get("socket_tongue_collision_geom")
+            if socket_tongue_name:
+                wall_ids.append(self._model.geom(socket_tongue_name).id)
+            self._socket_wall_geom_ids = tuple(wall_ids)
+        else:
+            self._socket_wall_geom_ids = tuple(
+                self._model.geom(name).id
+                for name in (
+                    "industreal_tray_insert_round_peg_8mm_wall_pos_y",
+                    "industreal_tray_insert_round_peg_8mm_wall_neg_y",
+                    "industreal_tray_insert_round_peg_8mm_wall_pos_x",
+                    "industreal_tray_insert_round_peg_8mm_wall_neg_x",
+                )
             )
-        )
-        self._socket_top_local_z = max(
-            float(self._model.geom_pos[gid, 2] + self._model.geom_size[gid, 2])
-            for gid in self._socket_wall_geom_ids
-        )
+        socket_entry_site_name = self._asset_names.get("socket_entry_site")
+        if socket_entry_site_name:
+            self._socket_top_local_z = float(
+                self._model.site_pos[self._model.site(socket_entry_site_name).id, 2]
+            )
+        else:
+            self._socket_top_local_z = max(
+                float(self._model.geom_pos[gid, 2] + self._model.geom_size[gid, 2])
+                for gid in self._socket_wall_geom_ids
+            )
 
         self._table_body_id = self._model.body("table").id
         self._table_z = float(self._model.body_pos[self._table_body_id, 2])
@@ -735,8 +802,8 @@ class _PandaAssemblyBase(MujocoGymEnv):
             g1 = int(c.geom1)
             g2 = int(c.geom2)
             if (
-                (g1 == self._peg_geom_id and g2 == self._socket_bottom_geom_id)
-                or (g2 == self._peg_geom_id and g1 == self._socket_bottom_geom_id)
+                (g1 in self._peg_geom_ids and g2 == self._socket_bottom_geom_id)
+                or (g2 in self._peg_geom_ids and g1 == self._socket_bottom_geom_id)
             ):
                 contact_count += 1
 
@@ -977,9 +1044,59 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             self.observation_space = policy_space
 
         self.pinch_site_id = self._site_ids["single"]
-        self.peg_grasp_site_id = self._model.site("industreal_round_peg_8mm_rl_grasp_site").id
-        self.peg_tip_site_id = self._model.site("industreal_round_peg_8mm_insert_tip_site").id
-        self.socket_site_id = self._model.site("industreal_tray_insert_round_peg_8mm_socket_site").id
+        self.peg_grasp_site_id = self._model.site(
+            self._asset_names.get("grasp_site", _DEFAULT_PEG_GRASP_SITE)
+        ).id
+        self.peg_tip_site_id = self._model.site(
+            self._asset_names.get("tip_site", _DEFAULT_PEG_TIP_SITE)
+        ).id
+        self.socket_site_id = self._model.site(
+            self._asset_names.get("socket_bottom_site", _DEFAULT_SOCKET_SITE)
+        ).id
+        socket_entry_site_name = self._asset_names.get("socket_entry_site")
+        self.socket_entry_site_id = (
+            self._model.site(socket_entry_site_name).id
+            if socket_entry_site_name
+            else None
+        )
+        self._rl_peg_grasp_local = self._model.site_pos[self.peg_grasp_site_id].copy()
+        self._rl_peg_tip_local = self._model.site_pos[self.peg_tip_site_id].copy()
+        self._rl_peg_grasp_to_tip = float(
+            np.linalg.norm(self._rl_peg_tip_local - self._rl_peg_grasp_local)
+        )
+        self._rl_socket_height = insert_assets.insertion_depth_m(
+            self._model,
+            self._asset,
+            self.socket_entry_site_id,
+            self.socket_site_id,
+            legacy_depth_m=_RL_SOCKET_HEIGHT,
+        )
+        self._rl_initial_hand_pos = _RL_HAND_INIT_POS.copy()
+        if self.asset_id:
+            self._rl_initial_hand_pos[2] = self._rl_peg_grasp_to_tip + (
+                _RL_HAND_INIT_POS[2] - _RL_PEG_GRASP_TO_TIP
+            )
+        self._rl_peg_grip_width = (
+            insert_assets.infer_peg_grip_width(
+                self._model,
+                self._asset,
+                self._peg_body_id,
+                default_width_m=_RL_PEG_DIAMETER,
+            )
+            if self._asset
+            else float(_RL_PEG_DIAMETER)
+        )
+        explicit_grip_width = (self._asset_metadata or {}).get("peg_grip_width_m")
+        pregrasp_width = self._rl_peg_grip_width * 1.25
+        if explicit_grip_width is None:
+            pregrasp_width = max(_RL_GRIPPER_PREGRASP_WIDTH, pregrasp_width)
+        self._rl_pregrasp_width = float(
+            np.clip(
+                pregrasp_width,
+                0.0,
+                _GRIPPER_HOME_WIDTH,
+            )
+        )
         self._hand_body_ids = {
             self._model.body("panda_hand").id,
             self._model.body("left_finger").id,
@@ -990,7 +1107,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             self._model.body("right_finger").id,
         }
         profile_geom_ids = {
-            int(self._peg_geom_id),
+            *[int(gid) for gid in self._peg_geom_ids],
             int(self._socket_bottom_geom_id),
             *[int(gid) for gid in self._socket_wall_geom_ids],
             *self._geom_ids_for_bodies(self._finger_body_ids),
@@ -1212,7 +1329,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
 
     def _reset_single_robot_pregrasp(self) -> None:
         self._reset_robot_home()
-        self._set_gripper_qpos("single", _RL_GRIPPER_PREGRASP_WIDTH)
+        self._set_gripper_qpos("single", self._rl_pregrasp_width)
 
     def _solve_ik_to_site_pose(self, target_pos: np.ndarray, target_quat: np.ndarray) -> bool:
         dof_ids = self._panda_dof_ids["single"]
@@ -1258,7 +1375,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         peg_rot = R.from_euler("z", yaw)
         peg_quat = peg_rot.as_quat(scalar_first=True)
         noise = np.zeros((3,), dtype=np.float64) if pos_noise is None else np.asarray(pos_noise, dtype=np.float64)
-        peg_pos = np.asarray(grasp_pos, dtype=np.float64) + noise - peg_rot.apply(_RL_PEG_GRASP_LOCAL)
+        peg_pos = np.asarray(grasp_pos, dtype=np.float64) + noise - peg_rot.apply(
+            self._rl_peg_grasp_local
+        )
         self._set_free_joint_pose(self._peg_qpos_adr, self._peg_qvel_adr, peg_pos, peg_quat)
         self._peg_ori_pose = np.concatenate([peg_pos, peg_quat]).astype(np.float64)
         mujoco.mj_forward(self._model, self._data)
@@ -1418,7 +1537,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             )
             if ik_attempt == 19:
                 hand_noise[:] = 0.0
-            grasp_target = fixed_tip + _RL_HAND_INIT_POS + hand_noise
+            grasp_target = fixed_tip + self._rl_initial_hand_pos + hand_noise
             yaw_config = self._reset_randomization_config["hand_yaw"]
             yaw_noise = (
                 float(self._random.uniform(float(yaw_config["low"]), float(yaw_config["high"])))
@@ -1577,27 +1696,35 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         target_keypoints = np.asarray([socket_pos + socket_rot.apply([0.0, 0.0, offset]) for offset in offsets])
         return float(np.linalg.norm(held_keypoints - target_keypoints, axis=1).mean())
 
+    def _target_root_pos(self) -> np.ndarray:
+        """Return the original baseline success target: the socket body root."""
+        return self._data.xpos[self._socket_body_id]
+
     def _success_mask_for_threshold(
         self,
         height_fraction: float,
         xy_threshold: float = _RL_SUCCESS_XY_THRESHOLD,
     ) -> bool:
         peg_root = self._data.xpos[self._peg_body_id]
-        socket_root = self._data.xpos[self._socket_body_id]
+        socket_root = self._target_root_pos()
         xy_dist = float(np.linalg.norm(peg_root[:2] - socket_root[:2]))
         z_disp = float(peg_root[2] - socket_root[2])
-        return xy_dist < xy_threshold and z_disp < _RL_SOCKET_HEIGHT * height_fraction
+        return xy_dist < xy_threshold and z_disp < self._rl_socket_height * height_fraction
+
+    def _tip_target_pos(self) -> np.ndarray:
+        socket_rot = self._data.xmat[self._socket_body_id].reshape((3, 3))
+        return self._target_root_pos() + socket_rot @ self._rl_peg_tip_local
 
     def _tip_to_socket_metrics(self) -> tuple[float, float]:
         peg_tip = self._data.site_xpos[self.peg_tip_site_id]
-        socket_tip = self._data.site_xpos[self.socket_site_id]
+        socket_tip = self._tip_target_pos()
         xy_dist = float(np.linalg.norm(peg_tip[:2] - socket_tip[:2]))
         z_disp = float(peg_tip[2] - socket_tip[2])
         return xy_dist, z_disp
 
     def _root_to_socket_metrics(self) -> tuple[float, float]:
         peg_root = self._data.xpos[self._peg_body_id]
-        socket_root = self._data.xpos[self._socket_body_id]
+        socket_root = self._target_root_pos()
         xy_dist = float(np.linalg.norm(peg_root[:2] - socket_root[:2]))
         z_disp = float(peg_root[2] - socket_root[2])
         return xy_dist, z_disp
@@ -1656,10 +1783,17 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
     def _compute_success_metrics(self) -> bool:
         config = self._reward_config["tacinsert"]
         if bool(config.get("enabled", False)):
-            return self._success_mask_for_threshold(
+            position_success = self._success_mask_for_threshold(
                 float(config["success_fraction"]),
                 float(config["milestone_xy_threshold_m"]),
             )
+            yaw_config = config.get("yaw_alignment", {})
+            orientation_success = self._yaw_threshold_mask(
+                threshold_deg=float(yaw_config.get("milestone_threshold_deg", 3.0)),
+                enabled=bool(yaw_config.get("enabled", False))
+                and bool(yaw_config.get("milestone_gate_enabled", False)),
+            )
+            return bool(position_success and orientation_success)
         return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
 
     def _invalid_physics_reason(
@@ -1713,6 +1847,42 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         excess = max(float(force_norm) - float(config["threshold_n"]), 0.0)
         return -float(config["excess_squared_scale"]) * excess**2
 
+    def _yaw_symmetry_order(self) -> int:
+        return self._asset.yaw_symmetry_order if self._asset else 0
+
+    def _symmetry_aware_signed_yaw_error_rad(self) -> float:
+        symmetry_order = self._yaw_symmetry_order()
+        if symmetry_order == 0:
+            return 0.0
+        relative = self._body_rot(self._socket_body_id).inv() * self._body_rot(self._peg_body_id)
+        matrix = relative.as_matrix()
+        yaw = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
+        period = 2.0 * np.pi / symmetry_order
+        return float((yaw + 0.5 * period) % period - 0.5 * period)
+
+    def _symmetry_aware_yaw_error_rad(self) -> float:
+        return abs(self._symmetry_aware_signed_yaw_error_rad())
+
+    def _yaw_alignment_reward(self, tip_xy_dist: float) -> float:
+        config = self._reward_config["tacinsert"].get("yaw_alignment", {})
+        if not bool(config.get("enabled", False)) or self._yaw_symmetry_order() == 0:
+            return 0.0
+        yaw_error = self._symmetry_aware_yaw_error_rad()
+        if str(config.get("mode", "gaussian_local")) == "tacinsert_squashing":
+            return float(config["scale"]) * self._tacinsert_squashing_fn(
+                yaw_error, *config["coef"]
+            )
+        yaw_sigma = np.deg2rad(float(config["sigma_deg"]))
+        xy_sigma = float(config["xy_gate_sigma_m"])
+        yaw_gate = np.exp(-0.5 * (yaw_error / yaw_sigma) ** 2)
+        xy_gate = np.exp(-0.5 * (float(tip_xy_dist) / xy_sigma) ** 2)
+        return float(config["scale"]) * float(yaw_gate * xy_gate)
+
+    def _yaw_threshold_mask(self, *, threshold_deg: float, enabled: bool) -> bool:
+        if not enabled or self._yaw_symmetry_order() == 0:
+            return True
+        return self._symmetry_aware_yaw_error_rad() < np.deg2rad(float(threshold_deg))
+
     def _compute_reward(self) -> float:
         config = self._reward_config["tacinsert"]
         if not bool(config.get("enabled", False)):
@@ -1729,6 +1899,14 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             * self._tacinsert_squashing_fn(abs(z_disp), *config["z_dist_coef"])
             * float(np.exp(-float(config["z_gate_sharpness"]) * xy_dist))
         )
+        yaw_config = config.get("yaw_alignment", {})
+        z_reward *= float(
+            self._yaw_threshold_mask(
+                threshold_deg=float(yaw_config.get("z_gate_threshold_deg", 5.0)),
+                enabled=bool(yaw_config.get("enabled", False))
+                and bool(yaw_config.get("z_gate_enabled", False)),
+            )
+        )
         action_reward = -float(config["action_penalty_scale"]) * float(
             np.linalg.norm(self._actions)
         )
@@ -1736,18 +1914,27 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             np.linalg.norm(self._actions - self._prev_actions)
         )
         xy_threshold = float(config["milestone_xy_threshold_m"])
+        milestone_yaw_mask = float(
+            self._yaw_threshold_mask(
+                threshold_deg=float(yaw_config.get("milestone_threshold_deg", 3.0)),
+                enabled=bool(yaw_config.get("enabled", False))
+                and bool(yaw_config.get("milestone_gate_enabled", False)),
+            )
+        )
         engage_half_reward = float(config["engage_half_scale"]) * float(
             self._success_mask_for_threshold(float(config["engage_half_fraction"]), xy_threshold)
-        )
+        ) * milestone_yaw_mask
         engage_reward = float(config["engage_scale"]) * float(
             self._success_mask_for_threshold(float(config["engage_fraction"]), xy_threshold)
-        )
+        ) * milestone_yaw_mask
         success_reward = float(config["success_scale"]) * float(
             self._success_mask_for_threshold(float(config["success_fraction"]), xy_threshold)
-        )
+        ) * milestone_yaw_mask
         force_limit_reward = self._force_limit_reward(
             float(np.linalg.norm(self._processed_wrist_wrench[:3]))
         )
+        tip_xy_dist, _ = self._tip_to_socket_metrics()
+        yaw_alignment_reward = self._yaw_alignment_reward(tip_xy_dist)
         self._last_reward_components = {
             "reward_xy": xy_reward,
             "reward_z": z_reward,
@@ -1757,6 +1944,7 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "reward_engage": engage_reward,
             "reward_success": success_reward,
             "reward_force_limit": force_limit_reward,
+            "reward_yaw_alignment": yaw_alignment_reward,
         }
         return float(sum(self._last_reward_components.values()))
 
@@ -1765,9 +1953,37 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
         root_to_socket_xy, root_to_socket_z = self._root_to_socket_metrics()
         peg_body_ids = {int(self._peg_body_id)}
         socket_body_ids = {int(self._socket_body_id)}
+        signed_yaw_error_rad = self._symmetry_aware_signed_yaw_error_rad()
+        peg_socket_penetration = self._max_penetration_between_bodies(
+            peg_body_ids,
+            socket_body_ids,
+        )
+        config = self._reward_config["tacinsert"]
+        if bool(config.get("enabled", False)):
+            root_success = self._success_mask_for_threshold(
+                float(config["success_fraction"]),
+                float(config["milestone_xy_threshold_m"]),
+            )
+        else:
+            root_success = self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
+        connector_diagnostics_applicable = bool(
+            self._asset and self._asset.connector_diagnostics_applicable
+        )
+        strict_connector_success = bool(
+            root_success
+            and connector_diagnostics_applicable
+            and abs(np.rad2deg(signed_yaw_error_rad))
+            <= insert_assets.CONNECTOR_STRICT_YAW_TOLERANCE_DEG
+            and peg_socket_penetration
+            <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
+        )
         info = {
             "succeed": bool(success),
             "is_success": bool(success),
+            "root_success": bool(root_success),
+            "strict_connector_success": strict_connector_success,
+            "connector_diagnostics_applicable": connector_diagnostics_applicable,
+            "asset_id": self.asset_id or "",
             "reward": float(reward),
             "keypoint_dist": float(self._keypoint_distance()),
             "tip_to_socket_xy": tip_to_socket_xy,
@@ -1775,6 +1991,10 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "root_to_socket_xy": root_to_socket_xy,
             "root_to_socket_z": root_to_socket_z,
             "peg_tilt_deg": self._peg_tilt_deg(),
+            "signed_yaw_error_rad": signed_yaw_error_rad,
+            "signed_yaw_error_deg": float(np.rad2deg(signed_yaw_error_rad)),
+            "yaw_error_rad": abs(signed_yaw_error_rad),
+            "yaw_error_deg": float(np.rad2deg(abs(signed_yaw_error_rad))),
             "peg_angvel_norm": self._peg_angvel_norm(),
             "peg_qacc_max": self._peg_qacc_max(),
             "pinch_to_grasp_dist": self._pinch_to_grasp_dist(),
@@ -1786,16 +2006,14 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
                 self._hand_body_ids,
                 socket_body_ids,
             ),
-            "peg_socket_max_penetration": self._max_penetration_between_bodies(
-                peg_body_ids,
-                socket_body_ids,
-            ),
+            "peg_socket_max_penetration": peg_socket_penetration,
             "contact_count": int(self._data.ncon),
             "arm_tau_norm": float(np.linalg.norm(self._last_arm_tau)),
             "arm_tau_max_abs": float(np.max(np.abs(self._last_arm_tau))),
             "arm_tau_saturation_frac": self._arm_tau_saturation_frac(),
             "action_norm": float(np.linalg.norm(self._actions)),
             "action_delta_norm": float(np.linalg.norm(self._actions - self._prev_actions)),
+            "filtered_yaw_action": float(self._actions[5]),
             "step_wall_time": float(self._last_step_wall_time),
             "mujoco_warning": bool(self._last_mujoco_warning),
             "invalid_physics": bool(invalid_physics_reason),
@@ -1810,6 +2028,9 @@ class PandaSingleAssemblyRLEnv(_PandaAssemblyBase):
             "gripper_damping": float(self._gripper_damping),
             "gripper_force_limit": float(self._gripper_force_limit),
             "physics_profile": self._physics_profile,
+            "rl_peg_grip_width": float(self._rl_peg_grip_width),
+            "rl_pregrasp_width": float(self._rl_pregrasp_width),
+            "rl_initial_hand_z": float(self._rl_initial_hand_pos[2]),
             "wrist_force_norm": float(np.linalg.norm(self._processed_wrist_wrench[:3])),
             "wrist_torque_norm": float(np.linalg.norm(self._processed_wrist_wrench[3:])),
         }

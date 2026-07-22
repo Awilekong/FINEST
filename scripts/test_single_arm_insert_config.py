@@ -45,6 +45,7 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.algorithm.lr_schedule.min_learning_rate == 1.0e-5
     assert cfg.algorithm.lr_schedule.max_learning_rate == 3.0e-4
     assert cfg.environment.physics_profile == "soft_contact"
+    assert cfg.environment.asset_id is None
     assert cfg.environment.safety_profile == "tail_safe"
     assert cfg.environment.held_peg_mass == 0.064125
     assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.0, 0.0, 0.0]
@@ -56,6 +57,8 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.reward.tacinsert.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.threshold_n == 30.0
+    assert cfg.environment.reward.tacinsert.yaw_alignment.enabled is False
+    assert cfg.environment.reward.tacinsert.yaw_alignment.scale == 0.5
     assert cfg.policy.recurrent.enabled is True
     assert cfg.policy.recurrent.hidden_size == 1024
     assert cfg.policy.recurrent.num_layers == 2
@@ -157,6 +160,8 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("policy.activation", "sigmoid", "policy.activation"),
         ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
         ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),
+        ("environment.reward.tacinsert.yaw_alignment.sigma_deg", 0.0, "sigma_deg"),
+        ("environment.reward.tacinsert.yaw_alignment.xy_gate_sigma_m", 0.0, "xy_gate_sigma_m"),
         ("policy.recurrent.hidden_size", 0, "hidden_size"),
         ("policy.recurrent.num_layers", 0, "num_layers"),
         ("policy.actor_layers", [], "actor_layers"),

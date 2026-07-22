@@ -88,6 +88,14 @@ def test_gpu_ids_are_explicit_and_selectable() -> None:
         _gpu_config(["runtime.gpu_ids=all"])
 
 
+def test_gpu_asset_id_defaults_to_upstream_round_and_is_selectable() -> None:
+    assert _gpu_config()["environment"]["asset_id"] is None
+
+    asset_id = "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+    config = _gpu_config([f"environment.asset_id={asset_id}"])
+    assert config["environment"]["asset_id"] == asset_id
+
+
 @pytest.mark.parametrize(
     ("world_size", "num_envs_per_gpu"),
     [(1, 256), (2, 128), (4, 64)],

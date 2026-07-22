@@ -177,21 +177,38 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
                 "return": 1.0,
                 "length": 10,
                 "success": True,
+                "strict_connector_success": True,
                 "invalid_physics": False,
                 "completed": True,
+                "final_root_xy_m": 0.0,
+                "final_root_z_m": 0.0,
+                "final_tip_xy_m": 0.0,
+                "final_tip_z_m": 0.0,
+                "final_yaw_error_rad": 0.0,
+                "max_peg_socket_penetration_m": 0.0005,
+                "max_wrist_force_n": 2.0,
             },
             {
                 "return": 3.0,
                 "length": 20,
                 "success": False,
+                "strict_connector_success": False,
                 "invalid_physics": True,
                 "completed": True,
+                "final_root_xy_m": 0.01,
+                "final_root_z_m": 0.02,
+                "final_tip_xy_m": 0.01,
+                "final_tip_z_m": 0.02,
+                "final_yaw_error_rad": 0.5,
+                "max_peg_socket_penetration_m": 0.002,
+                "max_wrist_force_n": 40.0,
             },
         ]
     )
 
     assert summary["successes"] == 1
     assert summary["success_rate"] == 0.5
+    assert summary["strict_connector_success_rate"] == 0.5
     assert summary["invalid_physics_rate"] == 0.5
     assert summary["mean_episode_return"] == 2.0
 
@@ -355,6 +372,12 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     assert baseline != config_fingerprint(config, world_size=4)
 
 
+def test_default_asset_keeps_historical_checkpoint_fingerprint() -> None:
+    assert config_fingerprint(_config(), world_size=1) == (
+        "d23c287fcfdd1574dd12c5457d6d5f54fd1109df65344a025ed8a48e7c6f5b92"
+    )
+
+
 def test_pre_v3_fingerprints_are_not_resume_compatible() -> None:
     config = _config()
     unsafe_fingerprints = {
@@ -410,7 +433,12 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
         OmegaConf.load(root / "eval.yaml"), resolve=True
     )
 
-    assert set(environment) == {"reset_randomization", "observation_noise"}
+    assert set(environment) == {
+        "asset_id",
+        "reset_randomization",
+        "observation_noise",
+    }
+    assert environment["asset_id"] is None
     assert set(train["evaluation"]) == {
         "enabled",
         "evaluations_per_training",
