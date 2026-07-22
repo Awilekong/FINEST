@@ -38,20 +38,16 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
             assert asset.yaw_symmetry_order > 0
 
 
-def test_generated_arena_is_cached_outside_the_source_tree(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("DEXJOCO_CACHE_DIR", str(tmp_path))
+def test_generated_arena_is_kept_in_the_project_tree() -> None:
     asset = insert_assets.load_insert_asset(
         "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
     )
     first = insert_assets.build_insert_arena_xml(asset, bimanual=False)
     second = insert_assets.build_insert_arena_xml(asset, bimanual=False)
     assert first == second
-    assert first.parent == tmp_path / "generated_insert_arenas"
+    assert first.parent == insert_assets.GENERATED_ARENA_ROOT
     assert first.is_file()
-    assert not first.is_relative_to(ROOT)
+    assert first.is_relative_to(ROOT)
     mujoco.MjModel.from_xml_path(str(first))
 
 

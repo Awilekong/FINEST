@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +17,7 @@ import yaml
 _SIM_ROOT = Path(__file__).resolve().parent
 _XML_ROOT = _SIM_ROOT / "envs" / "xmls"
 _ASSET_ROOT = _XML_ROOT / "insertjoco_assets"
+GENERATED_ARENA_ROOT = _XML_ROOT / "generated_insert_arenas"
 BIMANUAL_XML_PATH = _XML_ROOT / "arena_insertjoco_bimanual.xml"
 SINGLE_XML_PATH = _XML_ROOT / "arena_insertjoco_single.xml"
 _ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -176,16 +176,6 @@ def _indent_xml(element: ET.Element, level: int = 0) -> None:
         element.tail = space
 
 
-def _arena_cache_root() -> Path:
-    configured = os.environ.get("DEXJOCO_CACHE_DIR")
-    base = (
-        Path(configured).expanduser()
-        if configured
-        else Path(tempfile.gettempdir()) / "dexjoco"
-    )
-    return base / "generated_insert_arenas"
-
-
 def _arena_fingerprint(asset: InsertAsset, base_path: Path) -> str:
     digest = hashlib.sha256()
     for source in (base_path, asset.metadata_path, asset.xml_path):
@@ -196,7 +186,7 @@ def _arena_fingerprint(asset: InsertAsset, base_path: Path) -> str:
 def build_insert_arena_xml(asset: InsertAsset, *, bimanual: bool) -> Path:
     base_path = BIMANUAL_XML_PATH if bimanual else SINGLE_XML_PATH
     mode = "bimanual" if bimanual else "single"
-    cache_root = _arena_cache_root()
+    cache_root = GENERATED_ARENA_ROOT
     fingerprint = _arena_fingerprint(asset, base_path)
     arena_path = cache_root / f"{asset.asset_id}_{mode}_{fingerprint}.xml"
     if arena_path.is_file():

@@ -1,0 +1,21 @@
+# Exact resolved configuration split from: docs/reports/rlscale1p5/main_ppo_regular4_2mm_20m_20260715/runs/pentagon_clearance_2mm_v2/params.yaml
+defaults:
+- environment
+- _self_
+eval:
+  run_dir: docs/reports/rlscale1p5/main_ppo_regular4_2mm_20m_20260715/runs/pentagon_clearance_2mm_v2
+  output_dir: null
+  episodes: 10
+  max_steps: 500
+  cameras:
+  - front
+  - wrist
+  seed: 100000
+  device: cpu
+  compare_random: true
+  overlay_enabled: true
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/single_arm_insert_tools/${now:%Y%m%d_%H%M%S}

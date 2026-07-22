@@ -155,7 +155,15 @@ python scripts/train_single_arm_insert_mjlab.py \
   environment.asset_id=usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
 ```
 
-仓库还提供两个三文件参考配置：`configs/regular_shape_insert/circle_clearance_0p5mm_step_noise_4mm_20m/` 和 `configs/connector_insert/usb_a_mjlab_5m/`。可通过 Hydra 的 `--config-path`、`--config-name` 选择。生成与验证命令如下：
+仓库还保留了 `xwg` 的 10 套 regular-shape CPU/SB3 正式配置、6 套 connector
+CPU/SB3 reward 调参配置，并提供 USB-A、Type-C 两套已迁移到当前配置合同的 MJLab
+V1 配置。它们都采用三文件结构，详见
+[`configs/regular_shape_insert/README.md`](configs/regular_shape_insert/README.md) 和
+[`configs/connector_insert/README.md`](configs/connector_insert/README.md)。入口脚本用
+Hydra 的 `--config-path`、`--config-name` 选择 profile；默认不指定时仍运行原
+`main` 的 `configs/single_arm_insert/` 或 `configs/single_arm_insert_mjlab/`。
+
+生成与验证命令如下：
 
 ```bash
 python scripts/generate_insert_assets_rectangular_fixture.py \
@@ -164,7 +172,7 @@ python scripts/validate_insert_assets.py
 python scripts/smoke_insertjoco_asset_batch.py --steps 2
 ```
 
-预览 PNG/GIF、验证报告和训练输出属于可再生成产物，默认写入已忽略的 `docs/pics/generated_insert_assets/` 或 `logs/`，不提交到仓库。运行时组合场景缓存写入 `${DEXJOCO_CACHE_DIR:-/tmp/dexjoco}/generated_insert_arenas/`，不会修改源码树。
+预览 PNG/GIF、验证报告和训练输出属于可再生成产物，默认写入已忽略的 `docs/pics/generated_insert_assets/` 或 `logs/`，不提交到仓库。运行时组合场景写入项目内已被 Git 忽略的 `dexjoco/dexjoco/sim/envs/xmls/generated_insert_arenas/`。
 
 ## 后续整理事项
 
