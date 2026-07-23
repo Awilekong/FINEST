@@ -1,0 +1,22 @@
+# @package _global_
+defaults:
+- /_shared/v1/sb3/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: usb_a_reward_v1_pregrasp_p0
+run:
+  resume: true
+training:
+  total_timesteps: 15000000
+  max_total_timesteps: 20000000
+  num_envs: 24
+checkpoint:
+  every_timesteps: 1000000
+eval_video:
+  evaluations_per_training: 15
+  episodes: 5
+  compare_random: false
+wandb:
+  name: usb_a_reward_v1_pregrasp_p0
+  group: usb_a_pregrasp_action_penalty_ablation_20260719

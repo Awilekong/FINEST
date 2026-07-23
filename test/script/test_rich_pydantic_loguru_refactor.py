@@ -33,7 +33,7 @@ def test_non_tty_rich_summary_is_plain_and_stable(
         "evaluation_started",
         {
             "policy_name": "act",
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "checkpoint": "/tmp/model.pt",
             "output": "/tmp/eval",
             "resumed": False,

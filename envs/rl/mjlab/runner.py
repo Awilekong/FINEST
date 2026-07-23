@@ -32,7 +32,6 @@ from envs.rl.mjlab.config import (
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
     WANDB_LOGGING_CONTRACT_VERSION,
-    compatible_config_fingerprints,
     config_fingerprint,
 )
 from envs.rl.mjlab.console import (
@@ -136,18 +135,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
                 )
                 self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
-                self._rollout_metric_count += int(
-                    values.shape[1]
-                )
-            diagnostic_metrics = extras.get(
-                FORCEBENCH_DIAGNOSTIC_METRICS_KEY, {}
-            )
+                self._rollout_metric_count += int(values.shape[1])
+            diagnostic_metrics = extras.get(FORCEBENCH_DIAGNOSTIC_METRICS_KEY, {})
             if diagnostic_metrics:
                 self._diagnostic_metric_sums += torch.stack(
                     [
-                        diagnostic_metrics[key].detach().to(
-                            device=self.device, dtype=torch.float64
-                        )
+                        diagnostic_metrics[key]
+                        .detach()
+                        .to(device=self.device, dtype=torch.float64)
                         for key in DIAGNOSTIC_METRIC_KEYS
                     ]
                 )
@@ -159,9 +154,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 logger_extras["log"] = {
                     key: value
                     for key, value in episode_log.items()
-                    if not key.startswith(
-                        ("Episode_Metrics/", "Episode_Reward/")
-                    )
+                    if not key.startswith(("Episode_Metrics/", "Episode_Reward/"))
                 }
             raw_rewards = extras.get(Sb3VecNormalizeWrapper.RAW_REWARDS_KEY, rewards)
             self._episode_returns += raw_rewards.detach().to(torch.float64)
@@ -189,9 +182,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     == len(successes)
                     == len(terminal_invalid)
                     == len(done_env_ids)
-                ) or not torch.equal(
-                    torch.sort(terminal_env_ids).values, done_env_ids
-                ):
+                ) or not torch.equal(torch.sort(terminal_env_ids).values, done_env_ids):
                     raise RuntimeError(
                         "MJLab terminal records do not match the completed episodes"
                     )
@@ -209,9 +200,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 if len(record_env_ids):
                     returns = self._episode_returns[record_env_ids]
                     lengths = self._episode_lengths[record_env_ids]
-                    recorded_successes = successes[record_selector].to(
-                        torch.float64
-                    )
+                    recorded_successes = successes[record_selector].to(torch.float64)
                     recorded_successes[terminal_invalid[record_selector]] = 0.0
                     self._iteration_episode_records.append(
                         torch.stack(
@@ -244,8 +233,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 ]
             )
             distributed = (
-                torch.distributed.is_available()
-                and torch.distributed.is_initialized()
+                torch.distributed.is_available() and torch.distributed.is_initialized()
             )
             if distributed:
                 torch.distributed.all_reduce(totals)
@@ -272,9 +260,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                         dtype=torch.float64,
                     )
                     padded[: local_records.shape[0]] = local_records
-                    gathered_records = [
-                        torch.zeros_like(padded) for _ in rank_counts
-                    ]
+                    gathered_records = [torch.zeros_like(padded) for _ in rank_counts]
                     torch.distributed.all_gather(gathered_records, padded)
                     rank_records = [
                         values[: int(count.item())]
@@ -401,8 +387,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 collection_size = self._global_step(1)
                 fps = int(collection_size / (collect_time + learn_time))
                 losses = {
-                    str(key): float(value)
-                    for key, value in kwargs["loss_dict"].items()
+                    str(key): float(value) for key, value in kwargs["loss_dict"].items()
                 }
                 success_rate = (
                     sum(self._terminal_successes) / len(self._terminal_successes)
@@ -475,7 +460,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             python_state = random.getstate()
             numpy_state = np.random.get_state()
             torch_state = torch.random.get_rng_state()
-            cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []
+            cuda_states = (
+                torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []
+            )
             initialize()
             random.setstate(python_state)
             np.random.set_state(numpy_state)
@@ -523,9 +510,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 self.training_plan.get("effective_minibatch_size", 0)
             ),
             "num_mini_batches": int(self.cfg["algorithm"]["num_mini_batches"]),
-            "num_learning_epochs": int(
-                self.cfg["algorithm"]["num_learning_epochs"]
-            ),
+            "num_learning_epochs": int(self.cfg["algorithm"]["num_learning_epochs"]),
             "optimizer_steps_per_iteration": int(
                 self.cfg["algorithm"]["num_mini_batches"]
                 * self.cfg["algorithm"]["num_learning_epochs"]
@@ -543,40 +528,29 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     "asset_id": state.asset_id,
                     "insertion_depth_m": insertion_depth_m,
                     "root_z_milestones_m": {
-                        name: insertion_depth_m
-                        * float(reward_cfg[f"{name}_fraction"])
+                        name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
                         for name in ("engage_half", "engage", "success")
                     },
                 }
             )
         if metadata_path.is_file():
             previous = json.loads(metadata_path.read_text(encoding="utf-8"))
-            compatible_fingerprints = compatible_config_fingerprints(
+            expected_fingerprint = config_fingerprint(
                 self.forcebench_config,
                 world_size=self.gpu_world_size,
             )
-            if previous.get("config_fingerprint") not in compatible_fingerprints:
+            if previous.get("config_fingerprint") != expected_fingerprint:
                 raise ValueError(
                     "Cannot resume MJLab training after changing the task, agent, "
                     "environment count, or GPU world size"
                 )
-            metadata_changed = previous.get("config_fingerprint") != fingerprint
-            previous["config_fingerprint"] = fingerprint
             if (
                 previous.get("wandb_logging_contract_version")
                 != WANDB_LOGGING_CONTRACT_VERSION
             ):
-                # The writer has already selected a fresh W&B run for the new
-                # metric semantics. Persist the migration so later resumes
-                # continue that run instead of creating another one.
-                previous["wandb_logging_contract_version"] = (
-                    WANDB_LOGGING_CONTRACT_VERSION
-                )
-                metadata_changed = True
-            if metadata_changed:
-                metadata_path.write_text(
-                    json.dumps(previous, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8",
+                raise ValueError(
+                    "Cannot resume MJLab training from a different logging "
+                    "contract version"
                 )
         else:
             metadata_path.write_text(
@@ -584,7 +558,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 encoding="utf-8",
             )
 
-    def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
+    def learn(
+        self, num_learning_iterations: int, init_at_random_ep_len: bool = False
+    ) -> None:
         del num_learning_iterations
         remaining = max(0, self._target_iterations - self.current_learning_iteration)
         if remaining == 0:
@@ -723,7 +699,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             )
         if result.returncode != 0:
             tail = "\n".join(
-                log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+                log_path.read_text(encoding="utf-8", errors="replace").splitlines()[
+                    -40:
+                ]
             )
             raise RuntimeError(f"{label} failed: {log_path}\n{tail}")
         return time.perf_counter() - start
@@ -755,9 +733,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             output_dir=output_dir,
             device=EVAL_DEVICE,
         )
-        return json.loads(
-            (output_dir / "summary.json").read_text(encoding="utf-8")
-        )
+        return json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
 
     def _run_video(self, *, checkpoint: Path, iteration: int) -> None:
         assert self._run_dir is not None
@@ -815,7 +791,11 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             if bool(summary.get("strict_connector_applicable", False))
             else float(summary["success_rate"])
         )
-        score = (primary, float(summary["success_rate"]), float(summary["mean_episode_return"]))
+        score = (
+            primary,
+            float(summary["success_rate"]),
+            float(summary["mean_episode_return"]),
+        )
         if metadata_path.is_file():
             previous = json.loads(metadata_path.read_text(encoding="utf-8"))
             previous_primary = (
@@ -835,9 +815,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "checkpoint": str(checkpoint),
             "summary": str(summary_path),
         }
-        self._atomic_copy(
-            checkpoints_dir(self._run_dir) / "best_model.pt", checkpoint
-        )
+        self._atomic_copy(checkpoints_dir(self._run_dir) / "best_model.pt", checkpoint)
         self._atomic_json(metadata_path, payload)
         return True
 

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from hydra import compose, initialize_config_dir
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
@@ -22,13 +21,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs.rl.mjlab.config import (
-    compatible_config_fingerprints,
     config_fingerprint,
     derive_training_plan,
     load_run_config,
     resolved_config,
     wandb_product_config,
 )
+from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.console import (
     format_evaluation_summary,
     format_training_summary,
@@ -67,11 +66,9 @@ from envs.rl.mjlab.train import (
 
 
 def _config() -> dict:
-    with initialize_config_dir(
-        version_base="1.3",
-        config_dir=str(ROOT / "task_config/single_arm_insert/mjlab/default"),
-    ):
-        source = compose(config_name="train")
+    _, source = compose_profile(
+        ROOT / "task_config/regular_insert/mjlab/default/train.yaml"
+    )
     return resolved_config(source, mode="train")
 
 
@@ -224,9 +221,7 @@ def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
         },
     ]
     summary = _reward_component_summary(rows)
-    assert summary == {
-        f"{key}_mean": 2.5 for key in REWARD_COMPONENT_KEYS
-    }
+    assert summary == {f"{key}_mean": 2.5 for key in REWARD_COMPONENT_KEYS}
 
 
 def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
@@ -278,9 +273,7 @@ def test_gpu_run_layout_uses_hydra_run_and_resolves_checkpoints(
     for name in ("config.yaml", "hydra.yaml", "overrides.yaml"):
         (hydra_dir / name).write_text(f"name: {name}\n", encoding="utf-8")
 
-    hydra_config = SimpleNamespace(
-        runtime=SimpleNamespace(output_dir=str(run_dir))
-    )
+    hydra_config = SimpleNamespace(runtime=SimpleNamespace(output_dir=str(run_dir)))
     monkeypatch.setattr(HydraConfig, "get", staticmethod(lambda: hydra_config))
     assert _training_log_dir(log_root) == run_dir.resolve()
     assert sorted(path.name for path in (run_dir / ".hydra").iterdir()) == [
@@ -371,33 +364,16 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     assert baseline != config_fingerprint(config, world_size=4)
 
 
-def test_layout_migrations_keep_historical_checkpoint_resume_compatible() -> None:
+def test_checkpoint_fingerprint_accepts_only_the_current_contract() -> None:
     config = _config()
     current = config_fingerprint(config, world_size=1)
-    assert current == (
-        "ed30ba28f5a4b967acb5116484a842bc8b0e9b8466c719328bdfd18387ff9c0d"
-    )
-    assert compatible_config_fingerprints(config, world_size=1) == {
-        current,
-        # Previous root-package layout.
+    historical = {
         "768219565aa01a55376b3e85f9949c3f152b3ee68a7f94d0268699b544154d00",
-        # Original nested-package layout used by the existing trained run.
         "d23c287fcfdd1574dd12c5457d6d5f54fd1109df65344a025ed8a48e7c6f5b92",
-    }
-
-
-def test_pre_v3_fingerprints_are_not_resume_compatible() -> None:
-    config = _config()
-    unsafe_fingerprints = {
-        # v1 compatibility fingerprint.
         "8c74a08b6c13250ab14f1a0072fc2babc51e3376b1cccf2a3aab02ff1fe37b0d",
-        # v2 four-GPU/256-env contract used by the collision-unsafe run.
         "66b317feaea814e7ff5e0bb5d2f8c2da25c8305320cc8a90ca0371dac2824634",
     }
-    compatible = compatible_config_fingerprints(config, world_size=4)
-    assert config_fingerprint(config, world_size=4) in compatible
-    assert len(compatible) == 3
-    assert unsafe_fingerprints.isdisjoint(compatible)
+    assert current not in historical
 
 
 def test_gpu_video_resolves_entity_prefixed_camera_aliases() -> None:
@@ -431,22 +407,24 @@ def test_atomic_json_never_leaves_a_partial_target(tmp_path: Path) -> None:
 
 
 def test_product_yaml_contains_only_public_runtime_decisions() -> None:
-    root = ROOT / "task_config/single_arm_insert/mjlab/default"
-    train_source = OmegaConf.load(root / "train.yaml")
+    root = ROOT / "task_config/regular_insert/mjlab/default"
+    _, environment_source = compose_profile(root / "environment.yaml")
+    _, train_source = compose_profile(root / "train.yaml")
+    _, evaluation_source = compose_profile(root / "eval.yaml")
     train_unresolved = OmegaConf.to_container(train_source, resolve=False)
-    environment = OmegaConf.to_container(
-        OmegaConf.load(root / "environment.yaml"), resolve=True
-    )["environment"]
+    environment = OmegaConf.to_container(environment_source, resolve=True)[
+        "environment"
+    ]
     train = OmegaConf.to_container(train_source, resolve=True)
-    evaluation = OmegaConf.to_container(
-        OmegaConf.load(root / "eval.yaml"), resolve=True
-    )
+    evaluation = OmegaConf.to_container(evaluation_source, resolve=True)
 
     assert set(environment) == {
+        "task_id",
         "asset_id",
         "reset_randomization",
         "observation_noise",
     }
+    assert environment["task_id"] == "regular_insert"
     assert environment["asset_id"] is None
     assert set(train["evaluation"]) == {
         "enabled",
@@ -460,8 +438,8 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
         "num_envs": 256,
     }
     assert train["training"] == {"total_timesteps": 20_000_000}
-    assert train_unresolved["hydra"]["run"]["dir"] == (
-        "${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}"
+    assert train_unresolved["run"]["log_root"] == (
+        "logs/rl/mjlab/${environment.task_id}"
     )
     assert "environment" not in evaluation
     assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
@@ -486,28 +464,36 @@ def test_training_outputs_are_rooted_in_the_current_project_logs(
     monkeypatch.setenv("WANDB_DIR", "/tmp/previous-wandb-dir")
 
     _configure_logging(config)
-    run_dir = ROOT / "logs" / "single_arm_insert_mjlab" / "test-run"
+    run_dir = ROOT / "logs" / "rl" / "mjlab" / "regular_insert" / "test-run"
     _configure_run_logging(run_dir)
 
-    assert config["run"]["log_root"] == "logs"
+    assert config["run"]["log_root"] == "logs/rl/mjlab/regular_insert"
     assert Path(os.environ["WANDB_DIR"]) == run_dir
+
+
+def test_unified_cli_allocates_a_timestamped_mjlab_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_hydra_config():
+        raise ValueError("HydraConfig was not set")
+
+    monkeypatch.setattr(HydraConfig, "get", staticmethod(missing_hydra_config))
+    log_root = tmp_path / "logs" / "rl" / "mjlab" / "regular_insert" / "smoke"
+
+    run_dir = _training_log_dir(log_root)
+
+    assert run_dir.parent == log_root
+    assert run_dir.is_dir()
+    assert len(run_dir.name) == len("20260723_123456")
 
 
 def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert (
-        cpu_metric_name("ForceBench_Rollout/ep_rew_mean")
-        == "rollout/ep_rew_mean"
-    )
-    assert (
-        cpu_metric_name("ForceBench_Rollout/success")
-        == "rollout/success_rate"
-    )
-    assert (
-        cpu_metric_name("ForceBench_Rollout/reward_xy")
-        == "rollout/reward_xy_mean"
-    )
+    assert cpu_metric_name("ForceBench_Rollout/ep_rew_mean") == "rollout/ep_rew_mean"
+    assert cpu_metric_name("ForceBench_Rollout/success") == "rollout/success_rate"
+    assert cpu_metric_name("ForceBench_Rollout/reward_xy") == "rollout/reward_xy_mean"
     assert (
         cpu_metric_name("ForceBench_Rollout/actual_invalid_envs")
         == "rollout/actual_invalid_envs"
@@ -628,9 +614,7 @@ def test_gpu_wandb_resume_separates_legacy_metric_contract(tmp_path: Path) -> No
     )
 
     (tmp_path / "run_metadata.json").write_text(
-        json.dumps(
-            {"wandb_logging_contract_version": "cpu_aligned_v1"}
-        ),
+        json.dumps({"wandb_logging_contract_version": "cpu_aligned_v1"}),
         encoding="utf-8",
     )
     assert (
@@ -653,9 +637,7 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
         writer=object(),
         ep_extras=[],
         process_env_step=process_env_step,
-        log=lambda *args, **kwargs: captured.update(
-            logged=list(logger.ep_extras)
-        ),
+        log=lambda *args, **kwargs: captured.update(logged=list(logger.ep_extras)),
     )
     runner = object.__new__(ForceBenchOnPolicyRunner)
     runner.logger = logger
@@ -712,9 +694,7 @@ def test_gpu_rollout_logger_matches_cpu_step_and_terminal_aggregation() -> None:
     assert float(rollout["ForceBench_Rollout/actual_invalid_envs"]) == 0.0
     assert runner._rollout_metric_count == 0
 
-    emergency_metrics = {
-        key: torch.tensor(0.0) for key in DIAGNOSTIC_METRIC_KEYS
-    }
+    emergency_metrics = {key: torch.tensor(0.0) for key in DIAGNOSTIC_METRIC_KEYS}
     emergency_metrics.update(
         {
             "actual_invalid_envs": torch.tensor(1.0),
@@ -773,12 +753,12 @@ def test_mjlab_git_snapshot_only_scans_the_product_repository() -> None:
     ]
 
 
-def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None:
+def test_legacy_run_config_is_rejected() -> None:
     current = _config()
     legacy = json.loads(json.dumps(current))
     legacy["environment"].update(
         {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "physics_profile": "soft_contact",
             "cameras": ["front"],
             "mjlab": {
@@ -796,12 +776,11 @@ def test_legacy_run_config_is_canonicalized_without_exposing_old_knobs() -> None
             "require_zero_invalid": True,
         }
     )
-    canonical = resolved_config(legacy, mode="train", allow_legacy=True)
+    with pytest.raises(ValueError):
+        resolved_config(legacy, mode="train")
 
-    assert canonical == current
 
-
-def test_legacy_per_gpu_runtime_uses_run_metadata_for_total_envs(
+def test_run_without_current_manifest_is_rejected(
     tmp_path: Path,
 ) -> None:
     legacy = _config()
@@ -821,13 +800,8 @@ def test_legacy_per_gpu_runtime_uses_run_metadata_for_total_envs(
         encoding="utf-8",
     )
 
-    canonical = load_run_config(tmp_path)
-
-    assert canonical["runtime"] == {
-        "seed": 2,
-        "gpu_ids": [0, 1, 2, 3],
-        "num_envs": 256,
-    }
+    with pytest.raises(RuntimeError, match="run_manifest.json"):
+        load_run_config(tmp_path)
 
 
 def test_layer_norm_recurrent_model_preserves_batch_shape() -> None:
@@ -841,9 +815,7 @@ def test_recurrent_model_uses_sb3_orthogonal_mlp_gains() -> None:
 
     from envs.rl.mjlab.model import LayerNormRNNModel
 
-    observations = TensorDict(
-        {"actor": torch.zeros(4, 3)}, batch_size=[4]
-    )
+    observations = TensorDict({"actor": torch.zeros(4, 3)}, batch_size=[4])
     model = LayerNormRNNModel(
         observations,
         {"actor": ("actor",)},

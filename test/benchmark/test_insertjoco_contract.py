@@ -7,7 +7,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 
-from envs.registry import CONFIG_MAPPING
+from envs.tasks import (
+    BackendId,
+    create_bimanual_environment,
+    create_cpu_environment,
+    list_rl_tasks,
+    resolve_task,
+)
 
 
 EXPECTED = {
@@ -16,17 +22,22 @@ EXPECTED = {
         "state_shape": (43,),
         "image_keys": {"ego", "wrist_left", "wrist_right"},
     },
-    "bimanual_assembly_single": {
+    "regular_insert": {
         "action_shape": (6,),
         "obs_shape": (19,),
         "image_keys": set(),
     },
-    "charger_insertion_single": {
+    "connector_insert": {
+        "action_shape": (6,),
+        "obs_shape": (19,),
+        "image_keys": set(),
+    },
+    "charger_insert": {
         "action_shape": (6,),
         "obs_shape": (21,),
         "image_keys": set(),
     },
-    "gear_insertion_single": {
+    "gear_insert": {
         "action_shape": (6,),
         "obs_shape": (21,),
         "image_keys": set(),
@@ -35,15 +46,21 @@ EXPECTED = {
 
 
 SINGLE_ARM_TASKS = {
-    "bimanual_assembly_single",
-    "charger_insertion_single",
-    "gear_insertion_single",
+    "regular_insert",
+    "connector_insert",
+    "charger_insert",
+    "gear_insert",
 }
 
 
 def _assert_env_contract(task_id):
-    config = CONFIG_MAPPING[task_id]()
-    env = config.get_environment(policy_mode=True, render_mode="rgb_array")
+    if task_id == "bimanual_assembly":
+        env = create_bimanual_environment(render_mode="rgb_array")
+    else:
+        env = create_cpu_environment(
+            resolve_task(task_id, None, BackendId.CPU_SB3),
+            render_mode="rgb_array",
+        )
     try:
         obs, _ = env.reset()
         assert env.action_space.shape == EXPECTED[task_id]["action_shape"]
@@ -77,7 +94,9 @@ def _assert_env_contract(task_id):
 
 
 def main():
-    assert set(CONFIG_MAPPING) == set(EXPECTED)
+    assert {"bimanual_assembly", *(spec.task_id for spec in list_rl_tasks())} == set(
+        EXPECTED
+    )
     for task_id in EXPECTED:
         _assert_env_contract(task_id)
 

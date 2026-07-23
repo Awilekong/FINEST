@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hydra import compose, initialize_config_dir
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,15 +28,12 @@ def gpu_env():
         make_single_arm_insert_env_cfg,
     )
     from envs.rl.mjlab.config import resolved_config, task_config
+    from envs.rl.common.profile import compose_profile
 
-    with initialize_config_dir(
-        version_base="1.3",
-        config_dir=str(ROOT / "task_config/single_arm_insert/mjlab/default"),
-    ):
-        source = compose(
-            config_name="train",
-            overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
-        )
+    _, source = compose_profile(
+        ROOT / "task_config/regular_insert/mjlab/default/train.yaml",
+        overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
+    )
     config = resolved_config(source, mode="train")
     env = ForceBenchManagerBasedRlEnv(
         make_single_arm_insert_env_cfg(task_config(config), num_envs=8, seed=7),
@@ -58,11 +54,14 @@ def test_mjlab_reset_and_step_contract(gpu_env) -> None:
     assert observations["critic"].shape == (8, 71)
     assert all(torch.isfinite(value).all() for value in observations.values())
     assert bool(torch.all(state.ik_solved))
-    assert float(
-        torch.linalg.vector_norm(
-            state.target_pos - state.data.site_xpos[:, state.pinch_site_id], dim=-1
-        ).max()
-    ) < 2.0e-3
+    assert (
+        float(
+            torch.linalg.vector_norm(
+                state.target_pos - state.data.site_xpos[:, state.pinch_site_id], dim=-1
+            ).max()
+        )
+        < 2.0e-3
+    )
     reset_rejections = float(state.reset_invariant_violations)
 
     actions = torch.zeros((8, 6), device=gpu_env.device)
@@ -73,9 +72,7 @@ def test_mjlab_reset_and_step_contract(gpu_env) -> None:
         assert not bool(torch.any(terminated))
         assert not bool(torch.any(truncated))
         reported = float(
-            extras["forcebench_diagnostic_metrics"][
-                "reset_invariant_violations"
-            ]
+            extras["forcebench_diagnostic_metrics"]["reset_invariant_violations"]
         )
         assert reported == pytest.approx(reset_rejections if step == 0 else 0.0)
     assert state.raw_wrist_wrench().shape == (8, 6)
@@ -111,9 +108,9 @@ def test_randomized_mocap_props_keep_gpu_collision_geometry_in_sync(gpu_env) -> 
 
     # Reproduce the pose that previously passed through a randomized socket:
     # the peg center is 1.64 mm off-axis while radial clearance is only 0.8 mm.
-    local_delta = torch.tensor(
-        [0.0, 0.00164, 0.00122], device=state.device
-    ).expand(gpu_env.num_envs, -1)
+    local_delta = torch.tensor([0.0, 0.00164, 0.00122], device=state.device).expand(
+        gpu_env.num_envs, -1
+    )
     socket_rot = state.data.xmat[:, state.socket_body_id]
     peg_pos = state.data.xpos[:, state.socket_body_id] + torch.bmm(
         socket_rot, local_delta.unsqueeze(-1)
@@ -126,9 +123,7 @@ def test_randomized_mocap_props_keep_gpu_collision_geometry_in_sync(gpu_env) -> 
     gpu_env.sim.forward()
 
     assert bool(torch.all(state.success()))
-    penetration = state.max_penetration(
-        state._peg_geom_mask, state._socket_geom_mask
-    )
+    penetration = state.max_penetration(state._peg_geom_mask, state._socket_geom_mask)
     assert float(penetration.min()) > 5.0e-4
 
     # The table is randomized through the same supported mocap path.  Put the
@@ -210,7 +205,16 @@ def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
     finally:
         state.invalid_physics = original_invalid_physics
 
-    assert terminated.tolist() == [True, False, False, False, False, False, False, False]
+    assert terminated.tolist() == [
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    ]
     assert truncated.tolist() == [False, True, True, True, True, True, True, True]
     assert extras["terminal_env_ids"].tolist() == list(range(gpu_env.num_envs))
     assert extras["terminal_invalid_physics"].tolist() == invalid.tolist()
@@ -242,12 +246,10 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     from scipy.spatial.transform import Rotation as R
 
     from envs.controllers.opspace import opspace
-    from envs import bimanual_assembly as cpu_spec
+    from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as cpu_spec
 
     state = gpu_env.forcebench_state
-    model = mujoco.MjModel.from_xml_path(
-        "assets/mujoco/arena_insertjoco_single.xml"
-    )
+    model = mujoco.MjModel.from_xml_path("assets/mujoco/arena_insertjoco_single.xml")
     data = mujoco.MjData(model)
     qpos_ids = np.asarray(
         [model.joint(f"joint{index}").qposadr[0] for index in range(1, 8)]
@@ -280,9 +282,7 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     jac_pos = np.zeros((3, model.nv))
     jac_rot = np.zeros((3, model.nv))
     mujoco.mj_jacSite(model, data, jac_pos, jac_rot, site_id)
-    cpu_jacobian = np.concatenate(
-        (jac_pos[:, dof_ids], jac_rot[:, dof_ids]), axis=0
-    )
+    cpu_jacobian = np.concatenate((jac_pos[:, dof_ids], jac_rot[:, dof_ids]), axis=0)
     np.testing.assert_allclose(
         state.site_jacobian(torch.tensor([0], device=state.device)).squeeze().cpu(),
         cpu_jacobian,
@@ -291,17 +291,15 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     full_mass = np.zeros((model.nv, model.nv))
     mujoco.mj_fullM(model, data, full_mass)
     cpu_mass = full_mass[np.ix_(dof_ids, dof_ids)]
-    np.testing.assert_allclose(
-        state.arm_mass_matrix()[0].cpu(), cpu_mass, atol=2.0e-4
-    )
+    np.testing.assert_allclose(state.arm_mass_matrix()[0].cpu(), cpu_mass, atol=2.0e-4)
 
     target_pos = data.site_xpos[site_id] + np.asarray((0.005, -0.003, 0.004))
-    target_quat = (
-        R.from_euler("z", 0.2) * R.from_euler("x", np.pi)
-    ).as_quat(scalar_first=True)
+    target_quat = (R.from_euler("z", 0.2) * R.from_euler("x", np.pi)).as_quat(
+        scalar_first=True
+    )
     state.target_pos[:] = torch.as_tensor(target_pos, device=state.device)
     state.target_quat[:] = torch.as_tensor(target_quat, device=state.device)
-    pos_gains, ori_gains = cpu_spec._RL_CONTROLLER_PRESETS["current"]
+    pos_gains, ori_gains = cpu_spec.controller_presets["current"]
     cpu_torque = opspace(
         model,
         data,
@@ -309,16 +307,14 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
         dof_ids,
         pos=target_pos,
         ori=target_quat,
-        joint=cpu_spec._PANDA_HOME,
+        joint=cpu_spec.panda_home,
         gravity_comp=True,
         pos_gains=pos_gains,
         ori_gains=ori_gains,
-        damping_ratio=cpu_spec._RL_OPSPACE_DAMPING_RATIO,
+        damping_ratio=cpu_spec.opspace_damping_ratio,
     )
     state.controller_mode = "mujoco_opspace"
-    np.testing.assert_allclose(
-        state.arm_torque()[0].cpu(), cpu_torque, atol=2.0e-3
-    )
+    np.testing.assert_allclose(state.arm_torque()[0].cpu(), cpu_torque, atol=2.0e-3)
 
     pose_error = np.concatenate(
         (
@@ -335,26 +331,22 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     )
     cpu_jt_torque = cpu_jacobian.T @ task_wrench
     joint_dist = (
-        cpu_spec._RL_ISAACLAB_DEFAULT_DOF_POS - joint_pos + np.pi
+        np.asarray(cpu_spec.isaaclab_default_dof_position) - joint_pos + np.pi
     ) % (2.0 * np.pi) - np.pi
     null_accel = (
-        cpu_spec._RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist
-        - cpu_spec._RL_ISAACLAB_NULLSPACE_DAMPING * joint_vel
+        cpu_spec.isaaclab_nullspace_stiffness * joint_dist
+        - cpu_spec.isaaclab_nullspace_damping * joint_vel
     )
     mass_inv = np.linalg.pinv(cpu_mass, rcond=1.0e-6)
-    task_mass = np.linalg.pinv(
-        cpu_jacobian @ mass_inv @ cpu_jacobian.T, rcond=1.0e-4
-    )
+    task_mass = np.linalg.pinv(cpu_jacobian @ mass_inv @ cpu_jacobian.T, rcond=1.0e-4)
     jacobian_bar = mass_inv @ cpu_jacobian.T @ task_mass
     null_filter = np.eye(7) - cpu_jacobian.T @ jacobian_bar.T
     cpu_jt_torque += null_filter @ (cpu_mass @ null_accel)
     cpu_jt_torque += data.qfrc_bias[dof_ids]
     cpu_jt_torque = np.clip(
         cpu_jt_torque,
-        -cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
-        cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
+        -cpu_spec.isaaclab_torque_limit,
+        cpu_spec.isaaclab_torque_limit,
     )
     state.controller_mode = "isaaclab_jt"
-    np.testing.assert_allclose(
-        state.arm_torque()[0].cpu(), cpu_jt_torque, atol=2.0e-3
-    )
+    np.testing.assert_allclose(state.arm_torque()[0].cpu(), cpu_jt_torque, atol=2.0e-3)

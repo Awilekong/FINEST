@@ -6,16 +6,18 @@ import os
 import sys
 import json
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
 sys.path.insert(0, _PROJECT_ROOT)
-_pythonpath = [item for item in os.environ.get("PYTHONPATH", "").split(os.pathsep) if item]
+_pythonpath = [
+    item for item in os.environ.get("PYTHONPATH", "").split(os.pathsep) if item
+]
 os.environ["PYTHONPATH"] = os.pathsep.join(
     [_PROJECT_ROOT, *(item for item in _pythonpath if item != _PROJECT_ROOT)]
 )
 
-import hydra
 from hydra.core.hydra_config import HydraConfig
 from mjlab.scripts.train import TrainConfig
 from mjlab.utils.gpu import select_gpus
@@ -23,8 +25,10 @@ from omegaconf import DictConfig
 
 from benchmark.console import console
 from benchmark.logging import configure_logging
+from envs.rl.common.manifest import write_run_manifest
+from envs.tasks import BackendId
 from envs.rl.mjlab.config import (
-    compatible_config_fingerprints,
+    config_fingerprint,
     derive_training_plan,
     resolved_config,
 )
@@ -43,9 +47,23 @@ def _configure_run_logging(log_dir: Path) -> None:
 
 
 def _training_log_dir(log_root: Path) -> Path:
-    """Return Hydra's output directory as the single training run root."""
+    """Return the run root for Hydra-backed or unified-CLI launches."""
     log_root = log_root.expanduser().resolve()
-    output_dir = Path(HydraConfig.get().runtime.output_dir).expanduser().resolve()
+    try:
+        hydra_config = HydraConfig.get()
+    except ValueError:
+        log_root.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        for suffix in ("", *(f"_{index:02d}" for index in range(1, 100))):
+            output_dir = log_root / f"{timestamp}{suffix}"
+            try:
+                output_dir.mkdir(exist_ok=False)
+            except FileExistsError:
+                continue
+            return output_dir
+        raise RuntimeError(f"Could not allocate a unique run directory in {log_root}")
+
+    output_dir = Path(hydra_config.runtime.output_dir).expanduser().resolve()
     if output_dir.parent != log_root:
         raise ValueError(
             "Hydra output directory must be a direct child of the configured "
@@ -75,18 +93,31 @@ def _launch_training(
     resume_checkpoint = config["run"].get("resume_checkpoint")
     if resume_checkpoint:
         checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()
-        metadata_path = run_dir_from_checkpoint(checkpoint) / "run_metadata.json"
+        source_run_dir = run_dir_from_checkpoint(checkpoint)
+        write_run_manifest(
+            source_run_dir,
+            config,
+            backend=BackendId.MJLAB,
+            resume=True,
+        )
+        metadata_path = source_run_dir / "run_metadata.json"
         if not metadata_path.is_file():
             raise FileNotFoundError(
                 f"Resume checkpoint is missing source metadata: {metadata_path}"
             )
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        expected = compatible_config_fingerprints(config, world_size=num_gpus)
-        if metadata.get("config_fingerprint") not in expected:
+        expected = config_fingerprint(config, world_size=num_gpus)
+        if metadata.get("config_fingerprint") != expected:
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "
                 "total environment allocation, or GPU world size"
             )
+    write_run_manifest(
+        log_dir,
+        config,
+        backend=BackendId.MJLAB,
+        resume=False,
+    )
     os.environ["CUDA_VISIBLE_DEVICES"] = (
         "" if selected_gpus is None else ",".join(map(str, selected_gpus))
     )
@@ -109,8 +140,7 @@ def _launch_training(
         hostnames=["localhost"],
         workers_per_host=num_gpus,
         backend=None,
-        copy_env_vars=torchrunx.DEFAULT_ENV_VARS_FOR_COPY
-        + ("MUJOCO*", "WANDB*"),
+        copy_env_vars=torchrunx.DEFAULT_ENV_VARS_FOR_COPY + ("MUJOCO*", "WANDB*"),
     ).run(
         run_registered_training,
         config,
@@ -177,17 +207,3 @@ def train_from_config(source: DictConfig) -> None:
         selected_gpus=selected_gpus,
         num_gpus=num_gpus,
     )
-
-
-@hydra.main(
-    version_base="1.3",
-    config_path="../../../task_config/single_arm_insert/mjlab/default",
-    config_name="train",
-)
-def main(source: DictConfig) -> None:
-    train_from_config(source)
-
-
-if __name__ == "__main__":
-    configure_logging()
-    main()

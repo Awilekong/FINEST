@@ -8,7 +8,13 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark.console import console
-from envs.registry import CONFIG_MAPPING
+from envs.tasks import (
+    BackendId,
+    create_bimanual_environment,
+    create_cpu_environment,
+    list_rl_tasks,
+    resolve_task,
+)
 
 
 def zero_action(env):
@@ -16,10 +22,16 @@ def zero_action(env):
 
 
 def main():
-    for env_name, config_cls in CONFIG_MAPPING.items():
+    task_ids = ("bimanual_assembly", *(spec.task_id for spec in list_rl_tasks()))
+    for env_name in task_ids:
         console.print(f"Testing environment: {env_name}", style="heading")
-        config = config_cls()
-        env = config.get_environment(policy_mode=True, render_mode="rgb_array")
+        if env_name == "bimanual_assembly":
+            env = create_bimanual_environment(render_mode="rgb_array")
+        else:
+            env = create_cpu_environment(
+                resolve_task(env_name, None, BackendId.CPU_SB3),
+                render_mode="rgb_array",
+            )
         action = zero_action(env)
 
         try:

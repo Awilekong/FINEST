@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+- /_shared/v1/sb3/eval@_global_
+- environment@_global_
+- _self_
+eval:
+  run_dir: docs/reports/rlscale1p5/main_ppo_regular4_2mm_20m_20260715/runs/square_clearance_2mm_v2
+  episodes: 10
+  max_steps: 500
+  seed: 100000

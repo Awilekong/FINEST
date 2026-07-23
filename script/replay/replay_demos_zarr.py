@@ -8,7 +8,7 @@ For each input demo directory containing a `replay.zarr`, the script writes:
 - `<exp_name>_demo_<index>_replay_<timestamp>/videos/<camera_key>.mp4`
 
 The script plays the recorded action sequence on a freshly reset environment
-constructed via `TaskConfig.get_environment(policy_mode=True, ...)`. With
+constructed through the canonical task catalog. With
 `--randomize=True`, the underlying task draws a new preset camera from
 `assets/calibration/replay_cameras.npy` plus randomized lighting/texture, which
 makes this useful for visual augmentation of an existing dataset.
@@ -35,14 +35,19 @@ from benchmark.console import console, create_progress
 from benchmark.depth_capture import collect_depth_frames, write_depth_outputs
 from benchmark.storage import ZarrEpisodeStore
 from benchmark.video_writer import Mp4VideoWriter
-from envs.registry import CONFIG_MAPPING
+from envs.tasks import (
+    BackendId,
+    create_bimanual_environment,
+    create_cpu_environment,
+    resolve_task,
+)
 from envs.utils.state_restorers import has_restorer, restore_initial_state
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "exp_name",
     "bimanual_assembly",
-    "Task name, such as bimanual_assembly or bimanual_assembly_single.",
+    "Task name: bimanual_assembly or one of the four registered RL task IDs.",
 )
 flags.DEFINE_string(
     "input_dir",
@@ -93,6 +98,7 @@ flags.DEFINE_bool(
     False,
     "Also render a depth_array per RGB camera and save <cam>_depth.npz + .mp4 alongside each video",
 )
+
 
 def _safe_squeeze_image(img: np.ndarray) -> np.ndarray:
     """Squeeze common single-batch dimensions and ensure HWC uint8 RGB."""
@@ -282,22 +288,29 @@ def _replay_single_demo(
     actions: np.ndarray,
     initial_state: np.ndarray,
     task_id: str,
-    config,
     env_seed: int,
     desc: str,
 ):
-    env = config.get_environment(
-        policy_mode=True,
-        render_mode="rgb_array",
-        randomize=FLAGS.randomize,
-        randomize_dynamics=False,
-        seed=env_seed,
-    )
+    if task_id == "bimanual_assembly":
+        env = create_bimanual_environment(
+            render_mode="rgb_array",
+            randomize=FLAGS.randomize,
+            randomize_dynamics=False,
+            seed=env_seed,
+        )
+    else:
+        env = create_cpu_environment(
+            resolve_task(task_id, None, BackendId.CPU_SB3),
+            render_mode="rgb_array",
+            randomize=FLAGS.randomize,
+            randomize_dynamics=False,
+            seed=env_seed,
+        )
     try:
         obs, _info = env.reset()
 
         if FLAGS.restore_state and initial_state is not None and has_restorer(task_id):
-            obs = restore_initial_state(env, task_id, config, initial_state)
+            obs = restore_initial_state(env, task_id, initial_state)
 
         trajectory = []
         succeed = False
@@ -341,7 +354,8 @@ def _replay_single_demo(
 
 def main(_argv):
     task_id = FLAGS.exp_name
-    config = CONFIG_MAPPING[task_id]()
+    if task_id != "bimanual_assembly":
+        resolve_task(task_id, None, BackendId.CPU_SB3)
 
     base_out = Path(FLAGS.out_dir)
     base_out.mkdir(parents=True, exist_ok=True)
@@ -366,8 +380,11 @@ def main(_argv):
             )
 
         succeed, trajectory = _replay_single_demo(
-            actions, initial_state, task_id, config,
-            env_seed=FLAGS.seed + index, desc=demo_dir.name,
+            actions,
+            initial_state,
+            task_id,
+            env_seed=FLAGS.seed + index,
+            desc=demo_dir.name,
         )
         console.print(f"Replay finished: succeed={succeed}, steps={len(trajectory)}")
 

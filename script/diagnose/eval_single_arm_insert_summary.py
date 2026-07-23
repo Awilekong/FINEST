@@ -25,7 +25,6 @@ from envs.rl.sb3.eval import (
 )
 from script.diagnose.eval_single_arm_insert_matrix import _resolve_checkpoint
 from envs.rl.sb3.train import make_vec_env
-from envs.rl.sb3.policies import checkpoint_custom_objects
 
 
 def _unwrap_env(vec_env) -> Any:
@@ -46,7 +45,9 @@ def _bool_any(rows: Sequence[dict[str, Any]], key: str) -> bool:
     return any(bool(row.get(key, False)) for row in rows)
 
 
-def _episode_summary(rows: list[dict[str, Any]], seed: int, episode: int) -> dict[str, Any]:
+def _episode_summary(
+    rows: list[dict[str, Any]], seed: int, episode: int
+) -> dict[str, Any]:
     last = rows[-1] if rows else {}
     rewards = [float(row.get("reward", 0.0)) for row in rows]
     return {
@@ -70,13 +71,19 @@ def _episode_summary(rows: list[dict[str, Any]], seed: int, episode: int) -> dic
         "final_pinch_to_grasp_dist": last.get("pinch_to_grasp_dist", np.nan),
         "final_peg_tilt_deg": last.get("peg_tilt_deg", np.nan),
         "final_yaw_error_deg": last.get("yaw_error_deg", np.nan),
-        "max_peg_tilt_deg": max((float(row["peg_tilt_deg"]) for row in rows), default=np.nan),
-        "max_peg_qacc": max((float(row["peg_qacc_max"]) for row in rows), default=np.nan),
+        "max_peg_tilt_deg": max(
+            (float(row["peg_tilt_deg"]) for row in rows), default=np.nan
+        ),
+        "max_peg_qacc": max(
+            (float(row["peg_qacc_max"]) for row in rows), default=np.nan
+        ),
         "max_pinch_to_grasp_dist": max(
             (float(row["pinch_to_grasp_dist"]) for row in rows),
             default=np.nan,
         ),
-        "max_contact_count": max((int(row["contact_count"]) for row in rows), default=0),
+        "max_contact_count": max(
+            (int(row["contact_count"]) for row in rows), default=0
+        ),
         "asset_id": last.get("asset_id", ""),
         "reset_profile": last.get("reset_profile", ""),
         "reward_profile": last.get("reward_profile", ""),
@@ -124,7 +131,9 @@ def _write_run_summary(path: Path, episode_rows: list[dict[str, Any]]) -> None:
         "invalid_physics": sum(bool(item["invalid_physics"]) for item in episode_rows),
     }
     for field in numeric_fields:
-        values = np.asarray([float(item[field]) for item in episode_rows], dtype=np.float64)
+        values = np.asarray(
+            [float(item[field]) for item in episode_rows], dtype=np.float64
+        )
         values = values[np.isfinite(values)]
         row[f"mean_{field}"] = float(np.mean(values)) if values.size else np.nan
         row[f"median_{field}"] = float(np.median(values)) if values.size else np.nan
@@ -157,7 +166,11 @@ def evaluate_summary(
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = _resolve_checkpoint(run_dir, checkpoint_path)
-    params = _load_params(checkpoint.params.parent if checkpoint.params.parent.name == "checkpoint" else run_dir)
+    params = _load_params(
+        checkpoint.params.parent
+        if checkpoint.params.parent.name == "checkpoint"
+        else run_dir
+    )
     if not params:
         params = _load_params(run_dir)
 
@@ -185,14 +198,12 @@ def evaluate_summary(
             checkpoint.model,
             env=vec,
             device=device,
-            custom_objects=checkpoint_custom_objects(params["policy"]),
         )
     else:
         model = PPO.load(
             checkpoint.model,
             env=vec,
             device=device,
-            custom_objects=checkpoint_custom_objects(params["policy"]),
         )
     raw_env = _unwrap_env(vec)
     horizon = max_steps or int(getattr(raw_env, "_max_episode_steps", 500))
@@ -220,7 +231,9 @@ def evaluate_summary(
                 episode_start = done
                 if bool(done[0]):
                     break
-            episode_rows.append(_episode_summary(rows_this_episode, episode_seed, episode))
+            episode_rows.append(
+                _episode_summary(rows_this_episode, episode_seed, episode)
+            )
     finally:
         vec.close()
 
@@ -232,7 +245,9 @@ def evaluate_summary(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate a single-arm insertion checkpoint without rendering videos.")
+    parser = argparse.ArgumentParser(
+        description="Evaluate a single-arm insertion checkpoint without rendering videos."
+    )
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=None)
@@ -241,7 +256,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=200000)
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
-    output_dir = args.output_dir or args.run_dir / f"eval_summary_{args.episodes}ep_seed_{args.seed}"
+    output_dir = (
+        args.output_dir
+        or args.run_dir / f"eval_summary_{args.episodes}ep_seed_{args.seed}"
+    )
     out = evaluate_summary(
         run_dir=args.run_dir,
         checkpoint_path=args.checkpoint,

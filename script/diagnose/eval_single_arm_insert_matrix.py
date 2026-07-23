@@ -27,12 +27,18 @@ from envs.rl.sb3.eval import (
     _metric_row,
 )
 from envs.rl.sb3.config import structure_single_arm_config
-from envs.rl.sb3.policies import checkpoint_custom_objects
 from envs.rl.sb3.train import make_vec_env
 
 
 _CHECKPOINT_RE = re.compile(r"model_(\d+)_steps\.zip")
-_WRIST_COLUMNS = ("wrist_fx", "wrist_fy", "wrist_fz", "wrist_mx", "wrist_my", "wrist_mz")
+_WRIST_COLUMNS = (
+    "wrist_fx",
+    "wrist_fy",
+    "wrist_fz",
+    "wrist_mx",
+    "wrist_my",
+    "wrist_mz",
+)
 _FORCE_COLORS = ((230, 75, 75), (70, 190, 95), (85, 145, 245))
 _TORQUE_COLORS = ((245, 165, 55), (65, 205, 220), (225, 95, 220))
 
@@ -61,13 +67,19 @@ def _latest_checkpoint_model(run_dir: Path) -> Path:
             continue
         if (checkpoint_dir / "model.zip").is_file():
             candidates.append(checkpoint_dir / "model.zip")
-        candidates.extend(path for path in checkpoint_dir.glob("model_*_steps.zip") if _checkpoint_step(path) >= 0)
+        candidates.extend(
+            path
+            for path in checkpoint_dir.glob("model_*_steps.zip")
+            if _checkpoint_step(path) >= 0
+        )
     if not candidates:
         raise FileNotFoundError(f"No checkpoint model found under {run_dir}")
 
     def key(path: Path) -> int:
         if path.name == "model.zip":
-            step_dir = path.parent.parent.name if path.parent.name == "checkpoint" else ""
+            step_dir = (
+                path.parent.parent.name if path.parent.name == "checkpoint" else ""
+            )
             if step_dir.startswith("step_"):
                 return int(step_dir.removeprefix("step_"))
             return 10**18
@@ -89,16 +101,24 @@ def _matching_vecnormalize_path(model_path: Path) -> Path | None:
 
 
 def _resolve_checkpoint(run_dir: Path, checkpoint: Path | None) -> CheckpointPaths:
-    model_path = checkpoint if checkpoint is not None else _latest_checkpoint_model(run_dir)
+    model_path = (
+        checkpoint if checkpoint is not None else _latest_checkpoint_model(run_dir)
+    )
     if model_path.is_dir():
         model_path = _latest_checkpoint_model(model_path)
     if not model_path.is_file():
         raise FileNotFoundError(f"Checkpoint model does not exist: {model_path}")
     vecnormalize_path = _matching_vecnormalize_path(model_path)
-    params_path = model_path.with_name("params.yaml") if model_path.name == "model.zip" else run_dir / "params.yaml"
+    params_path = (
+        model_path.with_name("params.yaml")
+        if model_path.name == "model.zip"
+        else run_dir / "params.yaml"
+    )
     if not params_path.is_file():
         params_path = run_dir / "params.yaml"
-    return CheckpointPaths(model=model_path, vecnormalize=vecnormalize_path, params=params_path)
+    return CheckpointPaths(
+        model=model_path, vecnormalize=vecnormalize_path, params=params_path
+    )
 
 
 def _unwrap_env(vec_env) -> Any:
@@ -123,7 +143,9 @@ def _render_frames(env, cameras: Sequence[str]) -> dict[str, np.ndarray]:
     return {camera: np.asarray(by_camera[camera]) for camera in cameras}
 
 
-def _format_frame(frame: np.ndarray, label: str, cell_size: int, success: bool, invalid: bool) -> np.ndarray:
+def _format_frame(
+    frame: np.ndarray, label: str, cell_size: int, success: bool, invalid: bool
+) -> np.ndarray:
     image = Image.fromarray(np.asarray(frame, dtype=np.uint8))
     image.thumbnail((cell_size, cell_size), Image.Resampling.BILINEAR)
     canvas = Image.new("RGB", (cell_size, cell_size), (10, 10, 10))
@@ -158,8 +180,12 @@ def _read_wrist_wrench(raw_env) -> np.ndarray:
     try:
         return np.concatenate(
             [
-                np.asarray(raw_env._data.sensor("panda/wrist_force").data, dtype=np.float64),
-                np.asarray(raw_env._data.sensor("panda/wrist_torque").data, dtype=np.float64),
+                np.asarray(
+                    raw_env._data.sensor("panda/wrist_force").data, dtype=np.float64
+                ),
+                np.asarray(
+                    raw_env._data.sensor("panda/wrist_torque").data, dtype=np.float64
+                ),
             ]
         )
     except Exception as exc:
@@ -179,7 +205,9 @@ def _wrist_history_from_rows(rows: Sequence[dict[str, Any]]) -> np.ndarray:
     return np.asarray(values, dtype=np.float64)
 
 
-def _wrist_plot_limits(histories: Sequence[np.ndarray]) -> dict[str, tuple[float, float]]:
+def _wrist_plot_limits(
+    histories: Sequence[np.ndarray],
+) -> dict[str, tuple[float, float]]:
     force_values = []
     torque_values = []
     for history in histories:
@@ -189,7 +217,9 @@ def _wrist_plot_limits(histories: Sequence[np.ndarray]) -> dict[str, tuple[float
         force_values.append(values[:, :3].reshape(-1))
         torque_values.append(values[:, 3:].reshape(-1))
 
-    def symmetric_limit(chunks: list[np.ndarray], default: float) -> tuple[float, float]:
+    def symmetric_limit(
+        chunks: list[np.ndarray], default: float
+    ) -> tuple[float, float]:
         if not chunks:
             return (-default, default)
         values = np.concatenate(chunks)
@@ -247,7 +277,9 @@ def _draw_wrist_series(
             if not np.isfinite(value):
                 continue
             x = int(round(plot_left + idx / denom * plot_width))
-            y = int(round(plot_bottom - (float(value) - vmin) / (vmax - vmin) * plot_height))
+            y = int(
+                round(plot_bottom - (float(value) - vmin) / (vmax - vmin) * plot_height)
+            )
             y = int(np.clip(y, plot_top, plot_bottom))
             points.append((x, y))
         if len(points) >= 2:
@@ -338,7 +370,9 @@ def _compose_grid(frames: Sequence[np.ndarray], rows: int, cols: int) -> np.ndar
     return np.concatenate(row_frames, axis=0)
 
 
-def _episode_summary(rows: list[dict[str, Any]], seed: int, episode: int, camera_paths: dict[str, Path]) -> dict[str, Any]:
+def _episode_summary(
+    rows: list[dict[str, Any]], seed: int, episode: int, camera_paths: dict[str, Path]
+) -> dict[str, Any]:
     if rows:
         last = rows[-1]
         success = any(bool(row["is_success"]) for row in rows)
@@ -372,12 +406,21 @@ def _episode_summary(rows: list[dict[str, Any]], seed: int, episode: int, camera
         "final_root_to_socket_z": last.get("root_to_socket_z", np.nan),
         "final_tip_to_socket_xy": last.get("tip_to_socket_xy", np.nan),
         "final_tip_to_socket_z": last.get("tip_to_socket_z", np.nan),
-        "max_peg_tilt_deg": max((float(row["peg_tilt_deg"]) for row in rows), default=np.nan),
-        "max_peg_qacc": max((float(row["peg_qacc_max"]) for row in rows), default=np.nan),
-        "max_pinch_to_grasp_dist": max((float(row["pinch_to_grasp_dist"]) for row in rows), default=np.nan),
+        "max_peg_tilt_deg": max(
+            (float(row["peg_tilt_deg"]) for row in rows), default=np.nan
+        ),
+        "max_peg_qacc": max(
+            (float(row["peg_qacc_max"]) for row in rows), default=np.nan
+        ),
+        "max_pinch_to_grasp_dist": max(
+            (float(row["pinch_to_grasp_dist"]) for row in rows), default=np.nan
+        ),
         "max_wrist_force_norm": max_force_norm,
         "max_wrist_torque_norm": max_torque_norm,
-        **{f"max_abs_{key}": float(value) for key, value in zip(_WRIST_COLUMNS, max_abs_components)},
+        **{
+            f"max_abs_{key}": float(value)
+            for key, value in zip(_WRIST_COLUMNS, max_abs_components)
+        },
         **{f"{camera}_video": str(path) for camera, path in camera_paths.items()},
     }
 
@@ -447,7 +490,9 @@ def _rollout_one(
                 )
                 obs, reward, done, infos = vec.step(action)
                 info = infos[0]
-                success = success or bool(info.get("is_success", info.get("succeed", False)))
+                success = success or bool(
+                    info.get("is_success", info.get("succeed", False))
+                )
                 invalid = invalid or bool(info.get("invalid_physics", False))
                 row = _metric_row("trained", episode, step, float(reward[0]), info)
                 _add_wrist_wrench_to_row(row, _read_wrist_wrench(raw_env))
@@ -462,12 +507,18 @@ def _rollout_one(
             if invalid:
                 label += " invalid"
             for camera, frame in last_frames.items():
-                writers[camera].append_data(_format_frame(frame, label, cell_size, success, invalid))
+                writers[camera].append_data(
+                    _format_frame(frame, label, cell_size, success, invalid)
+                )
             if rows and bool(rows[-1].get("invalid_physics")):
                 for freeze_step in range(step + 1, max_steps):
-                    freeze_label = f"ep {episode} seed {seed} step {freeze_step} invalid"
+                    freeze_label = (
+                        f"ep {episode} seed {seed} step {freeze_step} invalid"
+                    )
                     for camera, frame in last_frames.items():
-                        writers[camera].append_data(_format_frame(frame, freeze_label, cell_size, success, True))
+                        writers[camera].append_data(
+                            _format_frame(frame, freeze_label, cell_size, success, True)
+                        )
                 break
     finally:
         for writer in writers.values():
@@ -556,22 +607,26 @@ def run_matrix_eval(
     force_plot_height: int = 224,
 ) -> Path:
     if force_mode != "raw":
-        raise ValueError(f"Unsupported force_mode={force_mode!r}; only 'raw' is currently implemented.")
+        raise ValueError(
+            f"Unsupported force_mode={force_mode!r}; only 'raw' is currently implemented."
+        )
     checkpoint = _resolve_checkpoint(run_dir, checkpoint_path)
-    params = _load_params(checkpoint.params.parent if checkpoint.params.parent.name == "checkpoint" else run_dir)
+    params = _load_params(
+        checkpoint.params.parent
+        if checkpoint.params.parent.name == "checkpoint"
+        else run_dir
+    )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     if bool(params["policy"]["recurrent"]["enabled"]):
         model = _import_recurrent_ppo().load(
             checkpoint.model,
             device=device,
-            custom_objects=checkpoint_custom_objects(params["policy"]),
         )
     else:
         model = PPO.load(
             checkpoint.model,
             device=device,
-            custom_objects=checkpoint_custom_objects(params["policy"]),
         )
 
     all_metric_rows: list[dict[str, Any]] = []
@@ -596,7 +651,9 @@ def run_matrix_eval(
         )
         all_metric_rows.extend(metric_rows)
         histories.append(_wrist_history_from_rows(metric_rows))
-        summary_rows.append(_episode_summary(metric_rows, episode_seed, episode, camera_paths))
+        summary_rows.append(
+            _episode_summary(metric_rows, episode_seed, episode, camera_paths)
+        )
         for camera in cameras:
             tile_paths_by_camera[camera].append(camera_paths[camera])
 
@@ -628,7 +685,9 @@ def run_matrix_eval(
             force_limits = _wrist_plot_limits(histories)
             force_tile_paths = []
             for tile_path, history in zip(tile_paths, histories):
-                force_tile_path = tile_path.with_name(f"{tile_path.stem}_force_{force_mode}.mp4")
+                force_tile_path = tile_path.with_name(
+                    f"{tile_path.stem}_force_{force_mode}.mp4"
+                )
                 _write_wrist_force_tile(
                     tile_path=tile_path,
                     output_path=force_tile_path,
@@ -642,7 +701,8 @@ def run_matrix_eval(
             _stitch_camera_grid(
                 camera=camera,
                 tile_paths=force_tile_paths,
-                output_path=output_dir / f"matrix_{camera}_force_{force_mode}_{rows}x{cols}.mp4",
+                output_path=output_dir
+                / f"matrix_{camera}_force_{force_mode}_{rows}x{cols}.mp4",
                 rows=rows,
                 cols=cols,
                 fps=fps,
@@ -660,7 +720,9 @@ def run_matrix_eval_from_config(cfg: DictConfig) -> Path:
     output_dir = (
         Path(options.output_dir)
         if options.output_dir
-        else run_dir / "matrix_eval" / f"latest_seed_{options.seed}_{options.rows}x{options.cols}"
+        else run_dir
+        / "matrix_eval"
+        / f"latest_seed_{options.seed}_{options.rows}x{options.cols}"
     )
     out = run_matrix_eval(
         run_dir=run_dir,
@@ -684,7 +746,7 @@ def run_matrix_eval_from_config(cfg: DictConfig) -> Path:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/single_arm_insert/sb3/default",
+    config_path="../../task_config/regular_insert/sb3/default",
     config_name="eval",
 )
 def main(cfg: DictConfig) -> None:

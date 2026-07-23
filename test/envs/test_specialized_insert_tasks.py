@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 
@@ -13,11 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs import (  # noqa: E402
-    PandaSingleAssemblyRLEnv,
-    PandaSingleChargerInsertionRLEnv,
-    PandaSingleGearInsertionRLEnv,
+    GearInsertionEnv,
+    ChargerInsertionEnv,
+    RegularInsertionEnv,
 )
-from envs.registry import CONFIG_MAPPING  # noqa: E402
 from envs.rl.sb3.config import (  # noqa: E402
     compose_single_arm_config,
     resolved_config,
@@ -25,17 +23,18 @@ from envs.rl.sb3.config import (  # noqa: E402
     validate_config,
 )
 from envs.rl.mjlab.config import resolved_config as resolved_mjlab_config  # noqa: E402
+from envs.rl.common.profile import compose_profile  # noqa: E402
 from envs.rl.sb3.train import (  # noqa: E402
     _make_single_env,
     build_model,
     make_vec_env,
 )
+from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
 def _specialized_config(name: str) -> dict:
     config_dir = ROOT / "task_config" / f"{name}_insert" / "sb3" / "default"
-    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
-        source = compose(config_name="train")
+    _, source = compose_profile(config_dir / "train.yaml")
     return resolved_config(structure_single_arm_config("train", source))
 
 
@@ -52,11 +51,14 @@ def _profile_environment(name: str):
 
 def test_registered_tasks_use_explicit_environment_classes() -> None:
     expected = {
-        "charger_insertion_single": PandaSingleChargerInsertionRLEnv,
-        "gear_insertion_single": PandaSingleGearInsertionRLEnv,
+        "charger_insert": ChargerInsertionEnv,
+        "gear_insert": GearInsertionEnv,
     }
     for task_id, environment_class in expected.items():
-        environment = CONFIG_MAPPING[task_id]().get_environment(render_mode=None)
+        environment = create_cpu_environment(
+            resolve_task(task_id, None, BackendId.CPU_SB3),
+            render_mode=None,
+        )
         try:
             assert isinstance(environment, environment_class)
             assert environment.TASK_ID == task_id
@@ -65,16 +67,11 @@ def test_registered_tasks_use_explicit_environment_classes() -> None:
 
 
 def test_specialized_profiles_preserve_lmy_evaluation_schedule_and_variant() -> None:
-    assert _specialized_config("charger")["eval_video"][
-        "evaluations_per_training"
-    ] == 30
-    assert _specialized_config("gear")["eval_video"][
-        "evaluations_per_training"
-    ] == 30
     assert (
-        PandaSingleGearInsertionRLEnv.TASK_VARIANT
-        == "gear_insertion_source_aligned"
+        _specialized_config("charger")["eval_video"]["evaluations_per_training"] == 30
     )
+    assert _specialized_config("gear")["eval_video"]["evaluations_per_training"] == 30
+    assert GearInsertionEnv.TASK_VARIANT == "gear_insert_source_aligned_v1"
 
 
 @pytest.mark.parametrize(
@@ -88,14 +85,14 @@ def test_specialized_profiles_preserve_lmy_evaluation_schedule_and_variant() -> 
     [
         (
             "charger",
-            PandaSingleChargerInsertionRLEnv,
+            ChargerInsertionEnv,
             "charger_z_v1",
             slice(21, 27),
             slice(19, 21),
         ),
         (
             "gear",
-            PandaSingleGearInsertionRLEnv,
+            GearInsertionEnv,
             "native_z_involute_gear_recess_v1",
             slice(19, 25),
             slice(25, 27),
@@ -155,12 +152,12 @@ def test_main_training_profile_still_uses_the_generic_route() -> None:
     try:
         observation, info = monitored.reset()
         environment = monitored.unwrapped
-        assert type(environment) is PandaSingleAssemblyRLEnv
+        assert type(environment) is RegularInsertionEnv
         assert observation["policy"].shape == (25,)
         assert observation["critic"].shape == (71,)
         assert "phase_symmetry" not in environment.policy_observation_slices
         snapshot = environment.rollout_snapshot()
-        assert snapshot.task_id == "bimanual_assembly_single"
+        assert snapshot.task_id == "regular_insert"
         assert snapshot.policy_observation_slices["previous_action"] == (19, 25)
         assert info == {"succeed": False}
     finally:
@@ -201,16 +198,16 @@ def test_gear_success_and_reward_respect_eighteen_fold_phase() -> None:
         environment._set_gear_to_test_pose()
         reward = environment._compute_reward()
         assert reward == pytest.approx(4.116666666666666)
-        assert environment._last_reward_components["reward_yaw_alignment"] == pytest.approx(
-            0.2
-        )
+        assert environment._last_reward_components[
+            "reward_yaw_alignment"
+        ] == pytest.approx(0.2)
         assert environment._last_reward_components["reward_phase"] == pytest.approx(0.2)
 
         environment._set_gear_to_test_pose(np.deg2rad(5.0))
         environment._compute_reward()
-        assert environment._last_reward_components["reward_yaw_alignment"] == pytest.approx(
-            0.1
-        )
+        assert environment._last_reward_components[
+            "reward_yaw_alignment"
+        ] == pytest.approx(0.1)
         assert environment._last_reward_components["reward_phase"] == pytest.approx(0.1)
     finally:
         monitored.close()
@@ -245,29 +242,29 @@ def test_specialized_zero_action_trace_matches_lmy_source(
 def test_task_asset_mismatches_are_rejected_before_training() -> None:
     config = compose_single_arm_config("train")
     OmegaConf.set_struct(config, False)
-    config.environment.task_id = "bimanual_assembly_single"
+    config.environment.task_id = "regular_insert"
     config.environment.asset_id = "charger_z_v1"
-    with pytest.raises(ValueError, match="requires task_id='charger_insertion_single'"):
+    with pytest.raises(ValueError, match="family='specialized_insertion'"):
         validate_config("train", config)
 
-    config.environment.task_id = "gear_insertion_single"
-    with pytest.raises(ValueError, match="requires asset_id"):
-        validate_config("train", config)
+    config.environment.task_id = "gear_insert"
+    config.environment.asset_id = None
+    validate_config("train", config)
+    assert config.environment.asset_id is None
 
 
 def test_specialized_environment_rejects_a_different_asset() -> None:
     with pytest.raises(ValueError, match="requires asset_id"):
-        PandaSingleGearInsertionRLEnv(asset_id="charger_z_v1", render_mode=None)
+        GearInsertionEnv(asset_id="charger_z_v1", render_mode=None)
 
 
 def test_mjlab_config_rejects_cpu_only_specialized_assets() -> None:
-    config_dir = ROOT / "task_config/single_arm_insert/mjlab/default"
-    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
-        source = compose(
-            config_name="train",
-            overrides=["environment.asset_id=charger_z_v1"],
-        )
-    with pytest.raises(ValueError, match="CPU/SB3-only"):
+    config_dir = ROOT / "task_config/regular_insert/mjlab/default"
+    _, source = compose_profile(config_dir / "train.yaml")
+    OmegaConf.set_struct(source, False)
+    source.environment.task_id = "charger_insert"
+    source.environment.asset_id = "charger_z_v1"
+    with pytest.raises(ValueError, match="does not support backend='mjlab'"):
         resolved_mjlab_config(source, mode="train")
 
 

@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 pytest.importorskip("mjlab")
@@ -22,17 +21,26 @@ from envs.rl.mjlab.config import (
     task_calibrated_agent_contract,
     resolved_config,
 )
+from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.benchmark import select_capacity_candidate
 from envs.rl.mjlab.task import make_runner_cfg
 from envs.rl.sb3.config import compose_single_arm_config
+from envs.tasks import BackendId, resolve_task
 
 
 def _gpu_config(overrides: list[str] | None = None) -> dict:
-    with initialize_config_dir(
-        version_base="1.3",
-        config_dir=str(ROOT / "task_config/single_arm_insert/mjlab/default"),
-    ):
-        source = compose(config_name="train", overrides=overrides or [])
+    _, source = compose_profile(
+        ROOT / "task_config/regular_insert/mjlab/default/train.yaml",
+        overrides=overrides or (),
+    )
+    return resolved_config(source, mode="train")
+
+
+def _connector_gpu_config(overrides: list[str] | None = None) -> dict:
+    _, source = compose_profile(
+        ROOT / "task_config/connector_insert/mjlab/usb_a_mjlab_5m/train.yaml",
+        overrides=overrides or (),
+    )
     return resolved_config(source, mode="train")
 
 
@@ -88,17 +96,20 @@ def test_gpu_ids_are_explicit_and_selectable() -> None:
         _gpu_config(["runtime.gpu_ids=all"])
 
 
-def test_gpu_asset_id_defaults_to_upstream_round_and_is_selectable() -> None:
+def test_gpu_regular_and_connector_assets_are_selected_by_task_profile() -> None:
     assert _gpu_config()["environment"]["asset_id"] is None
 
-    asset_id = "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
-    config = _gpu_config([f"environment.asset_id={asset_id}"])
+    assert _connector_gpu_config()["environment"]["asset_id"] == (
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+    )
+    asset_id = "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+    config = _connector_gpu_config([f"environment.asset_id={asset_id}"])
     assert config["environment"]["asset_id"] == asset_id
 
 
 def test_gpu_backend_rejects_cpu_only_specialized_assets() -> None:
-    with pytest.raises(ValueError, match="CPU/SB3-only"):
-        _gpu_config(["environment.asset_id=charger_z_v1"])
+    with pytest.raises(ValueError, match="does not support backend"):
+        resolve_task("charger_insert", "charger_z_v1", BackendId.MJLAB)
 
 
 @pytest.mark.parametrize(
@@ -141,7 +152,7 @@ def test_recurrent_minibatch_uses_closest_complete_sequence_layout() -> None:
 def test_cpu_yaml_has_no_gpu_backend_switch() -> None:
     for name in ("environment.yaml", "train.yaml", "eval.yaml"):
         value = OmegaConf.load(
-            ROOT / "task_config" / "single_arm_insert" / "sb3" / "default" / name
+            ROOT / "task_config" / "regular_insert" / "sb3" / "default" / name
         )
         assert "mjlab" not in OmegaConf.to_container(value, resolve=False)
 

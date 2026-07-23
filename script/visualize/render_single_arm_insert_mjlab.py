@@ -56,8 +56,7 @@ def _resolve_camera_name(environment: ForceBenchManagerBasedRlEnv, key: str) -> 
     if len(suffix_matches) == 1:
         return suffix_matches[0]
     raise KeyError(
-        f"MJLab model has no camera for {key!r} ({requested!r}); "
-        f"available={available}"
+        f"MJLab model has no camera for {key!r} ({requested!r}); available={available}"
     )
 
 
@@ -105,9 +104,7 @@ def render_checkpoint(
         device=str(torch_device),
         checkpoint_path=checkpoint,
     )
-    camera_names = {
-        key: _resolve_camera_name(environment, key) for key in cameras
-    }
+    camera_names = {key: _resolve_camera_name(environment, key) for key in cameras}
     fps = max(1, round(1.0 / float(environment.step_dt)))
     rows: list[dict[str, Any]] = []
     try:
@@ -181,8 +178,7 @@ def render_checkpoint(
         "device": str(torch_device),
         "episodes": len(rows),
         "success_rate": sum(row["success"] for row in rows) / len(rows),
-        "invalid_physics_rate": sum(row["invalid_physics"] for row in rows)
-        / len(rows),
+        "invalid_physics_rate": sum(row["invalid_physics"] for row in rows) / len(rows),
         "mean_episode_return": sum(row["return"] for row in rows) / len(rows),
         "cameras": camera_names,
         "fps": fps,
@@ -229,7 +225,7 @@ def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/single_arm_insert/mjlab/default",
+    config_path="../../task_config/regular_insert/mjlab/default",
     config_name="eval",
 )
 def main(source: DictConfig) -> None:

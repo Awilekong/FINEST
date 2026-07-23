@@ -28,9 +28,10 @@ from .terminal import print_server_started
 
 
 _SUPPORTED_TASK_IDS = [
-    "bimanual_assembly_single",
-    "charger_insertion_single",
-    "gear_insertion_single",
+    "regular_insert",
+    "connector_insert",
+    "charger_insert",
+    "gear_insert",
 ]
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yml"
 
@@ -88,7 +89,11 @@ class ActPolicyAdapter:
         task = observation.get("task")
         state = observation.get("state")
         images = observation.get("images")
-        if not isinstance(task, dict) or not isinstance(state, dict) or not isinstance(images, dict):
+        if (
+            not isinstance(task, dict)
+            or not isinstance(state, dict)
+            or not isinstance(images, dict)
+        ):
             raise ValueError("ACT requires benchmark task, state, and images mappings")
         task_id = str(task.get("task_id", ""))
         if task_id not in _SUPPORTED_TASK_IDS:
@@ -105,7 +110,9 @@ class ActPolicyAdapter:
             front = np.asarray(images[image_mapping["front"]])
             wrist = np.asarray(images[image_mapping["wrist"]])
         except KeyError as error:
-            raise ValueError(f"ACT benchmark observation is missing {error.args[0]!r}") from error
+            raise ValueError(
+                f"ACT benchmark observation is missing {error.args[0]!r}"
+            ) from error
         normalized_chunk = self.engine.predict_chunk(act_state, front, wrist)
         actions = self.engine.denormalize(normalized_chunk)
         return PolicyPrediction(

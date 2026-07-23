@@ -17,8 +17,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from benchmark.console import console
-from envs.registry import CONFIG_MAPPING
 from envs.rl.sb3.train import _resolve_held_peg_mass
+from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
 DEFAULT_ASSETS = (
@@ -100,8 +100,12 @@ class ScriptedConfig:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run scripted single-arm insertion smoke on generated assets.")
-    parser.add_argument("--asset-id", action="append", default=[], help="Asset id. May be repeated.")
+    parser = argparse.ArgumentParser(
+        description="Run scripted single-arm insertion smoke on generated assets."
+    )
+    parser.add_argument(
+        "--asset-id", action="append", default=[], help="Asset id. May be repeated."
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -179,7 +183,9 @@ def _target_grasp_pose(
     return approach, final, _body_yaw(env, env._socket_body_id)
 
 
-def _action_to_grasp_target(env, target_pos: np.ndarray, desired_yaw: float, max_action: float) -> np.ndarray:
+def _action_to_grasp_target(
+    env, target_pos: np.ndarray, desired_yaw: float, max_action: float
+) -> np.ndarray:
     fingertip = env._data.site_xpos[env.pinch_site_id].copy()
     action = np.zeros(env.action_space.shape, dtype=np.float32)
     action[:3] = np.clip(
@@ -211,7 +217,9 @@ def _grasp_target_action(env, step: int, config: ScriptedConfig) -> np.ndarray:
     return _action_to_grasp_target(env, target, desired_yaw, config.max_action)
 
 
-def _tip_feedback_action(env, state: dict[str, float], config: ScriptedConfig) -> np.ndarray:
+def _tip_feedback_action(
+    env, state: dict[str, float], config: ScriptedConfig
+) -> np.ndarray:
     approach, final, desired_yaw = _target_grasp_pose(
         env,
         config.approach_clearance_m,
@@ -226,7 +234,9 @@ def _tip_feedback_action(env, state: dict[str, float], config: ScriptedConfig) -
         np.linalg.norm(xy_err) < config.xy_descend_tolerance_m
         and abs(yaw_err) < config.yaw_tolerance_rad
     ):
-        state["descend"] = min(1.0, state.get("descend", 0.0) + 1.0 / max(1, config.descend_steps))
+        state["descend"] = min(
+            1.0, state.get("descend", 0.0) + 1.0 / max(1, config.descend_steps)
+        )
 
     target = fingertip.copy()
     target[:2] = fingertip[:2] + np.clip(
@@ -234,11 +244,15 @@ def _tip_feedback_action(env, state: dict[str, float], config: ScriptedConfig) -
         -config.tip_xy_step_limit_m,
         config.tip_xy_step_limit_m,
     )
-    target[2] = (1.0 - state.get("descend", 0.0)) * approach[2] + state.get("descend", 0.0) * final[2]
+    target[2] = (1.0 - state.get("descend", 0.0)) * approach[2] + state.get(
+        "descend", 0.0
+    ) * final[2]
     return _action_to_grasp_target(env, target, desired_yaw, config.max_action)
 
 
-def _tip_feedback_forced_descend_action(env, step: int, config: ScriptedConfig) -> np.ndarray:
+def _tip_feedback_forced_descend_action(
+    env, step: int, config: ScriptedConfig
+) -> np.ndarray:
     approach, final, desired_yaw = _target_grasp_pose(
         env,
         config.approach_clearance_m,
@@ -266,7 +280,8 @@ def _tip_feedback_forced_descend_action(env, step: int, config: ScriptedConfig) 
 
 def _make_env(args: argparse.Namespace, asset_id: str):
     held_peg_mass, _ = _resolve_held_peg_mass(args.held_peg_mass, asset_id)
-    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    return create_cpu_environment(
+        resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode="rgb_array" if args.save_videos else None,
         seed=args.seed,
@@ -294,10 +309,16 @@ def _init_metrics(info: dict[str, Any], gravcomp: float) -> dict[str, Any]:
         "max_pinch_to_grasp_dist": float(info.get("pinch_to_grasp_dist", np.nan)),
         "max_peg_tilt_deg": float(info.get("peg_tilt_deg", np.nan)),
         "max_peg_qacc": float(info.get("peg_qacc_max", np.nan)),
-        "max_peg_socket_penetration": float(info.get("peg_socket_max_penetration", np.nan)),
-        "max_finger_peg_penetration": float(info.get("finger_peg_max_penetration", np.nan)),
+        "max_peg_socket_penetration": float(
+            info.get("peg_socket_max_penetration", np.nan)
+        ),
+        "max_finger_peg_penetration": float(
+            info.get("finger_peg_max_penetration", np.nan)
+        ),
         "max_grasp_assist_force_norm": float(info.get("grasp_assist_force_norm", 0.0)),
-        "max_grasp_assist_torque_norm": float(info.get("grasp_assist_torque_norm", 0.0)),
+        "max_grasp_assist_torque_norm": float(
+            info.get("grasp_assist_torque_norm", 0.0)
+        ),
         "gravcomp": float(gravcomp),
     }
 
@@ -349,7 +370,9 @@ def _run_episode(
         reward = float(base._compute_reward())
         reason = base._invalid_physics_reason(base._compute_observation(), reward)
         info = base._compute_info(base._compute_success_metrics(), reward, reason)
-        metrics = _init_metrics(info, float(base._model.body_gravcomp[base._peg_body_id]))
+        metrics = _init_metrics(
+            info, float(base._model.body_gravcomp[base._peg_body_id])
+        )
         success_step = None
         invalid_step = None
         invalid_reason = ""
@@ -390,7 +413,9 @@ def _run_episode(
         if args.save_videos:
             video_root = output_dir / "videos" / asset_id / f"seed_{seed}"
             for camera, frames in frame_buffers.items():
-                video_paths[camera] = _write_video(frames, video_root / f"{config.policy}_{camera}.gif", args.video_fps)
+                video_paths[camera] = _write_video(
+                    frames, video_root / f"{config.policy}_{camera}.gif", args.video_fps
+                )
 
         return {
             "asset_id": asset_id,
@@ -419,7 +444,9 @@ def _run_episode(
         env.close()
 
 
-def _write_csv(path: Path, rows: Sequence[dict[str, Any]], fields: Sequence[str]) -> None:
+def _write_csv(
+    path: Path, rows: Sequence[dict[str, Any]], fields: Sequence[str]
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(fields))
@@ -443,11 +470,19 @@ def _summarize(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     summaries = []
     groups = sorted({(row["asset_id"], row["policy"]) for row in rows})
     for asset_id, policy in groups:
-        group = [row for row in rows if row["asset_id"] == asset_id and row["policy"] == policy]
+        group = [
+            row
+            for row in rows
+            if row["asset_id"] == asset_id and row["policy"] == policy
+        ]
         episodes = len(group)
         success_episodes = sum(bool(row["success"]) for row in group)
         invalid_episodes = sum(bool(row["invalid"]) for row in group)
-        invalid_reasons = ";".join(sorted({str(row["invalid_reason"]) for row in group if row["invalid_reason"]}))
+        invalid_reasons = ";".join(
+            sorted(
+                {str(row["invalid_reason"]) for row in group if row["invalid_reason"]}
+            )
+        )
         xy = _finite([row["final_tip_to_socket_xy"] for row in group])
         z = _finite([row["final_tip_to_socket_z"] for row in group])
         pinch = _finite([row["max_pinch_to_grasp_dist"] for row in group])
@@ -465,11 +500,15 @@ def _summarize(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                 "success_rate": success_episodes / max(1, episodes),
                 "invalid_rate": invalid_episodes / max(1, episodes),
                 "min_final_tip_to_socket_xy": min(xy) if xy else np.nan,
-                "min_abs_final_tip_to_socket_z": min(abs(v) for v in z) if z else np.nan,
+                "min_abs_final_tip_to_socket_z": min(abs(v) for v in z)
+                if z
+                else np.nan,
                 "max_pinch_to_grasp_dist": max(pinch) if pinch else np.nan,
                 "max_peg_tilt_deg": max(tilt) if tilt else np.nan,
                 "max_peg_qacc": max(qacc) if qacc else np.nan,
-                "max_grasp_assist_force_norm": max(assist_force) if assist_force else np.nan,
+                "max_grasp_assist_force_norm": max(assist_force)
+                if assist_force
+                else np.nan,
             }
         )
     return summaries

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D  # noqa: E402
-from benchmark.contract import TASK_ACTION_SPECS  # noqa: E402
+from benchmark.contract import action_spec_for_task  # noqa: E402
 from benchmark.contract import (  # noqa: E402
     BENCHMARK_OBSERVATION_CONTRACT_ID,
 )
@@ -31,11 +31,12 @@ from benchmark.protocol import WebSocketPolicyServer  # noqa: E402
 from benchmark.video_artifacts import _capture_enabled  # noqa: E402
 from benchmark.video_artifacts import _keep_capture  # noqa: E402
 from benchmark.video_artifacts import validate_completed_videos  # noqa: E402
-from envs.registry import CONFIG_MAPPING  # noqa: E402
+from envs.tasks import list_rl_tasks  # noqa: E402
 
 
 def test_every_registered_task_has_a_benchmark_action_contract() -> None:
-    assert set(TASK_ACTION_SPECS) == set(CONFIG_MAPPING)
+    task_ids = ("bimanual_assembly", *(spec.task_id for spec in list_rl_tasks()))
+    assert all(action_spec_for_task(task_id).shape for task_id in task_ids)
 
 
 def test_benchmark_relative_paths_stay_inside_the_project() -> None:
@@ -44,29 +45,29 @@ def test_benchmark_relative_paths_stay_inside_the_project() -> None:
 
 
 def test_evaluator_owns_environment_and_rejects_policy_mismatch() -> None:
-    environment = {"task_id": "bimanual_assembly_single", "randomize": False}
+    environment = {"task_id": "regular_insert", "randomize": False}
     metadata = {
         "environment_config": environment,
         "environment_identity": {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "environment_sha256": canonical_hash(environment),
         },
     }
     config = {
         "benchmark": {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "environment_config": environment,
         }
     }
     assert _resolve_environment(config, metadata) == (
-        "bimanual_assembly_single",
+        "regular_insert",
         environment,
     )
     config["benchmark"]["environment_config"] = None
     with pytest.raises(ValueError, match="evaluator must own"):
         _resolve_environment(config, metadata)
     config["benchmark"]["environment_config"] = {
-        "task_id": "bimanual_assembly_single",
+        "task_id": "regular_insert",
         "randomize": True,
     }
     with pytest.raises(ValueError, match="does not match"):
@@ -111,12 +112,12 @@ def _available_port() -> int:
 class _ChunkPolicy:
     def __init__(self) -> None:
         self.predict_count = 0
-        environment = {"task_id": "bimanual_assembly_single"}
+        environment = {"task_id": "regular_insert"}
         self.metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "chunk-test",
-            "supported_task_ids": ["bimanual_assembly_single"],
+            "supported_task_ids": ["regular_insert"],
             "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
             "action_chunk_size": 3,
             "chunk_execution": "sequential_non_overlapping",
@@ -136,17 +137,17 @@ class _ChunkPolicy:
             "checkpoint_sha256": "1" * 64,
             "environment_config": environment,
             "environment_identity": {
-                "task_id": "bimanual_assembly_single",
+                "task_id": "regular_insert",
                 "environment_sha256": canonical_hash(environment),
             },
         }
 
     def reset(self, episode_context):
-        assert episode_context["task_id"] == "bimanual_assembly_single"
+        assert episode_context["task_id"] == "regular_insert"
         return {"reset": True}
 
     def predict(self, observation):
-        assert observation["task"]["task_id"] == "bimanual_assembly_single"
+        assert observation["task"]["task_id"] == "regular_insert"
         offset = self.predict_count * 10.0
         self.predict_count += 1
         actions = np.stack(
@@ -164,7 +165,7 @@ class _Snapshot:
 
 
 class _FakeEnvironment:
-    TASK_ID = "bimanual_assembly_single"
+    TASK_ID = "regular_insert"
     TASK_VARIANT = "fake"
     camera_keys = ("front", "wrist")
     metadata = {"render_fps": 20}
@@ -232,8 +233,8 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
                     "connect_timeout_s": 5.0,
                 },
                 "benchmark": {
-                    "task_id": "bimanual_assembly_single",
-                    "environment_config": {"task_id": "bimanual_assembly_single"},
+                    "task_id": "regular_insert",
+                    "environment_config": {"task_id": "regular_insert"},
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
@@ -271,12 +272,22 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
     )
     records = [
         json.loads(line)
-        for line in (tmp_path / "evaluation" / "steps.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (tmp_path / "evaluation" / "steps.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
-    assert [record["queried"] for record in records] == [True, False, False, True, False]
+    assert [record["queried"] for record in records] == [
+        True,
+        False,
+        False,
+        True,
+        False,
+    ]
     episodes = [
         json.loads(line)
-        for line in (tmp_path / "evaluation" / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (tmp_path / "evaluation" / "episodes.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert episodes[0]["discarded_chunk_actions"] == 1
 
@@ -307,8 +318,8 @@ def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
                     "connect_timeout_s": 5.0,
                 },
                 "benchmark": {
-                    "task_id": "bimanual_assembly_single",
-                    "environment_config": {"task_id": "bimanual_assembly_single"},
+                    "task_id": "regular_insert",
+                    "environment_config": {"task_id": "regular_insert"},
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {

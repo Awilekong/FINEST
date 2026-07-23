@@ -8,13 +8,23 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, StrictBool, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    StrictBool,
+    model_validator,
+)
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
+from envs.rl.common.manifest import RUN_MANIFEST_NAME, validate_run_manifest
+from envs.tasks import BackendId, resolve_task
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = "single_arm_insert_mjlab_v3"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
@@ -30,7 +40,6 @@ VALUE_LOSS_COEF = 2.0
 KL_ADAPTATION_INTERVAL = "epoch"
 DEFAULT_NUM_ENVS = 256
 DEFAULT_WORLD_SIZE = 1
-LEGACY_DEFAULT_WORLD_SIZE = 4
 TASK_EPISODE_STEPS = 500
 TRAIN_EVAL_EPISODES = 256
 EVAL_NUM_ENVS = 256
@@ -53,9 +62,7 @@ WANDB_TAGS = (
     "rsl_rl",
     "gpu_native_ppo",
 )
-MAX_ITERATIONS = math.ceil(
-    TOTAL_TIMESTEPS / (DEFAULT_NUM_ENVS * NUM_STEPS_PER_ENV)
-)
+MAX_ITERATIONS = math.ceil(TOTAL_TIMESTEPS / (DEFAULT_NUM_ENVS * NUM_STEPS_PER_ENV))
 
 
 class _ConfigModel(BaseModel):
@@ -118,6 +125,7 @@ class _ObservationNoise(_ConfigModel):
 
 
 class _EnvironmentInput(_ConfigModel):
+    task_id: str
     asset_id: str | None = None
     reset_randomization: _ResetRandomization
     observation_noise: _ObservationNoise
@@ -290,16 +298,13 @@ def derive_training_plan(
         sequence_candidates,
         key=lambda count: (
             abs(
-                count * world_size * NUM_STEPS_PER_ENV
-                - TARGET_EFFECTIVE_MINIBATCH_SIZE
+                count * world_size * NUM_STEPS_PER_ENV - TARGET_EFFECTIVE_MINIBATCH_SIZE
             ),
             count,
         ),
     )
     num_mini_batches = num_envs_per_gpu // sequences_per_rank
-    effective_minibatch = (
-        sequences_per_rank * world_size * NUM_STEPS_PER_ENV
-    )
+    effective_minibatch = sequences_per_rank * world_size * NUM_STEPS_PER_ENV
     max_iterations = math.ceil(target_timesteps / global_batch)
     return TrainingPlan(
         world_size=world_size,
@@ -310,36 +315,14 @@ def derive_training_plan(
         effective_minibatch_size=effective_minibatch,
         num_mini_batches=num_mini_batches,
         num_learning_epochs=NUM_LEARNING_EPOCHS,
-        optimizer_steps_per_iteration=(
-            num_mini_batches * NUM_LEARNING_EPOCHS
-        ),
+        optimizer_steps_per_iteration=(num_mini_batches * NUM_LEARNING_EPOCHS),
         target_timesteps=target_timesteps,
         max_iterations=max_iterations,
         scheduled_timesteps=max_iterations * global_batch,
     )
 
-CRITIC_STATE_ORDER = (
-    "fingertip_pos",
-    "fingertip_pos_rel_fixed",
-    "fingertip_quat",
-    "fingertip_quat_rel_fixed",
-    "ee_linvel",
-    "ee_angvel",
-    "wrist_wrench",
-    "joint_pos",
-    "held_pos",
-    "held_pos_rel_fixed",
-    "held_quat",
-    "fixed_pos",
-    "fixed_quat",
-    "task_prop_gains",
-    "ema_factor",
-    "pos_threshold",
-    "rot_threshold",
-    "held_peg_mass",
-    "socket_mass",
-    "previous_action",
-)
+
+CRITIC_STATE_ORDER = INSERTION_CONTRACT_V1.critic_state_order
 
 POLICY_CONTRACT: dict[str, Any] = {
     "activation": "elu",
@@ -360,9 +343,10 @@ POLICY_CONTRACT: dict[str, Any] = {
 
 # These values are the validated task contract, not user-facing hyperparameters.
 # The YAML exposes only the reset distribution and observation noise that define
-# the training domain.  Keeping this expanded form in run metadata makes the
-# exact contract fingerprinted and preserves old checkpoint evaluation.
+# the training domain. Keeping this expanded form in run metadata makes the
+# exact current contract fingerprinted.
 _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
+    "task_id": "regular_insert",
     "asset_id": None,
     "controller_mode": "mujoco_opspace",
     "controller_preset": "current",
@@ -437,7 +421,6 @@ def resolved_config(
     source: DictConfig | Mapping[str, Any],
     *,
     mode: str,
-    allow_legacy: bool = False,
 ) -> dict[str, Any]:
     if isinstance(source, DictConfig):
         value = OmegaConf.to_container(source, resolve=True)
@@ -446,11 +429,7 @@ def resolved_config(
     if not isinstance(value, dict):
         raise TypeError("MJLab config must resolve to a mapping")
     if mode == "train":
-        value["environment"] = _canonical_environment(
-            value.get("environment"), allow_legacy=allow_legacy
-        )
-        if allow_legacy:
-            value = _canonical_legacy_train(value)
+        value["environment"] = _canonical_environment(value.get("environment"))
         _validate_train(value)
     elif mode == "eval":
         _validate_eval(value)
@@ -461,11 +440,6 @@ def resolved_config(
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
     environment = copy.deepcopy(dict(config["environment"]))
-    # ``asset_id: null`` is the historical round-peg contract. Omitting that
-    # no-op field keeps existing checkpoints resumable with their original
-    # fingerprint, while selected generated assets remain fingerprinted.
-    if environment.get("asset_id") is None:
-        environment.pop("asset_id", None)
     return {
         "contract_version": TASK_CONTRACT_VERSION,
         "environment": environment,
@@ -493,24 +467,7 @@ def _contract_fingerprint(stable: Mapping[str, Any]) -> str:
 
 
 def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
-    return _contract_fingerprint(
-        _fingerprint_contract(config, world_size=world_size)
-    )
-
-
-def compatible_config_fingerprints(
-    config: Mapping[str, Any], *, world_size: int
-) -> set[str]:
-    """Return fingerprints for current and load-time-only historical paths."""
-    current = _fingerprint_contract(config, world_size=world_size)
-    fingerprints = {_contract_fingerprint(current)}
-    for historical_package in ("insert" + "joco", "dex" + "joco"):
-        historical = copy.deepcopy(current)
-        historical["agent"]["algorithm"]["class_name"] = (
-            f"{historical_package}.training.mjlab.algorithm:ForceBenchPPO"
-        )
-        fingerprints.add(_contract_fingerprint(historical))
-    return fingerprints
+    return _contract_fingerprint(_fingerprint_contract(config, world_size=world_size))
 
 
 def task_calibrated_agent_contract(
@@ -674,41 +631,21 @@ def wandb_product_config(
 
 
 def load_run_config(run_dir: Path) -> dict[str, Any]:
+    if not (run_dir / RUN_MANIFEST_NAME).is_file():
+        raise RuntimeError(f"Current MJLab run requires {RUN_MANIFEST_NAME}: {run_dir}")
     path = run_dir / "params" / "forcebench.yaml"
     if not path.is_file():
         raise FileNotFoundError(f"MJLab run is missing {path}")
     with path.open("r", encoding="utf-8") as stream:
         value = yaml.safe_load(stream) or {}
-    runtime = value.get("runtime")
-    if isinstance(runtime, Mapping):
-        runtime = copy.deepcopy(dict(runtime))
-        value["runtime"] = runtime
-        metadata_path = run_dir / "run_metadata.json"
-        metadata: dict[str, Any] = {}
-        if metadata_path.is_file():
-            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        if "num_envs" not in runtime and "num_envs_per_gpu" in runtime:
-            world_size = int(
-                metadata.get(
-                    "world_size",
-                    _legacy_world_size(runtime.get("gpu_ids")),
-                )
-            )
-            runtime["num_envs"] = (
-                int(runtime["num_envs_per_gpu"]) * world_size
-            )
-        if str(runtime.get("gpu_ids")) == "all":
-            world_size = int(
-                metadata.get("world_size", LEGACY_DEFAULT_WORLD_SIZE)
-            )
-            runtime["gpu_ids"] = list(range(world_size))
-    return resolved_config(value, mode="train", allow_legacy=True)
-
-
-def _legacy_world_size(gpu_ids: Any) -> int:
-    if isinstance(gpu_ids, list) and gpu_ids:
-        return len(gpu_ids)
-    return LEGACY_DEFAULT_WORLD_SIZE
+    config = resolved_config(value, mode="train")
+    validate_run_manifest(
+        run_dir,
+        config,
+        backend=BackendId.MJLAB,
+        strict_config=True,
+    )
+    return config
 
 
 def _require_mapping(value: Any, path: str) -> Mapping[str, Any]:
@@ -732,18 +669,11 @@ def _require_exact_keys(
 
 def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     parsed = _EnvironmentInput.model_validate(value)
+    task_id = parsed.task_id
     asset_id = parsed.asset_id
     if asset_id is not None and not asset_id.strip():
         raise ValueError("environment.asset_id must be null or a non-empty string")
-    if asset_id is not None:
-        from envs.assets import load_insert_asset
-
-        asset = load_insert_asset(asset_id)
-        if not asset.supports_backend("mjlab"):
-            raise ValueError(
-                f"environment.asset_id={asset_id!r} is CPU/SB3-only and cannot "
-                "be used by the MJLab backend"
-            )
+    resolve_task(task_id, asset_id, BackendId.MJLAB)
     reset = parsed.reset_randomization
     table_height = reset.table_height_m.root
     socket_yaw = reset.socket_yaw_rad.root
@@ -760,6 +690,7 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     step_std = socket_noise.step_noise_std
 
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
+    expanded["task_id"] = task_id
     expanded["asset_id"] = asset_id
     expanded["randomization"]["reset"] = {
         "table_height": {
@@ -801,7 +732,7 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     return expanded
 
 
-def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]:
+def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, Any]:
     reset = value["randomization"]["reset"]
     for name in (
         "table_height",
@@ -812,12 +743,17 @@ def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]
         "held_peg_position",
     ):
         if not bool(reset[name]["enabled"]):
-            raise ValueError(f"legacy environment randomization {name} is unsupported")
+            raise ValueError(
+                f"Stored environment randomization {name} is outside the current contract"
+            )
     noise = value["observation_noise"]
     socket_noise = noise["socket_position"]
     if not bool(noise["enabled"]) or not bool(socket_noise["enabled"]):
-        raise ValueError("legacy socket position observation noise must be enabled")
+        raise ValueError(
+            "Stored socket position observation noise is outside the current contract"
+        )
     return {
+        "task_id": value["task_id"],
         "asset_id": value.get("asset_id"),
         "reset_randomization": {
             "table_height_m": [
@@ -854,9 +790,10 @@ def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
-def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
+def _canonical_environment(value: Any) -> dict[str, Any]:
     mapping = _require_mapping(value, "environment")
     minimal_keys = {
+        "task_id",
         "reset_randomization",
         "observation_noise",
     }
@@ -865,56 +802,15 @@ def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
         minimal = copy.deepcopy(dict(mapping))
         minimal.setdefault("asset_id", None)
         return _expand_environment(minimal)
-    if not allow_legacy:
-        _require_exact_keys(
-            mapping,
-            {"asset_id", "reset_randomization", "observation_noise"},
-            "environment",
-        )
-    minimal = _minimal_environment_from_legacy(mapping)
+    minimal = _compact_environment_from_resolved(mapping)
     expected = _expand_environment(minimal)
-    legacy = copy.deepcopy(dict(mapping))
-    legacy.setdefault("asset_id", None)
-    for obsolete_key in ("cameras", "task_id", "physics_profile", "mjlab"):
-        legacy.pop(obsolete_key, None)
-    if legacy != expected:
+    resolved = copy.deepcopy(dict(mapping))
+    if resolved != expected:
         raise ValueError(
-            "legacy MJLab run uses a task contract that is not compatible "
-            f"with {TASK_CONTRACT_VERSION}"
+            "Stored MJLab environment does not exactly match the current "
+            f"{TASK_CONTRACT_VERSION} contract"
         )
     return expected
-
-
-def _canonical_legacy_train(value: Mapping[str, Any]) -> dict[str, Any]:
-    runtime = _require_mapping(value.get("runtime"), "runtime")
-    gpu_ids = runtime["gpu_ids"]
-    if str(gpu_ids) == "all":
-        gpu_ids = list(range(LEGACY_DEFAULT_WORLD_SIZE))
-    num_envs = runtime.get("num_envs")
-    if num_envs is None:
-        num_envs = int(runtime["num_envs_per_gpu"]) * len(gpu_ids)
-    return {
-        "environment": copy.deepcopy(dict(value["environment"])),
-        "experiment": {"name": value["experiment"]["name"]},
-        "run": {
-            "log_root": value["run"]["log_root"],
-            "resume_checkpoint": value["run"].get("resume_checkpoint"),
-        },
-        "runtime": {
-            "seed": runtime["seed"],
-            "gpu_ids": gpu_ids,
-            "num_envs": num_envs,
-        },
-        "training": {"total_timesteps": value["training"]["total_timesteps"]},
-        "evaluation": {
-            "enabled": value["evaluation"]["enabled"],
-            "evaluations_per_training": value["evaluation"].get(
-                "evaluations_per_training", 5
-            ),
-        },
-        "video": {"enabled": value["video"]["enabled"]},
-        "logging": {"mode": value["logging"]["mode"]},
-    }
 
 
 def _validate_train(value: Mapping[str, Any]) -> None:

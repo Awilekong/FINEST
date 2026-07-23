@@ -16,8 +16,9 @@ import torch.nn as nn
 import yaml
 from omegaconf import OmegaConf
 
-from envs.registry import CONFIG_MAPPING
+from envs.rl.common.manifest import write_run_manifest
 from envs.rl.sb3.config import compose_single_arm_config
+from envs.tasks import BackendId, create_cpu_environment, resolve_task
 from envs.rl.sb3.adaptive_learning_rate import (
     KLAdaptiveLearningRateCallback,
     KLAdaptiveSchedule,
@@ -37,6 +38,13 @@ from envs.rl.sb3 import train as train_script
 from envs.rl.sb3 import eval as eval_script
 from envs.rl.sb3.train import build_model, make_vec_env, train
 from envs.rl.sb3.eval import _load_params, evaluate_checkpoint
+
+
+def _regular_environment(**kwargs):
+    return create_cpu_environment(
+        resolve_task("regular_insert", None, BackendId.CPU_SB3),
+        **kwargs,
+    )
 
 
 def _raw_env_from_dummy_vec(vec_env):
@@ -77,9 +85,15 @@ def test_eval_params_require_current_hydra_checkpoint_format(tmp_path):
     with pytest.raises(ValueError, match="current Hydra format"):
         _load_params(tmp_path)
 
-    params_path.write_text(
-        "environment: {}\ntraining: {}\nalgorithm: {}\npolicy: {}\n",
-        encoding="utf-8",
+    current = compose_single_arm_config("train")
+    OmegaConf.save(current, params_path)
+    with pytest.raises(RuntimeError, match="run_manifest.json"):
+        _load_params(tmp_path)
+    write_run_manifest(
+        tmp_path,
+        current,
+        backend=BackendId.CPU_SB3,
+        resume=False,
     )
     params = _load_params(tmp_path)
     assert params["policy"]["recurrent"]["enabled"] is True
@@ -99,8 +113,14 @@ def test_eval_resets_each_episode_with_a_distinct_reproducible_seed():
             return f"observation-{self.reset_count}"
 
     vec = FakeVec()
-    assert eval_script._reset_seeded_episode(vec, seed=120000, episode=0) == "observation-1"
-    assert eval_script._reset_seeded_episode(vec, seed=120000, episode=3) == "observation-2"
+    assert (
+        eval_script._reset_seeded_episode(vec, seed=120000, episode=0)
+        == "observation-1"
+    )
+    assert (
+        eval_script._reset_seeded_episode(vec, seed=120000, episode=3)
+        == "observation-2"
+    )
     assert vec.seeds == [120000, 120003]
 
 
@@ -118,7 +138,7 @@ def test_rollout_success_artifacts_append_deduplicate_and_plot(tmp_path):
 
 
 def test_success_does_not_terminate_episode():
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode="rgb_array",
         seed=23,
@@ -126,7 +146,9 @@ def test_success_does_not_terminate_episode():
     try:
         env.reset(seed=23)
         env._set_peg_to_success_pose()
-        _, reward, terminated, truncated, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        _, reward, terminated, truncated, info = env.step(
+            np.zeros(env.action_space.shape, dtype=np.float32)
+        )
         assert reward > 1.0
         assert info["succeed"] is True
         assert info["is_success"] is True
@@ -188,7 +210,9 @@ def test_extract_policy_wrench_uses_environment_declared_slice():
     )
     try:
         raw_env = _raw_env_from_dummy_vec(env)
-        policy = np.zeros((1, raw_env.observation_space["policy"].shape[0]), dtype=np.float32)
+        policy = np.zeros(
+            (1, raw_env.observation_space["policy"].shape[0]), dtype=np.float32
+        )
         wrench_slice = raw_env.policy_observation_slices["wrist_wrench"]
         policy[0, wrench_slice] = [1.0, -2.0, 3.0, -4.0, 5.0, -5.0]
 
@@ -200,7 +224,9 @@ def test_extract_policy_wrench_uses_environment_declared_slice():
 
 
 def test_policy_video_overlay_keeps_two_seconds_and_preserves_frame_shape():
-    overlay = eval_script.PolicyVideoOverlay(frame_shape=(640, 640, 3), clip_obs=5.0, fps=50)
+    overlay = eval_script.PolicyVideoOverlay(
+        frame_shape=(640, 640, 3), clip_obs=5.0, fps=50
+    )
     for step in range(105):
         overlay.append_wrench(np.full((6,), step / 100.0, dtype=np.float32))
 
@@ -261,7 +287,9 @@ def test_eval_checkpoint_writes_metrics_curve_and_videos():
         assert (eval_dir / "trained_wrist.mp4").is_file()
         assert (eval_dir / "random_front.mp4").is_file()
         assert (eval_dir / "random_wrist.mp4").is_file()
-        with (eval_dir / "eval_metrics.csv").open("r", encoding="utf-8", newline="") as f:
+        with (eval_dir / "eval_metrics.csv").open(
+            "r", encoding="utf-8", newline=""
+        ) as f:
             header = next(csv.reader(f))
         assert "root_to_socket_xy" in header
         assert "root_to_socket_z" in header
@@ -436,10 +464,14 @@ def test_tacinsert_ppo_optimizer_coefficients_and_schedule_are_applied(tmp_path)
             vf_coef=float(cfg.algorithm.vf_coef),
             max_grad_norm=float(cfg.algorithm.max_grad_norm),
             target_kl=cfg.algorithm.target_kl,
-            lr_schedule_config=OmegaConf.to_container(cfg.algorithm.lr_schedule, resolve=True),
+            lr_schedule_config=OmegaConf.to_container(
+                cfg.algorithm.lr_schedule, resolve=True
+            ),
             policy_config=policy_config,
         )
-        assert isinstance(get_kl_adaptive_schedule(model.lr_schedule), KLAdaptiveSchedule)
+        assert isinstance(
+            get_kl_adaptive_schedule(model.lr_schedule), KLAdaptiveSchedule
+        )
         assert model.target_kl is None
         assert model.clip_range_vf(1.0) == 0.2
         assert model.ent_coef == 0.0
@@ -576,8 +608,12 @@ def test_asymmetric_actor_is_invariant_to_critic_only_observation_changes(recurr
         changed = {name: value.copy() for name, value in obs.items()}
         changed["critic"] += 1000.0
         episode_start = np.ones((1,), dtype=bool)
-        action_a, _ = model.predict(obs, episode_start=episode_start, deterministic=True)
-        action_b, _ = model.predict(changed, episode_start=episode_start, deterministic=True)
+        action_a, _ = model.predict(
+            obs, episode_start=episode_start, deterministic=True
+        )
+        action_b, _ = model.predict(
+            changed, episode_start=episode_start, deterministic=True
+        )
         assert np.array_equal(action_a, action_b)
     finally:
         env.close()

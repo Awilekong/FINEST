@@ -23,7 +23,7 @@
 - 增加真实 MuJoCo ACT 操作链路 smoke，覆盖 SB3/VecNormalize、多进程双相机采集、H.264、Zarr、
   HDF5、GPU optimizer step、统一 WebSocket 服务和公共 eval，并修复 worker 在首次 reset 前读取
   无效 site rotation 的问题。
-- 增加 `charger_insertion_single` 与 `gear_insertion_single` 两个 CPU/SB3 专用任务、对应资产和三文件训练配置；两者复用主线单臂控制、TacInsert、腕力、recurrent PPO 与非对称 critic。
+- 增加 `charger_insert` 与 `gear_insert` 两个 CPU/SB3 专用任务、对应资产和三文件训练配置；两者复用主线单臂控制、TacInsert、腕力、recurrent PPO 与非对称 critic。
 - 为专用任务增加连续的周期相位观测、charger 双插片成功判定、18 齿周期相位奖励与评估诊断字段，并增加几何边界和奖励数值回归测试。
 - 增加 37 个 V2 插接资产：五类常规截面的七档间隙，以及 USB-A、Type-C 连接器；CPU 与 MJLab 均可通过 `environment.asset_id` 选择。
 - 增加资产生成、几何验证、环境批量 smoke、连接器诊断和评估汇总工具，并提供常规圆形与 USB-A 两个维护中的参考配置。
@@ -36,6 +36,18 @@
 
 ### 变更
 
+- 将多任务 RL 收敛为 `regular_insert`、`connector_insert`、`charger_insert`、
+  `gear_insert` 四类不可变任务定义；Connector 统一包含 USB-A 与 Type-C，benchmark、
+  SB3、MJLab、诊断和回放共用同一任务/资产目录。
+- 单臂环境改为严格 Template Method 继承体系，公共基类独占 reset、step、控制器、
+  观测、奖励、终止、安全和 info 生命周期；任务子类仅通过类型化指标和显式钩子表达差异。
+- CPU 与 MJLab 改为共享 `single_arm_insertion.v1` 公共契约；22 个 profile 组合
+  `_shared/v1` 不可变配方，并由 `script.rl.train`/`script.rl.eval` 统一分发。
+- RL 运行目录统一为 `logs/rl/<backend>/<task>/<experiment>/<timestamp>/` 并写入
+  `run_manifest.json`；删除旧任务 ID、旧配置目录、历史 checkpoint policy 映射、
+  历史 MJLab fingerprint 和旧 run 布局读取分支。
+- 冻结重构前版本的 22 个 profile 解析结果和 Regular/Connector/Charger/Gear
+  固定 seed、固定动作轨迹，并以严格 float64/float32 容差持续验证重构等价性。
 - 仓库重组为 RoboTwin 风格根平台：资产、环境、RL expert、benchmark、模仿学习策略、任务配置、
   命令和测试分别归入独立顶层目录；删除单包安装层、重复 launcher 和未使用参考代码。
 - WebSocket 传输类型明确命名为 `WebSocketPolicyClient`/`WebSocketPolicyServer`，eval 配置将
@@ -86,7 +98,7 @@
 - MJLab 多卡通过官方 torchrunx worker 语义支持单卡和任意显式 GPU 列表，不固定为四卡；
   不再接受会随机器可见卡数改变训练语义的 `all`。
 - GPU 周期评估按成功率和回报维护 `best_model.pt`；移除仅用于迁移实验的 screening/acceptance 阈值和提前停止逻辑。
-- MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并兼容读取已有训练 run。
+- MJLab 三个 YAML 收敛为严格产品 schema；接触、PPO、评估节奏等已验证合同固定在代码中，删除无实际选择空间的 `physics_profile` 等假开关，并拒绝旧格式训练 run。
 - MJLab run、Hydra 日志和 WandB offline 数据统一保存到当前项目的 `logs/`，移除旧工作区绝对路径。
 - CPU 与 MJLab GPU 训练的评估/视频统一按总预算五等分，在 20%、40%、60%、80%、100% 固定触发五次。
 - MJLab WandB offline run 改为保存在对应训练 run 的 `wandb/` 内，可直接在 run 目录执行同步。

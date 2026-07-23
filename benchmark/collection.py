@@ -70,7 +70,9 @@ def _load_manifest(path: Path) -> dict[int, dict[str, Any]]:
     result: dict[int, dict[str, Any]] = {}
     if not path.is_file():
         return result
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), 1
+    ):
         if not line.strip():
             continue
         try:
@@ -105,9 +107,15 @@ class DatasetCoordinator:
             if int(entry["seed"]) != self.seed_start + attempt
         ]
         if invalid_seeds:
-            raise ValueError(f"Dataset manifest seed schedule mismatch: {invalid_seeds}")
-        self.success_count = sum(entry["status"] == "success" for entry in self.entries.values())
-        self.failure_count = sum(entry["status"] == "failure" for entry in self.entries.values())
+            raise ValueError(
+                f"Dataset manifest seed schedule mismatch: {invalid_seeds}"
+            )
+        self.success_count = sum(
+            entry["status"] == "success" for entry in self.entries.values()
+        )
+        self.failure_count = sum(
+            entry["status"] == "failure" for entry in self.entries.values()
+        )
         self.surplus_count = sum(
             entry["status"] == "surplus_success" for entry in self.entries.values()
         )
@@ -130,7 +138,9 @@ class DatasetCoordinator:
         return max(values, default=-1) + 1
 
     def _reconcile_success_directories(self) -> None:
-        for directory in sorted(path for path in self.success_dir.iterdir() if path.is_dir()):
+        for directory in sorted(
+            path for path in self.success_dir.iterdir() if path.is_dir()
+        ):
             meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
             attempt = int(meta["attempt_index"])
             if int(meta["seed"]) != self.seed_start + attempt:
@@ -142,7 +152,9 @@ class DatasetCoordinator:
             self.entries[attempt] = entry
 
     def _recover_pending(self) -> None:
-        for directory in sorted(path for path in self.pending_dir.iterdir() if path.is_dir()):
+        for directory in sorted(
+            path for path in self.pending_dir.iterdir() if path.is_dir()
+        ):
             meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
             if int(meta["attempt_index"]) in self.entries:
                 shutil.rmtree(directory)
@@ -231,16 +243,19 @@ def _git_identity() -> dict[str, Any]:
 
 
 def _environment_identity(source_params: dict[str, Any]) -> dict[str, Any]:
-    from envs.bimanual_assembly import PandaSingleAssemblyRLEnv
-    from envs.registry import CONFIG_MAPPING
+    from envs.bimanual_assembly import PandaBimanualAssemblyGymEnv
+    from envs.tasks import get_task_spec
 
     environment = source_params["environment"]
     task_id = str(environment["task_id"])
-    task = CONFIG_MAPPING[task_id]()
-    environment_class = getattr(task, "environment_class", PandaSingleAssemblyRLEnv)
+    task_variant = (
+        str(PandaBimanualAssemblyGymEnv.TASK_VARIANT)
+        if task_id == "bimanual_assembly"
+        else get_task_spec(task_id).task_variant
+    )
     return {
         "task_id": task_id,
-        "task_variant": str(environment_class.TASK_VARIANT),
+        "task_variant": task_variant,
         "asset_id": environment.get("asset_id"),
         "environment_sha256": canonical_hash(environment),
     }
@@ -326,7 +341,6 @@ class RolloutWorker:
         from envs.rl.sb3.config import structure_single_arm_config
         from envs.rl.sb3.environment import make_single_arm_vec_env
         from envs.rl.sb3.environment import unwrap_single_env
-        from envs.rl.sb3.policies import checkpoint_custom_objects
 
         torch.set_num_threads(int(threads))
         source = OmegaConf.load(runtime["paths"]["params"])
@@ -355,7 +369,6 @@ class RolloutWorker:
             runtime["paths"]["checkpoint"],
             env=self.vec,
             device=config["expert"]["device"],
-            custom_objects=checkpoint_custom_objects(self.params["policy"]),
         )
         self.config = config
         self.dataset_root = Path(runtime["dataset_root"])
@@ -365,7 +378,9 @@ class RolloutWorker:
     def _validate_contract(self) -> None:
         snapshot = self.raw_env.rollout_snapshot()
         if tuple(snapshot.effective_action_indices) != (0, 1, 2, 5):
-            raise ValueError("Environment effective action mapping differs from the task contract")
+            raise ValueError(
+                "Environment effective action mapping differs from the task contract"
+            )
         if not snapshot.action_ema_enabled:
             raise ValueError("RL expert collection requires environment action EMA")
         if tuple(self.model.action_space.shape) != SINGLE_ARM_DELTA_POSE_6D.shape:
@@ -453,8 +468,11 @@ class RolloutWorker:
 
         attempt = int(job["attempt_index"])
         seed = int(job["seed"])
-        temporary = self.dataset_root / "staging" / "in_progress" / (
-            f"attempt_{attempt:06d}_{os.getpid()}"
+        temporary = (
+            self.dataset_root
+            / "staging"
+            / "in_progress"
+            / (f"attempt_{attempt:06d}_{os.getpid()}")
         )
         pending = self.dataset_root / "staging" / "pending" / f"attempt_{attempt:06d}"
         shutil.rmtree(temporary, ignore_errors=True)
@@ -484,7 +502,11 @@ class RolloutWorker:
                 snapshot = self.raw_env.rollout_snapshot()
                 frames = self._frames()
                 for camera, frame in frames.items():
-                    if frame.ndim != 3 or frame.shape[-1] != 3 or frame.dtype != np.uint8:
+                    if (
+                        frame.ndim != 3
+                        or frame.shape[-1] != 3
+                        or frame.dtype != np.uint8
+                    ):
                         raise ValueError(
                             f"{camera} frame must be RGB uint8 HWC, got {frame.dtype} {frame.shape}"
                         )
@@ -496,9 +518,15 @@ class RolloutWorker:
                     episode_start=episode_start,
                     deterministic=bool(self.config["expert"]["deterministic"]),
                 )
-                raw_command = np.asarray(action_batch, dtype=np.float32).reshape(-1, 6)[0]
+                raw_command = np.asarray(action_batch, dtype=np.float32).reshape(-1, 6)[
+                    0
+                ]
                 command = raw_command.copy()
-                command = np.clip(command, self.raw_env.action_space.low, self.raw_env.action_space.high)
+                command = np.clip(
+                    command,
+                    self.raw_env.action_space.low,
+                    self.raw_env.action_space.high,
+                )
 
                 buffers["rl_actor_obs_raw"].append(self._actor(raw_observation))
                 buffers["rl_actor_obs_normalized"].append(self._actor(observation))
@@ -537,7 +565,9 @@ class RolloutWorker:
                 if not bool(done[0]) and not np.allclose(
                     post_snapshot.applied_action, expected_applied, atol=1.0e-6
                 ):
-                    raise RuntimeError("Environment action EMA contract changed during collection")
+                    raise RuntimeError(
+                        "Environment action EMA contract changed during collection"
+                    )
                 buffers["applied_action"].append(
                     expected_applied.astype(np.float32, copy=False)
                 )
@@ -548,7 +578,9 @@ class RolloutWorker:
                 success = bool(info.get("is_success", info.get("succeed", False)))
                 buffers["reward"].append(np.asarray([reward_value], dtype=np.float32))
                 buffers["success"].append(np.asarray([success], dtype=bool))
-                buffers["terminated"].append(np.asarray([done_value and not truncated], dtype=bool))
+                buffers["terminated"].append(
+                    np.asarray([done_value and not truncated], dtype=bool)
+                )
                 buffers["truncated"].append(np.asarray([truncated], dtype=bool))
                 buffers["invalid_physics"].append(np.asarray([invalid], dtype=bool))
                 step_infos.append(jsonable(info))
@@ -557,9 +589,8 @@ class RolloutWorker:
                 if success:
                     first_success = step if first_success is None else first_success
                     success_streak += 1
-                    if (
-                        stable_success is None
-                        and success_streak >= int(self.config["collection"]["stable_success_steps"])
+                    if stable_success is None and success_streak >= int(
+                        self.config["collection"]["stable_success_steps"]
                     ):
                         stable_success = step
                 else:
@@ -602,7 +633,9 @@ class RolloutWorker:
                 "total_reward": total_reward,
                 "first_success_step": first_success,
                 "stable_success_step": stable_success,
-                "stable_success_steps": int(self.config["collection"]["stable_success_steps"]),
+                "stable_success_steps": int(
+                    self.config["collection"]["stable_success_steps"]
+                ),
                 "stable_success": stable_success is not None,
                 "termination_reason": termination_reason,
                 "capture_phase": BENCHMARK_DATASET_CONTRACT_V1.capture_phase,
@@ -729,7 +762,10 @@ def collect_expert_dataset(
         def fill_slots() -> None:
             desired = min(workers, coordinator.remaining)
             while len(futures) < desired:
-                if max_attempts is not None and coordinator.next_attempt >= max_attempts:
+                if (
+                    max_attempts is not None
+                    and coordinator.next_attempt >= max_attempts
+                ):
                     break
                 job = coordinator.allocate()
                 futures[executor.submit(_collect_attempt, job)] = job

@@ -3,7 +3,6 @@ asset_id: charger_z_v1
 shape: charger
 family: specialized_insertion
 task_variant: charger_insertion_v1
-required_task_id: charger_insertion_single
 supported_backends: [cpu_sb3]
 supported_arm_modes: [single]
 yaw_symmetry_order: 2

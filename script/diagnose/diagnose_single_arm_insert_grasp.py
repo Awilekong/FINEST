@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 
 from benchmark.console import console
-from envs.registry import CONFIG_MAPPING
 from envs.rl.sb3.train import _resolve_held_peg_mass
+from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
 DEFAULT_ASSETS = (
@@ -58,9 +58,9 @@ def _asset_label(asset_id: str | None) -> str:
 
 
 def _make_env(args: argparse.Namespace, asset_id: str | None):
-    config = CONFIG_MAPPING["bimanual_assembly_single"]()
     held_peg_mass, _ = _resolve_held_peg_mass(args.held_peg_mass, asset_id)
-    return config.get_environment(
+    return create_cpu_environment(
+        resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode=None,
         seed=args.seed,
@@ -82,7 +82,9 @@ def _make_env(args: argparse.Namespace, asset_id: str | None):
     )
 
 
-def _row_from_info(asset_id: str | None, seed: int, phase: str, step: int, info: dict[str, Any]) -> dict[str, Any]:
+def _row_from_info(
+    asset_id: str | None, seed: int, phase: str, step: int, info: dict[str, Any]
+) -> dict[str, Any]:
     row: dict[str, Any] = {
         "asset_id": _asset_label(asset_id),
         "seed": seed,
@@ -105,14 +107,26 @@ def _summary_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
     groups = sorted({(row["asset_id"], row["phase"]) for row in rows})
     for asset_id, phase in groups:
-        group = [row for row in rows if row["asset_id"] == asset_id and row["phase"] == phase]
+        group = [
+            row for row in rows if row["asset_id"] == asset_id and row["phase"] == phase
+        ]
         summary: dict[str, Any] = {
             "asset_id": asset_id,
             "phase": phase,
             "n": len(group),
-            "success_rate": sum(bool(row["is_success"]) for row in group) / max(1, len(group)),
-            "invalid_rate": sum(bool(row["invalid_physics"]) for row in group) / max(1, len(group)),
-            "invalid_reasons": ";".join(sorted({str(row["invalid_physics_reason"]) for row in group if row["invalid_physics_reason"]})),
+            "success_rate": sum(bool(row["is_success"]) for row in group)
+            / max(1, len(group)),
+            "invalid_rate": sum(bool(row["invalid_physics"]) for row in group)
+            / max(1, len(group)),
+            "invalid_reasons": ";".join(
+                sorted(
+                    {
+                        str(row["invalid_physics_reason"])
+                        for row in group
+                        if row["invalid_physics_reason"]
+                    }
+                )
+            ),
         }
         for key in METRIC_KEYS:
             values = [float(row[key]) for row in group if np.isfinite(float(row[key]))]
@@ -145,10 +159,28 @@ def run_diagnostics(args: argparse.Namespace) -> Path:
             for offset in range(args.num_seeds):
                 seed = args.seed + offset
                 _, reset_info = env.reset(seed=seed)
-                reset_reward = float(env._compute_reward()) if hasattr(env, "_compute_reward") else np.nan
-                reset_success = bool(env._compute_success_metrics()) if hasattr(env, "_compute_success_metrics") else False
-                reset_reason = env._invalid_physics_reason(env._compute_observation(), reset_reward) if hasattr(env, "_invalid_physics_reason") else ""
-                reset_metrics = env._compute_info(reset_success, reset_reward, reset_reason) if hasattr(env, "_compute_info") else reset_info
+                reset_reward = (
+                    float(env._compute_reward())
+                    if hasattr(env, "_compute_reward")
+                    else np.nan
+                )
+                reset_success = (
+                    bool(env._compute_success_metrics())
+                    if hasattr(env, "_compute_success_metrics")
+                    else False
+                )
+                reset_reason = (
+                    env._invalid_physics_reason(
+                        env._compute_observation(), reset_reward
+                    )
+                    if hasattr(env, "_invalid_physics_reason")
+                    else ""
+                )
+                reset_metrics = (
+                    env._compute_info(reset_success, reset_reward, reset_reason)
+                    if hasattr(env, "_compute_info")
+                    else reset_info
+                )
                 rows.append(_row_from_info(asset_id, seed, "reset", 0, reset_metrics))
 
                 action = np.zeros(env.action_space.shape, dtype=np.float32)
@@ -171,8 +203,15 @@ def run_diagnostics(args: argparse.Namespace) -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Diagnose single-arm InsertJoco generated-asset reset/grasp stability.")
-    parser.add_argument("--asset-id", action="append", default=[], help="Asset id to diagnose. Use empty string for default round.")
+    parser = argparse.ArgumentParser(
+        description="Diagnose single-arm InsertJoco generated-asset reset/grasp stability."
+    )
+    parser.add_argument(
+        "--asset-id",
+        action="append",
+        default=[],
+        help="Asset id to diagnose. Use empty string for default round.",
+    )
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num-seeds", type=int, default=10)

@@ -10,20 +10,28 @@ from typing import Sequence
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-import hydra
 import numpy as np
 import torch.nn as nn
 import yaml
 from omegaconf import DictConfig, OmegaConf
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
+from stable_baselines3.common.callbacks import (
+    BaseCallback,
+    CallbackList,
+    CheckpointCallback,
+)
 from stable_baselines3.common.logger import configure
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from benchmark.console import console
-from envs import bimanual_assembly as assembly_env
-from envs.registry import CONFIG_MAPPING
+from envs.rl.common.manifest import (
+    RUN_MANIFEST_NAME,
+    refresh_run_manifest,
+    write_run_manifest,
+)
+from envs.tasks import BackendId, create_cpu_environment, resolve_task
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 from envs.rl.sb3.config import (
     core_training_config,
     resolved_config,
@@ -37,7 +45,6 @@ from envs.rl.sb3.adaptive_learning_rate import (
 from envs.rl.sb3.policies import (
     AsymmetricActorCriticPolicy,
     TacInsertRecurrentPolicy,
-    checkpoint_custom_objects,
 )
 from envs.rl.sb3.environment import (
     make_single_arm_env_factory,
@@ -73,9 +80,9 @@ def _make_single_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
-    gripper_stiffness: float = assembly_env._RL_GRIPPER_STIFFNESS,
-    gripper_damping: float = assembly_env._RL_GRIPPER_DAMPING,
-    gripper_force_limit: float = assembly_env._RL_GRIPPER_FORCE_LIMIT,
+    gripper_stiffness: float = INSERTION_CONTRACT_V1.gripper_stiffness,
+    gripper_damping: float = INSERTION_CONTRACT_V1.gripper_damping,
+    gripper_force_limit: float = INSERTION_CONTRACT_V1.gripper_force_limit,
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
@@ -103,8 +110,9 @@ def _make_single_env(
             "safety_profile": safety_profile,
             "held_peg_mass": held_peg_mass,
         }
-        config = CONFIG_MAPPING["bimanual_assembly_single"]()
-        env = config.get_environment(
+        task = resolve_task("regular_insert", None, BackendId.CPU_SB3)
+        env = create_cpu_environment(
+            task,
             policy_mode=True,
             render_mode=render_mode,
             seed=seed,
@@ -125,9 +133,9 @@ def make_vec_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
-    gripper_stiffness: float = assembly_env._RL_GRIPPER_STIFFNESS,
-    gripper_damping: float = assembly_env._RL_GRIPPER_DAMPING,
-    gripper_force_limit: float = assembly_env._RL_GRIPPER_FORCE_LIMIT,
+    gripper_stiffness: float = INSERTION_CONTRACT_V1.gripper_stiffness,
+    gripper_damping: float = INSERTION_CONTRACT_V1.gripper_damping,
+    gripper_force_limit: float = INSERTION_CONTRACT_V1.gripper_force_limit,
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
@@ -292,7 +300,9 @@ def _save_resolved_config(run_dir: Path, cfg) -> None:
 def _save_resume_config(run_dir: Path, cfg, step: int) -> None:
     history_dir = run_dir / "config_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    with (history_dir / f"resume_{int(step):012d}.yaml").open("w", encoding="utf-8") as f:
+    with (history_dir / f"resume_{int(step):012d}.yaml").open(
+        "w", encoding="utf-8"
+    ) as f:
         yaml.safe_dump(resolved_config(cfg), f, sort_keys=False)
 
 
@@ -314,6 +324,12 @@ def fractional_evaluation_milestones(
 def train(cfg) -> Path:
     run_dir = Path(cfg.run.dir)
     run_dir.mkdir(parents=True, exist_ok=True)
+    write_run_manifest(
+        run_dir,
+        cfg,
+        backend=BackendId.CPU_SB3,
+        resume=bool(cfg.run.resume),
+    )
     checkpoint_dir = run_dir / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
@@ -326,14 +342,20 @@ def train(cfg) -> Path:
         previous_cfg = structure_single_arm_config("train", OmegaConf.load(params_path))
         if core_training_config(previous_cfg) != core_training_config(cfg):
             raise ValueError("Cannot change core training configuration while resuming")
-        resume_source = Path(cfg.run.resume_checkpoint) if cfg.run.resume_checkpoint else run_dir
+        resume_source = (
+            Path(cfg.run.resume_checkpoint) if cfg.run.resume_checkpoint else run_dir
+        )
         if not resume_source.is_absolute():
             resume_source = run_dir / resume_source
         if not resume_source.resolve().is_relative_to(run_dir.resolve()):
             raise ValueError("Resume checkpoint must be inside run.dir")
-        resume_model_path, resume_vecnormalize_path = _resolve_resume_paths(resume_source)
+        resume_model_path, resume_vecnormalize_path = _resolve_resume_paths(
+            resume_source
+        )
         if resume_vecnormalize_path is None:
-            raise RuntimeError("Cannot resume training without the matching VecNormalize state")
+            raise RuntimeError(
+                "Cannot resume training without the matching VecNormalize state"
+            )
     else:
         _save_resolved_config(run_dir, cfg)
 
@@ -367,7 +389,6 @@ def train(cfg) -> Path:
         if resume_model_path is not None:
             model = _load_resume_model(
                 recurrent_enabled=bool(cfg.policy.recurrent.enabled),
-                policy_config=policy_config,
                 model_path=resume_model_path,
                 env=env,
                 device=str(cfg.training.device),
@@ -394,7 +415,9 @@ def train(cfg) -> Path:
                 vf_coef=float(cfg.algorithm.vf_coef),
                 max_grad_norm=float(cfg.algorithm.max_grad_norm),
                 target_kl=(
-                    None if cfg.algorithm.target_kl is None else float(cfg.algorithm.target_kl)
+                    None
+                    if cfg.algorithm.target_kl is None
+                    else float(cfg.algorithm.target_kl)
                 ),
                 lr_schedule_config=cfg.algorithm.lr_schedule,
                 policy_config=cfg.policy,
@@ -402,7 +425,9 @@ def train(cfg) -> Path:
         logger = configure(folder=None, format_strings=["stdout"])
         logger.output_formats.append(WandbKVWriter(wandb_run))
         model.set_logger(logger)
-        save_freq = max(1, int(cfg.checkpoint.every_timesteps) // max(1, int(cfg.training.num_envs)))
+        save_freq = max(
+            1, int(cfg.checkpoint.every_timesteps) // max(1, int(cfg.training.num_envs))
+        )
         callbacks = [
             CheckpointCallback(
                 save_freq=save_freq,
@@ -449,6 +474,11 @@ def train(cfg) -> Path:
         if cfg.run.resume:
             _save_resume_config(run_dir, cfg, model.num_timesteps)
         _save_resolved_config(run_dir, cfg)
+        refresh_run_manifest(
+            run_dir,
+            cfg,
+            backend=BackendId.CPU_SB3,
+        )
     finally:
         env.close()
         if wandb_run is not None:
@@ -462,7 +492,11 @@ def _checkpoint_step(path: Path) -> int:
 
 
 def _latest_checkpoint_model(checkpoint_dir: Path) -> Path | None:
-    candidates = [path for path in checkpoint_dir.glob("model_*_steps.zip") if _checkpoint_step(path) >= 0]
+    candidates = [
+        path
+        for path in checkpoint_dir.glob("model_*_steps.zip")
+        if _checkpoint_step(path) >= 0
+    ]
     if not candidates:
         return None
     return max(candidates, key=_checkpoint_step)
@@ -487,26 +521,31 @@ def _resolve_resume_paths(resume_from: str | Path) -> tuple[Path, Path | None]:
     if path.is_dir():
         if (path / "model.zip").is_file():
             model_path = path / "model.zip"
-        elif (path / "checkpoints").is_dir() and _latest_checkpoint_model(path / "checkpoints") is not None:
+        elif (path / "checkpoints").is_dir() and _latest_checkpoint_model(
+            path / "checkpoints"
+        ) is not None:
             model_path = _latest_checkpoint_model(path / "checkpoints")
         elif _latest_checkpoint_model(path) is not None:
             model_path = _latest_checkpoint_model(path)
         else:
-            raise FileNotFoundError(f"No SB3 model checkpoint found under resume_from={path}.")
+            raise FileNotFoundError(
+                f"No SB3 model checkpoint found under resume_from={path}."
+            )
     elif path.is_file():
         model_path = path
     else:
         raise FileNotFoundError(f"resume_from path does not exist: {path}")
 
     if model_path.suffix != ".zip":
-        raise ValueError(f"resume_from must resolve to an SB3 .zip model checkpoint, got {model_path}.")
+        raise ValueError(
+            f"resume_from must resolve to an SB3 .zip model checkpoint, got {model_path}."
+        )
     return model_path, _matching_vecnormalize_path(model_path)
 
 
 def _load_resume_model(
     *,
     recurrent_enabled: bool,
-    policy_config,
     model_path: Path,
     env,
     device: str,
@@ -516,7 +555,6 @@ def _load_resume_model(
         env=env,
         device=device,
         seed=seed,
-        custom_objects=checkpoint_custom_objects(policy_config),
     )
     if recurrent_enabled:
         recurrent_ppo = _import_recurrent_ppo()
@@ -647,6 +685,10 @@ class EvalVideoCallback(BaseCallback):
         if vec_normalize is not None:
             vec_normalize.save(checkpoint_dir / "vecnormalize.pkl")
         shutil.copy2(self.params_path, checkpoint_dir / "params.yaml")
+        shutil.copy2(
+            self.run_dir / RUN_MANIFEST_NAME,
+            checkpoint_dir / RUN_MANIFEST_NAME,
+        )
         evaluate_checkpoint(
             run_dir=checkpoint_dir,
             output_dir=eval_dir,
@@ -663,17 +705,28 @@ class EvalVideoCallback(BaseCallback):
             import csv
 
             with metrics_path.open("r", encoding="utf-8", newline="") as f:
-                rows = [row for row in csv.DictReader(f) if row.get("policy") == "trained"]
+                rows = [
+                    row for row in csv.DictReader(f) if row.get("policy") == "trained"
+                ]
             if rows:
                 episodes = {}
                 for row in rows:
                     episodes.setdefault(row["episode"], []).append(row)
-                episode_returns = [sum(float(row["reward"]) for row in values) for values in episodes.values()]
+                episode_returns = [
+                    sum(float(row["reward"]) for row in values)
+                    for values in episodes.values()
+                ]
                 success_rate = np.mean(
-                    [any(row["succeed"].lower() == "true" for row in values) for values in episodes.values()]
+                    [
+                        any(row["succeed"].lower() == "true" for row in values)
+                        for values in episodes.values()
+                    ]
                 )
                 invalid_rate = np.mean(
-                    [any(row["invalid_physics"].lower() == "true" for row in values) for values in episodes.values()]
+                    [
+                        any(row["invalid_physics"].lower() == "true" for row in values)
+                        for values in episodes.values()
+                    ]
                 )
                 eval_metrics = {
                     "eval/mean_episode_return": float(np.mean(episode_returns)),
@@ -681,7 +734,11 @@ class EvalVideoCallback(BaseCallback):
                     "eval/invalid_physics_rate": float(invalid_rate),
                 }
                 for key in REWARD_COMPONENT_KEYS:
-                    values = [float(row[key]) for row in rows if row.get(key) not in (None, "", "nan")]
+                    values = [
+                        float(row[key])
+                        for row in rows
+                        if row.get(key) not in (None, "", "nan")
+                    ]
                     if values:
                         eval_metrics[f"eval/{key}_mean"] = float(np.mean(values))
                 self.wandb_run.log(eval_metrics, step=int(self.num_timesteps))
@@ -691,16 +748,3 @@ class EvalVideoCallback(BaseCallback):
                 f"output={eval_dir}",
                 style="success",
             )
-
-
-@hydra.main(
-    version_base="1.3",
-    config_path="../../../task_config/single_arm_insert/sb3/default",
-    config_name="train",
-)
-def main(cfg: DictConfig) -> None:
-    train(structure_single_arm_config("train", cfg))
-
-
-if __name__ == "__main__":
-    main()

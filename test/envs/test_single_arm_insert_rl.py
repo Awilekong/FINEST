@@ -8,19 +8,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 import pytest
 import yaml
+import mujoco
 from omegaconf import OmegaConf
 from scipy.spatial.transform import Rotation as R
 
-from envs import bimanual_assembly as assembly_env
-from envs.registry import CONFIG_MAPPING
+from envs.tasks.insertion import cpu_contract as assembly_env
 from envs.rl.sb3.config import compose_single_arm_config
+from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
 ASSET_ROOT = (
-    Path(__file__).resolve().parents[2]
-    / "assets"
-    / "mujoco"
-    / "insertjoco_assets"
+    Path(__file__).resolve().parents[2] / "assets" / "mujoco" / "insertjoco_assets"
 )
 
 
@@ -45,19 +43,24 @@ def test_generated_asset_clearance_is_absolute_after_geometry_scale(
     assert metadata["peg_exported_outer_profile_size_m"] * 1000.0 == pytest.approx(
         expected_peg_mm
     )
-    assert metadata["socket_inner_profile_size_mm"] == pytest.approx(
-        expected_socket_mm
-    )
+    assert metadata["socket_inner_profile_size_mm"] == pytest.approx(expected_socket_mm)
 
 
 def _make_env(seed=0, asset_id=None, **kwargs):
-    config = CONFIG_MAPPING["bimanual_assembly_single"]()
     render_mode = kwargs.pop("render_mode", "rgb_array")
-    return config.get_environment(
+    return create_cpu_environment(
+        resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode=render_mode,
         seed=seed,
-        asset_id=asset_id,
+        **kwargs,
+    )
+
+
+def _regular_environment(**kwargs):
+    asset_id = kwargs.pop("asset_id", None)
+    return create_cpu_environment(
+        resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         **kwargs,
     )
 
@@ -67,12 +70,14 @@ def _configured_env(seed=0, mutate=None, asymmetric=False):
     cfg = OmegaConf.create(OmegaConf.to_container(root_cfg.environment, resolve=True))
     if mutate is not None:
         mutate(cfg)
-    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    return _regular_environment(
         policy_mode=True,
         render_mode=None,
         seed=seed,
         randomization_config=OmegaConf.to_container(cfg.randomization, resolve=True),
-        observation_noise_config=OmegaConf.to_container(cfg.observation_noise, resolve=True),
+        observation_noise_config=OmegaConf.to_container(
+            cfg.observation_noise, resolve=True
+        ),
         tacinsert_observation_config=OmegaConf.to_container(
             cfg.tacinsert_observation, resolve=True
         ),
@@ -99,17 +104,30 @@ def _axis_alignment(env):
 
 def _pinch_to_grasp(env):
     base = _base(env)
-    return float(np.linalg.norm(base.data.site_xpos[base.pinch_site_id] - base.data.site_xpos[base.peg_grasp_site_id]))
+    return float(
+        np.linalg.norm(
+            base.data.site_xpos[base.pinch_site_id]
+            - base.data.site_xpos[base.peg_grasp_site_id]
+        )
+    )
 
 
 def _tip_to_socket_xy(env):
     base = _base(env)
-    return float(np.linalg.norm(base.data.site_xpos[base.peg_tip_site_id][:2] - base.data.site_xpos[base.socket_site_id][:2]))
+    return float(
+        np.linalg.norm(
+            base.data.site_xpos[base.peg_tip_site_id][:2]
+            - base.data.site_xpos[base.socket_site_id][:2]
+        )
+    )
 
 
 def _tip_to_socket_z(env):
     base = _base(env)
-    return float(base.data.site_xpos[base.peg_tip_site_id][2] - base.data.site_xpos[base.socket_site_id][2])
+    return float(
+        base.data.site_xpos[base.peg_tip_site_id][2]
+        - base.data.site_xpos[base.socket_site_id][2]
+    )
 
 
 def _hole_collision_top_z(env):
@@ -122,7 +140,13 @@ def _hole_collision_top_z(env):
         "industreal_tray_insert_round_peg_8mm_wall_pos_x",
         "industreal_tray_insert_round_peg_8mm_wall_neg_x",
     )
-    return max(float(data.geom_xpos[model.geom(name).id, 2] + model.geom_size[model.geom(name).id, 2]) for name in wall_names)
+    return max(
+        float(
+            data.geom_xpos[model.geom(name).id, 2]
+            + model.geom_size[model.geom(name).id, 2]
+        )
+        for name in wall_names
+    )
 
 
 def _hole_collision_top_local_z(env):
@@ -134,12 +158,20 @@ def _hole_collision_top_local_z(env):
         "industreal_tray_insert_round_peg_8mm_wall_pos_x",
         "industreal_tray_insert_round_peg_8mm_wall_neg_x",
     )
-    return max(float(model.geom_pos[model.geom(name).id, 2] + model.geom_size[model.geom(name).id, 2]) for name in wall_names)
+    return max(
+        float(
+            model.geom_pos[model.geom(name).id, 2]
+            + model.geom_size[model.geom(name).id, 2]
+        )
+        for name in wall_names
+    )
 
 
 def _tip_to_hole_collision_top_z(env):
     base = _base(env)
-    return float(base.data.site_xpos[base.peg_tip_site_id][2] - _hole_collision_top_z(env))
+    return float(
+        base.data.site_xpos[base.peg_tip_site_id][2] - _hole_collision_top_z(env)
+    )
 
 
 def _peg_external_force_norm(env):
@@ -239,16 +271,26 @@ def test_asset_geometry_matches_isaaclab_one_point_five_scale():
     try:
         base = _base(env)
         model = base._model
-        peg_geom_size = model.geom_size[model.geom("industreal_round_peg_8mm_collision").id]
-        peg_upper_pos = model.geom_pos[model.geom("industreal_round_peg_8mm_collision_upper").id]
-        peg_upper_size = model.geom_size[model.geom("industreal_round_peg_8mm_collision_upper").id]
+        peg_geom_size = model.geom_size[
+            model.geom("industreal_round_peg_8mm_collision").id
+        ]
+        peg_upper_pos = model.geom_pos[
+            model.geom("industreal_round_peg_8mm_collision_upper").id
+        ]
+        peg_upper_size = model.geom_size[
+            model.geom("industreal_round_peg_8mm_collision_upper").id
+        ]
         socket_site_pos = model.site_pos[base.socket_site_id]
 
         assert np.allclose(peg_geom_size[:2], [0.00595, 0.0225], atol=1.0e-6)
         assert np.allclose(peg_upper_pos, [0.0, 0.0, 0.0645], atol=1.0e-6)
         assert np.allclose(peg_upper_size, [0.00595, 0.00595, 0.015], atol=1.0e-6)
-        assert np.allclose(model.site_pos[base.peg_grasp_site_id], [0.0, 0.0, 0.0645], atol=1.0e-6)
-        assert np.allclose(model.site_pos[base.peg_tip_site_id], [0.0, 0.0, 0.0045], atol=1.0e-6)
+        assert np.allclose(
+            model.site_pos[base.peg_grasp_site_id], [0.0, 0.0, 0.0645], atol=1.0e-6
+        )
+        assert np.allclose(
+            model.site_pos[base.peg_tip_site_id], [0.0, 0.0, 0.0045], atol=1.0e-6
+        )
         assert np.isclose(socket_site_pos[2], 0.009, atol=1.0e-6)
         assert np.isclose(_hole_collision_top_local_z(env), 0.042, atol=1.0e-6)
     finally:
@@ -260,7 +302,9 @@ def test_reset_uses_hole_top_as_isaaclab_fixed_tip_frame():
     try:
         env.reset(seed=7)
         base = _base(env)
-        assert np.isclose(base._fixed_pos_obs_frame[2], _hole_collision_top_z(env), atol=1.0e-6)
+        assert np.isclose(
+            base._fixed_pos_obs_frame[2], _hole_collision_top_z(env), atol=1.0e-6
+        )
         assert 0.010 <= _tip_to_hole_collision_top_z(env) <= 0.025
     finally:
         env.close()
@@ -270,7 +314,9 @@ def test_info_reports_stability_metrics():
     env = _make_env(seed=19)
     try:
         env.reset(seed=19)
-        _, reward, terminated, truncated, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        _, reward, terminated, truncated, info = env.step(
+            np.zeros(env.action_space.shape, dtype=np.float32)
+        )
         assert np.isfinite(reward)
         assert terminated is False
         assert truncated is False
@@ -279,13 +325,15 @@ def test_info_reports_stability_metrics():
             assert np.isfinite(info[key])
         assert info["controller_mode"] == "mujoco_opspace"
         assert info["controller_preset"] == "current"
-        assert np.isclose(info["gripper_hold_width"], assembly_env._RL_GRIPPER_CLOSED_WIDTH)
+        assert np.isclose(
+            info["gripper_hold_width"], assembly_env._RL_GRIPPER_CLOSED_WIDTH
+        )
     finally:
         env.close()
 
 
 def test_state_based_rl_env_can_step_without_renderer():
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode=None,
         seed=21,
@@ -321,7 +369,7 @@ def test_controller_modes_step_and_report_torque_limits():
         ("isaaclab_jt", "isaaclab_default"),
     )
     for controller_mode, controller_preset in cases:
-        env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        env = _regular_environment(
             policy_mode=True,
             render_mode="rgb_array",
             seed=29,
@@ -342,7 +390,10 @@ def test_controller_modes_step_and_report_torque_limits():
                 assert np.isfinite(info["arm_tau_norm"])
                 assert np.isfinite(info["arm_tau_max_abs"])
                 if controller_mode == "isaaclab_jt":
-                    assert info["arm_tau_max_abs"] <= assembly_env._RL_ISAACLAB_TORQUE_LIMIT + 1.0e-6
+                    assert (
+                        info["arm_tau_max_abs"]
+                        <= assembly_env._RL_ISAACLAB_TORQUE_LIMIT + 1.0e-6
+                    )
                 if terminated or truncated:
                     break
         finally:
@@ -350,7 +401,7 @@ def test_controller_modes_step_and_report_torque_limits():
 
 
 def test_custom_gripper_drive_and_physics_profile_are_applied_and_reported():
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode="rgb_array",
         seed=37,
@@ -385,7 +436,7 @@ def test_custom_gripper_drive_and_physics_profile_are_applied_and_reported():
 
 
 def test_soft_contact_profile_applies_shape_compatible_contact_params():
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode="rgb_array",
         seed=39,
@@ -403,7 +454,7 @@ def test_soft_contact_profile_applies_shape_compatible_contact_params():
 
 
 def test_tail_safe_profile_tightens_actions_and_reports_invalid_physics():
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode="rgb_array",
         seed=43,
@@ -413,13 +464,17 @@ def test_tail_safe_profile_tightens_actions_and_reports_invalid_physics():
         env.reset(seed=43)
         base = _base(env)
         assert base._safety_profile == "tail_safe"
-        assert np.all(base._pos_action_threshold <= assembly_env._RL_POS_ACTION_THRESHOLD)
+        assert np.all(
+            base._pos_action_threshold <= assembly_env._RL_POS_ACTION_THRESHOLD
+        )
         assert base._pos_action_threshold[2] < assembly_env._RL_POS_ACTION_THRESHOLD[2]
         assert base._rot_action_threshold[2] < assembly_env._RL_ROT_ACTION_THRESHOLD[2]
         assert base._ema_factor < assembly_env._RL_EMA_FACTOR
 
         base._invalid_physics_qacc_threshold = -1.0
-        _, _, terminated, truncated, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
+        _, _, terminated, truncated, info = env.step(
+            np.zeros(env.action_space.shape, dtype=np.float32)
+        )
         assert terminated is False
         assert truncated is True
         assert info["safety_profile"] == "tail_safe"
@@ -431,7 +486,7 @@ def test_tail_safe_profile_tightens_actions_and_reports_invalid_physics():
 
 def test_held_peg_mass_override_scales_inertia_and_reports_mass():
     target_mass = assembly_env._RL_SCALE_1P5_HELD_PEG_MASS
-    env = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    env = _regular_environment(
         policy_mode=True,
         render_mode="rgb_array",
         seed=45,
@@ -442,12 +497,16 @@ def test_held_peg_mass_override_scales_inertia_and_reports_mass():
         expected_scale = target_mass / base._held_peg_xml_mass
         expected_inertia = base._held_peg_xml_inertia * expected_scale
         assert np.isclose(base._model.body_mass[base._peg_body_id], target_mass)
-        assert np.allclose(base._model.body_inertia[base._peg_body_id], expected_inertia)
+        assert np.allclose(
+            base._model.body_inertia[base._peg_body_id], expected_inertia
+        )
         assert np.isclose(base._peg_mass0, target_mass)
 
         env.reset(seed=45)
         assert np.isclose(base._model.body_mass[base._peg_body_id], target_mass)
-        assert np.allclose(base._model.body_inertia[base._peg_body_id], expected_inertia)
+        assert np.allclose(
+            base._model.body_inertia[base._peg_body_id], expected_inertia
+        )
 
         _, _, _, _, info = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
         assert np.isclose(info["held_peg_mass"], target_mass)
@@ -458,7 +517,7 @@ def test_held_peg_mass_override_scales_inertia_and_reports_mass():
 
 def test_invalid_safety_profile_is_rejected():
     try:
-        CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        _regular_environment(
             policy_mode=True,
             render_mode="rgb_array",
             seed=47,
@@ -472,7 +531,7 @@ def test_invalid_safety_profile_is_rejected():
 
 def test_invalid_physics_profile_is_rejected():
     try:
-        CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+        _regular_environment(
             policy_mode=True,
             render_mode="rgb_array",
             seed=41,
@@ -539,7 +598,9 @@ def test_scripted_insert_does_not_eject_physical_grasp():
     try:
         env.reset(seed=2)
         base = _base(env)
-        target_rel_z = float(assembly_env._RL_PEG_GRASP_LOCAL[2] - base._socket_top_local_z)
+        target_rel_z = float(
+            assembly_env._RL_PEG_GRASP_LOCAL[2] - base._socket_top_local_z
+        )
         approach_rel_z = max(0.060, target_rel_z + assembly_env._RL_SOCKET_HEIGHT)
 
         max_pinch_to_grasp = _pinch_to_grasp(env)
@@ -552,7 +613,9 @@ def test_scripted_insert_does_not_eject_physical_grasp():
                 rel_z = approach_rel_z * (1.0 - alpha) + target_rel_z * alpha
             else:
                 rel_z = target_rel_z
-            obs, reward, terminated, truncated, info = env.step(_scripted_insert_action(env, rel_z))
+            obs, reward, terminated, truncated, info = env.step(
+                _scripted_insert_action(env, rel_z)
+            )
             assert obs.shape == (19,)
             assert np.isfinite(obs).all()
             assert np.isfinite(reward)
@@ -611,7 +674,9 @@ def test_yaml_reset_randomization_can_be_disabled():
         env.reset(seed=53)
         base = _base(env)
         assert base.delta_h == 0.0
-        assert np.allclose(base._data.xpos[base._socket_body_id][:2], base._socket_init_pos[:2])
+        assert np.allclose(
+            base._data.xpos[base._socket_body_id][:2], base._socket_init_pos[:2]
+        )
         assert np.allclose(base._fixed_pos_obs_noise, 0.0)
     finally:
         env.close()
@@ -626,8 +691,12 @@ def test_yaml_dynamics_randomization_scales_peg_and_socket_mass():
     try:
         base = _base(env)
         env.reset(seed=59)
-        assert np.isclose(base._model.body_mass[base._peg_body_id], 2.0 * base._peg_mass0)
-        assert np.isclose(base._model.body_mass[base._socket_body_id], 2.0 * base._socket_mass0)
+        assert np.isclose(
+            base._model.body_mass[base._peg_body_id], 2.0 * base._peg_mass0
+        )
+        assert np.isclose(
+            base._model.body_mass[base._socket_body_id], 2.0 * base._socket_mass0
+        )
     finally:
         env.close()
 
@@ -642,7 +711,9 @@ def test_yaml_socket_position_randomization_applies_z_offset():
     try:
         env.reset(seed=60)
         base = _base(env)
-        assert np.isclose(base._data.xpos[base._socket_body_id][2], base._socket_body_z0 + 0.01)
+        assert np.isclose(
+            base._data.xpos[base._socket_body_id][2], base._socket_body_z0 + 0.01
+        )
     finally:
         env.close()
 
@@ -661,8 +732,12 @@ def test_episode_bias_persists_and_step_noise_resamples():
         episode_bias = base._observation_episode_bias["socket_position"].copy()
         first_step_noise = base._observation_step_noise["socket_position"].copy()
         env.step(np.zeros(env.action_space.shape, dtype=np.float32))
-        assert np.array_equal(base._observation_episode_bias["socket_position"], episode_bias)
-        assert not np.array_equal(base._observation_step_noise["socket_position"], first_step_noise)
+        assert np.array_equal(
+            base._observation_episode_bias["socket_position"], episode_bias
+        )
+        assert not np.array_equal(
+            base._observation_step_noise["socket_position"], first_step_noise
+        )
     finally:
         env.close()
 
@@ -690,9 +765,17 @@ def test_grouped_observation_noise_targets_only_its_observation_slice():
         noisy = base._compute_observation()
         assert np.isclose(noisy[0] - clean[0], 0.01)
         slices = base.policy_observation_slices
-        assert np.isclose(noisy[slices["linear_velocity"]][0] - clean[slices["linear_velocity"]][0], 0.03)
-        assert np.isclose(noisy[slices["angular_velocity"]][0] - clean[slices["angular_velocity"]][0], 0.04)
-        assert np.allclose(noisy[slices["previous_action"]] - clean[slices["previous_action"]], 0.05)
+        assert np.isclose(
+            noisy[slices["linear_velocity"]][0] - clean[slices["linear_velocity"]][0],
+            0.03,
+        )
+        assert np.isclose(
+            noisy[slices["angular_velocity"]][0] - clean[slices["angular_velocity"]][0],
+            0.04,
+        )
+        assert np.allclose(
+            noisy[slices["previous_action"]] - clean[slices["previous_action"]], 0.05
+        )
         assert np.isclose(np.linalg.norm(noisy[3:7]), 1.0)
         assert not np.allclose(noisy[3:7], clean[3:7])
     finally:
@@ -722,13 +805,17 @@ def test_diagnostic_socket_positions_return_true_and_actor_observed_targets():
         base = _base(env)
         base._observation_episode_bias["socket_position"][:] = [0.002, -0.001, 0.003]
         base._observation_step_noise["socket_position"][:] = [0.0005, 0.0, -0.0005]
-        base._fixed_pos_obs_noise = base._observation_noise_value("socket_position").copy()
+        base._fixed_pos_obs_noise = base._observation_noise_value(
+            "socket_position"
+        ).copy()
 
         positions = base.diagnostic_socket_positions
 
         assert np.allclose(positions["true"], base._fixed_pos_obs_frame)
         assert np.allclose(positions["observed"], base._noisy_fixed_pos_obs_frame())
-        assert np.allclose(positions["observed"] - positions["true"], [0.0025, -0.001, 0.0025])
+        assert np.allclose(
+            positions["observed"] - positions["true"], [0.0025, -0.001, 0.0025]
+        )
     finally:
         env.close()
 
@@ -821,7 +908,9 @@ def test_asymmetric_observation_has_deployable_policy_and_clean_critic_state():
         obs, _ = env.reset(seed=73)
         base = _base(env)
         assert set(obs) == {"policy", "critic"}
-        assert obs["policy"].shape == (base.policy_observation_slices["previous_action"].stop,)
+        assert obs["policy"].shape == (
+            base.policy_observation_slices["previous_action"].stop,
+        )
         assert obs["critic"].shape == (71,)
         critic_before = obs["critic"].copy()
         base._observation_episode_bias["wrist_wrench"][:] = 100.0
@@ -855,7 +944,9 @@ def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_re
                 assembly_env._RL_KEYPOINT_COEF_FINE,
             )
         )
-        expected += float(base._success_mask_for_threshold(assembly_env._RL_ENGAGE_HEIGHT_FRACTION))
+        expected += float(
+            base._success_mask_for_threshold(assembly_env._RL_ENGAGE_HEIGHT_FRACTION)
+        )
         expected += float(base._compute_success_metrics())
         assert obs.shape == (19,)
         assert np.isclose(base._compute_reward(), expected)
@@ -897,7 +988,9 @@ def test_tacinsert_force_limit_penalizes_only_squared_excess_force():
         ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 170.0, 10.0),
     ],
 )
-def test_connector_yaw_error_respects_profile_symmetry(asset_id, yaw_deg, expected_error_deg):
+def test_connector_yaw_error_respects_profile_symmetry(
+    asset_id, yaw_deg, expected_error_deg
+):
     env = _make_env(seed=84, asset_id=asset_id, render_mode=None)
     try:
         env.reset(seed=84)
@@ -912,7 +1005,7 @@ def test_connector_yaw_error_respects_profile_symmetry(asset_id, yaw_deg, expect
             socket_pos,
             peg_quat,
         )
-        assembly_env.mujoco.mj_forward(base._model, base._data)
+        mujoco.mj_forward(base._model, base._data)
         assert np.isclose(
             np.rad2deg(base._symmetry_aware_yaw_error_rad()),
             expected_error_deg,
@@ -946,7 +1039,7 @@ def test_usb_yaw_error_preserves_wrapped_direction(yaw_deg, expected_signed_erro
             socket_pos,
             R.from_euler("z", yaw_deg, degrees=True).as_quat(scalar_first=True),
         )
-        assembly_env.mujoco.mj_forward(base._model, base._data)
+        mujoco.mj_forward(base._model, base._data)
         assert np.isclose(
             np.rad2deg(base._symmetry_aware_signed_yaw_error_rad()),
             expected_signed_error_deg,
@@ -1009,7 +1102,7 @@ def test_tacinsert_t1_uses_squashing_yaw_reward_and_orientation_gates():
                 socket_pos,
                 R.from_euler("z", yaw_deg, degrees=True).as_quat(scalar_first=True),
             )
-            assembly_env.mujoco.mj_forward(base._model, base._data)
+            mujoco.mj_forward(base._model, base._data)
 
         set_peg_yaw(0.0)
         expected_yaw = 2.0 / (1.0 + 2.0 + 1.0)
@@ -1051,9 +1144,13 @@ def test_tacinsert_yaml_success_threshold_drives_reward_and_reported_success():
         base = _base(env)
         socket_root = base._data.xpos[base._socket_body_id].copy()
         socket_quat = base._body_rot(base._socket_body_id).as_quat(scalar_first=True)
-        peg_root = socket_root + np.asarray([0.0, 0.0, 0.5 * assembly_env._RL_SOCKET_HEIGHT])
-        base._set_free_joint_pose(base._peg_qpos_adr, base._peg_qvel_adr, peg_root, socket_quat)
-        assembly_env.mujoco.mj_forward(base._model, base._data)
+        peg_root = socket_root + np.asarray(
+            [0.0, 0.0, 0.5 * assembly_env._RL_SOCKET_HEIGHT]
+        )
+        base._set_free_joint_pose(
+            base._peg_qpos_adr, base._peg_qvel_adr, peg_root, socket_quat
+        )
+        mujoco.mj_forward(base._model, base._data)
 
         reward_cfg = base._reward_config["tacinsert"]
         reward_cfg["success_fraction"] = 0.6
@@ -1150,7 +1247,7 @@ def test_generated_v2_socket_is_fixed_but_reset_pose_is_randomized():
 
         base.data.xfrc_applied[base._socket_body_id] = [100, 100, 100, 10, 10, 10]
         for _ in range(25):
-            assembly_env.mujoco.mj_step(base.model, base.data)
+            mujoco.mj_step(base.model, base.data)
         assert np.array_equal(base.data.xpos[base._socket_body_id], second_pos)
         assert np.array_equal(base.data.xmat[base._socket_body_id], second_mat)
     finally:
@@ -1193,7 +1290,7 @@ def test_connector_v2_loads_shell_and_socket_tongue_collision():
                     peg_root,
                     socket_quat,
                 )
-                assembly_env.mujoco.mj_forward(base._model, base._data)
+                mujoco.mj_forward(base._model, base._data)
 
             set_root_fraction(0.95)
             assert not base._success_mask_for_threshold(0.90)
@@ -1210,8 +1307,13 @@ def test_connector_v2_loads_shell_and_socket_tongue_collision():
             socket_collision_names = {
                 base.model.geom(gid).name for gid in base._socket_wall_geom_ids
             }
-            assert not any(name.endswith("_socket_wall_visual") for name in socket_collision_names)
-            assert base._asset_names["socket_tongue_collision_geom"] in socket_collision_names
+            assert not any(
+                name.endswith("_socket_wall_visual") for name in socket_collision_names
+            )
+            assert (
+                base._asset_names["socket_tongue_collision_geom"]
+                in socket_collision_names
+            )
         finally:
             env.close()
 
@@ -1248,7 +1350,9 @@ def test_triangle_v2_uses_circular_handle_for_grasp_width():
         assert base._asset_metadata["regular_handle_shape"] == "circle"
         assert np.isclose(base._rl_peg_grip_width, 0.012, atol=1.0e-8)
         assert np.isclose(base._rl_pregrasp_width, 0.015, atol=1.0e-8)
-        assert np.isclose(base._rl_peg_grasp_local[2], assembly_env._RL_PEG_GRASP_LOCAL[2])
+        assert np.isclose(
+            base._rl_peg_grasp_local[2], assembly_env._RL_PEG_GRASP_LOCAL[2]
+        )
         assert np.isclose(base._rl_peg_tip_local[2], assembly_env._RL_PEG_TIP_LOCAL[2])
     finally:
         env.close()

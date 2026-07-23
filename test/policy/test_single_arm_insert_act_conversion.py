@@ -29,7 +29,9 @@ def _write_video(path: Path, values: list[int]) -> None:
         stream.pix_fmt = "yuv420p"
         for value in values:
             image = np.full((640, 640, 3), value, dtype=np.uint8)
-            for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
+            for packet in stream.encode(
+                av.VideoFrame.from_ndarray(image, format="rgb24")
+            ):
                 container.mux(packet)
         for packet in stream.encode():
             container.mux(packet)
@@ -51,7 +53,11 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     data = replay.create_group("data")
     data.create_dataset("joint_pos", data=state_joint)
     data.create_dataset("wrist_wrench_processed", data=state_wrench)
-    action_dataset = "action_applied_ema_6d" if source_schema == "legacy_act_v3" else "applied_action"
+    action_dataset = (
+        "action_applied_ema_6d"
+        if source_schema == "legacy_act_v3"
+        else "applied_action"
+    )
     data.create_dataset(action_dataset, data=actions)
     data.create_dataset("frame_index", data=np.arange(4, dtype=np.int64)[:, None])
     data.create_dataset("success", data=np.asarray([[False], [True], [True], [True]]))
@@ -69,7 +75,7 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
                 "stable_success_step": 2,
                 "stable_success_steps": 2,
                 "capture_phase": "pre_action",
-                "task_id": "bimanual_assembly_single",
+                "task_id": "regular_insert",
                 "task_variant": "generic_insert",
                 "asset_id": None,
                 "control_dt": 0.05,
@@ -95,7 +101,7 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
         + "\n",
         encoding="utf-8",
     )
-    environment = {"task_id": "bimanual_assembly_single"}
+    environment = {"task_id": "regular_insert"}
     contract_fields = (
         {"act_contract": ACT_CONTRACT_V3.to_metadata()}
         if source_schema == "legacy_act_v3"
@@ -112,7 +118,7 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
                 **contract_fields,
                 "stable_success_steps": 2,
                 "environment_identity": {
-                    "task_id": "bimanual_assembly_single",
+                    "task_id": "regular_insert",
                     "task_variant": "generic_insert",
                     "asset_id": None,
                     "environment_sha256": canonical_hash(environment),

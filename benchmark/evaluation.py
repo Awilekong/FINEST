@@ -79,7 +79,10 @@ def _load_completed(path: Path, seed_start: int) -> list[dict[str, Any]]:
         if line.strip()
     ]
     for index, episode in enumerate(episodes):
-        if int(episode["episode_index"]) != index or int(episode["seed"]) != seed_start + index:
+        if (
+            int(episode["episode_index"]) != index
+            or int(episode["seed"]) != seed_start + index
+        ):
             raise ValueError("Evaluation resume output is not contiguous")
     return episodes
 
@@ -90,13 +93,17 @@ def _recover_step_log(path: Path, completed: list[dict[str, Any]]) -> list[float
             raise ValueError("Evaluation has episode results but no step log")
         return []
     retained: list[dict[str, Any]] = []
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), 1
+    ):
         if not line.strip():
             continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ValueError(f"Invalid evaluation step log line {line_number}") from error
+            raise ValueError(
+                f"Invalid evaluation step log line {line_number}"
+            ) from error
         if int(record["episode_index"]) < len(completed):
             retained.append(record)
     expected = sum(int(episode["steps"]) for episode in completed)
@@ -109,7 +116,11 @@ def _recover_step_log(path: Path, completed: list[dict[str, Any]]) -> list[float
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(replacement, path)
-    return [float(record["network_round_trip_ms"]) for record in retained if record["queried"]]
+    return [
+        float(record["network_round_trip_ms"])
+        for record in retained
+        if record["queried"]
+    ]
 
 
 def _unwrap_env(env: Any) -> Any:
@@ -121,7 +132,9 @@ def _unwrap_env(env: Any) -> Any:
     return env
 
 
-def _resolve_environment(config: dict[str, Any], metadata: dict[str, Any]) -> tuple[str, dict]:
+def _resolve_environment(
+    config: dict[str, Any], metadata: dict[str, Any]
+) -> tuple[str, dict]:
     benchmark = config["benchmark"]
     environment = benchmark.get("environment_config")
     environment_path = benchmark.get("environment_config_path")
@@ -176,16 +189,11 @@ def _make_environment(
     seed: int,
     camera_keys: tuple[str, ...],
 ) -> Any:
-    from envs.registry import CONFIG_MAPPING
-
-    if task_id not in CONFIG_MAPPING:
-        valid = ", ".join(sorted(CONFIG_MAPPING))
-        raise ValueError(f"Unknown task_id={task_id!r}; expected one of: {valid}")
-    task = CONFIG_MAPPING[task_id]()
     if task_id == "bimanual_assembly":
+        from envs.tasks import create_bimanual_environment
+
         kwargs = dict(environment.get("kwargs", {}))
-        wrapped = task.get_environment(
-            policy_mode=True,
+        wrapped = create_bimanual_environment(
             render_mode="rgb_array",
             randomize=bool(environment.get("randomize", False)),
             seed=seed,
@@ -234,7 +242,9 @@ def evaluate_policy(
         metadata = client.metadata
         task_id, environment = _resolve_environment(config, metadata)
         if task_id not in metadata["supported_task_ids"]:
-            raise ValueError(f"Policy {metadata['policy_name']!r} does not support {task_id!r}")
+            raise ValueError(
+                f"Policy {metadata['policy_name']!r} does not support {task_id!r}"
+            )
         task_spec = action_spec_for_task(task_id)
         policy_spec = action_spec_from_metadata(metadata)
         if policy_spec != task_spec:
@@ -276,9 +286,13 @@ def evaluate_policy(
     step_path = output / "steps.jsonl"
     try:
         if has_existing_output:
-            original_metadata = json.loads((output / "server_metadata.json").read_text(encoding="utf-8"))
+            original_metadata = json.loads(
+                (output / "server_metadata.json").read_text(encoding="utf-8")
+            )
             if canonical_hash(original_metadata) != canonical_hash(metadata):
-                raise ValueError("Evaluation policy server metadata changed during resume")
+                raise ValueError(
+                    "Evaluation policy server metadata changed during resume"
+                )
             atomic_write_yaml(output / "resume_config.yaml", config)
         else:
             atomic_write_yaml(output / "resolved_config.yaml", config)
@@ -352,13 +366,19 @@ def evaluate_policy(
                     if hasattr(eval_env, "rollout_snapshot"):
                         applied = eval_env.rollout_snapshot().applied_action
                         if not np.array_equal(applied, action.astype(applied.dtype)):
-                            raise RuntimeError("Imitation evaluation modified the policy action")
+                            raise RuntimeError(
+                                "Imitation evaluation modified the policy action"
+                            )
                     reward_value = float(reward)
-                    step_success = bool(info.get("is_success", info.get("succeed", False)))
+                    step_success = bool(
+                        info.get("is_success", info.get("succeed", False))
+                    )
                     success.update(step_success, step)
                     total_reward += reward_value
                     steps_completed = step + 1
-                    invalid_physics = invalid_physics or bool(info.get("invalid_physics", False))
+                    invalid_physics = invalid_physics or bool(
+                        info.get("invalid_physics", False)
+                    )
                     _append_jsonl(
                         step_path,
                         {
@@ -376,9 +396,7 @@ def evaluate_policy(
                             "reward": reward_value,
                             "success": step_success,
                             "success_streak": success.streak,
-                            "server_inference_ms": (
-                                execution_step.server_inference_ms
-                            ),
+                            "server_inference_ms": (execution_step.server_inference_ms),
                             "network_round_trip_ms": (
                                 execution_step.network_round_trip_ms
                             ),
@@ -386,13 +404,19 @@ def evaluate_policy(
                             "diagnostics": info,
                         },
                     )
-                    if success.stable_success_step is not None and bool(evaluation["stop_on_stable_success"]):
+                    if success.stable_success_step is not None and bool(
+                        evaluation["stop_on_stable_success"]
+                    ):
                         termination_reason = "stable_success"
                         break
                     if terminated or truncated:
                         termination_reason = str(
                             info.get("invalid_physics_reason")
-                            or ("environment_truncated" if truncated else "environment_terminated")
+                            or (
+                                "environment_truncated"
+                                if truncated
+                                else "environment_terminated"
+                            )
                         )
                         break
                 if video_recorder.capture_enabled and bool(
@@ -452,17 +476,16 @@ def evaluate_policy(
             "stable_success_wilson_95": _wilson(successes, len(completed)),
             "return_mean": statistics.fmean(returns) if returns else 0.0,
             "return_std": statistics.pstdev(returns) if len(returns) > 1 else 0.0,
-            "network_round_trip_ms_mean": statistics.fmean(latencies) if latencies else 0.0,
+            "network_round_trip_ms_mean": statistics.fmean(latencies)
+            if latencies
+            else 0.0,
             "evaluation_wall_time_s": time.time() - started,
             "action_execution": selected_action_execution,
-            "action_execution_config": evaluation.get("action_execution") or {
-                "strategy": "sequential_non_overlapping"
-            },
+            "action_execution_config": evaluation.get("action_execution")
+            or {"strategy": "sequential_non_overlapping"},
             "action_clipping": False,
             "action_ema": False,
-            "action_ensemble": bool(
-                selected_action_execution == "temporal_ensemble"
-            ),
+            "action_ensemble": bool(selected_action_execution == "temporal_ensemble"),
             "video_policy": str(evaluation.get("video_policy", "all")),
             "video_episode_count": video_episode_count,
             "video_file_count": video_file_count,

@@ -18,10 +18,10 @@ MJLab and ACT own `envs/rl/mjlab/environment.yml` and
 `policy/ACT/environment.yml`. Run commands from the repository root; there is no
 editable root package installation.
 
-- `pytest -q test`: run the CPU regression suite.
+- `pytest -q`: run the repository regression suite (`pytest.ini` limits collection to `test/`).
 - `MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env`: run an environment smoke test.
-- `bash envs/rl/sb3/train.sh task_config/single_arm_insert/sb3/default/train.yaml --dry-run`: inspect the SB3 launch command.
-- `bash envs/rl/mjlab/train.sh task_config/single_arm_insert/mjlab/default/train.yaml --dry-run`: inspect the MJLab launch command.
+- `python -m script.rl.train --config task_config/regular_insert/sb3/default/train.yaml --resolve`: resolve and validate an SB3 profile.
+- `python -m script.rl.train --config task_config/regular_insert/mjlab/default/train.yaml --resolve`: resolve and validate an MJLab profile.
 - `bash collect_data.sh --config task_config/benchmark/collect.yaml`: collect benchmark episodes.
 - `ruff check benchmark envs policy script test`: run Python static checks.
 

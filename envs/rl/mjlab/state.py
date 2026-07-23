@@ -18,7 +18,7 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs import bimanual_assembly as cpu_spec
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as CONTRACT
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
@@ -59,9 +59,9 @@ def site_wrench_from_interaction_force(
     torque_at_site = torque_at_com - torch.linalg.cross(offset, force, dim=-1)
     world_to_site = site_xmat.transpose(-1, -2)
     force_at_site = torch.matmul(world_to_site, force.unsqueeze(-1)).squeeze(-1)
-    torque_at_site = torch.matmul(
-        world_to_site, torque_at_site.unsqueeze(-1)
-    ).squeeze(-1)
+    torque_at_site = torch.matmul(world_to_site, torque_at_site.unsqueeze(-1)).squeeze(
+        -1
+    )
     return torch.cat((force_at_site, torque_at_site), dim=-1)
 
 
@@ -103,15 +103,21 @@ class SingleArmInsertState:
         return int(result)
 
     def _resolve_indices(self) -> None:
-        joint_ids = [self._id(mujoco.mjtObj.mjOBJ_JOINT, f"joint{i}") for i in range(1, 8)]
-        self.arm_joint_ids = torch.tensor(joint_ids, device=self.device, dtype=torch.long)
+        joint_ids = [
+            self._id(mujoco.mjtObj.mjOBJ_JOINT, f"joint{i}") for i in range(1, 8)
+        ]
+        self.arm_joint_ids = torch.tensor(
+            joint_ids, device=self.device, dtype=torch.long
+        )
         self.arm_qpos_ids = torch.tensor(
             [int(self.model.jnt_qposadr[index]) for index in joint_ids],
             device=self.device,
             dtype=torch.long,
         )
         arm_dof_ids = [int(self.model.jnt_dofadr[index]) for index in joint_ids]
-        self.arm_dof_ids = torch.tensor(arm_dof_ids, device=self.device, dtype=torch.long)
+        self.arm_dof_ids = torch.tensor(
+            arm_dof_ids, device=self.device, dtype=torch.long
+        )
         self.arm_ctrl_ids = torch.tensor(
             [
                 self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, f"actuator{i}")
@@ -142,15 +148,11 @@ class SingleArmInsertState:
         self.pinch_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "pinch")
         self.peg_grasp_site_id = self._id(
             mujoco.mjtObj.mjOBJ_SITE,
-            self.asset_names.get(
-                "grasp_site", insert_assets.DEFAULT_PEG_GRASP_SITE
-            ),
+            self.asset_names.get("grasp_site", insert_assets.DEFAULT_PEG_GRASP_SITE),
         )
         self.peg_tip_site_id = self._id(
             mujoco.mjtObj.mjOBJ_SITE,
-            self.asset_names.get(
-                "tip_site", insert_assets.DEFAULT_PEG_TIP_SITE
-            ),
+            self.asset_names.get("tip_site", insert_assets.DEFAULT_PEG_TIP_SITE),
         )
         self.socket_site_id = self._id(
             mujoco.mjtObj.mjOBJ_SITE,
@@ -174,9 +176,7 @@ class SingleArmInsertState:
         )
         self.socket_body_id = self._id(
             mujoco.mjtObj.mjOBJ_BODY,
-            self.asset_names.get(
-                "socket_body", insert_assets.DEFAULT_SOCKET_BODY
-            ),
+            self.asset_names.get("socket_body", insert_assets.DEFAULT_SOCKET_BODY),
         )
         self.table_body_id = self._id(mujoco.mjtObj.mjOBJ_BODY, "table")
         self.socket_mocap_id = int(self.model.body_mocapid[self.socket_body_id])
@@ -201,9 +201,7 @@ class SingleArmInsertState:
 
         self.peg_geom_id = self._id(
             mujoco.mjtObj.mjOBJ_GEOM,
-            self.asset_names.get(
-                "peg_collision_geom", insert_assets.DEFAULT_PEG_GEOM
-            ),
+            self.asset_names.get("peg_collision_geom", insert_assets.DEFAULT_PEG_GEOM),
         )
         self.peg_geom_ids = tuple(
             self._id(mujoco.mjtObj.mjOBJ_GEOM, name)
@@ -245,7 +243,8 @@ class SingleArmInsertState:
                 index
                 for index in range(self.model.ngeom)
                 if int(self.model.geom_bodyid[index]) == self.table_body_id
-                and int(self.model.geom_type[index]) == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+                and int(self.model.geom_type[index])
+                == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
             ],
             device=self.device,
             dtype=torch.long,
@@ -265,13 +264,9 @@ class SingleArmInsertState:
             device=self.device,
             dtype=torch.long,
         )
-        self.wrist_site_id = self._id(
-            mujoco.mjtObj.mjOBJ_SITE, "attachment_site"
-        )
+        self.wrist_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "attachment_site")
         self.wrist_body_id = int(self.model.site_bodyid[self.wrist_site_id])
-        self.wrist_root_body_id = int(
-            self.model.body_rootid[self.wrist_body_id]
-        )
+        self.wrist_root_body_id = int(self.model.body_rootid[self.wrist_body_id])
         self.wrist_sensor_slice = self._sensor_slice("panda/wrist_force", 3)
         self.wrist_torque_sensor_slice = self._sensor_slice("panda/wrist_torque", 3)
 
@@ -306,9 +301,7 @@ class SingleArmInsertState:
 
     def _cache_model_defaults(self) -> None:
         def tensor(value: Any) -> torch.Tensor:
-            return torch.as_tensor(
-                value, device=self.device, dtype=torch.float32
-            )
+            return torch.as_tensor(value, device=self.device, dtype=torch.float32)
 
         self.table_pos0 = tensor(self.model.body_pos[self.table_body_id]).clone()
         self.table_quat0 = tensor(self.model.body_quat[self.table_body_id]).clone()
@@ -317,7 +310,9 @@ class SingleArmInsertState:
         self.peg_mass_xml = float(self.model.body_mass[self.peg_body_id])
         self.peg_inertia_xml = tensor(self.model.body_inertia[self.peg_body_id]).clone()
         self.socket_mass_xml = float(self.model.body_mass[self.socket_body_id])
-        self.socket_inertia_xml = tensor(self.model.body_inertia[self.socket_body_id]).clone()
+        self.socket_inertia_xml = tensor(
+            self.model.body_inertia[self.socket_body_id]
+        ).clone()
         self.table_leg_half_len0 = tensor(
             self.model.geom_size[self.table_leg_geom_ids.cpu().numpy(), 1]
         ).clone()
@@ -341,7 +336,7 @@ class SingleArmInsertState:
             self.asset,
             self.socket_entry_site_id,
             self.socket_site_id,
-            legacy_depth_m=cpu_spec._RL_SOCKET_HEIGHT,
+            legacy_depth_m=CONTRACT.socket_height,
         )
         self.arm_joint_lower = tensor(
             self.model.jnt_range[self.arm_joint_ids.cpu().numpy(), 0]
@@ -352,7 +347,7 @@ class SingleArmInsertState:
 
     def _configure_constants(self) -> None:
         controller_preset = str(self.cfg["controller_preset"])
-        rollout_pos, rollout_ori = cpu_spec._RL_CONTROLLER_PRESETS[controller_preset]
+        rollout_pos, rollout_ori = CONTRACT.controller_presets[controller_preset]
         self.controller_mode = str(self.cfg["controller_mode"])
         self.rollout_pos_gains = torch.tensor(
             rollout_pos, device=self.device, dtype=torch.float32
@@ -361,15 +356,15 @@ class SingleArmInsertState:
             rollout_ori, device=self.device, dtype=torch.float32
         )
         self.pos_action_threshold = torch.tensor(
-            cpu_spec._RL_POS_ACTION_THRESHOLD, device=self.device, dtype=torch.float32
+            CONTRACT.position_action_threshold, device=self.device, dtype=torch.float32
         )
         self.rot_action_threshold = torch.tensor(
-            cpu_spec._RL_ROT_ACTION_THRESHOLD, device=self.device, dtype=torch.float32
+            CONTRACT.rotation_action_threshold, device=self.device, dtype=torch.float32
         )
         self.pos_action_bounds = torch.tensor(
-            cpu_spec._RL_POS_ACTION_BOUNDS, device=self.device, dtype=torch.float32
+            CONTRACT.position_action_bounds, device=self.device, dtype=torch.float32
         )
-        self.ema_factor = float(cpu_spec._RL_EMA_FACTOR)
+        self.ema_factor = float(CONTRACT.action_ema_factor)
         self.invalid_qacc_threshold = float("inf")
         self.invalid_finger_peg_penetration = float("inf")
         self.invalid_peg_socket_penetration = float("inf")
@@ -377,50 +372,46 @@ class SingleArmInsertState:
         self.invalid_pinch_to_grasp = float("inf")
         if str(self.cfg["safety_profile"]) == "tail_safe":
             self.pos_action_threshold = torch.tensor(
-                cpu_spec._RL_TAIL_SAFE_POS_ACTION_THRESHOLD,
+                CONTRACT.tail_safe_position_action_threshold,
                 device=self.device,
                 dtype=torch.float32,
             )
             self.rot_action_threshold = torch.tensor(
-                cpu_spec._RL_TAIL_SAFE_ROT_ACTION_THRESHOLD,
+                CONTRACT.tail_safe_rotation_action_threshold,
                 device=self.device,
                 dtype=torch.float32,
             )
             self.pos_action_bounds = torch.tensor(
-                cpu_spec._RL_TAIL_SAFE_POS_ACTION_BOUNDS,
+                CONTRACT.tail_safe_position_action_bounds,
                 device=self.device,
                 dtype=torch.float32,
             )
-            self.ema_factor = float(cpu_spec._RL_TAIL_SAFE_EMA_FACTOR)
-            self.invalid_qacc_threshold = float(
-                cpu_spec._RL_TAIL_SAFE_INVALID_QACC_THRESHOLD
-            )
+            self.ema_factor = float(CONTRACT.tail_safe_action_ema_factor)
+            self.invalid_qacc_threshold = float(CONTRACT.invalid_qacc_threshold)
             self.invalid_finger_peg_penetration = float(
-                cpu_spec._RL_TAIL_SAFE_INVALID_FINGER_PEG_PENETRATION
+                CONTRACT.invalid_finger_peg_penetration
             )
             self.invalid_peg_socket_penetration = float(
-                cpu_spec._RL_TAIL_SAFE_INVALID_PEG_SOCKET_PENETRATION
+                CONTRACT.invalid_peg_socket_penetration
             )
-            self.invalid_peg_tilt_deg = float(
-                cpu_spec._RL_TAIL_SAFE_INVALID_PEG_TILT_DEG
-            )
-            self.invalid_pinch_to_grasp = float(
-                cpu_spec._RL_TAIL_SAFE_INVALID_PINCH_TO_GRASP
-            )
+            self.invalid_peg_tilt_deg = float(CONTRACT.invalid_peg_tilt_deg)
+            self.invalid_pinch_to_grasp = float(CONTRACT.invalid_pinch_to_grasp)
         self.gripper_hold_width = float(self.cfg["gripper_hold_width"])
         self.gripper_stiffness = float(self.cfg["gripper_stiffness"])
         self.gripper_damping = float(self.cfg["gripper_damping"])
         self.gripper_force_limit = float(self.cfg["gripper_force_limit"])
         held_mass = self.cfg.get("held_peg_mass")
-        self.held_peg_mass = self.peg_mass_xml if held_mass is None else float(held_mass)
+        self.held_peg_mass = (
+            self.peg_mass_xml if held_mass is None else float(held_mass)
+        )
         self.held_peg_inertia = self.peg_inertia_xml * (
             self.held_peg_mass / self.peg_mass_xml
         )
         self.home = torch.tensor(
-            cpu_spec._PANDA_HOME, device=self.device, dtype=torch.float32
+            CONTRACT.panda_home, device=self.device, dtype=torch.float32
         )
         self.default_dof_pos = torch.tensor(
-            cpu_spec._RL_ISAACLAB_DEFAULT_DOF_POS,
+            CONTRACT.isaaclab_default_dof_position,
             device=self.device,
             dtype=torch.float32,
         )
@@ -438,30 +429,28 @@ class SingleArmInsertState:
             torch.linalg.vector_norm(self.peg_tip_local - self.peg_grasp_local)
         )
         self.initial_hand_pos = torch.tensor(
-            cpu_spec._RL_HAND_INIT_POS, device=self.device, dtype=torch.float32
+            CONTRACT.hand_initial_position, device=self.device, dtype=torch.float32
         )
         if self.asset_id:
             self.initial_hand_pos[2] = grasp_to_tip + (
-                float(cpu_spec._RL_HAND_INIT_POS[2])
-                - float(cpu_spec._RL_PEG_GRASP_TO_TIP)
+                float(CONTRACT.hand_initial_position[2])
+                - float(CONTRACT.peg_grasp_to_tip)
             )
         peg_grip_width = insert_assets.infer_peg_grip_width(
             self.model,
             self.asset,
             self.peg_body_id,
-            default_width_m=cpu_spec._RL_PEG_DIAMETER,
+            default_width_m=CONTRACT.peg_diameter,
         )
         explicit_grip_width = (self.asset_metadata or {}).get("peg_grip_width_m")
         pregrasp_width = peg_grip_width * 1.25
         if explicit_grip_width is None:
-            pregrasp_width = max(
-                float(cpu_spec._RL_GRIPPER_PREGRASP_WIDTH), pregrasp_width
-            )
+            pregrasp_width = max(float(CONTRACT.gripper_pregrasp_width), pregrasp_width)
         self.pregrasp_width = float(
             np.clip(
                 pregrasp_width,
                 0.0,
-                cpu_spec._GRIPPER_HOME_WIDTH,
+                CONTRACT.gripper_home_width,
             )
         )
 
@@ -487,7 +476,9 @@ class SingleArmInsertState:
         self.processed_wrist_wrench = zeros(self.num_envs, 6)
         self.last_arm_tau = zeros(self.num_envs, 7)
         self.delta_h = zeros(self.num_envs)
-        self.ik_solved = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+        self.ik_solved = torch.zeros(
+            self.num_envs, device=self.device, dtype=torch.bool
+        )
         self.invalid_reason_code = torch.zeros(
             self.num_envs, device=self.device, dtype=torch.int64
         )
@@ -501,7 +492,7 @@ class SingleArmInsertState:
         self._invalid_physics_step = -1
         self._noise_step = -1
         self.reward_components: dict[str, torch.Tensor] = {}
-        noise_dims = cpu_spec._RL_OBSERVATION_NOISE_DIMS
+        noise_dims = CONTRACT.observation_noise_dims
         self.episode_noise = {
             name: zeros(self.num_envs, size) for name, size in noise_dims.items()
         }
@@ -514,7 +505,10 @@ class SingleArmInsertState:
         return torch.arange(self.num_envs, device=self.device, dtype=torch.long)
 
     def _uniform(
-        self, low: float | Sequence[float], high: float | Sequence[float], shape: tuple[int, ...]
+        self,
+        low: float | Sequence[float],
+        high: float | Sequence[float],
+        shape: tuple[int, ...],
     ) -> torch.Tensor:
         low_t = torch.as_tensor(low, device=self.device, dtype=torch.float32)
         high_t = torch.as_tensor(high, device=self.device, dtype=torch.float32)
@@ -525,7 +519,9 @@ class SingleArmInsertState:
         reset_cfg = self.cfg["randomization"]["reset"]
         table_cfg = reset_cfg["table_height"]
         if table_cfg["enabled"]:
-            delta_h = self._uniform(float(table_cfg["low"]), float(table_cfg["high"]), (n,))
+            delta_h = self._uniform(
+                float(table_cfg["low"]), float(table_cfg["high"]), (n,)
+            )
         else:
             delta_h = torch.zeros(n, device=self.device)
         self.delta_h[env_ids] = delta_h
@@ -565,37 +561,43 @@ class SingleArmInsertState:
         self.gpu_model.body_inertia[env_ids, self.peg_body_id] = self.held_peg_inertia
         self.gpu_model.body_gravcomp[env_ids, self.peg_body_id] = 1.0
         self.gpu_model.body_mass[env_ids, self.socket_body_id] = self.socket_mass_xml
-        self.gpu_model.body_inertia[env_ids, self.socket_body_id] = self.socket_inertia_xml
+        self.gpu_model.body_inertia[env_ids, self.socket_body_id] = (
+            self.socket_inertia_xml
+        )
 
         gripper = self.gripper_ctrl_id
         self.gpu_model.actuator_gainprm[env_ids, gripper, 0] = self.gripper_stiffness
         self.gpu_model.actuator_biasprm[env_ids, gripper, 1] = -self.gripper_stiffness
         self.gpu_model.actuator_biasprm[env_ids, gripper, 2] = -self.gripper_damping
-        self.gpu_model.actuator_forcerange[env_ids, gripper, 0] = -self.gripper_force_limit
-        self.gpu_model.actuator_forcerange[env_ids, gripper, 1] = self.gripper_force_limit
+        self.gpu_model.actuator_forcerange[
+            env_ids, gripper, 0
+        ] = -self.gripper_force_limit
+        self.gpu_model.actuator_forcerange[env_ids, gripper, 1] = (
+            self.gripper_force_limit
+        )
 
         # Preserve the validated reset sequence: restore the XML defaults first,
         # then apply the fixed GPU task contract.  The profile is intentionally
         # not exposed as a user-selectable YAML option.
-        self.gpu_model.geom_solref[
-            env_ids[:, None], self.profile_geom_ids[None, :]
-        ] = self.profile_solref0[None, :, :]
-        self.gpu_model.geom_solimp[
-            env_ids[:, None], self.profile_geom_ids[None, :]
-        ] = self.profile_solimp0[None, :, :]
-        self.gpu_model.geom_solref[
-            env_ids[:, None], self.profile_geom_ids[None, :]
-        ] = torch.tensor(
-            cpu_spec._RL_SOFT_CONTACT_SOLREF,
-            device=self.device,
-            dtype=torch.float32,
+        self.gpu_model.geom_solref[env_ids[:, None], self.profile_geom_ids[None, :]] = (
+            self.profile_solref0[None, :, :]
         )
-        self.gpu_model.geom_solimp[
-            env_ids[:, None], self.profile_geom_ids[None, :]
-        ] = torch.tensor(
-            cpu_spec._RL_SOFT_CONTACT_SOLIMP,
-            device=self.device,
-            dtype=torch.float32,
+        self.gpu_model.geom_solimp[env_ids[:, None], self.profile_geom_ids[None, :]] = (
+            self.profile_solimp0[None, :, :]
+        )
+        self.gpu_model.geom_solref[env_ids[:, None], self.profile_geom_ids[None, :]] = (
+            torch.tensor(
+                CONTRACT.soft_contact_solref,
+                device=self.device,
+                dtype=torch.float32,
+            )
+        )
+        self.gpu_model.geom_solimp[env_ids[:, None], self.profile_geom_ids[None, :]] = (
+            torch.tensor(
+                CONTRACT.soft_contact_solimp,
+                device=self.device,
+                dtype=torch.float32,
+            )
         )
         return socket_yaw
 
@@ -609,7 +611,9 @@ class SingleArmInsertState:
         self.gpu_model.body_mass[env_ids, self.peg_body_id] *= peg_scale
         self.gpu_model.body_inertia[env_ids, self.peg_body_id] *= peg_scale[:, None]
         self.gpu_model.body_mass[env_ids, self.socket_body_id] *= socket_scale
-        self.gpu_model.body_inertia[env_ids, self.socket_body_id] *= socket_scale[:, None]
+        self.gpu_model.body_inertia[env_ids, self.socket_body_id] *= socket_scale[
+            :, None
+        ]
         self.env.sim.recompute_constants(RecomputeLevel.set_const)
 
     def _settle_grasp(self) -> None:
@@ -622,9 +626,11 @@ class SingleArmInsertState:
 
     def _reset_invariant_violation_mask(self) -> torch.Tensor:
         """Return unstable reset worlds without mutating episode termination state."""
-        peg_qacc = self.data.qacc[
-            :, self.peg_qvel_adr : self.peg_qvel_adr + 6
-        ].abs().amax(dim=-1)
+        peg_qacc = (
+            self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6]
+            .abs()
+            .amax(dim=-1)
+        )
         finite = (
             torch.isfinite(self.data.qpos).all(dim=-1)
             & torch.isfinite(self.data.qvel).all(dim=-1)
@@ -666,9 +672,7 @@ class SingleArmInsertState:
         self.ik_solved[env_ids] = (
             torch.linalg.vector_norm(target_pos - current_pos, dim=-1) < 2.0e-3
         ) & (
-            torch.linalg.vector_norm(
-                rotation_error(target_quat, current_quat), dim=-1
-            )
+            torch.linalg.vector_norm(rotation_error(target_quat, current_quat), dim=-1)
             < 2.0e-3
         )
         self.data.mocap_pos[env_ids, self.mocap_id] = target_pos
@@ -693,9 +697,11 @@ class SingleArmInsertState:
             )
         if bool(torch.any(violations)):
             rejected = torch.nonzero(violations).flatten()
-            peg_qacc = self.data.qacc[
-                rejected, self.peg_qvel_adr : self.peg_qvel_adr + 6
-            ].abs().amax(dim=-1)
+            peg_qacc = (
+                self.data.qacc[rejected, self.peg_qvel_adr : self.peg_qvel_adr + 6]
+                .abs()
+                .amax(dim=-1)
+            )
             raise RuntimeError(
                 "MJLab reset remained unstable after "
                 f"{_RESET_REGRASP_MAX_RETRIES} partial regrasp retries: "
@@ -710,9 +716,7 @@ class SingleArmInsertState:
 
     def reset(self, env_ids: torch.Tensor) -> None:
         env_ids = env_ids.to(device=self.device, dtype=torch.long)
-        expected = torch.arange(
-            self.num_envs, device=self.device, dtype=torch.long
-        )
+        expected = torch.arange(self.num_envs, device=self.device, dtype=torch.long)
         if len(env_ids) != self.num_envs or not torch.equal(
             torch.sort(env_ids).values, expected
         ):
@@ -750,7 +754,9 @@ class SingleArmInsertState:
                 break
             count = len(unresolved)
             if hand_cfg["enabled"] and attempt < 19:
-                hand_noise = self._uniform(hand_cfg["low"], hand_cfg["high"], (count, 3))
+                hand_noise = self._uniform(
+                    hand_cfg["low"], hand_cfg["high"], (count, 3)
+                )
             else:
                 hand_noise = torch.zeros(count, 3, device=self.device)
             yaw_noise = (
@@ -774,7 +780,9 @@ class SingleArmInsertState:
             solved = (
                 torch.linalg.vector_norm(grasp_target - current_pos, dim=-1) < 2.0e-3
             ) & (
-                torch.linalg.vector_norm(rotation_error(target_quat, current_quat), dim=-1)
+                torch.linalg.vector_norm(
+                    rotation_error(target_quat, current_quat), dim=-1
+                )
                 < 2.0e-3
             )
             self.target_pos[unresolved] = grasp_target
@@ -836,9 +844,9 @@ class SingleArmInsertState:
                 (target_pos - current_pos, rotation_error(target_quat, current_quat)),
                 dim=-1,
             )
-            converged = (
-                torch.linalg.vector_norm(error[:, :3], dim=-1) < 1.0e-3
-            ) & (torch.linalg.vector_norm(error[:, 3:], dim=-1) < 1.0e-3)
+            converged = (torch.linalg.vector_norm(error[:, :3], dim=-1) < 1.0e-3) & (
+                torch.linalg.vector_norm(error[:, 3:], dim=-1) < 1.0e-3
+            )
             if bool(torch.all(converged)):
                 break
             jac = self.site_jacobian(env_ids)
@@ -848,9 +856,9 @@ class SingleArmInsertState:
             )
             delta_q = delta_q.squeeze(-1).clamp(-0.05, 0.05)
             delta_q[converged] = 0.0
-            qpos = self.data.qpos[
-                env_ids[:, None], self.arm_qpos_ids[None, :]
-            ] + delta_q
+            qpos = (
+                self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] + delta_q
+            )
             qpos = torch.maximum(
                 torch.minimum(qpos, self.arm_joint_upper), self.arm_joint_lower
             )
@@ -871,18 +879,24 @@ class SingleArmInsertState:
             (torch.cos(yaw / 2), zeros, zeros, torch.sin(yaw / 2)), dim=-1
         )
         grasp_pos = self.data.site_xpos[env_ids, self.pinch_site_id]
-        peg_pos = grasp_pos + noise - quat_apply(
-            peg_quat, self.peg_grasp_local.repeat(len(env_ids), 1)
+        peg_pos = (
+            grasp_pos
+            + noise
+            - quat_apply(peg_quat, self.peg_grasp_local.repeat(len(env_ids), 1))
         )
         self.data.qpos[env_ids, self.peg_qpos_adr : self.peg_qpos_adr + 3] = peg_pos
-        self.data.qpos[env_ids, self.peg_qpos_adr + 3 : self.peg_qpos_adr + 7] = peg_quat
+        self.data.qpos[env_ids, self.peg_qpos_adr + 3 : self.peg_qpos_adr + 7] = (
+            peg_quat
+        )
         self.data.qvel[env_ids, self.peg_qvel_adr : self.peg_qvel_adr + 6] = 0.0
         self.env.sim.forward()
 
     def process_action(self, action: torch.Tensor) -> None:
         action = action.to(self.device).clamp(-1.0, 1.0)
         self.prev_actions[:] = self.actions
-        self.actions[:] = self.ema_factor * action + (1.0 - self.ema_factor) * self.actions
+        self.actions[:] = (
+            self.ema_factor * action + (1.0 - self.ema_factor) * self.actions
+        )
         current_pos = self.data.site_xpos[:, self.pinch_site_id]
         target_pos = current_pos + self.actions[:, :3] * self.pos_action_threshold
         observed_socket = self.fixed_pos_obs_frame + self.fixed_pos_obs_noise
@@ -913,22 +927,30 @@ class SingleArmInsertState:
         jac_v, jac_w = jac[:, :3], jac[:, 3:]
         dq = self.data.qvel[:, self.arm_dof_ids]
         pos_gains = (
-            torch.tensor(cpu_spec._RL_RESET_POS_GAINS, device=self.device)
+            torch.tensor(CONTRACT.reset_position_gains, device=self.device)
             if reset_controller
             else self.rollout_pos_gains
         )
         ori_gains = (
-            torch.tensor(cpu_spec._RL_RESET_ORI_GAINS, device=self.device)
+            torch.tensor(CONTRACT.reset_orientation_gains, device=self.device)
             if reset_controller
             else self.rollout_ori_gains
         )
         pos_error = self.target_pos - self.data.site_xpos[:, self.pinch_site_id]
         linear_velocity = (jac_v @ dq.unsqueeze(-1)).squeeze(-1)
-        ddx = pos_gains * pos_error - 2.0 * torch.sqrt(pos_gains) * linear_velocity
+        ddx = pos_gains * pos_error - (
+            2.0
+            * CONTRACT.opspace_damping_ratio
+            * torch.sqrt(pos_gains)
+            * linear_velocity
+        )
         current_quat = quat_from_matrix(self.data.site_xmat[:, self.pinch_site_id])
         angular_velocity = (jac_w @ dq.unsqueeze(-1)).squeeze(-1)
         dw = ori_gains * rotation_error(self.target_quat, current_quat) - (
-            2.0 * torch.sqrt(ori_gains) * angular_velocity
+            2.0
+            * CONTRACT.opspace_damping_ratio
+            * torch.sqrt(ori_gains)
+            * angular_velocity
         )
         mass = self.arm_mass_matrix()
         mass_inv = torch.linalg.inv(mass)
@@ -938,9 +960,7 @@ class SingleArmInsertState:
         if bool(torch.any(stable)):
             task_mass[stable] = torch.linalg.inv(task_mass_inv[stable])
         task_acc = torch.cat((ddx, dw), dim=-1)
-        tau = jac.transpose(-1, -2) @ (
-            task_mass @ task_acc.unsqueeze(-1)
-        )
+        tau = jac.transpose(-1, -2) @ (task_mass @ task_acc.unsqueeze(-1))
         tau = tau.squeeze(-1)
         q = self.data.qpos[:, self.arm_qpos_ids]
         joint_error = q - self.home
@@ -963,9 +983,7 @@ class SingleArmInsertState:
             dim=-1,
         )
         if reset_controller:
-            prop = torch.tensor(
-                cpu_spec._RL_ISAACLAB_RESET_PROP_GAINS, device=self.device
-            )
+            prop = torch.tensor(CONTRACT.isaaclab_reset_prop_gains, device=self.device)
         else:
             prop = torch.cat((self.rollout_pos_gains, self.rollout_ori_gains))
         deriv = 2.0 * torch.sqrt(prop)
@@ -979,8 +997,8 @@ class SingleArmInsertState:
         qpos = self.data.qpos[:, self.arm_qpos_ids]
         joint_dist = wrap_to_pi(self.default_dof_pos - qpos)
         u_null = (
-            cpu_spec._RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist
-            - cpu_spec._RL_ISAACLAB_NULLSPACE_DAMPING * dq
+            CONTRACT.isaaclab_nullspace_stiffness * joint_dist
+            - CONTRACT.isaaclab_nullspace_damping * dq
         )
         mass_inv = torch.linalg.pinv(mass, rcond=1.0e-6)
         task_mass = torch.linalg.pinv(
@@ -992,8 +1010,8 @@ class SingleArmInsertState:
         tau += (null_filter @ (mass @ u_null.unsqueeze(-1))).squeeze(-1)
         tau += self.data.qfrc_bias[:, self.arm_dof_ids]
         return tau.clamp(
-            -cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
-            cpu_spec._RL_ISAACLAB_TORQUE_LIMIT,
+            -CONTRACT.isaaclab_torque_limit,
+            CONTRACT.isaaclab_torque_limit,
         )
 
     def arm_torque(self, reset_controller: bool = False) -> torch.Tensor:
@@ -1009,7 +1027,7 @@ class SingleArmInsertState:
         self.data.ctrl[:, self.arm_ctrl_ids] = tau
         gripper_ctrl = max(
             0.0,
-            min(float(cpu_spec._GRIPPER_CTRL_MAX), self.gripper_hold_width * 0.5),
+            min(float(CONTRACT.gripper_ctrl_max), self.gripper_hold_width * 0.5),
         )
         self.data.ctrl[:, self.gripper_ctrl_id] = gripper_ctrl
         self.data.qfrc_applied[:] = 0.0
@@ -1048,13 +1066,13 @@ class SingleArmInsertState:
         target = self.episode_noise if key == "episode_bias_std" else self.step_noise
         noise_cfg = self.cfg["observation_noise"]
         globally_enabled = bool(noise_cfg.get("enabled", True))
-        for name, size in cpu_spec._RL_OBSERVATION_NOISE_DIMS.items():
+        for name, size in CONTRACT.observation_noise_dims.items():
             field_cfg = noise_cfg.get(name, {})
             if globally_enabled and field_cfg.get("enabled", False):
                 std = torch.tensor(field_cfg.get(key, [0.0] * size), device=self.device)
-                target[name][env_ids] = torch.randn(
-                    len(env_ids), size, device=self.device
-                ) * std
+                target[name][env_ids] = (
+                    torch.randn(len(env_ids), size, device=self.device) * std
+                )
             else:
                 target[name][env_ids] = 0.0
         self.fixed_pos_obs_noise[env_ids] = (
@@ -1097,7 +1115,9 @@ class SingleArmInsertState:
         )
         if self.cfg["wrist_wrench"]["actor_observation_enabled"]:
             fields.append(self.processed_wrist_wrench + self._noise("wrist_wrench"))
-        fields.append((self.prev_actions + self._noise("previous_action")).clamp(-1.0, 1.0))
+        fields.append(
+            (self.prev_actions + self._noise("previous_action")).clamp(-1.0, 1.0)
+        )
         return torch.cat(fields, dim=-1).to(dtype=torch.float32)
 
     def critic_observation(self) -> torch.Tensor:
@@ -1130,8 +1150,12 @@ class SingleArmInsertState:
             ),
             "pos_threshold": self.pos_action_threshold.repeat(self.num_envs, 1),
             "rot_threshold": self.rot_action_threshold.repeat(self.num_envs, 1),
-            "held_peg_mass": self.gpu_model.body_mass[:, self.peg_body_id].unsqueeze(-1),
-            "socket_mass": self.gpu_model.body_mass[:, self.socket_body_id].unsqueeze(-1),
+            "held_peg_mass": self.gpu_model.body_mass[:, self.peg_body_id].unsqueeze(
+                -1
+            ),
+            "socket_mass": self.gpu_model.body_mass[:, self.socket_body_id].unsqueeze(
+                -1
+            ),
             "previous_action": self.prev_actions,
         }
         order = self.config["policy"]["asymmetric"]["critic_state_order"]
@@ -1140,28 +1164,33 @@ class SingleArmInsertState:
         return torch.cat([fields[name] for name in order], dim=-1).to(torch.float32)
 
     def root_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
-        delta = self.data.xpos[:, self.peg_body_id] - self.data.xpos[:, self.socket_body_id]
+        delta = (
+            self.data.xpos[:, self.peg_body_id] - self.data.xpos[:, self.socket_body_id]
+        )
         return torch.linalg.vector_norm(delta[:, :2], dim=-1), delta[:, 2]
 
     def tip_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
-        delta = self.data.site_xpos[:, self.peg_tip_site_id] - self.data.site_xpos[
-            :, self.socket_site_id
-        ]
+        delta = (
+            self.data.site_xpos[:, self.peg_tip_site_id]
+            - self.data.site_xpos[:, self.socket_site_id]
+        )
         return torch.linalg.vector_norm(delta[:, :2], dim=-1), delta[:, 2]
 
-    def success(self, fraction: float | None = None, xy_threshold: float | None = None) -> torch.Tensor:
+    def success(
+        self, fraction: float | None = None, xy_threshold: float | None = None
+    ) -> torch.Tensor:
         reward_cfg = self.cfg["reward"]["tacinsert"]
         if fraction is None:
             fraction = (
                 float(reward_cfg["success_fraction"])
                 if reward_cfg["enabled"]
-                else float(cpu_spec._RL_SUCCESS_HEIGHT_FRACTION)
+                else float(CONTRACT.success_height_fraction)
             )
         if xy_threshold is None:
             xy_threshold = (
                 float(reward_cfg["milestone_xy_threshold_m"])
                 if reward_cfg["enabled"]
-                else float(cpu_spec._RL_SUCCESS_XY_THRESHOLD)
+                else float(CONTRACT.success_xy_threshold)
             )
         xy, z = self.root_to_socket_metrics()
         return (xy < xy_threshold) & (z < self.insertion_depth_m * fraction)
@@ -1198,9 +1227,11 @@ class SingleArmInsertState:
 
     def keypoint_distance(self) -> torch.Tensor:
         offsets = (
-            torch.linspace(0.0, 1.0, cpu_spec._RL_NUM_KEYPOINTS, device=self.device) - 0.5
-        ) * cpu_spec._RL_KEYPOINT_SCALE
-        local = torch.zeros(self.num_envs, cpu_spec._RL_NUM_KEYPOINTS, 3, device=self.device)
+            torch.linspace(0.0, 1.0, CONTRACT.num_keypoints, device=self.device) - 0.5
+        ) * CONTRACT.keypoint_scale
+        local = torch.zeros(
+            self.num_envs, CONTRACT.num_keypoints, 3, device=self.device
+        )
         local[:, :, 2] = offsets
         peg_quat = self.data.xquat[:, self.peg_body_id]
         socket_quat = self.data.xquat[:, self.socket_body_id]
@@ -1231,12 +1262,12 @@ class SingleArmInsertState:
             reward = sum(
                 self._squash(distance, *coefs, clip=True)
                 for coefs in (
-                    cpu_spec._RL_KEYPOINT_COEF_BASELINE,
-                    cpu_spec._RL_KEYPOINT_COEF_COARSE,
-                    cpu_spec._RL_KEYPOINT_COEF_FINE,
+                    CONTRACT.keypoint_coef_baseline,
+                    CONTRACT.keypoint_coef_coarse,
+                    CONTRACT.keypoint_coef_fine,
                 )
             )
-            reward += self.success(float(cpu_spec._RL_ENGAGE_HEIGHT_FRACTION)).float()
+            reward += self.success(float(CONTRACT.engage_height_fraction)).float()
             reward += self.success().float()
             self.reward_components = {"reward_legacy": reward}
             return reward
@@ -1249,29 +1280,34 @@ class SingleArmInsertState:
             * self._squash(z_disp.abs(), *reward_cfg["z_dist_coef"], clip=False)
             * torch.exp(-float(reward_cfg["z_gate_sharpness"]) * xy_dist)
         )
-        action_reward = -float(reward_cfg["action_penalty_scale"]) * torch.linalg.vector_norm(
-            self.actions, dim=-1
-        )
+        action_reward = -float(
+            reward_cfg["action_penalty_scale"]
+        ) * torch.linalg.vector_norm(self.actions, dim=-1)
         gradient_reward = -float(
             reward_cfg["action_gradient_penalty_scale"]
         ) * torch.linalg.vector_norm(self.actions - self.prev_actions, dim=-1)
         threshold = float(reward_cfg["milestone_xy_threshold_m"])
-        engage_half = float(reward_cfg["engage_half_scale"]) * self.success(
-            float(reward_cfg["engage_half_fraction"]), threshold
-        ).float()
-        engage = float(reward_cfg["engage_scale"]) * self.success(
-            float(reward_cfg["engage_fraction"]), threshold
-        ).float()
-        success = float(reward_cfg["success_scale"]) * self.success(
-            float(reward_cfg["success_fraction"]), threshold
-        ).float()
+        engage_half = (
+            float(reward_cfg["engage_half_scale"])
+            * self.success(float(reward_cfg["engage_half_fraction"]), threshold).float()
+        )
+        engage = (
+            float(reward_cfg["engage_scale"])
+            * self.success(float(reward_cfg["engage_fraction"]), threshold).float()
+        )
+        success = (
+            float(reward_cfg["success_scale"])
+            * self.success(float(reward_cfg["success_fraction"]), threshold).float()
+        )
         force_cfg = reward_cfg["force_limit"]
         if force_cfg["enabled"]:
             force_excess = (
                 torch.linalg.vector_norm(self.processed_wrist_wrench[:, :3], dim=-1)
                 - float(force_cfg["threshold_n"])
             ).clamp_min(0.0)
-            force_reward = -float(force_cfg["excess_squared_scale"]) * force_excess.square()
+            force_reward = (
+                -float(force_cfg["excess_squared_scale"]) * force_excess.square()
+            )
         else:
             force_reward = torch.zeros(self.num_envs, device=self.device)
         self.reward_components = {
@@ -1287,9 +1323,10 @@ class SingleArmInsertState:
         return sum(self.reward_components.values())
 
     def peg_tilt_deg(self) -> torch.Tensor:
-        axis = self.data.site_xpos[:, self.peg_tip_site_id] - self.data.site_xpos[
-            :, self.peg_grasp_site_id
-        ]
+        axis = (
+            self.data.site_xpos[:, self.peg_tip_site_id]
+            - self.data.site_xpos[:, self.peg_grasp_site_id]
+        )
         axis /= torch.linalg.vector_norm(axis, dim=-1, keepdim=True).clamp_min(1.0e-8)
         alignment = (-axis[:, 2]).clamp(-1.0, 1.0)
         return torch.rad2deg(torch.acos(alignment))
@@ -1316,9 +1353,9 @@ class SingleArmInsertState:
         )
         safe_g0 = geom[:, 0].clamp(0, self.model.ngeom - 1)
         safe_g1 = geom[:, 1].clamp(0, self.model.ngeom - 1)
-        pair = (
-            first_geom_mask[safe_g0] & second_geom_mask[safe_g1]
-        ) | (first_geom_mask[safe_g1] & second_geom_mask[safe_g0])
+        pair = (first_geom_mask[safe_g0] & second_geom_mask[safe_g1]) | (
+            first_geom_mask[safe_g1] & second_geom_mask[safe_g0]
+        )
         values = torch.where(valid & pair, (-contact.dist).clamp_min(0.0), 0.0)
         output = torch.zeros(self.num_envs, device=self.device)
         output.scatter_reduce_(
@@ -1347,7 +1384,11 @@ class SingleArmInsertState:
         code = torch.where(~state_finite, 1, code)
         reward_finite = torch.isfinite(self.reward())
         code = torch.where((code == 0) & ~reward_finite, 2, code)
-        peg_qacc = self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6].abs().amax(dim=-1)
+        peg_qacc = (
+            self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6]
+            .abs()
+            .amax(dim=-1)
+        )
         code = torch.where((code == 0) & ~torch.isfinite(peg_qacc), 3, code)
         code = torch.where(
             (code == 0) & (peg_qacc > self.invalid_qacc_threshold), 4, code
@@ -1356,15 +1397,20 @@ class SingleArmInsertState:
         code = torch.where(
             (code == 0) & (finger_pen > self.invalid_finger_peg_penetration), 5, code
         )
-        peg_socket_pen = self.max_penetration(self._peg_geom_mask, self._socket_geom_mask)
+        peg_socket_pen = self.max_penetration(
+            self._peg_geom_mask, self._socket_geom_mask
+        )
         code = torch.where(
-            (code == 0) & (peg_socket_pen > self.invalid_peg_socket_penetration), 6, code
+            (code == 0) & (peg_socket_pen > self.invalid_peg_socket_penetration),
+            6,
+            code,
         )
         code = torch.where(
             (code == 0) & (self.peg_tilt_deg() > self.invalid_peg_tilt_deg), 7, code
         )
         code = torch.where(
-            (code == 0) & (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp),
+            (code == 0)
+            & (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp),
             8,
             code,
         )

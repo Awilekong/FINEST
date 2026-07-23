@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 
-from envs import bimanual_assembly as assembly_env
-from envs.registry import CONFIG_MAPPING
+from envs.tasks.insertion import cpu_contract as assembly_env
 from envs.rl.sb3.config import structure_single_arm_config
+from envs.tasks import BackendId, create_cpu_environment, resolve_task
 
 
 METRIC_KEYS = (
@@ -75,7 +75,8 @@ def _make_env(
     environment_config: dict[str, Any] | None = None,
 ):
     environment_config = environment_config or {}
-    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    return create_cpu_environment(
+        resolve_task("regular_insert", None, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode="rgb_array",
         seed=seed,
@@ -123,14 +124,18 @@ def _scripted_insert_action(env, step: int, steps: int) -> np.ndarray:
     return action
 
 
-def _action_for_policy(env, policy: str, step: int, steps: int, rng: np.random.RandomState) -> np.ndarray:
+def _action_for_policy(
+    env, policy: str, step: int, steps: int, rng: np.random.RandomState
+) -> np.ndarray:
     if policy == "zero":
         return np.zeros(env.action_space.shape, dtype=np.float32)
     if policy == "random":
         return rng.uniform(-1.0, 1.0, size=env.action_space.shape).astype(np.float32)
     if policy == "scripted":
         return _scripted_insert_action(env, step, steps)
-    raise ValueError(f"Unsupported policy={policy!r}; expected zero, random, or scripted.")
+    raise ValueError(
+        f"Unsupported policy={policy!r}; expected zero, random, or scripted."
+    )
 
 
 def _metric_row(
@@ -241,17 +246,29 @@ def run_controller_sweep(cfg: DictConfig) -> Path:
                                 if policy != policies[0]:
                                     env.reset(seed=seed + episode)
                                 for step in range(options.steps):
-                                    action = _action_for_policy(env, policy, step, options.steps, rng)
-                                    _, reward, terminated, truncated, info = env.step(action)
+                                    action = _action_for_policy(
+                                        env, policy, step, options.steps, rng
+                                    )
+                                    _, reward, terminated, truncated, info = env.step(
+                                        action
+                                    )
                                     rows.append(
                                         _metric_row(
                                             controller_mode=controller_mode,
                                             controller_preset=controller_preset,
                                             gripper_hold_width=gripper_hold_width,
-                                            gripper_stiffness=environment["gripper_stiffness"],
-                                            gripper_damping=environment["gripper_damping"],
-                                            gripper_force_limit=environment["gripper_force_limit"],
-                                            physics_profile=environment["physics_profile"],
+                                            gripper_stiffness=environment[
+                                                "gripper_stiffness"
+                                            ],
+                                            gripper_damping=environment[
+                                                "gripper_damping"
+                                            ],
+                                            gripper_force_limit=environment[
+                                                "gripper_force_limit"
+                                            ],
+                                            physics_profile=environment[
+                                                "physics_profile"
+                                            ],
                                             seed=seed,
                                             episode=episode,
                                             policy=policy,
@@ -272,7 +289,7 @@ def run_controller_sweep(cfg: DictConfig) -> Path:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/single_arm_insert/sb3/default",
+    config_path="../../task_config/regular_insert/sb3/default",
     config_name="eval",
 )
 def main(cfg: DictConfig) -> None:

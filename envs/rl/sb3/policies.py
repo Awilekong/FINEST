@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any
 
 import torch as th
 from gymnasium import spaces
@@ -24,7 +24,9 @@ class PolicyKeyExtractor(BaseFeaturesExtractor):
         return observations["policy"]
 
 
-def _make_branch(input_dim: int, layers: list[int], activation_fn: type[nn.Module]) -> nn.Sequential:
+def _make_branch(
+    input_dim: int, layers: list[int], activation_fn: type[nn.Module]
+) -> nn.Sequential:
     modules: list[nn.Module] = []
     current_dim = input_dim
     for output_dim in layers:
@@ -56,7 +58,9 @@ class AsymmetricMlpExtractor(nn.Module):
         return self.value_net(features)
 
     def forward(self, features: th.Tensor) -> tuple[th.Tensor, th.Tensor]:
-        raise RuntimeError("AsymmetricMlpExtractor requires separate actor and critic inputs")
+        raise RuntimeError(
+            "AsymmetricMlpExtractor requires separate actor and critic inputs"
+        )
 
 
 class AsymmetricActorCriticPolicy(ActorCriticPolicy):
@@ -68,9 +72,13 @@ class AsymmetricActorCriticPolicy(ActorCriticPolicy):
 
     def _build_mlp_extractor(self) -> None:
         if not isinstance(self.observation_space, spaces.Dict):
-            raise TypeError("AsymmetricActorCriticPolicy requires a Dict observation space")
+            raise TypeError(
+                "AsymmetricActorCriticPolicy requires a Dict observation space"
+            )
         if not isinstance(self.net_arch, dict):
-            raise TypeError("AsymmetricActorCriticPolicy requires dict(pi=..., vf=...) net_arch")
+            raise TypeError(
+                "AsymmetricActorCriticPolicy requires dict(pi=..., vf=...) net_arch"
+            )
         self.mlp_extractor = AsymmetricMlpExtractor(
             actor_input_dim=int(self.observation_space["policy"].shape[0]),
             critic_input_dim=int(self.observation_space["critic"].shape[0]),
@@ -106,7 +114,11 @@ class AsymmetricActorCriticPolicy(ActorCriticPolicy):
         latent_pi = self.mlp_extractor.forward_actor(policy_features)
         latent_vf = self.mlp_extractor.forward_critic(critic_features)
         distribution = self._get_action_dist_from_latent(latent_pi)
-        return self.value_net(latent_vf), distribution.log_prob(actions), distribution.entropy()
+        return (
+            self.value_net(latent_vf),
+            distribution.log_prob(actions),
+            distribution.entropy(),
+        )
 
     def get_distribution(self, obs: dict[str, th.Tensor]) -> Distribution:
         latent_pi = self.mlp_extractor.forward_actor(obs["policy"])
@@ -171,7 +183,9 @@ class TacInsertRecurrentPolicy(RecurrentActorCriticPolicy):
         states: tuple[th.Tensor, th.Tensor],
         episode_starts: th.Tensor,
     ) -> tuple[th.Tensor, tuple[th.Tensor, th.Tensor]]:
-        latent, states = self._process_sequence(features, states, episode_starts, self.lstm_actor)
+        latent, states = self._process_sequence(
+            features, states, episode_starts, self.lstm_actor
+        )
         return self.actor_layer_norm(latent), states
 
     def _critic_latent(
@@ -182,7 +196,9 @@ class TacInsertRecurrentPolicy(RecurrentActorCriticPolicy):
     ) -> tuple[th.Tensor, tuple[th.Tensor, th.Tensor]]:
         if self.lstm_critic is None:
             raise RuntimeError("TacInsertRecurrentPolicy requires a critic LSTM")
-        latent, states = self._process_sequence(features, states, episode_starts, self.lstm_critic)
+        latent, states = self._process_sequence(
+            features, states, episode_starts, self.lstm_critic
+        )
         return self.critic_layer_norm(latent), states
 
     def forward(
@@ -246,18 +262,13 @@ class TacInsertRecurrentPolicy(RecurrentActorCriticPolicy):
         latent_pi = self.mlp_extractor.forward_actor(latent_pi)
         latent_vf = self.mlp_extractor.forward_critic(latent_vf)
         distribution = self._get_action_dist_from_latent(latent_pi)
-        return self.value_net(latent_vf), distribution.log_prob(actions), distribution.entropy()
+        return (
+            self.value_net(latent_vf),
+            distribution.log_prob(actions),
+            distribution.entropy(),
+        )
 
     def _get_constructor_parameters(self) -> dict[str, Any]:
         data = super()._get_constructor_parameters()
         data["layer_norm_enabled"] = self._layer_norm_enabled
         return data
-
-
-def checkpoint_custom_objects(policy_config: Mapping[str, Any]) -> dict[str, Any]:
-    """Map serialized historical policy paths to the current policy class."""
-    if bool(policy_config.get("recurrent", {}).get("enabled", False)):
-        return {"policy_class": TacInsertRecurrentPolicy}
-    if bool(policy_config.get("asymmetric", {}).get("enabled", False)):
-        return {"policy_class": AsymmetricActorCriticPolicy}
-    return {}

@@ -51,9 +51,9 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         "checkpoint_path": "fake.ckpt",
         "checkpoint_sha256": "1" * 64,
         "checkpoint_step": 1,
-        "environment_config": {"task_id": "bimanual_assembly_single"},
+        "environment_config": {"task_id": "regular_insert"},
         "environment_identity": {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "task_variant": "generic_insert",
             "asset_id": None,
             "environment_sha256": "2" * 64,
@@ -92,13 +92,13 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
             client.infer({})
         reset = client.reset(
             session_id="test-session",
-            context={"task_id": "bimanual_assembly_single"},
+            context={"task_id": "regular_insert"},
         )
         assert reset == {"buffer_owner": "benchmark_client", "buffered_actions": 0}
         frame = np.zeros((640, 640, 3), dtype=np.uint8)
         response = client.infer(
             {
-                "task": {"task_id": "bimanual_assembly_single"},
+                "task": {"task_id": "regular_insert"},
                 "state": {
                     "robot_joint_position": np.zeros(7, dtype=np.float32),
                     "filtered_wrench": np.zeros(6, dtype=np.float32),
@@ -150,9 +150,13 @@ def test_evaluation_resume_discards_only_uncommitted_steps(tmp_path: Path) -> No
         },
     ]
     path = tmp_path / "steps.jsonl"
-    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    path.write_text(
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+    )
     assert _recover_step_log(path, completed) == [1.0]
-    retained = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    retained = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    ]
     assert [record["episode_index"] for record in retained] == [0, 0]
 
 

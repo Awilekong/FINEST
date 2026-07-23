@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+- /_shared/v1/environment@_global_
+- /_shared/v1/tasks/connector_insert@_global_
+- /_shared/v1/sb3/environment@_global_
+- _self_
+environment:
+  tacinsert_observation:
+    relative_quaternion_enabled: true
+  reward:
+    tacinsert:
+      yaw_alignment:
+        enabled: true
+        mode: tacinsert_squashing
+        scale: 2.0
+        z_gate_enabled: true
+        milestone_gate_enabled: true

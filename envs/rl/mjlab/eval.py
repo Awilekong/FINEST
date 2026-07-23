@@ -11,11 +11,9 @@ from typing import Any
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-import hydra
 import torch
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
-from omegaconf import DictConfig
 
 from benchmark.console import error_console
 from envs.rl.mjlab.config import (
@@ -24,7 +22,6 @@ from envs.rl.mjlab.config import (
     EVAL_SEED,
     TASK_EPISODE_STEPS,
     load_run_config,
-    resolved_config,
     task_config,
 )
 from envs.rl.mjlab.env import (
@@ -84,11 +81,15 @@ def _checkpoint_step(checkpoint: Path, params: dict[str, Any]) -> int:
         for key in ("global_step", "checkpoint_timesteps"):
             if key in selected:
                 return int(selected[key])
-        raise ValueError(f"Best checkpoint metadata has no global step: {best_metadata}")
+        raise ValueError(
+            f"Best checkpoint metadata has no global step: {best_metadata}"
+        )
     try:
         iteration = int(checkpoint.stem.rsplit("_", 1)[1])
     except (IndexError, ValueError) as exc:
-        raise ValueError(f"Cannot infer iteration from checkpoint {checkpoint}") from exc
+        raise ValueError(
+            f"Cannot infer iteration from checkpoint {checkpoint}"
+        ) from exc
     metadata_path = run_dir / "run_metadata.json"
     if not metadata_path.is_file():
         metadata_path = Path(params["run"]["log_root"]) / "run_metadata.json"
@@ -100,9 +101,7 @@ def _checkpoint_step(checkpoint: Path, params: dict[str, Any]) -> int:
     if "num_envs" in metadata:
         num_envs = int(metadata["num_envs"])
     else:
-        num_envs = int(metadata["num_envs_per_gpu"]) * int(
-            metadata["world_size"]
-        )
+        num_envs = int(metadata["num_envs_per_gpu"]) * int(metadata["world_size"])
     return (iteration + 1) * num_envs * int(metadata["num_steps_per_env"])
 
 
@@ -145,9 +144,9 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             torch.tensor([row["final_tip_z_m"] for row in rows]).mean().item()
         ),
         "mean_final_yaw_error_deg": float(
-            torch.rad2deg(
-                torch.tensor([row["final_yaw_error_rad"] for row in rows])
-            ).mean().item()
+            torch.rad2deg(torch.tensor([row["final_yaw_error_rad"] for row in rows]))
+            .mean()
+            .item()
         ),
         "max_peg_socket_penetration_m": float(
             max(row["max_peg_socket_penetration_m"] for row in rows)
@@ -185,8 +184,7 @@ def _reward_component_summary(rows: list[dict[str, Any]]) -> dict[str, float]:
     total_steps = max(1, sum(int(row["length"]) for row in rows))
     return {
         f"{key}_mean": (
-            sum(float(row[key]) * int(row["length"]) for row in rows)
-            / total_steps
+            sum(float(row[key]) * int(row["length"]) for row in rows) / total_steps
         )
         for key in REWARD_COMPONENT_KEYS
     }
@@ -293,8 +291,9 @@ def evaluate_checkpoint(
                 episode_length[active] += 1
                 for key in REWARD_COMPONENT_KEYS:
                     episode_components[key][active] += (
-                        environment.forcebench_state.reward_components[key][active]
-                        .to(torch.float64)
+                        environment.forcebench_state.reward_components[key][active].to(
+                            torch.float64
+                        )
                     )
 
                 step_success = environment.forcebench_state.success().clone()
@@ -330,9 +329,9 @@ def evaluate_checkpoint(
                     step_strict_success[terminal_ids] = extras[
                         "terminal_strict_connector_success"
                     ].to(torch_device, dtype=torch.bool)
-                    step_invalid[terminal_ids] = extras[
-                        "terminal_invalid_physics"
-                    ].to(torch_device, dtype=torch.bool)
+                    step_invalid[terminal_ids] = extras["terminal_invalid_physics"].to(
+                        torch_device, dtype=torch.bool
+                    )
                     for key, terminal_key in TERMINAL_DIAGNOSTIC_KEYS.items():
                         step_metrics[key][terminal_ids] = extras[terminal_key].to(
                             torch_device
@@ -377,9 +376,7 @@ def evaluate_checkpoint(
                     "return": float(host_return[local_index]),
                     "length": length,
                     "success": bool(host_success[local_index]),
-                    "strict_connector_success": bool(
-                        host_strict_success[local_index]
-                    ),
+                    "strict_connector_success": bool(host_strict_success[local_index]),
                     "invalid_physics": bool(host_invalid[local_index]),
                     "completed": bool(host_completed[local_index]),
                     **{
@@ -415,9 +412,7 @@ def evaluate_checkpoint(
         connector_applicable = bool(
             environment.forcebench_state.connector_diagnostics_applicable
         )
-        insertion_depth_m = float(
-            environment.forcebench_state.insertion_depth_m
-        )
+        insertion_depth_m = float(environment.forcebench_state.insertion_depth_m)
         reward_cfg = environment.forcebench_state.cfg["reward"]["tacinsert"]
         milestone_thresholds_m = {
             name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
@@ -496,16 +491,3 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
     )
-
-
-@hydra.main(
-    version_base="1.3",
-    config_path="../../../task_config/single_arm_insert/mjlab/default",
-    config_name="eval",
-)
-def main(source: DictConfig) -> None:
-    evaluate_from_config(resolved_config(source, mode="eval"))
-
-
-if __name__ == "__main__":
-    main()

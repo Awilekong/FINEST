@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.console import error_console  # noqa: E402
-from envs.registry import CONFIG_MAPPING  # noqa: E402
+from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
 DEFAULT_ASSET_IDS = (
@@ -63,8 +63,11 @@ def _symmetric_yaw_error_deg(shape: str, yaw_deg: float) -> float:
     return abs((yaw_deg + period / 2.0) % period - period / 2.0)
 
 
-def diagnose_asset(asset_id: str, depth_samples: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    environment = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+def diagnose_asset(
+    asset_id: str, depth_samples: int
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    environment = create_cpu_environment(
+        resolve_task("connector_insert", asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode=None,
         image_obs=False,
@@ -87,22 +90,22 @@ def diagnose_asset(asset_id: str, depth_samples: int) -> tuple[list[dict[str, An
 
         for yaw_deg in YAW_DEGREES:
             yaw_error_deg = _symmetric_yaw_error_deg(shape, yaw_deg)
-            peg_rotation = socket_rotation * Rotation.from_euler("z", yaw_deg, degrees=True)
+            peg_rotation = socket_rotation * Rotation.from_euler(
+                "z", yaw_deg, degrees=True
+            )
             for depth_index, root_z in enumerate(
                 np.linspace(entry_root_z, 0.0, depth_samples)
             ):
                 peg_position = socket_position + socket_rotation.apply(
                     [0.0, 0.0, root_z]
                 )
-                state.data.qpos[
-                    state._peg_qpos_adr : state._peg_qpos_adr + 3
-                ] = peg_position
-                state.data.qpos[
-                    state._peg_qpos_adr + 3 : state._peg_qpos_adr + 7
-                ] = peg_rotation.as_quat(scalar_first=True)
-                state.data.qvel[
-                    state._peg_qvel_adr : state._peg_qvel_adr + 6
-                ] = 0.0
+                state.data.qpos[state._peg_qpos_adr : state._peg_qpos_adr + 3] = (
+                    peg_position
+                )
+                state.data.qpos[state._peg_qpos_adr + 3 : state._peg_qpos_adr + 7] = (
+                    peg_rotation.as_quat(scalar_first=True)
+                )
+                state.data.qvel[state._peg_qvel_adr : state._peg_qvel_adr + 6] = 0.0
                 mujoco.mj_forward(state.model, state.data)
                 contact_count, penetration = _pair_contact_metrics(state)
                 legacy_success = bool(state._compute_success_metrics())
@@ -140,9 +143,7 @@ def diagnose_asset(asset_id: str, depth_samples: int) -> tuple[list[dict[str, An
                     float(row["max_penetration_m"]) for row in selected
                 ),
                 "final_legacy_root_success": final["legacy_root_success"],
-                "final_strict_connector_success": final[
-                    "strict_connector_success"
-                ],
+                "final_strict_connector_success": final["strict_connector_success"],
             }
         summary = {
             "asset_id": asset_id,
@@ -196,7 +197,9 @@ def main() -> None:
     args = parse_args()
     if args.depth_samples < 2:
         raise ValueError("--depth-samples must be at least 2")
-    output_dir = args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
+    output_dir = (
+        args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     all_rows: list[dict[str, Any]] = []
     summaries = []

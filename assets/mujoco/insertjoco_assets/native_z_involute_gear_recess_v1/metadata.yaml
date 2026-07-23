@@ -4,7 +4,6 @@ shape: gear
 family: specialized_insertion
 task_variant: gear_insertion_v1
 source_manifest: source_manifest.json
-required_task_id: gear_insertion_single
 supported_backends: [cpu_sb3]
 supported_arm_modes: [single]
 yaw_symmetry_order: 18

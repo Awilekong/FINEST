@@ -4,9 +4,9 @@ policy_endpoint:
   connect_timeout_s: 300.0
 
 benchmark:
-  task_id: bimanual_assembly_single
+  task_id: regular_insert
   environment_config: null
-  environment_config_path: task_config/single_arm_insert/sb3/default/environment.yaml
+  environment_config_path: task_config/regular_insert/sb3/default/environment.yaml
   camera_keys: [front, wrist]
 
 evaluation:

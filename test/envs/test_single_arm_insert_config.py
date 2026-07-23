@@ -13,13 +13,13 @@ sys.path.insert(0, str(ROOT))
 
 from envs.rl.sb3.config import (
     CONFIG_DIR,
-    TacInsertObservationConfig,
     compose_single_arm_config,
     core_training_config,
     resolved_config,
     structure_single_arm_config,
     validate_config,
 )
+from envs.rl.common.schema import TacInsertObservationConfig
 
 
 def test_structured_tacinsert_observation_defaults_to_release_contract():
@@ -48,8 +48,16 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.asset_id is None
     assert cfg.environment.safety_profile == "tail_safe"
     assert cfg.environment.held_peg_mass == 0.064125
-    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [0.0, 0.0, 0.0]
-    assert cfg.environment.observation_noise.socket_position.step_noise_std == [0.004, 0.004, 0.004]
+    assert cfg.environment.observation_noise.socket_position.episode_bias_std == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert cfg.environment.observation_noise.socket_position.step_noise_std == [
+        0.004,
+        0.004,
+        0.004,
+    ]
     assert cfg.environment.wrist_wrench.actor_observation_enabled is True
     assert cfg.environment.wrist_wrench.critic_state_enabled is True
     assert cfg.environment.wrist_wrench.ema_alpha == 0.25
@@ -60,7 +68,9 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.reward.tacinsert.yaw_alignment.enabled is False
     assert cfg.environment.reward.tacinsert.yaw_alignment.scale == 0.5
     assert cfg.environment.reward.tacinsert.yaw_alignment.axial_gate_start_m == 0.002
-    assert cfg.environment.reward.tacinsert.yaw_alignment.axial_gate_full_depth_m == 0.004
+    assert (
+        cfg.environment.reward.tacinsert.yaw_alignment.axial_gate_full_depth_m == 0.004
+    )
     assert cfg.policy.recurrent.enabled is True
     assert cfg.policy.recurrent.hidden_size == 1024
     assert cfg.policy.recurrent.num_layers == 2
@@ -76,7 +86,9 @@ def test_train_composes_single_arm_ppo_defaults():
 
 
 def test_config_directory_contains_only_three_yaml_files():
-    yaml_files = sorted(path.relative_to(CONFIG_DIR).as_posix() for path in CONFIG_DIR.rglob("*.yaml"))
+    yaml_files = sorted(
+        path.relative_to(CONFIG_DIR).as_posix() for path in CONFIG_DIR.rglob("*.yaml")
+    )
 
     assert yaml_files == ["environment.yaml", "eval.yaml", "train.yaml"]
 
@@ -104,7 +116,7 @@ def test_all_hydra_entrypoint_configs_compose(config_name):
 def test_eval_config_contains_all_non_training_workflows():
     cfg = compose_single_arm_config("eval")
 
-    assert cfg.environment.task_id == "bimanual_assembly_single"
+    assert cfg.environment.task_id == "regular_insert"
     assert cfg.eval.overlay_enabled is True
     assert cfg.matrix_eval.rows == 3
     assert cfg.sweep.episodes == 1
@@ -163,7 +175,11 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
         ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),
         ("environment.reward.tacinsert.yaw_alignment.sigma_deg", 0.0, "sigma_deg"),
-        ("environment.reward.tacinsert.yaw_alignment.xy_gate_sigma_m", 0.0, "xy_gate_sigma_m"),
+        (
+            "environment.reward.tacinsert.yaw_alignment.xy_gate_sigma_m",
+            0.0,
+            "xy_gate_sigma_m",
+        ),
         (
             "environment.reward.tacinsert.yaw_alignment.axial_gate_full_depth_m",
             0.0,
@@ -173,7 +189,11 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("policy.recurrent.num_layers", 0, "num_layers"),
         ("policy.actor_layers", [], "actor_layers"),
         ("policy.critic_layers", [64, 0], "critic_layers"),
-        ("policy.asymmetric.critic_state_order", ["fingertip_pos", "fingertip_pos"], "critic_state_order"),
+        (
+            "policy.asymmetric.critic_state_order",
+            ["fingertip_pos", "fingertip_pos"],
+            "critic_state_order",
+        ),
         ("algorithm.lr_schedule.type", "cosine", "lr_schedule.type"),
         ("algorithm.lr_schedule.kl_threshold", 0.0, "kl_threshold"),
         ("algorithm.lr_schedule.factor", 1.0, "factor"),

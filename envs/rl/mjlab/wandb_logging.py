@@ -142,7 +142,7 @@ class ForceBenchWandbLogWriter(LogWriter):
             if run_id is not None:
                 resume_policy = "must"
             elif os.environ.get("WANDB_MODE", "online") != "disabled":
-                # Keep legacy metric semantics out of the new CPU-aligned run.
+                # Do not attach to a run whose current metric contract is unknown.
                 run_id = wandb.util.generate_id()
         elif os.environ.get("WANDB_MODE", "online") != "disabled":
             run_id = wandb.util.generate_id()

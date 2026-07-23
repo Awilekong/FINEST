@@ -68,17 +68,19 @@ def test_act_model_training_and_inference_shapes() -> None:
     torch.testing.assert_close(inference, swapped)
 
 
-def test_checkpoint_round_trip_restores_optimizer_rng_and_identity(tmp_path: Path) -> None:
+def test_checkpoint_round_trip_restores_optimizer_rng_and_identity(
+    tmp_path: Path,
+) -> None:
     model = _tiny_model()
     optimizer = torch.optim.AdamW(model.parameters(), lr=1.0e-4)
     training_config = {"experiment": {"name": "checkpoint-test"}}
-    environment = {"task_id": "bimanual_assembly_single", "asset_id": None}
+    environment = {"task_id": "regular_insert", "asset_id": None}
     dataset_meta = {
         "schema_version": 3,
         "act_contract": ACT_CONTRACT_V3.to_metadata(),
         "environment_config": environment,
         "environment_identity": {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "task_variant": "generic_insert",
             "asset_id": None,
             "environment_sha256": canonical_hash(environment),

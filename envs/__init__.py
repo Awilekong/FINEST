@@ -5,7 +5,6 @@ from typing import Any
 
 
 _EXPORTS = {
-    "CONFIG_MAPPING": ("envs.registry", "CONFIG_MAPPING"),
     "PandaBimanualAssemblyGymEnv": (
         "envs.bimanual_assembly",
         "PandaBimanualAssemblyGymEnv",
@@ -14,20 +13,28 @@ _EXPORTS = {
         "envs.bimanual_assembly",
         "PandaSingleAssemblyGymEnv",
     ),
-    "PandaSingleAssemblyRLEnv": (
-        "envs.bimanual_assembly",
-        "PandaSingleAssemblyRLEnv",
+    "SingleArmInsertionEnv": (
+        "envs.tasks.insertion",
+        "SingleArmInsertionEnv",
     ),
-    "PandaSingleChargerInsertionRLEnv": (
-        "envs.charger_insertion",
-        "PandaSingleChargerInsertionRLEnv",
+    "RegularInsertionEnv": (
+        "envs.tasks.insertion",
+        "RegularInsertionEnv",
     ),
-    "PandaSingleGearInsertionRLEnv": (
-        "envs.gear_insertion",
-        "PandaSingleGearInsertionRLEnv",
+    "ConnectorInsertionEnv": (
+        "envs.tasks.insertion",
+        "ConnectorInsertionEnv",
+    ),
+    "ChargerInsertionEnv": (
+        "envs.tasks.insertion",
+        "ChargerInsertionEnv",
+    ),
+    "GearInsertionEnv": (
+        "envs.tasks.insertion",
+        "GearInsertionEnv",
     ),
     "SingleArmInsertRolloutSnapshot": (
-        "envs.bimanual_assembly",
+        "envs.tasks.insertion.cpu_contract",
         "SingleArmInsertRolloutSnapshot",
     ),
 }

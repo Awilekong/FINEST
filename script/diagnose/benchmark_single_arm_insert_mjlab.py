@@ -100,9 +100,7 @@ def _probe(
     measurement = {
         "num_envs": int(num_envs),
         "completed": result.returncode == 0 and len(measured) == measure,
-        "steps_per_second": (
-            float(statistics.median(measured)) if measured else 0.0
-        ),
+        "steps_per_second": (float(statistics.median(measured)) if measured else 0.0),
         "fps_samples": measured,
         "elapsed_seconds": elapsed,
         "nan_detected": " nan" in lowered or "nan " in lowered,
@@ -164,7 +162,7 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/single_arm_insert/mjlab/default",
+    config_path="../../task_config/regular_insert/mjlab/default",
     config_name="train",
 )
 def main(source: DictConfig) -> None:

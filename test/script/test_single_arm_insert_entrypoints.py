@@ -16,32 +16,31 @@ LAUNCHERS = {
 
 
 PROFILES = [
-    ("sb3", "task_config/single_arm_insert/sb3/default/train.yaml"),
+    ("sb3", "task_config/regular_insert/sb3/default/train.yaml"),
     ("sb3", "task_config/charger_insert/sb3/default/train.yaml"),
     ("sb3", "task_config/gear_insert/sb3/default/train.yaml"),
     (
         "sb3",
-        "task_config/regular_shape_insert/sb3/"
+        "task_config/regular_insert/sb3/"
         "circle_clearance_0p5mm_step_noise_4mm_20m/train.yaml",
     ),
     (
         "sb3",
-        "task_config/usb_a_insert/sb3/"
-        "usb_a_tacinsert_t1_step_noise_5m/train.yaml",
+        "task_config/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml",
     ),
     (
         "sb3",
-        "task_config/type_c_insert/sb3/"
+        "task_config/connector_insert/sb3/"
         "type_c_reward_v1_yaw_only_step_noise_5m/train.yaml",
     ),
-    ("mjlab", "task_config/single_arm_insert/mjlab/default/train.yaml"),
+    ("mjlab", "task_config/regular_insert/mjlab/default/train.yaml"),
     (
         "mjlab",
-        "task_config/usb_a_insert/mjlab/usb_a_mjlab_5m/train.yaml",
+        "task_config/connector_insert/mjlab/usb_a_mjlab_5m/train.yaml",
     ),
     (
         "mjlab",
-        "task_config/type_c_insert/mjlab/type_c_mjlab_5m/train.yaml",
+        "task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml",
     ),
 ]
 
@@ -67,13 +66,14 @@ def test_backend_launchers_accept_every_task_profile(
 ) -> None:
     result = _run(backend, config, "--dry-run")
     assert result.returncode == 0, result.stderr
-    assert str((ROOT / config).resolve().parent) in result.stdout
-    assert "--config-name train" in result.stdout
+    assert str((ROOT / config).resolve()) in result.stdout
+    assert "python -m script.rl.train" in result.stdout
+    assert "--config" in result.stdout
     assert "conda run --no-capture-output" in result.stdout
 
 
 def test_backend_launcher_rejects_a_profile_for_the_other_backend() -> None:
-    config = "task_config/type_c_insert/mjlab/type_c_mjlab_5m/train.yaml"
+    config = "task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml"
     result = _run("sb3", config, "--dry-run")
     assert result.returncode == 2
     assert "task_config/<task>/sb3/<profile>/train.yaml" in result.stderr

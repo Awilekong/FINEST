@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+- /_shared/v1/sb3/eval@_global_
+- environment@_global_
+- _self_
+eval:
+  run_dir: docs/reports/rlscale1p5/connector_cpu_reward_ablation_20260719/runs/type_c_reward_v1_yaw_only
+  episodes: 10
+  max_steps: 500
+  seed: 100000

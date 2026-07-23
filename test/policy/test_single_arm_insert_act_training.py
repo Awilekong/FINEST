@@ -25,9 +25,7 @@ def _dataset(root: Path) -> None:
     episode_dir.mkdir(parents=True)
     with h5py.File(episode_dir / "episode_000000.hdf5", "w") as episode:
         observations = episode.create_group("observations")
-        observations.create_dataset(
-            "state", data=np.zeros((1, 13), dtype=np.float32)
-        )
+        observations.create_dataset("state", data=np.zeros((1, 13), dtype=np.float32))
         images = observations.create_group("images")
         image = np.zeros((1, 640, 640, 3), dtype=np.uint8)
         images.create_dataset("front", data=image)
@@ -42,13 +40,13 @@ def _dataset(root: Path) -> None:
     }
     split["split_sha256"] = canonical_hash(split)
     (root / "split.json").write_text(json.dumps(split), encoding="utf-8")
-    environment = {"task_id": "bimanual_assembly_single", "asset_id": None}
+    environment = {"task_id": "regular_insert", "asset_id": None}
     metadata = {
         "schema_version": 3,
         "act_contract": ACT_CONTRACT_V3.to_metadata(),
         "environment_config": environment,
         "environment_identity": {
-            "task_id": "bimanual_assembly_single",
+            "task_id": "regular_insert",
             "task_variant": "generic_insert",
             "asset_id": None,
             "environment_sha256": canonical_hash(environment),

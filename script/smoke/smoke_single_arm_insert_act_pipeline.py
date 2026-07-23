@@ -117,7 +117,9 @@ def run_smoke(output_root: Path) -> dict:
     try:
         output_root.relative_to(ROOT)
     except ValueError as error:
-        raise ValueError("Smoke output must stay inside the project directory") from error
+        raise ValueError(
+            "Smoke output must stay inside the project directory"
+        ) from error
     if output_root.exists():
         raise FileExistsError(f"Smoke output already exists: {output_root}")
 
@@ -269,7 +271,7 @@ def run_smoke(output_root: Path) -> dict:
                     "connect_timeout_s": 30.0,
                 },
                 "benchmark": {
-                    "task_id": "bimanual_assembly_single",
+                    "task_id": "regular_insert",
                     "environment_config": meta["environment_config"],
                     "camera_keys": ["front", "wrist"],
                 },

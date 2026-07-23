@@ -10,18 +10,18 @@ from typing import Any
 import mujoco
 import numpy as np
 import torch
-from hydra import compose, initialize_config_dir
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from envs.registry import CONFIG_MAPPING  # noqa: E402
 from envs.rl.mjlab.config import resolved_config, task_config  # noqa: E402
+from envs.rl.common.profile import compose_profile  # noqa: E402
 from envs.rl.mjlab.env import (  # noqa: E402
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
 )
+from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
 DEFAULT_ASSET_IDS = (
@@ -44,7 +44,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def cpu_contract(asset_id: str, seed: int) -> dict[str, float | int]:
-    environment = CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    environment = create_cpu_environment(
+        resolve_task("connector_insert", asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode=None,
         image_obs=False,
@@ -74,17 +75,13 @@ def gpu_smoke(
     seed: int,
     device: str,
 ) -> dict[str, Any]:
-    with initialize_config_dir(
-        version_base="1.3",
-        config_dir=str(ROOT / "task_config/single_arm_insert/mjlab/default"),
-    ):
-        source = compose(
-            config_name="train",
-            overrides=[
-                f"environment.asset_id={asset_id}",
-                f"runtime.num_envs={num_envs}",
-            ],
-        )
+    _, source = compose_profile(
+        ROOT / "task_config/connector_insert/mjlab/usb_a_mjlab_5m/train.yaml",
+        overrides=[
+            f"environment.asset_id={asset_id}",
+            f"runtime.num_envs={num_envs}",
+        ],
+    )
     config = resolved_config(source, mode="train")
     environment = ForceBenchManagerBasedRlEnv(
         make_single_arm_insert_env_cfg(
@@ -97,24 +94,22 @@ def gpu_smoke(
         state = environment.forcebench_state
         reset_rejections_before_step = float(state.reset_invariant_violations)
         reset_max_peg_qacc = float(
-            state.data.qacc[
-                :, state.peg_qvel_adr : state.peg_qvel_adr + 6
-            ].abs().amax()
+            state.data.qacc[:, state.peg_qvel_adr : state.peg_qvel_adr + 6].abs().amax()
         )
         actions = torch.zeros((num_envs, 6), device=environment.device)
         terminated_any = False
         truncated_any = False
         reported_reset_rejections = 0.0
         for _ in range(steps):
-            observations, rewards, terminated, truncated, extras = environment.step(actions)
+            observations, rewards, terminated, truncated, extras = environment.step(
+                actions
+            )
             assert all(torch.isfinite(value).all() for value in observations.values())
             assert bool(torch.isfinite(rewards).all())
             terminated_any |= bool(terminated.any())
             truncated_any |= bool(truncated.any())
             reported_reset_rejections += float(
-                extras["forcebench_diagnostic_metrics"][
-                    "reset_invariant_violations"
-                ]
+                extras["forcebench_diagnostic_metrics"]["reset_invariant_violations"]
             )
 
         def success_at_root_fraction(
@@ -126,9 +121,9 @@ def gpu_smoke(
             state.data.qpos[:, state.peg_qpos_adr : state.peg_qpos_adr + 3] = (
                 peg_position
             )
-            state.data.qpos[
-                :, state.peg_qpos_adr + 3 : state.peg_qpos_adr + 7
-            ] = state.data.xquat[:, state.socket_body_id]
+            state.data.qpos[:, state.peg_qpos_adr + 3 : state.peg_qpos_adr + 7] = (
+                state.data.xquat[:, state.socket_body_id]
+            )
             state.data.qvel[:, state.peg_qvel_adr : state.peg_qvel_adr + 6] = 0.0
             environment.sim.forward()
             return bool(state.success(threshold_fraction).all())

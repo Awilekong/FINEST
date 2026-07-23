@@ -69,8 +69,8 @@ policy/checkpoint/task/episode/seed/result/camera，episode 与 `video_manifest.
 分辨率、大小和 SHA-256。支持保存全部、仅失败、仅成功或每 N 个 episode，并可保存动作执行后的
 terminal frame。resume 会验证已提交视频并清理未提交 episode 的残留制品。
 
-当前所有注册任务都有动作合同；ACT 只声明支持三个单臂任务，在双臂任务上会于 rollout 前明确
-拒绝。
+当前四类 RL 任务都有同一个目录提供的动作合同；ACT 可按 adapter 声明其支持的单臂任务，
+在非声明任务或双臂 benchmark 上会于 rollout 前明确拒绝。
 
 ## 命令与配置
 
@@ -122,7 +122,7 @@ checkpoint 期望的环境 identity，eval 在 rollout 前验证二者哈希完�
 
 ```bash
 bash eval_policy.sh \
-  --task-id charger_insertion_single \
+  --task-id charger_insert \
   --environment-config-path task_config/charger_insert/sb3/default/environment.yaml
 ```
 

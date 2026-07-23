@@ -5,7 +5,6 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Sequence
 
-import hydra
 from omegaconf import DictConfig, OmegaConf
 
 os.environ.setdefault("MUJOCO_GL", "egl")
@@ -24,9 +23,10 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import VecNormalize
 
+from envs.rl.common.manifest import validate_run_manifest
 from envs.rl.sb3.config import resolved_config, structure_single_arm_config
-from envs.rl.sb3.policies import checkpoint_custom_objects
 from envs.rl.sb3.train import make_vec_env
+from envs.tasks import BackendId
 
 
 _FORCE_COLORS = ((230, 75, 75), (70, 190, 95), (85, 145, 245))
@@ -66,7 +66,9 @@ class PolicyVideoOverlay:
     def _make_panel(self) -> np.ndarray:
         image = Image.new("RGB", (self._panel_width, self._panel_height), (18, 18, 18))
         draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 0, self._panel_width - 1, self._panel_height - 1), outline=(90, 90, 90))
+        draw.rectangle(
+            (0, 0, self._panel_width - 1, self._panel_height - 1), outline=(90, 90, 90)
+        )
         split = self._panel_height // 2
         draw.line((0, split, self._panel_width, split), fill=(90, 90, 90))
         draw.text((6, 4), "actor force (normalized)", fill=(225, 225, 225))
@@ -74,7 +76,9 @@ class PolicyVideoOverlay:
         for index, (label, color) in enumerate(zip(("Fx", "Fy", "Fz"), _FORCE_COLORS)):
             draw.text((self._panel_width - 68 + index * 22, 4), label, fill=color)
         for index, (label, color) in enumerate(zip(("Tx", "Ty", "Tz"), _TORQUE_COLORS)):
-            draw.text((self._panel_width - 68 + index * 22, split + 4), label, fill=color)
+            draw.text(
+                (self._panel_width - 68 + index * 22, split + 4), label, fill=color
+            )
         draw.ellipse((6, 20, 12, 26), fill=_TRUE_SOCKET_COLOR[:3])
         draw.text((15, 18), "true", fill=_TRUE_SOCKET_COLOR[:3])
         draw.ellipse((48, 20, 54, 26), fill=_OBSERVED_SOCKET_COLOR[:3])
@@ -104,7 +108,9 @@ class PolicyVideoOverlay:
         sample_xs = np.linspace(plot_left, plot_right, values.shape[0])
         for index, color in enumerate(colors):
             normalized = np.clip(values[:, index], -self._clip_obs, self._clip_obs)
-            sample_ys = bottom - (normalized + self._clip_obs) / (2.0 * self._clip_obs) * (bottom - top)
+            sample_ys = bottom - (normalized + self._clip_obs) / (
+                2.0 * self._clip_obs
+            ) * (bottom - top)
             ys = np.rint(np.interp(xs, sample_xs, sample_ys)).astype(np.int32)
             ys = np.clip(ys, top, bottom)
             frame[ys, xs] = color
@@ -179,9 +185,16 @@ def _load_params(run_dir: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         source = OmegaConf.create(yaml.safe_load(f) or {})
     try:
-        return resolved_config(structure_single_arm_config("train", source))
+        params = resolved_config(structure_single_arm_config("train", source))
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError(f"{path} is not in the current Hydra format") from exc
+    validate_run_manifest(
+        run_dir,
+        params,
+        backend=BackendId.CPU_SB3,
+        strict_config=True,
+    )
+    return params
 
 
 def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
@@ -268,7 +281,9 @@ def _metric_row(
     info: dict[str, Any],
     action: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    action_values = np.asarray(action).reshape(-1) if action is not None else np.asarray([])
+    action_values = (
+        np.asarray(action).reshape(-1) if action is not None else np.asarray([])
+    )
     row = {
         "policy": policy,
         "episode": episode,
@@ -292,9 +307,15 @@ def _metric_row(
         "peg_angvel_norm": float(info.get("peg_angvel_norm", np.nan)),
         "peg_qacc_max": float(info.get("peg_qacc_max", np.nan)),
         "pinch_to_grasp_dist": float(info.get("pinch_to_grasp_dist", np.nan)),
-        "finger_peg_max_penetration": float(info.get("finger_peg_max_penetration", np.nan)),
-        "hand_socket_max_penetration": float(info.get("hand_socket_max_penetration", np.nan)),
-        "peg_socket_max_penetration": float(info.get("peg_socket_max_penetration", np.nan)),
+        "finger_peg_max_penetration": float(
+            info.get("finger_peg_max_penetration", np.nan)
+        ),
+        "hand_socket_max_penetration": float(
+            info.get("hand_socket_max_penetration", np.nan)
+        ),
+        "peg_socket_max_penetration": float(
+            info.get("peg_socket_max_penetration", np.nan)
+        ),
         "contact_count": int(info.get("contact_count", 0)),
         "arm_tau_norm": float(info.get("arm_tau_norm", np.nan)),
         "arm_tau_max_abs": float(info.get("arm_tau_max_abs", np.nan)),
@@ -458,9 +479,14 @@ def _plot_reward_curve(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 def _plot_yaw_diagnostics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
     selected = [row for row in rows if row["policy"] == "trained"]
-    if not selected or not np.isfinite(
-        np.asarray([row["signed_yaw_error_deg"] for row in selected], dtype=np.float64)
-    ).any():
+    if (
+        not selected
+        or not np.isfinite(
+            np.asarray(
+                [row["signed_yaw_error_deg"] for row in selected], dtype=np.float64
+            )
+        ).any()
+    ):
         return
 
     x = np.arange(len(selected))
@@ -499,20 +525,17 @@ def _plot_yaw_diagnostics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def _load_model(run_dir: Path, params: dict[str, Any], env, device: str):
-    custom_objects = checkpoint_custom_objects(params["policy"])
     if bool(params["policy"]["recurrent"]["enabled"]):
         recurrent_ppo = _import_recurrent_ppo()
         return recurrent_ppo.load(
             run_dir / "model.zip",
             env=env,
             device=device,
-            custom_objects=custom_objects,
         )
     return PPO.load(
         run_dir / "model.zip",
         env=env,
         device=device,
-        custom_objects=custom_objects,
     )
 
 
@@ -560,14 +583,18 @@ def _rollout_trained(
                 int(raw_env._model.vis.global_.offwidth),
                 3,
             ),
-            clip_obs=float(getattr(vec, "clip_obs", params["normalization"]["clip_obs"])),
+            clip_obs=float(
+                getattr(vec, "clip_obs", params["normalization"]["clip_obs"])
+            ),
             fps=int(raw_env.metadata.get("render_fps", 50)),
         )
         if overlay_enabled
         else None
     )
     rows: list[dict[str, Any]] = []
-    writers = _open_writers(output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
+    writers = _open_writers(
+        output_dir, "trained", cameras, fps=int(raw_env.metadata.get("render_fps", 30))
+    )
     try:
         for episode in range(episodes):
             obs = _reset_seeded_episode(vec, seed, episode)
@@ -587,7 +614,9 @@ def _rollout_trained(
                 if overlay is not None:
                     overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
                 markers = _socket_markers(raw_env) if overlay is not None else None
-                for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
+                for camera, frame in _render_frames(
+                    raw_env, cameras, markers=markers
+                ).items():
                     if overlay is not None:
                         frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
@@ -655,7 +684,9 @@ def _rollout_random(
         else None
     )
     rows: list[dict[str, Any]] = []
-    writers = _open_writers(output_dir, "random", cameras, fps=int(raw_env.metadata.get("render_fps", 30)))
+    writers = _open_writers(
+        output_dir, "random", cameras, fps=int(raw_env.metadata.get("render_fps", 30))
+    )
     try:
         for episode in range(episodes):
             obs = _reset_seeded_episode(vec, seed, episode)
@@ -668,7 +699,9 @@ def _rollout_random(
                 if overlay is not None:
                     overlay.append_wrench(_extract_policy_wrench(obs, raw_env))
                 markers = _socket_markers(raw_env) if overlay is not None else None
-                for camera, frame in _render_frames(raw_env, cameras, markers=markers).items():
+                for camera, frame in _render_frames(
+                    raw_env, cameras, markers=markers
+                ).items():
                     if overlay is not None:
                         frame = overlay.apply(frame)
                     writers[camera].append_data(frame)
@@ -755,16 +788,3 @@ def evaluate_from_config(cfg: DictConfig) -> Path:
         device=str(options.device),
         overlay_enabled=bool(options.overlay_enabled),
     )
-
-
-@hydra.main(
-    version_base="1.3",
-    config_path="../../../task_config/single_arm_insert/sb3/default",
-    config_name="eval",
-)
-def main(cfg: DictConfig) -> None:
-    evaluate_from_config(structure_single_arm_config("eval", cfg))
-
-
-if __name__ == "__main__":
-    main()

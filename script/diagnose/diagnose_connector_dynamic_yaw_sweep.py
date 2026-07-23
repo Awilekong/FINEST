@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.console import console  # noqa: E402
-from envs.registry import CONFIG_MAPPING  # noqa: E402
 from envs.rl.sb3.config import compose_single_arm_config  # noqa: E402
+from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
 DEFAULT_ASSET_ID = "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
@@ -100,7 +100,13 @@ def _environment_options(yaw_deg: float) -> tuple[dict[str, Any], dict[str, Any]
     policy = OmegaConf.to_container(cfg.policy, resolve=True)
 
     reset = environment["randomization"]["reset"]
-    for name in ("table_height", "socket_position", "socket_yaw", "hand_position", "held_peg_position"):
+    for name in (
+        "table_height",
+        "socket_position",
+        "socket_yaw",
+        "hand_position",
+        "held_peg_position",
+    ):
         reset[name]["enabled"] = False
     reset["hand_yaw"] = {
         "enabled": True,
@@ -114,7 +120,8 @@ def _environment_options(yaw_deg: float) -> tuple[dict[str, Any], dict[str, Any]
 
 def _make_environment(asset_id: str, yaw_deg: float, seed: int):
     environment, policy = _environment_options(yaw_deg)
-    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    return create_cpu_environment(
+        resolve_task("connector_insert", asset_id, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode=None,
         image_obs=False,
@@ -183,8 +190,12 @@ def run_yaw_case(
         socket_yaw = _body_yaw(environment, environment._socket_body_id)
         target_yaw = socket_yaw + np.deg2rad(float(yaw_deg))
         socket_bottom = environment._data.site_xpos[environment.socket_site_id].copy()
-        socket_entry = environment._data.site_xpos[environment.socket_entry_site_id].copy()
-        final_target = socket_bottom + socket_rotation.apply(environment._rl_peg_grasp_local)
+        socket_entry = environment._data.site_xpos[
+            environment.socket_entry_site_id
+        ].copy()
+        final_target = socket_bottom + socket_rotation.apply(
+            environment._rl_peg_grasp_local
+        )
         final_target[2] += float(final_z_offset_m)
         approach_target = final_target.copy()
         approach_target[2] += float(approach_clearance_m)
@@ -215,7 +226,9 @@ def run_yaw_case(
                     "tip_xy_m": float(info["tip_to_socket_xy"]),
                     "root_z_m": float(info["root_to_socket_z"]),
                     "signed_yaw_error_deg": float(info["signed_yaw_error_deg"]),
-                    "peg_socket_penetration_m": float(info["peg_socket_max_penetration"]),
+                    "peg_socket_penetration_m": float(
+                        info["peg_socket_max_penetration"]
+                    ),
                     "peg_qacc_max": float(info["peg_qacc_max"]),
                     "pinch_to_grasp_m": float(info["pinch_to_grasp_dist"]),
                     "reward_xy": float(info["reward_xy"]),
@@ -285,7 +298,9 @@ def _plot(rows: list[dict[str, Any]], output_path: Path) -> None:
     axes[1].grid(alpha=0.25)
     axes[1].legend(loc="best")
 
-    axes[2].plot(yaw, penetration_mm, marker="o", color="#d95f02", label="penetration (mm)")
+    axes[2].plot(
+        yaw, penetration_mm, marker="o", color="#d95f02", label="penetration (mm)"
+    )
     axes[2].set_ylabel("Max penetration (mm)")
     axes[2].set_xlabel("Fixed yaw offset (deg)")
     axes[2].grid(alpha=0.25)
@@ -329,7 +344,9 @@ def _write_summary(rows: list[dict[str, Any]], output_path: Path) -> None:
 def main() -> None:
     args = parse_args()
     yaw_degrees = tuple(args.yaw_deg) if args.yaw_deg else DEFAULT_YAW_DEGREES
-    output_dir = args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
+    output_dir = (
+        args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     common = (
@@ -343,7 +360,9 @@ def main() -> None:
         args.max_action,
     )
     rows = []
-    with ProcessPoolExecutor(max_workers=max(1, min(args.jobs, len(yaw_degrees)))) as executor:
+    with ProcessPoolExecutor(
+        max_workers=max(1, min(args.jobs, len(yaw_degrees)))
+    ) as executor:
         futures = {
             executor.submit(
                 run_yaw_case,

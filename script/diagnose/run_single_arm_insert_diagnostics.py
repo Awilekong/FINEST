@@ -18,9 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 
 from benchmark.console import console
-from envs import bimanual_assembly as assembly_env
-from envs.registry import CONFIG_MAPPING
+from envs.tasks.insertion import cpu_contract as assembly_env
 from envs.rl.sb3.config import structure_single_arm_config
+from envs.tasks import BackendId, create_cpu_environment, resolve_task
 
 
 METRIC_KEYS = (
@@ -133,7 +133,8 @@ def _git_commit() -> str:
 
 
 def _make_env(config: dict[str, Any], seed: int):
-    return CONFIG_MAPPING["bimanual_assembly_single"]().get_environment(
+    return create_cpu_environment(
+        resolve_task("regular_insert", None, BackendId.CPU_SB3),
         policy_mode=True,
         render_mode="rgb_array",
         seed=seed,
@@ -184,14 +185,18 @@ def _scripted_insert_action(env, step: int, steps: int) -> np.ndarray:
     return action
 
 
-def _action_for_policy(env, policy: str, step: int, steps: int, rng: np.random.RandomState) -> np.ndarray:
+def _action_for_policy(
+    env, policy: str, step: int, steps: int, rng: np.random.RandomState
+) -> np.ndarray:
     if policy == "zero":
         return np.zeros(env.action_space.shape, dtype=np.float32)
     if policy == "random":
         return rng.uniform(-1.0, 1.0, size=env.action_space.shape).astype(np.float32)
     if policy == "scripted":
         return _scripted_insert_action(env, step, steps)
-    raise ValueError(f"Unsupported policy={policy!r}; expected zero, random, or scripted.")
+    raise ValueError(
+        f"Unsupported policy={policy!r}; expected zero, random, or scripted."
+    )
 
 
 def _config_id(phase: str, index: int, config: dict[str, Any]) -> str:
@@ -241,10 +246,14 @@ def _phase_a_configs() -> list[dict[str, Any]]:
     ]
 
 
-def _select_top_configs(summary_rows: list[dict[str, Any]], count: int = 2) -> list[dict[str, Any]]:
+def _select_top_configs(
+    summary_rows: list[dict[str, Any]], count: int = 2
+) -> list[dict[str, Any]]:
     accepted = [row for row in summary_rows if not row.get("reject_reason")]
     candidates = accepted or summary_rows
-    ordered = sorted(candidates, key=lambda row: float(row.get("score", "-inf")), reverse=True)
+    ordered = sorted(
+        candidates, key=lambda row: float(row.get("score", "-inf")), reverse=True
+    )
     configs = []
     seen = set()
     for row in ordered:
@@ -400,7 +409,9 @@ def _run_rollouts_for_config(
                 for policy_index, policy in enumerate(policies):
                     env.reset(seed=seed + episode)
                     if policy_index > 0:
-                        rng = np.random.RandomState(seed + 1000 * policy_index + episode)
+                        rng = np.random.RandomState(
+                            seed + 1000 * policy_index + episode
+                        )
                     for step in range(steps):
                         action = _action_for_policy(env, policy, step, steps, rng)
                         _, reward, terminated, truncated, info = env.step(action)
@@ -424,7 +435,9 @@ def _run_rollouts_for_config(
     return rows
 
 
-def _write_csv(path: Path, fieldnames: Sequence[str], rows: Sequence[dict[str, Any]]) -> None:
+def _write_csv(
+    path: Path, fieldnames: Sequence[str], rows: Sequence[dict[str, Any]]
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -486,7 +499,11 @@ def _reject_reason(summary: dict[str, Any], baseline_wall_time: float) -> str:
         return "grasp_slip"
     if float(summary["hand_socket_max_penetration_p95"]) > 0.002:
         return "hand_socket_penetration"
-    wall_limit = baseline_wall_time * 3.0 if np.isfinite(baseline_wall_time) and baseline_wall_time > 0 else 0.2
+    wall_limit = (
+        baseline_wall_time * 3.0
+        if np.isfinite(baseline_wall_time) and baseline_wall_time > 0
+        else 0.2
+    )
     if float(summary["step_wall_time_p95"]) > max(0.2, wall_limit):
         return "slow_contact"
     return ""
@@ -530,16 +547,30 @@ def summarize_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             "success_step_count": int(np.sum(_float_array(config_rows, "succeed"))),
             "keypoint_dist_min": _minimum(config_rows, "keypoint_dist"),
             "root_to_socket_xy_min": _minimum(config_rows, "root_to_socket_xy"),
-            "root_to_socket_z_abs_min": _minimum(config_rows, "root_to_socket_z", absolute=True),
-            "pinch_to_grasp_dist_p95": _percentile(config_rows, "pinch_to_grasp_dist", 95.0),
-            "finger_peg_max_penetration_p95": _percentile(config_rows, "finger_peg_max_penetration", 95.0),
-            "hand_socket_max_penetration_p95": _percentile(config_rows, "hand_socket_max_penetration", 95.0),
-            "peg_socket_max_penetration_p95": _percentile(config_rows, "peg_socket_max_penetration", 95.0),
+            "root_to_socket_z_abs_min": _minimum(
+                config_rows, "root_to_socket_z", absolute=True
+            ),
+            "pinch_to_grasp_dist_p95": _percentile(
+                config_rows, "pinch_to_grasp_dist", 95.0
+            ),
+            "finger_peg_max_penetration_p95": _percentile(
+                config_rows, "finger_peg_max_penetration", 95.0
+            ),
+            "hand_socket_max_penetration_p95": _percentile(
+                config_rows, "hand_socket_max_penetration", 95.0
+            ),
+            "peg_socket_max_penetration_p95": _percentile(
+                config_rows, "peg_socket_max_penetration", 95.0
+            ),
             "peg_tilt_deg_p95": _percentile(config_rows, "peg_tilt_deg", 95.0),
             "peg_qacc_max_p95": _percentile(config_rows, "peg_qacc_max", 95.0),
-            "arm_tau_saturation_frac_mean": _mean(config_rows, "arm_tau_saturation_frac"),
+            "arm_tau_saturation_frac_mean": _mean(
+                config_rows, "arm_tau_saturation_frac"
+            ),
             "step_wall_time_p95": _percentile(config_rows, "step_wall_time", 95.0),
-            "mujoco_warning_any": any(str(row.get("mujoco_warning", "False")) == "True" for row in config_rows),
+            "mujoco_warning_any": any(
+                str(row.get("mujoco_warning", "False")) == "True" for row in config_rows
+            ),
             "reject_reason": "",
             "score": 0.0,
         }
@@ -571,7 +602,9 @@ def _load_all_raw_rows(output_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _write_manifest(output_dir: Path, args: SimpleNamespace, phases: Sequence[str], started_at: str) -> dict[str, Any]:
+def _write_manifest(
+    output_dir: Path, args: SimpleNamespace, phases: Sequence[str], started_at: str
+) -> dict[str, Any]:
     serializable_args = {
         key: str(value) if isinstance(value, Path) else value
         for key, value in vars(args).items()
@@ -596,7 +629,9 @@ def _format_float(value: Any) -> str:
         return str(value)
 
 
-def _write_process_doc(doc_path: Path, manifest: dict[str, Any], summaries: Sequence[dict[str, Any]]) -> None:
+def _write_process_doc(
+    doc_path: Path, manifest: dict[str, Any], summaries: Sequence[dict[str, Any]]
+) -> None:
     doc_path.parent.mkdir(parents=True, exist_ok=True)
     by_phase: dict[str, list[dict[str, Any]]] = {}
     for row in summaries:
@@ -628,7 +663,9 @@ def _write_process_doc(doc_path: Path, manifest: dict[str, Any], summaries: Sequ
         lines.append("- 还没有完成任何配置。")
 
     for phase in sorted(by_phase):
-        rows = sorted(by_phase[phase], key=lambda row: float(row["score"]), reverse=True)
+        rows = sorted(
+            by_phase[phase], key=lambda row: float(row["score"]), reverse=True
+        )
         lines.extend(
             [
                 "",
@@ -672,7 +709,9 @@ def _write_process_doc(doc_path: Path, manifest: dict[str, Any], summaries: Sequ
     doc_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _write_phase_outputs(output_dir: Path, phase: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _write_phase_outputs(
+    output_dir: Path, phase: str, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     raw_path = output_dir / "raw" / f"phase_{phase}.csv"
     _write_csv(raw_path, RAW_FIELDNAMES, rows)
     all_rows = _load_all_raw_rows(output_dir)
@@ -747,7 +786,12 @@ def _run_phase(
     return rows
 
 
-def _run_phase_e(output_dir: Path, summaries: list[dict[str, Any]], args: SimpleNamespace, deadline: float) -> None:
+def _run_phase_e(
+    output_dir: Path,
+    summaries: list[dict[str, Any]],
+    args: SimpleNamespace,
+    deadline: float,
+) -> None:
     if time.time() >= deadline:
         return
     from envs.rl.sb3.eval import evaluate_checkpoint
@@ -804,7 +848,9 @@ def _run_diagnostics(args: SimpleNamespace) -> Path:
     deadline = time.time() + max(0.001, args.max_hours) * 3600.0
     manifest = _write_manifest(args.output_dir, args, phases, started_at)
 
-    summaries = summarize_rows(_load_all_raw_rows(args.output_dir)) if args.resume else []
+    summaries = (
+        summarize_rows(_load_all_raw_rows(args.output_dir)) if args.resume else []
+    )
     _write_process_doc(doc_path, manifest, summaries)
     for phase in phases:
         if phase == "E":
@@ -827,7 +873,9 @@ def _run_diagnostics(args: SimpleNamespace) -> Path:
                 held_peg_mass=args.environment_config["held_peg_mass"],
                 randomization_config=args.environment_config["randomization"],
                 observation_noise_config=args.environment_config["observation_noise"],
-                tacinsert_observation_config=args.environment_config["tacinsert_observation"],
+                tacinsert_observation_config=args.environment_config[
+                    "tacinsert_observation"
+                ],
                 wrist_wrench_config=args.environment_config["wrist_wrench"],
                 reward_config=args.environment_config["reward"],
             )
@@ -880,7 +928,7 @@ def run_diagnostics(cfg: DictConfig) -> Path:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/single_arm_insert/sb3/default",
+    config_path="../../task_config/regular_insert/sb3/default",
     config_name="eval",
 )
 def main(cfg: DictConfig) -> None:

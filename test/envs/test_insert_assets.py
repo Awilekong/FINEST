@@ -10,14 +10,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs import assets as insert_assets  # noqa: E402
+from envs.tasks import BackendId, resolve_task  # noqa: E402
 
 
-ASSET_ROOT = (
-    ROOT
-    / "assets"
-    / "mujoco"
-    / "insertjoco_assets"
-)
+ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
 
 def test_all_generated_assets_expose_the_runtime_contract() -> None:
@@ -43,13 +39,14 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
 
 def test_specialized_assets_expose_task_and_backend_contracts() -> None:
     expected = {
-        "charger_z_v1": ("charger_insertion_single", 2),
-        "native_z_involute_gear_recess_v1": ("gear_insertion_single", 18),
+        "charger_z_v1": ("charger_insert", 2),
+        "native_z_involute_gear_recess_v1": ("gear_insert", 18),
     }
     for asset_id, (task_id, symmetry_order) in expected.items():
         asset = insert_assets.load_insert_asset(asset_id)
         assert asset.schema_version == "0.4"
-        assert asset.required_task_id == task_id
+        assert asset.family == "specialized_insertion"
+        assert resolve_task(task_id, asset_id, BackendId.CPU_SB3).asset == asset
         assert asset.supported_backends == ("cpu_sb3",)
         assert asset.supported_arm_modes == ("single",)
         assert asset.yaw_symmetry_order == symmetry_order
@@ -68,7 +65,9 @@ def test_specialized_assets_expose_task_and_backend_contracts() -> None:
         except ValueError as error:
             assert "does not support bimanual" in str(error)
         else:
-            raise AssertionError(f"specialized asset accepted bimanual mode: {asset_id}")
+            raise AssertionError(
+                f"specialized asset accepted bimanual mode: {asset_id}"
+            )
 
 
 def test_generated_arena_is_kept_in_the_project_tree() -> None:

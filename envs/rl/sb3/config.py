@@ -3,200 +3,21 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig, OmegaConf
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
-from envs.assets import load_insert_asset
+from envs.rl.common.profile import compose_profile
+from envs.rl.common.schema import CRITIC_STATE_FIELDS, ConfigModel, EnvironmentConfig
+from envs.tasks import BackendId, resolve_task
 
 
 CONFIG_DIR = (
     Path(__file__).resolve().parents[3]
     / "task_config"
-    / "single_arm_insert"
+    / "regular_insert"
     / "sb3"
     / "default"
 )
-
-
-class ConfigModel(BaseModel):
-    """Mutable, strict schema shared by Hydra-facing configuration models."""
-
-    model_config = ConfigDict(extra="forbid", validate_default=True)
-
-
-def _zeros3() -> list[float]:
-    return [0.0, 0.0, 0.0]
-
-
-def _zeros6() -> list[float]:
-    return [0.0] * 6
-
-
-CRITIC_STATE_FIELDS = (
-    "fingertip_pos",
-    "fingertip_pos_rel_fixed",
-    "fingertip_quat",
-    "fingertip_quat_rel_fixed",
-    "ee_linvel",
-    "ee_angvel",
-    "wrist_wrench",
-    "joint_pos",
-    "held_pos",
-    "held_pos_rel_fixed",
-    "held_quat",
-    "fixed_pos",
-    "fixed_quat",
-    "task_prop_gains",
-    "ema_factor",
-    "pos_threshold",
-    "rot_threshold",
-    "held_peg_mass",
-    "socket_mass",
-    "previous_action",
-)
-
-
-class NoiseFieldConfig(ConfigModel):
-    enabled: bool = False
-    episode_bias_std: list[float] = Field(default_factory=_zeros3)
-    step_noise_std: list[float] = Field(default_factory=_zeros3)
-
-
-class ObservationNoiseConfig(ConfigModel):
-    enabled: bool = True
-    socket_position: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
-    fingertip_position: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
-    fingertip_orientation: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
-    linear_velocity: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
-    angular_velocity: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
-    previous_action: NoiseFieldConfig = Field(
-        default_factory=lambda: NoiseFieldConfig(
-            episode_bias_std=[0.0] * 6,
-            step_noise_std=[0.0] * 6,
-        )
-    )
-    wrist_wrench: NoiseFieldConfig = Field(
-        default_factory=lambda: NoiseFieldConfig(
-            enabled=True,
-            episode_bias_std=_zeros6(),
-            step_noise_std=[0.1, 0.1, 0.1, 0.01, 0.01, 0.01],
-        )
-    )
-
-
-class WristWrenchConfig(ConfigModel):
-    actor_observation_enabled: bool = True
-    critic_state_enabled: bool = True
-    tare_enabled: bool = True
-    ema_alpha: float = 0.25
-
-
-class TacInsertObservationConfig(ConfigModel):
-    relative_quaternion_enabled: bool = False
-
-
-class ForceLimitRewardConfig(ConfigModel):
-    enabled: bool = True
-    threshold_n: float = 30.0
-    excess_squared_scale: float = 0.01
-
-
-class YawAlignmentRewardConfig(ConfigModel):
-    enabled: bool = False
-    mode: str = "gaussian_local"
-    scale: float = 0.5
-    sigma_deg: float = 10.0
-    xy_gate_sigma_m: float = 0.005
-    coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
-    z_gate_enabled: bool = False
-    z_gate_threshold_deg: float = 5.0
-    milestone_gate_enabled: bool = False
-    milestone_threshold_deg: float = 3.0
-    axial_gate_start_m: float = 0.002
-    axial_gate_full_depth_m: float = 0.004
-
-
-class TacInsertRewardConfig(ConfigModel):
-    enabled: bool = True
-    xy_dist_coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
-    xy_dist_scale: float = 2.0
-    z_dist_coef: list[float] = Field(default_factory=lambda: [20.0, 4.0])
-    z_dist_scale: float = 2.5
-    z_gate_sharpness: float = 100.0
-    action_penalty_scale: float = 0.3
-    action_gradient_penalty_scale: float = 0.6
-    engage_half_fraction: float = 0.55
-    engage_fraction: float = 0.90
-    success_fraction: float = 0.04
-    milestone_xy_threshold_m: float = 0.0025
-    engage_half_scale: float = 1.0
-    engage_scale: float = 1.0
-    success_scale: float = 1.0
-    force_limit: ForceLimitRewardConfig = Field(default_factory=ForceLimitRewardConfig)
-    yaw_alignment: YawAlignmentRewardConfig = Field(default_factory=YawAlignmentRewardConfig)
-
-
-class RewardConfig(ConfigModel):
-    tacinsert: TacInsertRewardConfig = Field(default_factory=TacInsertRewardConfig)
-
-
-class UniformRangeConfig(ConfigModel):
-    enabled: bool = True
-    low: list[float] = Field(default_factory=_zeros3)
-    high: list[float] = Field(default_factory=_zeros3)
-
-
-class ScalarRangeConfig(ConfigModel):
-    enabled: bool = True
-    low: float = 0.0
-    high: float = 0.0
-
-
-class ResetRandomizationConfig(ConfigModel):
-    table_height: ScalarRangeConfig = Field(default_factory=ScalarRangeConfig)
-    socket_position: UniformRangeConfig = Field(default_factory=UniformRangeConfig)
-    socket_yaw: ScalarRangeConfig = Field(default_factory=ScalarRangeConfig)
-    hand_position: UniformRangeConfig = Field(default_factory=UniformRangeConfig)
-    hand_yaw: ScalarRangeConfig = Field(default_factory=ScalarRangeConfig)
-    held_peg_position: UniformRangeConfig = Field(default_factory=UniformRangeConfig)
-
-
-class VisualRandomizationConfig(ConfigModel):
-    enabled: bool = False
-
-
-class DynamicsRandomizationConfig(ConfigModel):
-    enabled: bool = False
-    mass_scale_range: list[float] = Field(default_factory=lambda: [0.75, 1.25])
-
-
-class RandomizationConfig(ConfigModel):
-    reset: ResetRandomizationConfig = Field(default_factory=ResetRandomizationConfig)
-    visual: VisualRandomizationConfig = Field(default_factory=VisualRandomizationConfig)
-    dynamics: DynamicsRandomizationConfig = Field(default_factory=DynamicsRandomizationConfig)
-
-
-class EnvironmentConfig(ConfigModel):
-    task_id: str = "bimanual_assembly_single"
-    asset_id: str | None = None
-    cameras: list[str] = Field(default_factory=lambda: ["front"])
-    controller_mode: str = "mujoco_opspace"
-    controller_preset: str = "current"
-    gripper_hold_width: float = 0.0
-    gripper_stiffness: float = 7500.0
-    gripper_damping: float = 173.0
-    gripper_force_limit: float = 40.0
-    physics_profile: str = "current"
-    safety_profile: str = "current"
-    held_peg_mass: float | None = None
-    randomization: RandomizationConfig = Field(default_factory=RandomizationConfig)
-    observation_noise: ObservationNoiseConfig = Field(default_factory=ObservationNoiseConfig)
-    wrist_wrench: WristWrenchConfig = Field(default_factory=WristWrenchConfig)
-    tacinsert_observation: TacInsertObservationConfig = Field(
-        default_factory=TacInsertObservationConfig
-    )
-    reward: RewardConfig = Field(default_factory=RewardConfig)
 
 
 class ExperimentConfig(ConfigModel):
@@ -240,7 +61,9 @@ class AlgorithmConfig(ConfigModel):
     vf_coef: float = 1.0
     max_grad_norm: float = 1.0
     target_kl: float | None = None
-    lr_schedule: LearningRateScheduleConfig = Field(default_factory=LearningRateScheduleConfig)
+    lr_schedule: LearningRateScheduleConfig = Field(
+        default_factory=LearningRateScheduleConfig
+    )
 
 
 class RecurrentPolicyConfig(ConfigModel):
@@ -252,7 +75,9 @@ class RecurrentPolicyConfig(ConfigModel):
 
 class AsymmetricPolicyConfig(ConfigModel):
     enabled: bool = True
-    critic_state_order: list[str] = Field(default_factory=lambda: list(CRITIC_STATE_FIELDS))
+    critic_state_order: list[str] = Field(
+        default_factory=lambda: list(CRITIC_STATE_FIELDS)
+    )
 
 
 class PolicyConfig(ConfigModel):
@@ -346,8 +171,12 @@ class SweepOptions(ConfigModel):
     steps: int = 100
     seeds: list[int] = Field(default_factory=lambda: [0])
     policies: list[str] = Field(default_factory=lambda: ["zero", "scripted"])
-    controller_modes: list[str] = Field(default_factory=lambda: ["mujoco_opspace", "isaaclab_jt"])
-    controller_presets: list[str] = Field(default_factory=lambda: ["current", "isaaclab_default"])
+    controller_modes: list[str] = Field(
+        default_factory=lambda: ["mujoco_opspace", "isaaclab_jt"]
+    )
+    controller_presets: list[str] = Field(
+        default_factory=lambda: ["current", "isaaclab_default"]
+    )
     gripper_hold_widths: list[float] = Field(default_factory=lambda: [0.0, 0.006])
     cameras: list[str] = Field(default_factory=lambda: ["front"])
 
@@ -393,11 +222,16 @@ _SCHEMAS = {
 }
 
 
-def compose_single_arm_config(config_name: str, overrides: list[str] | None = None) -> DictConfig:
+def compose_single_arm_config(
+    config_name: str, overrides: list[str] | None = None
+) -> DictConfig:
     if config_name not in _SCHEMAS:
         raise ValueError(f"Unknown single-arm config: {config_name}")
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        yaml_cfg = compose(config_name=config_name, overrides=overrides or [])
+    _, yaml_cfg = compose_profile(
+        CONFIG_DIR / f"{config_name}.yaml",
+        overrides=overrides or (),
+        expected_mode=config_name,
+    )
     return structure_single_arm_config(config_name, yaml_cfg)
 
 
@@ -440,33 +274,11 @@ def _validate_vector(name: str, values: list[float], size: int) -> None:
 
 
 def _validate_environment(cfg: DictConfig) -> None:
-    task_assets = {
-        "charger_insertion_single": "charger_z_v1",
-        "gear_insertion_single": "native_z_involute_gear_recess_v1",
-    }
-    valid_task_ids = {"bimanual_assembly_single", *task_assets}
     task_id = str(cfg.task_id)
-    if task_id not in valid_task_ids:
-        valid = ", ".join(sorted(valid_task_ids))
-        raise ValueError(f"environment.task_id must be one of: {valid}")
     asset_id = cfg.asset_id
-    required_asset_id = task_assets.get(task_id)
-    if required_asset_id is not None and asset_id != required_asset_id:
-        raise ValueError(
-            f"environment.task_id={task_id!r} requires "
-            f"asset_id={required_asset_id!r}"
-        )
-    if asset_id is not None:
-        asset = load_insert_asset(str(asset_id))
-        if not asset.supports_backend("cpu_sb3"):
-            raise ValueError(
-                f"environment.asset_id={asset.asset_id!r} does not support CPU/SB3"
-            )
-        if asset.required_task_id and asset.required_task_id != task_id:
-            raise ValueError(
-                f"environment.asset_id={asset.asset_id!r} requires "
-                f"task_id={asset.required_task_id!r}"
-            )
+    resolve_task(
+        task_id, None if asset_id is None else str(asset_id), BackendId.CPU_SB3
+    )
     fields = {
         "socket_position": 3,
         "fingertip_position": 3,
@@ -486,7 +298,9 @@ def _validate_environment(cfg: DictConfig) -> None:
     for name in ("xy_dist_coef", "z_dist_coef"):
         values = reward[name]
         if len(values) != 2 or any(float(value) <= 0.0 for value in values):
-            raise ValueError(f"reward.tacinsert.{name} must contain two positive values")
+            raise ValueError(
+                f"reward.tacinsert.{name} must contain two positive values"
+            )
     non_negative_reward_fields = (
         "xy_dist_scale",
         "z_dist_scale",
@@ -504,9 +318,13 @@ def _validate_environment(cfg: DictConfig) -> None:
         if not 0.0 <= float(reward[name]) <= 1.0:
             raise ValueError(f"reward.tacinsert.{name} must be in [0, 1]")
     if float(reward.force_limit.threshold_n) < 0.0:
-        raise ValueError("reward.tacinsert.force_limit.threshold_n must be non-negative")
+        raise ValueError(
+            "reward.tacinsert.force_limit.threshold_n must be non-negative"
+        )
     if float(reward.force_limit.excess_squared_scale) < 0.0:
-        raise ValueError("reward.tacinsert.force_limit.excess_squared_scale must be non-negative")
+        raise ValueError(
+            "reward.tacinsert.force_limit.excess_squared_scale must be non-negative"
+        )
     if float(reward.yaw_alignment.scale) < 0.0:
         raise ValueError("reward.tacinsert.yaw_alignment.scale must be non-negative")
     yaw_modes = {
@@ -524,7 +342,9 @@ def _validate_environment(cfg: DictConfig) -> None:
             raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
     yaw_coef = reward.yaw_alignment.coef
     if len(yaw_coef) != 2 or any(float(value) <= 0.0 for value in yaw_coef):
-        raise ValueError("reward.tacinsert.yaw_alignment.coef must contain two positive values")
+        raise ValueError(
+            "reward.tacinsert.yaw_alignment.coef must contain two positive values"
+        )
     for name in ("z_gate_threshold_deg", "milestone_threshold_deg"):
         if float(reward.yaw_alignment[name]) <= 0.0:
             raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
@@ -539,7 +359,9 @@ def _validate_environment(cfg: DictConfig) -> None:
         )
     mass_range = cfg.randomization.dynamics.mass_scale_range
     if len(mass_range) != 2 or mass_range[0] <= 0 or mass_range[0] > mass_range[1]:
-        raise ValueError("dynamics.mass_scale_range must be two positive ordered values")
+        raise ValueError(
+            "dynamics.mass_scale_range must be two positive ordered values"
+        )
     reset = cfg.randomization.reset
     for name in ("table_height", "socket_yaw", "hand_yaw"):
         value = reset[name]
@@ -564,11 +386,18 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
         rollout_size = int(cfg.training.num_envs) * int(cfg.algorithm.n_steps)
         if rollout_size <= 0 or rollout_size % int(cfg.algorithm.batch_size) != 0:
             raise ValueError("algorithm.batch_size must divide num_envs * n_steps")
-        if cfg.training.total_timesteps <= 0 or cfg.training.total_timesteps > cfg.training.max_total_timesteps:
-            raise ValueError("training.total_timesteps must be positive and not exceed max_total_timesteps")
+        if (
+            cfg.training.total_timesteps <= 0
+            or cfg.training.total_timesteps > cfg.training.max_total_timesteps
+        ):
+            raise ValueError(
+                "training.total_timesteps must be positive and not exceed max_total_timesteps"
+            )
         lr_schedule = cfg.algorithm.lr_schedule
         if str(lr_schedule.type) not in {"constant", "kl_adaptive"}:
-            raise ValueError("algorithm.lr_schedule.type must be constant or kl_adaptive")
+            raise ValueError(
+                "algorithm.lr_schedule.type must be constant or kl_adaptive"
+            )
         if float(cfg.algorithm.learning_rate) <= 0.0:
             raise ValueError("algorithm.learning_rate must be positive")
         if str(lr_schedule.type) == "kl_adaptive":
@@ -576,15 +405,24 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
                 raise ValueError("algorithm.lr_schedule.kl_threshold must be positive")
             if float(lr_schedule.factor) <= 1.0:
                 raise ValueError("algorithm.lr_schedule.factor must exceed 1")
-            if not 0.0 < float(lr_schedule.min_learning_rate) <= float(
-                cfg.algorithm.learning_rate
-            ) <= float(lr_schedule.max_learning_rate):
+            if (
+                not 0.0
+                < float(lr_schedule.min_learning_rate)
+                <= float(cfg.algorithm.learning_rate)
+                <= float(lr_schedule.max_learning_rate)
+            ):
                 raise ValueError(
                     "algorithm.lr_schedule learning-rate bounds must contain learning_rate"
                 )
-        if cfg.algorithm.target_kl is not None and float(cfg.algorithm.target_kl) <= 0.0:
+        if (
+            cfg.algorithm.target_kl is not None
+            and float(cfg.algorithm.target_kl) <= 0.0
+        ):
             raise ValueError("algorithm.target_kl must be positive or null")
-        if cfg.algorithm.clip_range_vf is not None and float(cfg.algorithm.clip_range_vf) <= 0.0:
+        if (
+            cfg.algorithm.clip_range_vf is not None
+            and float(cfg.algorithm.clip_range_vf) <= 0.0
+        ):
             raise ValueError("algorithm.clip_range_vf must be positive or null")
         if float(cfg.algorithm.ent_coef) < 0.0 or float(cfg.algorithm.vf_coef) < 0.0:
             raise ValueError("algorithm loss coefficients must be non-negative")
@@ -601,20 +439,24 @@ def validate_config(config_name: str, cfg: DictConfig) -> None:
         if int(cfg.policy.recurrent.num_layers) <= 0:
             raise ValueError("policy.recurrent.num_layers must be positive")
         critic_state_order = list(cfg.policy.asymmetric.critic_state_order)
-        if not critic_state_order or len(set(critic_state_order)) != len(critic_state_order):
-            raise ValueError("policy.asymmetric.critic_state_order must be non-empty and unique")
+        if not critic_state_order or len(set(critic_state_order)) != len(
+            critic_state_order
+        ):
+            raise ValueError(
+                "policy.asymmetric.critic_state_order must be non-empty and unique"
+            )
         unknown_fields = sorted(set(critic_state_order) - set(CRITIC_STATE_FIELDS))
         if unknown_fields:
-            raise ValueError(f"policy.asymmetric.critic_state_order contains unknown fields: {unknown_fields}")
+            raise ValueError(
+                f"policy.asymmetric.critic_state_order contains unknown fields: {unknown_fields}"
+            )
         if str(cfg.wandb.mode) not in {"online", "offline", "disabled"}:
             raise ValueError("wandb.mode must be online, offline, or disabled")
         if int(cfg.eval_video.evaluations_per_training) <= 0:
             raise ValueError("eval_video.evaluations_per_training must be positive")
-        if (
-            cfg.eval_video.enabled
-            and int(cfg.eval_video.evaluations_per_training)
-            > int(cfg.training.total_timesteps)
-        ):
+        if cfg.eval_video.enabled and int(
+            cfg.eval_video.evaluations_per_training
+        ) > int(cfg.training.total_timesteps):
             raise ValueError(
                 "eval_video.evaluations_per_training must not exceed total_timesteps"
             )

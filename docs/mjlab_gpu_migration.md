@@ -5,10 +5,10 @@
 CPU 和 GPU 是两套独立训练栈，不在同一个 YAML 中切换后端：
 
 ```text
-task_config/single_arm_insert/sb3/default/          envs/rl/sb3/train.sh
+task_config/regular_insert/sb3/default/          envs/rl/sb3/train.sh
 MuJoCo CPU + SB3                    CPU eval / CPU video
 
-task_config/single_arm_insert/mjlab/default/    envs/rl/mjlab/train.sh
+task_config/regular_insert/mjlab/default/    envs/rl/mjlab/train.sh
 MJLab + MuJoCo Warp + RSL-RL        GPU eval / GPU video
 ```
 
@@ -270,13 +270,14 @@ checkpoint 保存在 `checkpoints/`，WandB 离线数据保存在 `wandb/`，配
 自身维护的 run 内相对别名，与 CPU workflow 一致；不会引用项目外缓存。best checkpoint 使用
 原子文件复制写入 `checkpoints/best_model.pt`，不使用符号链接。
 
-W&B 指标合同带独立版本号。恢复同版本 run 时沿用原 W&B id；从旧版 run 恢复 checkpoint 时
-自动创建新的 W&B run，避免把旧版“成功状态占用比例”和新版“最近 100 个终止 episode 成功率”
-混在同一条曲线中。checkpoint、optimizer 和 VecNormalize 仍按原计划完整恢复。
+W&B 指标合同带独立版本号。恢复当前同版本 run 时沿用原 W&B id，并完整恢复
+checkpoint、optimizer 和 VecNormalize。缺少当前 `run_manifest.json`、配置 fingerprint
+不同、日志合同版本不同或使用旧 checkpoint 布局的 run 会直接拒绝。
 
 ```bash
-python envs/rl/mjlab/train.py \
-  run.resume_checkpoint=/absolute/path/to/model_24.pt
+python -m script.rl.train \
+  --config task_config/regular_insert/mjlab/default/train.yaml \
+  run.resume_checkpoint=/absolute/path/to/current/run/checkpoints/model_24.pt
 ```
 
 恢复前会校验源 run metadata。任务、agent recipe、总环境分配或 GPU 数任一变化都会拒绝。
@@ -302,7 +303,7 @@ git diff --check
 
 测试覆盖 action/actor/critic shape、reset/IK/有限值、timeout terminal observation 与 recurrent
 bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生、严格配置 schema、旧 run
-读取、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
+拒绝、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
 总迭代语义和多卡 torchrunx smoke 的实际运行证据。
 
 多卡 smoke 必须确认 `[0,1]`、总计 256 环境自动派生为 128 env/GPU、

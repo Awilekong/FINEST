@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Sequence
 
-from envs.assets import load_insert_asset
-from envs.registry import CONFIG_MAPPING
+from envs.tasks import BackendId, create_cpu_environment, resolve_task
 
 
 def _as_mapping(value: Any) -> dict[str, Any]:
@@ -58,26 +57,16 @@ def make_single_arm_environment(
     """Construct the simulator without importing the SB3 training stack."""
     environment = _as_mapping(environment_config)
     policy = _as_mapping(policy_config)
-    task_id = str(environment.get("task_id", "bimanual_assembly_single"))
-    if task_id not in CONFIG_MAPPING:
-        valid = ", ".join(sorted(CONFIG_MAPPING))
-        raise ValueError(f"Unknown task_id={task_id!r}; expected one of: {valid}")
+    task_id = str(environment.get("task_id", "regular_insert"))
     asset_id = environment.get("asset_id")
-    if asset_id:
-        asset = load_insert_asset(str(asset_id))
-        if asset.required_task_id and asset.required_task_id != task_id:
-            raise ValueError(
-                f"asset_id={asset.asset_id!r} requires task_id="
-                f"{asset.required_task_id!r}, got {task_id!r}"
-            )
+    resolved_task = resolve_task(task_id, asset_id, BackendId.CPU_SB3)
     asymmetric = _as_mapping(policy.get("asymmetric"))
-    task = CONFIG_MAPPING[task_id]()
-    return task.get_environment(
+    return create_cpu_environment(
+        resolved_task,
         policy_mode=True,
         render_mode=render_mode,
         seed=seed,
         camera_keys=tuple(camera_keys),
-        asset_id=asset_id,
         controller_mode=environment["controller_mode"],
         controller_preset=environment["controller_preset"],
         gripper_hold_width=environment["gripper_hold_width"],

@@ -24,9 +24,7 @@ SINGLE_XML_PATH = _XML_ROOT / "arena_insertjoco_single.xml"
 _ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _GENERATED_ARENA_LAYOUT_VERSION = b"assets/generated/arenas-v1"
 
-PANDA_HOME = np.asarray(
-    (0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64
-)
+PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64)
 GENERATED_PEG_INIT_POS = np.asarray([-0.10, -0.16, 0.94], dtype=np.float64)
 GENERATED_PEG_INIT_QUAT = np.asarray(
     [
@@ -118,22 +116,21 @@ class InsertAsset:
         return str(self.metadata.get("schema_version", ""))
 
     @property
-    def required_task_id(self) -> str | None:
-        value = self.metadata.get("required_task_id")
-        return None if value is None else str(value)
-
-    @property
     def supported_backends(self) -> tuple[str, ...]:
         values = self.metadata.get("supported_backends")
-        return ("cpu_sb3", "mjlab") if values is None else _string_sequence(
-            values, "supported_backends"
+        return (
+            ("cpu_sb3", "mjlab")
+            if values is None
+            else _string_sequence(values, "supported_backends")
         )
 
     @property
     def supported_arm_modes(self) -> tuple[str, ...]:
         values = self.metadata.get("supported_arm_modes")
-        return ("single", "bimanual") if values is None else _string_sequence(
-            values, "supported_arm_modes"
+        return (
+            ("single", "bimanual")
+            if values is None
+            else _string_sequence(values, "supported_arm_modes")
         )
 
     def supports_backend(self, backend: str) -> bool:
@@ -253,8 +250,11 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
         names=names,
     )
     if schema_version == "0.4":
-        if not asset.required_task_id:
-            raise ValueError(f"Specialized asset requires required_task_id: {metadata_path}")
+        if asset.family != "specialized_insertion":
+            raise ValueError(
+                f"Schema 0.4 assets must use family='specialized_insertion': "
+                f"{metadata_path}"
+            )
         if not asset.supports_backend("cpu_sb3"):
             raise ValueError(f"Specialized asset must support cpu_sb3: {metadata_path}")
         for object_name in ("peg", "socket"):
@@ -288,19 +288,19 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
         pregrasp_width = float(calibration["pregrasp_width_m"])
         if not np.isfinite(pregrasp_width) or not 0.0 <= pregrasp_width <= 0.08:
             raise ValueError(
-                f"rl_calibration.pregrasp_width_m must be in [0, 0.08]: "
-                f"{metadata_path}"
+                f"rl_calibration.pregrasp_width_m must be in [0, 0.08]: {metadata_path}"
             )
         for key in ("hand_yaw_offset_rad", "held_gravcomp"):
             if not np.isfinite(float(calibration[key])):
-                raise ValueError(f"rl_calibration.{key} must be finite: {metadata_path}")
+                raise ValueError(
+                    f"rl_calibration.{key} must be finite: {metadata_path}"
+                )
         held_mass = calibration["held_mass_kg"]
         if held_mass is not None and (
             not np.isfinite(float(held_mass)) or float(held_mass) <= 0.0
         ):
             raise ValueError(
-                f"rl_calibration.held_mass_kg must be null or positive: "
-                f"{metadata_path}"
+                f"rl_calibration.held_mass_kg must be null or positive: {metadata_path}"
             )
         if not asset.task_parameters:
             raise ValueError(
@@ -487,9 +487,7 @@ def infer_peg_grip_width(
             return width
     handle_name = asset.names.get("peg_handle_collision_geom") if asset else None
     if handle_name:
-        handle_id = mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_GEOM, str(handle_name)
-        )
+        handle_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, str(handle_name))
         if handle_id >= 0:
             width = geom_xy_width(model, int(handle_id))
             if np.isfinite(width) and width > 0.0:
