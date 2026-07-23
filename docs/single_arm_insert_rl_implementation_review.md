@@ -1,7 +1,7 @@
 # 单臂插孔 RL 集成工作回顾
 
 本文档记录从确定使用 SB3+PPO 方案开始，到当前可评估 checkpoint 为止，我在
-`dexjoco-my` 中围绕单臂 peg-in-hole RL 环境做过的主要工作。
+本仓库中围绕单臂 peg-in-hole RL 环境做过的主要工作。
 
 写这份文档的目的不是写使用说明，而是给你一个可审计的过程回顾：哪些地方改了，
 为什么改，中间遇到什么问题，如何判断问题原因，最后还剩什么风险。
@@ -144,8 +144,8 @@ MuJoCo 版本的迁移原则：
 - 对 held peg 增加 `body_gravcomp=1.0`，对齐 IsaacLab rollout 中 held asset
   禁用重力的行为。
 - 新增测试：
-  - `scripts/test_insertjoco_contract.py`
-  - `scripts/test_single_arm_insert_rl.py`
+  - `test/benchmark/test_insertjoco_contract.py`
+  - `test/envs/test_single_arm_insert_rl.py`
 
 这个阶段的关键设计选择：
 
@@ -171,7 +171,7 @@ MuJoCo 版本的迁移原则：
 
 主要改动：
 
-- 新增 `scripts/train_single_arm_insert_sb3.py`
+- 新增 `envs/rl/sb3/train.py`
   - 使用 SB3 PPO。
   - 支持 `VecNormalize`。
   - 支持 `DummyVecEnv` 和 `SubprocVecEnv`。
@@ -186,13 +186,13 @@ MuJoCo 版本的迁移原则：
   - `batch_size=512`
   - `n_epochs=4`
   - `target_kl=0.008`
-- 新增 `scripts/eval_single_arm_insert_sb3.py`
+- 新增 `envs/rl/sb3/eval.py`
   - 加载训练 checkpoint。
   - 录制 trained policy deterministic video。
   - 录制 random policy video。
   - 输出 `eval_metrics.csv`。
   - 输出 `reward_curve.png`。
-- 新增 `scripts/test_single_arm_insert_sb3.py`。
+- 新增 `test/envs/test_single_arm_insert_sb3.py`。
 - 增加 SB3/SB3-contrib 相关依赖。
 - 将训练日志和 checkpoint 加入 ignore，避免误提交大文件。
 
@@ -465,10 +465,10 @@ MuJoCo 侧采取的做法：
 最新代码 commit 后运行过以下验证：
 
 ```bash
-MUJOCO_GL=egl conda run -n forcejoco python scripts/test_single_arm_insert_rl.py
-MUJOCO_GL=egl conda run -n forcejoco python scripts/test_single_arm_insert_sb3.py
-MUJOCO_GL=egl conda run -n forcejoco python scripts/test_insertjoco_contract.py
-git diff --check -- dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py scripts/test_single_arm_insert_rl.py scripts/test_single_arm_insert_sb3.py scripts/eval_single_arm_insert_sb3.py
+MUJOCO_GL=egl conda run -n forcejoco python test/envs/test_single_arm_insert_rl.py
+MUJOCO_GL=egl conda run -n forcejoco python test/envs/test_single_arm_insert_sb3.py
+MUJOCO_GL=egl conda run -n forcejoco python test/benchmark/test_insertjoco_contract.py
+git diff --check -- envs/bimanual_assembly.py test/envs/test_single_arm_insert_rl.py test/envs/test_single_arm_insert_sb3.py envs/rl/sb3/eval.py
 ```
 
 结果：
@@ -486,7 +486,7 @@ git diff --check -- dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py scri
 评估命令：
 
 ```bash
-MUJOCO_GL=egl conda run -n forcejoco python scripts/eval_single_arm_insert_sb3.py \
+MUJOCO_GL=egl conda run -n forcejoco python envs/rl/sb3/eval.py \
   --run-dir logs/single_arm_insert_sb3/stablegrasp_3m_64env \
   --output-dir logs/single_arm_insert_sb3/stablegrasp_3m_64env/eval_ckpt2499840 \
   --episodes 3 \
@@ -521,55 +521,55 @@ MUJOCO_GL=egl conda run -n forcejoco python scripts/eval_single_arm_insert_sb3.p
 
 核心环境和任务文件：
 
-- `dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py`
-- `dexjoco/dexjoco/tasks/bimanual_assembly/config.py`
-- `dexjoco/dexjoco/tasks/mappings.py`
-- `dexjoco/dexjoco/tasks/policy_wrappers.py`
-- `dexjoco/dexjoco/tasks/state_restorers.py`
-- `dexjoco/dexjoco/sim/envs/__init__.py`
+- `envs/bimanual_assembly.py`
+- `envs/bimanual_assembly_config.py`
+- `envs/registry.py`
+- `envs/utils/policy_wrappers.py`
+- `envs/utils/state_restorers.py`
+- `envs/__init__.py`
 
 MJCF 和资产文件：
 
-- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_single.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_bimanual.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand_left.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand_right.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand_bimanual.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/industreal_round_peg_8mm.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/industreal_tray_insert_round_peg_8mm.xml`
-- `dexjoco/dexjoco/sim/envs/xmls/industreal_tray_insert_round_peg_8mm_fixed.xml`
+- `assets/mujoco/arena_insertjoco_single.xml`
+- `assets/mujoco/arena_insertjoco_bimanual.xml`
+- `assets/mujoco/insertjoco_panda_hand.xml`
+- `assets/mujoco/insertjoco_panda_hand_left.xml`
+- `assets/mujoco/insertjoco_panda_hand_right.xml`
+- `assets/mujoco/insertjoco_panda_hand_bimanual.xml`
+- `assets/mujoco/industreal_round_peg_8mm.xml`
+- `assets/mujoco/industreal_tray_insert_round_peg_8mm.xml`
+- `assets/mujoco/industreal_tray_insert_round_peg_8mm_fixed.xml`
 
 训练、评估和测试文件：
 
-- `scripts/train_single_arm_insert_sb3.py`
-- `scripts/eval_single_arm_insert_sb3.py`
-- `scripts/test_single_arm_insert_rl.py`
-- `scripts/test_single_arm_insert_sb3.py`
-- `scripts/test_insertjoco_contract.py`
+- `envs/rl/sb3/train.py`
+- `envs/rl/sb3/eval.py`
+- `test/envs/test_single_arm_insert_rl.py`
+- `test/envs/test_single_arm_insert_sb3.py`
+- `test/benchmark/test_insertjoco_contract.py`
 
 依赖和配置文件：
 
 - `.gitignore`
-- `environment-dexjoco.yaml`
-- `dexjoco/pyproject.toml`
+- `envs/environment.yml`
+- `pyproject.toml`
 
 ## 8. 工作区状态说明
 
 当前仓库中有很多和本任务无关的 dirty changes，例如：
 
 - `README.md`
-- `dexjoco/dexjoco/sim/controllers/opspace.py`
+- `envs/controllers/opspace.py`
 - 大量已删除的 task/env/xml/teleoperation 文件
 
 我把这些视为用户侧或既有工作区变动，没有回滚，也没有混入本轮 RL 功能提交。
 
 最新代码修复 commit `cec36ae` 只暂存了和最终抓取稳定性修复直接相关的文件：
 
-- `dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py`
-- `scripts/eval_single_arm_insert_sb3.py`
-- `scripts/test_single_arm_insert_rl.py`
-- `scripts/test_single_arm_insert_sb3.py`
+- `envs/bimanual_assembly.py`
+- `envs/rl/sb3/eval.py`
+- `test/envs/test_single_arm_insert_rl.py`
+- `test/envs/test_single_arm_insert_sb3.py`
 
 本文档本身后来单独作为文档 commit 提交。
 

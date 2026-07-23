@@ -1,0 +1,22 @@
+expert:
+  checkpoint: checkpoints/single_arm_insert_rl/model.zip
+  device: cpu
+  deterministic: true
+
+collection:
+  dataset_name: single_arm_insert_act_v3
+  output_dir: data/single_arm_insert_act/raw
+  camera_keys: [front, wrist]
+  target_success_episodes: 300
+  seed_start: 100000
+  max_steps_per_attempt: 500
+  stable_success_steps: 30
+  max_attempts: null
+  resume: true
+  num_workers: 4
+  egl_device_ids: [0, 1]
+  torch_num_threads: 1
+
+storage:
+  video_crf: 18
+  video_profile: high

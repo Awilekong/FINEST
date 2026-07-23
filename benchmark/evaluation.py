@@ -1,0 +1,478 @@
+"""Policy-independent InsertJoco evaluation over the shared WebSocket protocol."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import statistics
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .action_execution import make_action_chunk_executor
+from .common import EventCallback
+from .common import atomic_write_json
+from .common import atomic_write_yaml
+from .common import canonical_hash
+from .common import emit_event
+from .common import jsonable
+from .common import load_yaml
+from .common import repo_path
+from .contract import action_spec_for_task
+from .contract import benchmark_observation
+from .protocol import WebSocketPolicyClient
+from .protocol import action_spec_from_metadata
+from .video_artifacts import EpisodeVideoRecorder
+from .video_artifacts import remove_uncommitted_episode_videos
+from .video_artifacts import validate_completed_videos
+from .video_artifacts import write_video_manifest
+
+
+class StableSuccessCounter:
+    def __init__(self, required_steps: int) -> None:
+        if required_steps <= 0:
+            raise ValueError("required_steps must be positive")
+        self.required_steps = int(required_steps)
+        self.streak = 0
+        self.first_success_step: int | None = None
+        self.stable_success_step: int | None = None
+
+    def update(self, success: bool, step: int) -> None:
+        if success:
+            if self.first_success_step is None:
+                self.first_success_step = int(step)
+            self.streak += 1
+            if self.stable_success_step is None and self.streak >= self.required_steps:
+                self.stable_success_step = int(step)
+        else:
+            self.streak = 0
+
+
+def _wilson(successes: int, count: int) -> list[float]:
+    if count == 0:
+        return [0.0, 0.0]
+    z = 1.959963984540054
+    rate = successes / count
+    denominator = 1.0 + z * z / count
+    center = (rate + z * z / (2.0 * count)) / denominator
+    radius = z * math.sqrt(rate * (1.0 - rate) / count + z * z / (4.0 * count**2))
+    radius /= denominator
+    return [max(0.0, center - radius), min(1.0, center + radius)]
+
+
+def _append_jsonl(path: Path, value: dict[str, Any]) -> None:
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(jsonable(value), sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _load_completed(path: Path, seed_start: int) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    episodes = [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for index, episode in enumerate(episodes):
+        if int(episode["episode_index"]) != index or int(episode["seed"]) != seed_start + index:
+            raise ValueError("Evaluation resume output is not contiguous")
+    return episodes
+
+
+def _recover_step_log(path: Path, completed: list[dict[str, Any]]) -> list[float]:
+    if not path.is_file():
+        if completed:
+            raise ValueError("Evaluation has episode results but no step log")
+        return []
+    retained: list[dict[str, Any]] = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid evaluation step log line {line_number}") from error
+        if int(record["episode_index"]) < len(completed):
+            retained.append(record)
+    expected = sum(int(episode["steps"]) for episode in completed)
+    if len(retained) != expected:
+        raise ValueError("Evaluation committed step log is incomplete")
+    replacement = path.with_name(f".{path.name}.resume-{os.getpid()}")
+    with replacement.open("w", encoding="utf-8") as stream:
+        for record in retained:
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(replacement, path)
+    return [float(record["network_round_trip_ms"]) for record in retained if record["queried"]]
+
+
+def _unwrap_env(env: Any) -> Any:
+    while hasattr(env, "env"):
+        child = getattr(env, "env", None)
+        if child is None:
+            break
+        env = child
+    return env
+
+
+def _resolve_environment(config: dict[str, Any], metadata: dict[str, Any]) -> tuple[str, dict]:
+    benchmark = config["benchmark"]
+    environment = benchmark.get("environment_config")
+    environment_path = benchmark.get("environment_config_path")
+    if environment is not None and environment_path is not None:
+        raise ValueError(
+            "Only one of benchmark.environment_config and "
+            "benchmark.environment_config_path may be set"
+        )
+    if environment_path is not None:
+        loaded = load_yaml(repo_path(environment_path))
+        environment = loaded.get("environment", loaded)
+    if not isinstance(environment, dict):
+        raise ValueError(
+            "The evaluator must own its environment through "
+            "benchmark.environment_config or benchmark.environment_config_path"
+        )
+    task_id = str(benchmark.get("task_id") or environment.get("task_id") or "")
+    if not task_id:
+        raise ValueError("benchmark.task_id is required")
+    environment = dict(environment)
+    environment["task_id"] = task_id
+
+    identity = metadata.get("environment_identity")
+    if not isinstance(identity, dict):
+        raise ValueError("Policy metadata must declare environment_identity")
+    policy_task_id = str(identity.get("task_id") or "")
+    if policy_task_id != task_id:
+        raise ValueError(
+            f"Policy expects environment task {policy_task_id!r}, "
+            f"but evaluation selected {task_id!r}"
+        )
+    environment_hash = canonical_hash(environment)
+    if str(identity.get("environment_sha256") or "") != environment_hash:
+        raise ValueError(
+            "Evaluation environment does not match the policy checkpoint "
+            "environment identity"
+        )
+    advertised_environment = metadata.get("environment_config")
+    if advertised_environment is not None and canonical_hash(
+        advertised_environment
+    ) != canonical_hash(environment):
+        raise ValueError(
+            "Policy environment metadata differs from the evaluator-owned config"
+        )
+    return task_id, environment
+
+
+def _make_environment(
+    task_id: str,
+    environment: dict[str, Any],
+    *,
+    seed: int,
+    camera_keys: tuple[str, ...],
+) -> Any:
+    from envs.registry import CONFIG_MAPPING
+
+    if task_id not in CONFIG_MAPPING:
+        valid = ", ".join(sorted(CONFIG_MAPPING))
+        raise ValueError(f"Unknown task_id={task_id!r}; expected one of: {valid}")
+    task = CONFIG_MAPPING[task_id]()
+    if task_id == "bimanual_assembly":
+        kwargs = dict(environment.get("kwargs", {}))
+        wrapped = task.get_environment(
+            policy_mode=True,
+            render_mode="rgb_array",
+            randomize=bool(environment.get("randomize", False)),
+            seed=seed,
+            camera_keys=camera_keys,
+            **kwargs,
+        )
+        return _unwrap_env(wrapped)
+
+    from envs.rl.sb3.environment import make_single_arm_environment
+
+    policy_config = {"asymmetric": {"enabled": False, "critic_state_order": None}}
+    eval_env = make_single_arm_environment(
+        seed=seed,
+        camera_keys=camera_keys,
+        render_mode="rgb_array",
+        environment_config=environment,
+        policy_config=policy_config,
+        action_ema_enabled=True,
+    )
+    return _unwrap_env(eval_env)
+
+
+def evaluate_policy(
+    config: dict[str, Any],
+    *,
+    event_callback: EventCallback | None = None,
+) -> dict[str, Any]:
+    os.environ.setdefault("MUJOCO_GL", "egl")
+    evaluation = config["evaluation"]
+    output = repo_path(evaluation["output_dir"])
+    resume = bool(evaluation["resume"])
+    has_existing_output = output.exists() and any(output.iterdir())
+    if has_existing_output and not resume:
+        raise FileExistsError(f"Evaluation output is not empty: {output}")
+    output.mkdir(parents=True, exist_ok=True)
+
+    policy_endpoint = config.get("policy_endpoint") or config.get("server")
+    if not isinstance(policy_endpoint, dict):
+        raise ValueError("policy_endpoint is required")
+    client = WebSocketPolicyClient(
+        policy_endpoint["host"],
+        int(policy_endpoint["port"]),
+        connect_timeout_s=float(policy_endpoint["connect_timeout_s"]),
+    )
+    try:
+        metadata = client.metadata
+        task_id, environment = _resolve_environment(config, metadata)
+        if task_id not in metadata["supported_task_ids"]:
+            raise ValueError(f"Policy {metadata['policy_name']!r} does not support {task_id!r}")
+        task_spec = action_spec_for_task(task_id)
+        policy_spec = action_spec_from_metadata(metadata)
+        if policy_spec != task_spec:
+            raise ValueError(
+                f"Policy action spec {policy_spec.spec_id!r} does not match task {task_spec.spec_id!r}"
+            )
+        selected_action_execution = make_action_chunk_executor(
+            evaluation,
+            metadata,
+            task_spec,
+        ).strategy
+        camera_keys = tuple(str(key) for key in config["benchmark"]["camera_keys"])
+        eval_env = _make_environment(
+            task_id,
+            environment,
+            seed=int(evaluation["seed_start"]),
+            camera_keys=camera_keys,
+        )
+    except Exception:
+        client.close()
+        raise
+
+    try:
+        ready_transport = client.ping()
+        emit_event(
+            event_callback,
+            "policy_server_ready",
+            endpoint=client.uri,
+            round_trip_ms=float(ready_transport["round_trip_ms"]),
+            metadata_version=metadata["metadata_version"],
+        )
+    except Exception:
+        client.close()
+        eval_env.close()
+        raise
+
+    seed_start = int(evaluation["seed_start"])
+    episode_path = output / "episodes.jsonl"
+    step_path = output / "steps.jsonl"
+    try:
+        if has_existing_output:
+            original_metadata = json.loads((output / "server_metadata.json").read_text(encoding="utf-8"))
+            if canonical_hash(original_metadata) != canonical_hash(metadata):
+                raise ValueError("Evaluation policy server metadata changed during resume")
+            atomic_write_yaml(output / "resume_config.yaml", config)
+        else:
+            atomic_write_yaml(output / "resolved_config.yaml", config)
+            atomic_write_json(output / "server_metadata.json", metadata)
+        completed = _load_completed(episode_path, seed_start) if resume else []
+        requested = int(evaluation["episodes"])
+        if len(completed) > requested:
+            raise ValueError("Resume output has more episodes than requested")
+        validate_completed_videos(output, completed)
+        write_video_manifest(output, completed)
+        latencies = _recover_step_log(step_path, completed) if resume else []
+        emit_event(
+            event_callback,
+            "evaluation_started",
+            output=output,
+            checkpoint=metadata.get("checkpoint_path", "unknown"),
+            policy_name=metadata["policy_name"],
+            task_id=task_id,
+            episodes=requested,
+            completed=len(completed),
+            resumed=resume,
+        )
+        started = time.time()
+        for episode_index in range(len(completed), requested):
+            seed = seed_start + episode_index
+            remove_uncommitted_episode_videos(output, episode_index)
+            observation, _ = eval_env.reset(seed=seed)
+            client.reset(
+                session_id=f"{metadata['policy_name']}-eval-{seed}",
+                context={"task_id": task_id, "seed": seed},
+            )
+            action_executor = make_action_chunk_executor(
+                evaluation,
+                metadata,
+                task_spec,
+            )
+            video_recorder = EpisodeVideoRecorder(
+                eval_env,
+                output,
+                evaluation,
+                metadata,
+                task_id=task_id,
+                episode_index=episode_index,
+                seed=seed,
+            )
+            success = StableSuccessCounter(int(evaluation["stable_success_steps"]))
+            total_reward = 0.0
+            invalid_physics = False
+            termination_reason = "max_steps"
+            steps_completed = 0
+            episode_started = time.time()
+            try:
+                for step in range(int(evaluation["max_steps"])):
+                    raw_observation = benchmark_observation(eval_env, observation)
+                    video_recorder.write(raw_observation["images"])
+                    execution_step = action_executor.next_action(
+                        raw_observation,
+                        client.infer,
+                    )
+                    action = execution_step.action
+                    if execution_step.queried:
+                        latencies.append(execution_step.network_round_trip_ms)
+                    before = (
+                        eval_env.rollout_snapshot().applied_action.copy()
+                        if hasattr(eval_env, "rollout_snapshot")
+                        else None
+                    )
+                    observation, reward, terminated, truncated, info = (
+                        eval_env.step_imitation_action(action)
+                    )
+                    if hasattr(eval_env, "rollout_snapshot"):
+                        applied = eval_env.rollout_snapshot().applied_action
+                        if not np.array_equal(applied, action.astype(applied.dtype)):
+                            raise RuntimeError("Imitation evaluation modified the policy action")
+                    reward_value = float(reward)
+                    step_success = bool(info.get("is_success", info.get("succeed", False)))
+                    success.update(step_success, step)
+                    total_reward += reward_value
+                    steps_completed = step + 1
+                    invalid_physics = invalid_physics or bool(info.get("invalid_physics", False))
+                    _append_jsonl(
+                        step_path,
+                        {
+                            "episode_index": episode_index,
+                            "seed": seed,
+                            "step": step,
+                            "capture_phase": "pre_action",
+                            "action_spec_id": task_spec.spec_id,
+                            "policy_action": action,
+                            "previous_action": before,
+                            "queried": execution_step.queried,
+                            "buffered_actions_remaining": (
+                                execution_step.buffered_actions_remaining
+                            ),
+                            "reward": reward_value,
+                            "success": step_success,
+                            "success_streak": success.streak,
+                            "server_inference_ms": (
+                                execution_step.server_inference_ms
+                            ),
+                            "network_round_trip_ms": (
+                                execution_step.network_round_trip_ms
+                            ),
+                            "action_execution": execution_step.diagnostics,
+                            "diagnostics": info,
+                        },
+                    )
+                    if success.stable_success_step is not None and bool(evaluation["stop_on_stable_success"]):
+                        termination_reason = "stable_success"
+                        break
+                    if terminated or truncated:
+                        termination_reason = str(
+                            info.get("invalid_physics_reason")
+                            or ("environment_truncated" if truncated else "environment_terminated")
+                        )
+                        break
+                if video_recorder.capture_enabled and bool(
+                    evaluation.get("save_terminal_frame", True)
+                ):
+                    terminal_observation = benchmark_observation(eval_env, observation)
+                    video_recorder.write(terminal_observation["images"])
+            except Exception:
+                video_recorder.abort()
+                raise
+            stable_success = success.stable_success_step is not None
+            videos = video_recorder.finish(
+                stable_success=stable_success,
+                invalid_physics=invalid_physics,
+            )
+            episode_result = {
+                "episode_index": episode_index,
+                "seed": seed,
+                "steps": steps_completed,
+                "return": total_reward,
+                "first_success_step": success.first_success_step,
+                "stable_success_step": success.stable_success_step,
+                "stable_success": stable_success,
+                "invalid_physics": invalid_physics,
+                "termination_reason": termination_reason,
+                "discarded_chunk_actions": action_executor.pending_action_count,
+                "action_execution": action_executor.strategy,
+                "videos": videos,
+                "video_capture": {
+                    "enabled": video_recorder.capture_enabled,
+                    "kept": bool(videos),
+                    "policy": str(evaluation.get("video_policy", "all")),
+                },
+                "episode_wall_time_s": time.time() - episode_started,
+            }
+            _append_jsonl(episode_path, episode_result)
+            completed.append(episode_result)
+            write_video_manifest(output, completed)
+            emit_event(
+                event_callback,
+                "evaluation_episode_completed",
+                completed=len(completed),
+                episodes=requested,
+                **episode_result,
+            )
+
+        successes = sum(bool(item["stable_success"]) for item in completed)
+        returns = [float(item["return"]) for item in completed]
+        video_episode_count = sum(bool(item.get("videos")) for item in completed)
+        video_file_count = sum(len(item.get("videos") or {}) for item in completed)
+        summary = {
+            "policy_name": metadata["policy_name"],
+            "task_id": task_id,
+            "episodes": len(completed),
+            "stable_success_count": successes,
+            "stable_success_rate": successes / len(completed) if completed else 0.0,
+            "stable_success_wilson_95": _wilson(successes, len(completed)),
+            "return_mean": statistics.fmean(returns) if returns else 0.0,
+            "return_std": statistics.pstdev(returns) if len(returns) > 1 else 0.0,
+            "network_round_trip_ms_mean": statistics.fmean(latencies) if latencies else 0.0,
+            "evaluation_wall_time_s": time.time() - started,
+            "action_execution": selected_action_execution,
+            "action_execution_config": evaluation.get("action_execution") or {
+                "strategy": "sequential_non_overlapping"
+            },
+            "action_clipping": False,
+            "action_ema": False,
+            "action_ensemble": bool(
+                selected_action_execution == "temporal_ensemble"
+            ),
+            "video_policy": str(evaluation.get("video_policy", "all")),
+            "video_episode_count": video_episode_count,
+            "video_file_count": video_file_count,
+        }
+        atomic_write_json(output / "summary.json", summary)
+        emit_event(event_callback, "evaluation_completed", output=output, **summary)
+        return summary
+    finally:
+        client.close()
+        eval_env.close()
+
+
+__all__ = ["StableSuccessCounter", "evaluate_policy"]

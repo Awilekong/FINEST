@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Collect policy-independent InsertJoco demonstrations from an RL expert."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from benchmark.console import console
+from benchmark.logging import configure_logging
+from benchmark.collection import collect_expert_dataset
+from benchmark.config import load_config
+from benchmark.config import validate_collect
+from benchmark.terminal import CollectionTerminal
+
+
+def main() -> None:
+    configure_logging()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("task_config/benchmark/collect.yaml"),
+    )
+    parser.add_argument("--validate-config", action="store_true")
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--dataset-name")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--target-success-episodes", type=int)
+    parser.add_argument("--num-workers", type=int)
+    parser.add_argument("--max-attempts", type=int)
+    args = parser.parse_args()
+    config = load_config(args.config)
+    if args.checkpoint is not None:
+        config["expert"]["checkpoint"] = str(args.checkpoint)
+    if args.dataset_name is not None:
+        config["collection"]["dataset_name"] = args.dataset_name
+    if args.output_dir is not None:
+        config["collection"]["output_dir"] = str(args.output_dir)
+    for name in ("target_success_episodes", "num_workers", "max_attempts"):
+        value = getattr(args, name)
+        if value is not None:
+            config["collection"][name] = value
+    validate_collect(config)
+    if args.validate_config:
+        console.print("InsertJoco collect configuration is valid", style="success")
+        return
+    terminal = CollectionTerminal()
+    try:
+        collect_expert_dataset(config, event_callback=terminal)
+    finally:
+        terminal.close()
+
+
+if __name__ == "__main__":
+    main()

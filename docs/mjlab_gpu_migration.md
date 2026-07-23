@@ -5,10 +5,10 @@
 CPU 和 GPU 是两套独立训练栈，不在同一个 YAML 中切换后端：
 
 ```text
-configs/single_arm_insert/          scripts/train_single_arm_insert.sh
+task_config/single_arm_insert/sb3/default/          envs/rl/sb3/train.sh
 MuJoCo CPU + SB3                    CPU eval / CPU video
 
-configs/single_arm_insert_mjlab/    scripts/train_single_arm_insert_mjlab.sh
+task_config/single_arm_insert/mjlab/default/    envs/rl/mjlab/train.sh
 MJLab + MuJoCo Warp + RSL-RL        GPU eval / GPU video
 ```
 
@@ -58,7 +58,7 @@ recipe 为起点，再通过本任务三种子受控实验决定并行规模。
 
 控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、GPU PPO recipe，
 以及工具使用的 device/seed 都属于产品合同，固定在
-`dexjoco.training.mjlab.config` 或任务实现中。它们不放在 YAML，是为了避免把只能接受单一值的
+`envs.rl.mjlab.config` 或任务实现中。它们不放在 YAML，是为了避免把只能接受单一值的
 实现细节伪装成可调参数。解析后的完整合同仍写入 run metadata 并参与配置指纹。
 
 ## 固定任务与优化合同
@@ -66,7 +66,7 @@ recipe 为起点，再通过本任务三种子受控实验决定并行规模。
 任务合同包括：`dt=0.002`、控制周期 `0.02`、500 control steps、6D `[-1,1]` action、
 EMA/工作空间裁剪、原控制器与 gains、reset/IK/抓取 settle、观测噪声、TacInsert reward 和
 safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state 字段顺序在
-`dexjoco.training.mjlab.config` 中显式冻结。
+`envs.rl.mjlab.config` 中显式冻结。
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
 优化参数以 IsaacLab Factory PPO 为基线：512-transition minibatch、4 epochs、`1e-4` 初始
@@ -143,21 +143,21 @@ world size 只改变同一 global batch 的分布方式。若拓扑不能精确�
 ## 安装、容量探测与启动
 
 ```bash
-conda env create -f environment-mjlab.yaml
+conda env create -f envs/rl/mjlab/environment.yml
 conda activate forcejoco-mjlab
-pip install -e ./dexjoco
+pip install -e .
 
 # 在当前 recipe 下探测单卡完整 rollout + PPO update
-python scripts/benchmark_single_arm_insert_mjlab.py
+python script/diagnose/benchmark_single_arm_insert_mjlab.py
 
 # 默认使用物理 GPU 0、总计 256 环境
-bash scripts/train_single_arm_insert_mjlab.sh
+bash envs/rl/mjlab/train.sh
 
 # 改用物理 GPU 2
-python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[2]'
+python envs/rl/mjlab/train.py 'runtime.gpu_ids=[2]'
 
 # 两卡平均分配同一批 256 个环境，即每卡 128
-python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[0,1]'
+python envs/rl/mjlab/train.py 'runtime.gpu_ids=[0,1]'
 ```
 
 `runtime.gpu_ids` 只接受显式列表，保证相同 YAML 不会因机器卡数变化而改变训练语义。多卡通过
@@ -221,10 +221,10 @@ GPU。
 独立入口：
 
 ```bash
-python scripts/eval_single_arm_insert_mjlab.py \
+python envs/rl/mjlab/eval.py \
   run.dir=/absolute/path/to/run
 
-python scripts/render_single_arm_insert_mjlab.py \
+python script/visualize/render_single_arm_insert_mjlab.py \
   run.dir=/absolute/path/to/run
 ```
 
@@ -275,7 +275,7 @@ W&B 指标合同带独立版本号。恢复同版本 run 时沿用原 W&B id；�
 混在同一条曲线中。checkpoint、optimizer 和 VecNormalize 仍按原计划完整恢复。
 
 ```bash
-python scripts/train_single_arm_insert_mjlab.py \
+python envs/rl/mjlab/train.py \
   run.resume_checkpoint=/absolute/path/to/model_24.pt
 ```
 
@@ -291,12 +291,12 @@ socket 建模为固定基座 mocap body，并通过每个 world 独立的 `mjDat
 
 ```bash
 conda run -n forcejoco-mjlab pytest -q \
-  scripts/test_single_arm_insert_backend.py \
-  scripts/test_single_arm_insert_mjlab_validation.py \
-  scripts/test_single_arm_insert_mjlab_algorithm.py \
-  scripts/test_single_arm_insert_mjlab_contract.py
+  test/envs/test_single_arm_insert_backend.py \
+  test/envs/test_single_arm_insert_mjlab_validation.py \
+  test/envs/test_single_arm_insert_mjlab_algorithm.py \
+  test/benchmark/test_single_arm_insert_mjlab_contract.py
 
-conda run -n forcejoco-mjlab ruff check dexjoco/dexjoco scripts
+conda run -n forcejoco-mjlab ruff check benchmark envs policy script test
 git diff --check
 ```
 

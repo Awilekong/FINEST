@@ -1,0 +1,123 @@
+schema_version: "0.4"
+asset_id: native_z_involute_gear_recess_v1
+shape: gear
+family: specialized_insertion
+task_variant: gear_insertion_v1
+source_manifest: source_manifest.json
+required_task_id: gear_insertion_single
+supported_backends: [cpu_sb3]
+supported_arm_modes: [single]
+yaw_symmetry_order: 18
+mujoco_memory: 64M
+socket_fixed_body: true
+rl_insertion_depth_m: 0.0105
+peg_grip_width_m: 0.016
+initial_pose:
+  peg_position: [-0.1, -0.16, 0.954]
+  peg_quaternion: [1.0, 0.0, 0.0, 0.0]
+  socket_position: [-0.1, 0.16, 0.933]
+  socket_quaternion: [1.0, 0.0, 0.0, 0.0]
+rl_calibration:
+  hand_initial_offset: [0.0, 0.0, 0.055]
+  pregrasp_width_m: 0.021
+  hand_yaw_offset_rad: 0.0
+  held_mass_kg: null
+  held_gravcomp: 1.0
+task_parameters:
+  gear_teeth: 18
+  shaft_radius_m: 0.008
+  success_xy_m: 0.0025
+  success_bottom_error_m: 0.0015
+  bottom_overtravel_m: 0.0003
+  success_phase_deg: 2.0
+  keypoint_scale_m: 0.053
+xml_path: assets/mujoco/insertjoco_assets/native_z_involute_gear_recess_v1/native_z_involute_gear_recess_v1.xml
+names:
+  peg_body: gear
+  socket_body: recess
+  peg_joint: gear_freejoint
+  peg_collision_geom: gear_core_collision
+  socket_bottom_contact_geom: recess_bottom_collision
+  grasp_site: gear_grasp_site
+  tip_site: gear_front_site
+  socket_entry_site: recess_entry_site
+  socket_bottom_site: recess_bottom_site
+  peg_collision_geoms: &gear_collision_geoms
+    - gear_core_collision
+    - gear_tooth_00_collision
+    - gear_tooth_01_collision
+    - gear_tooth_02_collision
+    - gear_tooth_03_collision
+    - gear_tooth_04_collision
+    - gear_tooth_05_collision
+    - gear_tooth_06_collision
+    - gear_tooth_07_collision
+    - gear_tooth_08_collision
+    - gear_tooth_09_collision
+    - gear_tooth_10_collision
+    - gear_tooth_11_collision
+    - gear_tooth_12_collision
+    - gear_tooth_13_collision
+    - gear_tooth_14_collision
+    - gear_tooth_15_collision
+    - gear_tooth_16_collision
+    - gear_tooth_17_collision
+    - gear_collar_collision
+    - gear_shaft_collision
+  peg_profile_geoms: *gear_collision_geoms
+  socket_wall_geoms: &recess_wall_geoms
+    - recess_outer_sector_00_collision
+    - recess_outer_sector_01_collision
+    - recess_outer_sector_02_collision
+    - recess_outer_sector_03_collision
+    - recess_outer_sector_04_collision
+    - recess_outer_sector_05_collision
+    - recess_outer_sector_06_collision
+    - recess_outer_sector_07_collision
+    - recess_outer_sector_08_collision
+    - recess_outer_sector_09_collision
+    - recess_outer_sector_10_collision
+    - recess_outer_sector_11_collision
+    - recess_outer_sector_12_collision
+    - recess_outer_sector_13_collision
+    - recess_outer_sector_14_collision
+    - recess_outer_sector_15_collision
+    - recess_outer_sector_16_collision
+    - recess_outer_sector_17_collision
+    - recess_blocker_00_inner_collision
+    - recess_blocker_00_outer_collision
+    - recess_blocker_01_inner_collision
+    - recess_blocker_01_outer_collision
+    - recess_blocker_02_inner_collision
+    - recess_blocker_02_outer_collision
+    - recess_blocker_03_inner_collision
+    - recess_blocker_03_outer_collision
+    - recess_blocker_04_inner_collision
+    - recess_blocker_04_outer_collision
+    - recess_blocker_05_inner_collision
+    - recess_blocker_05_outer_collision
+    - recess_blocker_06_inner_collision
+    - recess_blocker_06_outer_collision
+    - recess_blocker_07_inner_collision
+    - recess_blocker_07_outer_collision
+    - recess_blocker_08_inner_collision
+    - recess_blocker_08_outer_collision
+    - recess_blocker_09_inner_collision
+    - recess_blocker_09_outer_collision
+    - recess_blocker_10_inner_collision
+    - recess_blocker_10_outer_collision
+    - recess_blocker_11_inner_collision
+    - recess_blocker_11_outer_collision
+    - recess_blocker_12_inner_collision
+    - recess_blocker_12_outer_collision
+    - recess_blocker_13_inner_collision
+    - recess_blocker_13_outer_collision
+    - recess_blocker_14_inner_collision
+    - recess_blocker_14_outer_collision
+    - recess_blocker_15_inner_collision
+    - recess_blocker_15_outer_collision
+    - recess_blocker_16_inner_collision
+    - recess_blocker_16_outer_collision
+    - recess_blocker_17_inner_collision
+    - recess_blocker_17_outer_collision
+  socket_profile_geoms: *recess_wall_geoms

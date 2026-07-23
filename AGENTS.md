@@ -2,28 +2,49 @@
 
 ## Project Structure & Module Organization
 
-Core Python code lives in `dexjoco/dexjoco/`. MuJoCo environments, controllers, rendering, and XML assets are under `sim/`; task registration and policy-facing adapters are under `tasks/`; reusable training configuration and logging helpers are under `training/`. The single-arm workflow has exactly three configs in `configs/single_arm_insert/`: `environment.yaml`, `train.yaml`, and `eval.yaml`. Executable training, evaluation, diagnostics, conversion, and smoke-test scripts live in `scripts/`. Keep design notes and workflow documentation in `docs/`. The separate `dexjoco-data-converter/` package owns Zarr and LeRobot conversion code.
+InsertJoco follows a RoboTwin-style repository-root platform layout. MuJoCo assets
+live in `assets/`; environments, task registration, controllers, and RL expert
+backends live in `envs/`; policy-independent collection and evaluation live in
+`benchmark/`; imitation-learning strategies live in `policy/`. Configurations use
+`task_config/<task>/<backend>/<profile>/` and each runnable profile contains exactly
+`environment.yaml`, `train.yaml`, and `eval.yaml`. Commands live in `script/`, tests
+in `test/`, and design notes in `docs/`. Do not reintroduce `src/`, a monolithic
+installable package, or compatibility filesystem aliases.
 
 ## Build, Test, and Development Commands
 
-Create the supported environment with `conda env create -f environment-dexjoco.yaml`, then activate it with `conda activate forcejoco`. Install the main package for editable development with `pip install -e ./dexjoco`.
+Create the base environment with `conda env create -f envs/environment.yml`.
+MJLab and ACT own `envs/rl/mjlab/environment.yml` and
+`policy/ACT/environment.yml`. Run commands from the repository root; there is no
+editable root package installation.
 
-- `python scripts/test_insertjoco_contract.py`: validate registered task action, state, and image contracts.
-- `python scripts/test_envs.py`: run a basic environment smoke test.
-- `MUJOCO_GL=egl python scripts/test_headless_envs.py`: verify headless rendering.
-- `pytest -q scripts/test_single_arm_insert_*.py`: run the single-arm RL regression suite.
-- `python scripts/train_single_arm_insert_sb3.py --cfg job --resolve`: inspect the resolved Hydra training configuration without starting training.
-- `bash scripts/train_single_arm_insert.sh`: start the configured single-arm PPO training workflow.
-- `ruff check dexjoco/dexjoco scripts`: run Python static checks.
+- `pytest -q test`: run the CPU regression suite.
+- `MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env`: run an environment smoke test.
+- `bash envs/rl/sb3/train.sh task_config/single_arm_insert/sb3/default/train.yaml --dry-run`: inspect the SB3 launch command.
+- `bash envs/rl/mjlab/train.sh task_config/single_arm_insert/mjlab/default/train.yaml --dry-run`: inspect the MJLab launch command.
+- `bash collect_data.sh --config task_config/benchmark/collect.yaml`: collect benchmark episodes.
+- `ruff check benchmark envs policy script test`: run Python static checks.
 
 ## Coding Style & Naming Conventions
 
-Use four-space indentation, type annotations for new public functions, and concise comments only where behavior is non-obvious. Follow existing Python naming: `snake_case` for modules, functions, and variables; `PascalCase` for classes; `UPPER_SNAKE_CASE` for constants. Keep Hydra keys lowercase `snake_case`, and place experiment-specific values in YAML instead of adding shell-script flags. Run `ruff` and `git diff --check` before review.
+Use four-space indentation, type annotations for new public functions, and concise
+comments only where behavior is non-obvious. Use `snake_case` for modules,
+functions, and variables; `PascalCase` for classes; and `UPPER_SNAKE_CASE` for
+constants. Keep Hydra keys lowercase `snake_case`, and put experiment values in
+YAML. Run Ruff and `git diff --check` before review.
 
 ## Testing Guidelines
 
-Tests are executable pytest modules named `scripts/test_*.py`; test functions use `test_<behavior>`. Add focused regression coverage for changes to observations, reset randomization, controllers, rewards, checkpoint resume, or configuration validation. Use deterministic seeds and avoid requiring long training runs in tests.
+Tests are pytest modules named `test_*.py` under `test/benchmark`, `test/envs`,
+`test/policy`, or `test/script`. Add focused regression coverage for observations,
+reset randomization, controllers, rewards, checkpoint resume, configuration
+validation, and platform boundaries. Use deterministic seeds and avoid long
+training runs.
 
 ## Commit & Pull Request Guidelines
 
-Use the repository's Chinese commit format: `<类型>(<范围>): <摘要>`, for example `功能(训练): 添加观测噪声配置`. Keep commits scoped. Pull requests must explain what changed, why, verification commands, affected simulation/training behavior, and any `CHANGELOG.md` update. Link relevant issues and include external paths for evaluation evidence when useful. Never commit datasets, checkpoints, videos, training logs, caches, or WandB offline run directories.
+Use the Chinese commit format `<类型>(<范围>): <摘要>`, for example
+`功能(训练): 添加观测噪声配置`. Keep commits scoped. Pull requests must explain
+what changed, why, verification commands, affected simulation/training behavior,
+and any `CHANGELOG.md` update. Never commit datasets, checkpoints, videos,
+training logs, caches, or WandB offline runs.

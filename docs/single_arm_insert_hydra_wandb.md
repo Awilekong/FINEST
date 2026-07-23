@@ -1,6 +1,6 @@
 # 单臂插孔 CPU/SB3 Hydra 与 WandB 配置
 
-单臂 CPU/SB3 工作流使用 `configs/single_arm_insert/` 下的三个 Hydra YAML：
+单臂 CPU/SB3 工作流使用 `task_config/single_arm_insert/sb3/default/` 下的三个 Hydra YAML：
 
 - `environment.yaml`：环境、控制器、reset/视觉/动力学随机化和观测噪声。
 - `train.yaml`：PPO、网络、归一化、checkpoint、评估视频、WandB 和续训。
@@ -8,17 +8,17 @@
 
 `train.yaml` 和 `eval.yaml` 都通过 Hydra defaults 组合 `environment.yaml`，环境参数只维护一份。
 
-MJLab GPU 工作流使用独立目录 `configs/single_arm_insert_mjlab/` 和独立入口；本文件中的
+MJLab GPU 工作流使用独立目录 `task_config/single_arm_insert/mjlab/default/` 和独立入口；本文件中的
 SB3 algorithm、VecNormalize、CPU eval 和 resume 字段不会被 GPU 训练读取。GPU 说明见
 [`mjlab_gpu_migration.md`](mjlab_gpu_migration.md)。
 
 ## 训练与覆盖参数
 
 ```bash
-bash scripts/train_single_arm_insert.sh
+bash envs/rl/sb3/train.sh
 
 # Hydra override 示例
-bash scripts/train_single_arm_insert.sh \
+bash envs/rl/sb3/train.sh \
   training.total_timesteps=1000000 \
   training.max_total_timesteps=1000000 \
   environment.randomization.dynamics.enabled=true
@@ -59,10 +59,10 @@ PPO 默认使用 KL 自适应学习率，不再通过 SB3 的 `target_kl` 提前
 独立入口也使用 Hydra：
 
 ```bash
-python scripts/eval_single_arm_insert_sb3.py eval.run_dir=/path/to/run
-python scripts/eval_single_arm_insert_matrix.py matrix_eval.run_dir=/path/to/run
-python scripts/sweep_single_arm_insert_controller.py sweep.episodes=3
-python scripts/run_single_arm_insert_diagnostics.py diagnostics.phases='[A,B]'
+python envs/rl/sb3/eval.py eval.run_dir=/path/to/run
+python script/diagnose/eval_single_arm_insert_matrix.py matrix_eval.run_dir=/path/to/run
+python script/diagnose/sweep_single_arm_insert_controller.py sweep.episodes=3
+python script/diagnose/run_single_arm_insert_diagnostics.py diagnostics.phases='[A,B]'
 ```
 
 ## 原地续训
@@ -71,7 +71,7 @@ python scripts/run_single_arm_insert_diagnostics.py diagnostics.phases='[A,B]'
 
 ```bash
 RESUME_FROM=logs/single_arm_insert_sb3/<run> \
-bash scripts/train_single_arm_insert.sh \
+bash envs/rl/sb3/train.sh \
   training.total_timesteps=1000000 \
   training.max_total_timesteps=1000000
 ```

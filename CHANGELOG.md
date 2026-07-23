@@ -8,6 +8,23 @@
 
 ### 新增
 
+- 公共策略评测增加原子多相机视频制品、terminal frame、成功/失败/间隔保存策略、带 SHA-256 的
+  episode metadata 与 `video_manifest.json`，resume 会校验已提交视频并清理未提交残留。
+- 增加显式 evaluator-side action chunk 执行器；默认非重叠顺序语义保持不变，可按 policy
+  capability 和 eval 配置显式启用 temporal ensemble，并完整记录融合权重与预测年龄。
+- 增加 InsertJoco benchmark 公共 raw 数据合同、任务动作合同、RL expert 数采、统一 WebSocket
+  policy 协议和顺序 action-chunk 评测；当前四个注册任务共享框架，策略仅声明支持范围。
+- 增加 xwg/lmy-dev 向 main 的系统迁移审计、九个任务/后端统一训练入口及入口边界回归测试，并按任务清理旧配置目录。
+- 增加严格绑定单一任务/资产/环境哈希的单臂 ACT 流程，覆盖公共 expert 数采、原子恢复、
+  ACT HDF5 转换、确定性训练、checkpoint 恢复、统一 WebSocket 服务和稳定成功评估。
+- 增加公开 rollout snapshot、6 维动作合同、ACT 模型/数据/服务回归测试；RoboTwin ACT 第三方目录从 zyw-dev 原样迁入，模型与 policy 不做重写，InsertJoco 通过目录外适配器接入，并保留原始 MIT/Apache 许可。
+- 恢复 zyw 的彩色进度条、训练/验证/checkpoint/评估摘要，增加 benchmark 公共采集/评估和
+  ACT 转换/训练/服务 Shell 入口及一键流水线脚本。
+- 增加真实 MuJoCo ACT 操作链路 smoke，覆盖 SB3/VecNormalize、多进程双相机采集、H.264、Zarr、
+  HDF5、GPU optimizer step、统一 WebSocket 服务和公共 eval，并修复 worker 在首次 reset 前读取
+  无效 site rotation 的问题。
+- 增加 `charger_insertion_single` 与 `gear_insertion_single` 两个 CPU/SB3 专用任务、对应资产和三文件训练配置；两者复用主线单臂控制、TacInsert、腕力、recurrent PPO 与非对称 critic。
+- 为专用任务增加连续的周期相位观测、charger 双插片成功判定、18 齿周期相位奖励与评估诊断字段，并增加几何边界和奖励数值回归测试。
 - 增加 37 个 V2 插接资产：五类常规截面的七档间隙，以及 USB-A、Type-C 连接器；CPU 与 MJLab 均可通过 `environment.asset_id` 选择。
 - 增加资产生成、几何验证、环境批量 smoke、连接器诊断和评估汇总工具，并提供常规圆形与 USB-A 两个维护中的参考配置。
 - 增加独立的单臂插孔 MJLab/MuJoCo Warp GPU 训练栈、完整 PPO 容量探测和 MJLab Conda 环境。
@@ -19,8 +36,38 @@
 
 ### 变更
 
+- 仓库重组为 RoboTwin 风格根平台：资产、环境、RL expert、benchmark、模仿学习策略、任务配置、
+  命令和测试分别归入独立顶层目录；删除单包安装层、重复 launcher 和未使用参考代码。
+- WebSocket 传输类型明确命名为 `WebSocketPolicyClient`/`WebSocketPolicyServer`，eval 配置将
+  网络端点改名为 `policy_endpoint`；保留旧类型和 `server` 配置输入兼容。
+- eval 改为显式拥有 environment config，policy metadata 只声明并校验 checkpoint 环境 identity；
+  不再由 policy server 静默选择仿真环境。评测启动增加 handshake/ping readiness 与 Rich 状态。
+- 仿真/SB3、MJLab 和 ACT 分别使用组件自有 Conda 环境文件；根平台不再构建 wheel，也不需要
+  editable install。
+- MuJoCo XML、STL/OBJ、NPY 和任务元数据迁至顶层 `assets/` 并继续完整跟踪，运行时生成场景
+  单独写入被忽略的 `assets/generated/`。
+- 将产品代码的配置与协议边界统一为 Pydantic 兼容校验，将交互式进度和摘要统一为 Rich，
+  将运行日志统一接入 Loguru；保留公开字典/DictConfig 接口、非 TTY 文本和 JSON stdout 合同。
+- 参照 RoboTwin 的 `policy/<policy_name>` 边界，将 ACT 合同、数据转换、训练、推理、服务适配器
+  与未经修改的上游模型统一迁入 `policy/ACT/`；ACT 转换/训练/server Shell、
+  输入映射和 YAML 也由策略目录自包含。公共层仅保留数采、评测、WebSocket 传输与协议生命周期，
+  ACT server 在其上完成策略特定输入处理和模型推理。
+- 修正 benchmark 公共文件工具在模块上移后仍按旧目录深度推导仓库根的问题，确保相对 dataset、
+  checkpoint、日志和评测输出始终解析到当前项目目录，而不是项目父目录。
+- 单臂控制执行拆分为 RL 动作处理和纯物理推进；RL `step()` 的裁剪、EMA、工作区约束、奖励和
+  观测保持数值一致，模仿学习 eval 改用不裁剪、不 EMA、不做动作工作区裁剪的独立入口。
+- 原始数采与 eval 从 ACT 提升到 benchmark；ACT 转换器同时读取 InsertJoco raw v1 和旧 ACT v3，
+  ACT 服务返回未经裁剪的原始 action chunk，公共 eval 非重叠顺序执行且不启用 temporal ensemble。
+- 恢复 lmy-dev 的 gear actor 观测顺序、task variant、`reward_phase` 日志别名及 charger/gear 每次训练 30 次评估语义。
+- Type-C MJLab reset 增加最多五次的失败 world 局部重抓取；保留原 qacc 阈值和随机化，并上报 `reset_invariant_violations`。
+- 将 charger、gear、USB-A、Type-C 配置拆分到独立正式根目录；regular-shape 与 USB-A CPU 多 profile 入口要求显式选择 YAML。
+- ACT 以 RL expert 经环境 EMA 后的完整 6 维动作为训练标签；模仿学习评测通过独立控制入口让
+  模型原生动作直接执行。main/xwg/charger/gear 各自的奖励、成功条件和原有 PPO/MJLab 路线保持不变。
+- 单臂训练入口改为由显式 `environment.task_id` 路由；专用任务与资产严格配对，MJLab 明确拒绝 CPU/SB3-only 资产，原 main/xwg 通用资产路线保持不变。
+- 资产合同扩展到 schema 0.4，可声明初始位姿、RL 抓取标定、碰撞 profile、任务参数、支持的机械臂模式与后端；组合场景继续只写入项目内缓存。
 - CPU 与 MJLab 统一读取显式资产元数据合同，不再分别扫描命名规则；生成场景保存在项目内的 Git 忽略目录，并区分位置成功与连接器严格成功指标。
-- 保持默认 MJLab 任务的历史配置指纹不变，已有圆柱任务 checkpoint 可继续恢复；MuJoCo 包版本支持范围扩展为 3.4 至 3.10。
+- MJLab 新运行使用新包路径生成配置指纹；恢复时同时验证包重命名前的安全历史指纹，并在首次
+  续训后升级元数据，因此已有圆柱任务 checkpoint 可继续恢复；MuJoCo 包版本支持范围扩展为 3.4 至 3.10。
 - 保留 xwg 的 10 套 regular-shape 和 6 套 connector CPU/SB3 调参配置原值，并将 USB-A、Type-C MJLab V1 配置迁移到当前紧凑产品合同。
 - 资产预览改为可选验证项，默认验证 37 个资产的 MJCF 编译、居中间隙、偏移碰撞和底部接触，使用 `--require-previews` 可启用发布素材检查。
 - MJLab 产品默认使用单张显式指定的 GPU 和总计 256 个环境；GPU 列表与总环境数由 YAML
@@ -66,6 +113,11 @@
 
 ### 文档
 
+- 重写 ACT 工作流文档，明确公共数采/eval、策略特定转换、RL/模仿学习动作边界、统一协议和
+  不启用 temporal ensemble 的 action-chunk 语义。
+- 增加 xwg/lmy-dev 迁移审计，记录文件分类、任务/后端矩阵、来源契约修复、Type-C 定点复现和验收命令。
+- 增加单臂 ACT v3 设计文档，记录观测/动作/奖励语义、artifact 身份、数据布局、恢复策略、WebSocket 协议和完整运行命令。
+- 增加 charger/齿轮迁移说明，记录共享训练逻辑、观测布局、奖励公式、成功边界、配置入口和 checkpoint 不兼容范围。
 - 建立协作流程文档、合并请求模板、代码负责人配置、提交信息规范和更新日志规范。
 - 统一协作文档、提交信息示例、合并请求模板和更新日志为中文表达。
 - 记录“任务合同冻结、CPU 优化不变量校准、GPU 拓扑动态换算”的迁移经验与恢复约束。

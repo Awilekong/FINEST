@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import threading
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+msgpack = pytest.importorskip("msgpack")
+pytest.importorskip("websockets", minversion="15")
+
+from benchmark.evaluation import _recover_step_log  # noqa: E402
+from benchmark import msgpack_numpy  # noqa: E402
+from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
+from policy.ACT.deploy_policy import ActPolicyAdapter  # noqa: E402
+from policy.ACT.deploy_policy import ActPolicyServer  # noqa: E402
+
+
+class _FakeEngine:
+    chunk_size = 3
+
+    def predict_chunk(self, state, front_rgb, wrist_rgb):
+        assert np.asarray(state).shape == (13,)
+        assert np.asarray(front_rgb).shape == (640, 640, 3)
+        assert np.asarray(wrist_rgb).shape == (640, 640, 3)
+        return np.tile(
+            np.asarray([1.2, -0.2, 0.3, 0.4, -0.5, -1.6], dtype=np.float32),
+            (self.chunk_size, 1),
+        )
+
+    @staticmethod
+    def denormalize(action):
+        return np.asarray(action, dtype=np.float32)
+
+
+def _available_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None:
+    port = _available_port()
+    metadata = {
+        "checkpoint_path": "fake.ckpt",
+        "checkpoint_sha256": "1" * 64,
+        "checkpoint_step": 1,
+        "environment_config": {"task_id": "bimanual_assembly_single"},
+        "environment_identity": {
+            "task_id": "bimanual_assembly_single",
+            "task_variant": "generic_insert",
+            "asset_id": None,
+            "environment_sha256": "2" * 64,
+        },
+        "rollout_contract": {
+            "control_dt": 0.05,
+            "render_fps": 20,
+            "policy_observation_slices": {"previous_action": [19, 25]},
+            "actor_observation_dim": 25,
+            "action_ema_factor": 0.2,
+            "action_ema_enabled": True,
+            "camera_fovy_degrees": {"front": 45.0, "wrist": 60.0},
+        },
+    }
+    server = ActPolicyServer(
+        _FakeEngine(),
+        metadata,
+        {
+            "state": {
+                "joint_pos": "robot_joint_position",
+                "wrist_wrench": "filtered_wrench",
+            },
+            "images": {"front": "head_rgb", "wrist": "hand_rgb"},
+        },
+        host="127.0.0.1",
+        port=port,
+    )
+    assert isinstance(server.policy_adapter, ActPolicyAdapter)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    client = WebSocketPolicyClient("127.0.0.1", port, connect_timeout_s=5.0)
+    try:
+        assert client.ping()["round_trip_ms"] >= 0.0
+        with pytest.raises(RuntimeError, match="reset"):
+            client.infer({})
+        reset = client.reset(
+            session_id="test-session",
+            context={"task_id": "bimanual_assembly_single"},
+        )
+        assert reset == {"buffer_owner": "benchmark_client", "buffered_actions": 0}
+        frame = np.zeros((640, 640, 3), dtype=np.uint8)
+        response = client.infer(
+            {
+                "task": {"task_id": "bimanual_assembly_single"},
+                "state": {
+                    "robot_joint_position": np.zeros(7, dtype=np.float32),
+                    "filtered_wrench": np.zeros(6, dtype=np.float32),
+                },
+                "images": {"head_rgb": frame, "hand_rgb": frame},
+            }
+        )
+        np.testing.assert_allclose(
+            response["data"]["actions"],
+            np.tile([1.2, -0.2, 0.3, 0.4, -0.5, -1.6], (3, 1)),
+        )
+        assert response["data"]["action_spec_id"] == "single_arm_delta_pose_6d"
+        assert client.metadata["temporal_aggregation"] is False
+        assert client.metadata["chunk_execution"] == "sequential_non_overlapping"
+        assert client.metadata["model_input_mapping"]["images"] == {
+            "front": "head_rgb",
+            "wrist": "hand_rgb",
+        }
+    finally:
+        client.close()
+        stop.set()
+        thread.join(timeout=5.0)
+    assert not thread.is_alive()
+
+
+def test_evaluation_resume_discards_only_uncommitted_steps(tmp_path: Path) -> None:
+    completed = [{"episode_index": 0, "seed": 20, "steps": 2}]
+    records = [
+        {
+            "episode_index": 0,
+            "seed": 20,
+            "step": 0,
+            "network_round_trip_ms": 1.0,
+            "queried": True,
+        },
+        {
+            "episode_index": 0,
+            "seed": 20,
+            "step": 1,
+            "network_round_trip_ms": 2.0,
+            "queried": False,
+        },
+        {
+            "episode_index": 1,
+            "seed": 21,
+            "step": 0,
+            "network_round_trip_ms": 3.0,
+            "queried": True,
+        },
+    ]
+    path = tmp_path / "steps.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    assert _recover_step_log(path, completed) == [1.0]
+    retained = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [record["episode_index"] for record in retained] == [0, 0]
+
+
+def test_numpy_messagepack_rejects_forged_shape_and_object_dtype() -> None:
+    forged_shape = msgpack.packb(
+        {
+            b"__ndarray__": True,
+            b"data": b"\x00\x00\x00\x00",
+            b"dtype": "<f4",
+            b"shape": (2,),
+        }
+    )
+    with pytest.raises(ValueError, match="Invalid or oversized"):
+        msgpack_numpy.unpackb(forged_shape)
+    forged_dtype = msgpack.packb(
+        {
+            b"__ndarray__": True,
+            b"data": b"",
+            b"dtype": "O",
+            b"shape": (0,),
+        }
+    )
+    with pytest.raises(ValueError, match="Unsupported NumPy dtype"):
+        msgpack_numpy.unpackb(forged_dtype)

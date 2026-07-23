@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D  # noqa: E402
+from benchmark.contract import TASK_ACTION_SPECS  # noqa: E402
+from benchmark.contract import (  # noqa: E402
+    BENCHMARK_OBSERVATION_CONTRACT_ID,
+)
+from benchmark.common import REPO_ROOT  # noqa: E402
+from benchmark.common import canonical_hash  # noqa: E402
+from benchmark.common import repo_path  # noqa: E402
+from benchmark.evaluation import evaluate_policy  # noqa: E402
+from benchmark.evaluation import _resolve_environment  # noqa: E402
+from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
+from benchmark.protocol import PROTOCOL_VERSION  # noqa: E402
+from benchmark.protocol import PolicyPrediction  # noqa: E402
+from benchmark.protocol import WebSocketPolicyServer  # noqa: E402
+from benchmark.video_artifacts import _capture_enabled  # noqa: E402
+from benchmark.video_artifacts import _keep_capture  # noqa: E402
+from benchmark.video_artifacts import validate_completed_videos  # noqa: E402
+from envs.registry import CONFIG_MAPPING  # noqa: E402
+
+
+def test_every_registered_task_has_a_benchmark_action_contract() -> None:
+    assert set(TASK_ACTION_SPECS) == set(CONFIG_MAPPING)
+
+
+def test_benchmark_relative_paths_stay_inside_the_project() -> None:
+    assert REPO_ROOT == ROOT
+    assert repo_path("outputs/example") == ROOT / "outputs/example"
+
+
+def test_evaluator_owns_environment_and_rejects_policy_mismatch() -> None:
+    environment = {"task_id": "bimanual_assembly_single", "randomize": False}
+    metadata = {
+        "environment_config": environment,
+        "environment_identity": {
+            "task_id": "bimanual_assembly_single",
+            "environment_sha256": canonical_hash(environment),
+        },
+    }
+    config = {
+        "benchmark": {
+            "task_id": "bimanual_assembly_single",
+            "environment_config": environment,
+        }
+    }
+    assert _resolve_environment(config, metadata) == (
+        "bimanual_assembly_single",
+        environment,
+    )
+    config["benchmark"]["environment_config"] = None
+    with pytest.raises(ValueError, match="evaluator must own"):
+        _resolve_environment(config, metadata)
+    config["benchmark"]["environment_config"] = {
+        "task_id": "bimanual_assembly_single",
+        "randomize": True,
+    }
+    with pytest.raises(ValueError, match="does not match"):
+        _resolve_environment(config, metadata)
+
+
+@pytest.mark.parametrize(
+    ("policy", "episode_index", "stable_success", "capture", "keep"),
+    [
+        ("all", 0, True, True, True),
+        ("failures", 0, True, True, False),
+        ("failures", 0, False, True, True),
+        ("successes", 0, True, True, True),
+        ("successes", 0, False, True, False),
+        ("every_n", 3, False, False, True),
+        ("every_n", 4, False, True, True),
+        ("none", 0, False, False, False),
+    ],
+)
+def test_video_selection_policies(
+    policy: str,
+    episode_index: int,
+    stable_success: bool,
+    capture: bool,
+    keep: bool,
+) -> None:
+    evaluation = {
+        "save_videos": True,
+        "video_policy": policy,
+        "video_every_n": 4,
+    }
+    assert _capture_enabled(evaluation, episode_index) is capture
+    assert _keep_capture(evaluation, stable_success=stable_success) is keep
+
+
+def _available_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+class _ChunkPolicy:
+    def __init__(self) -> None:
+        self.predict_count = 0
+        environment = {"task_id": "bimanual_assembly_single"}
+        self.metadata = {
+            "protocol": PROTOCOL_VERSION,
+            "metadata_version": POLICY_METADATA_VERSION,
+            "policy_name": "chunk-test",
+            "supported_task_ids": ["bimanual_assembly_single"],
+            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "action_chunk_size": 3,
+            "chunk_execution": "sequential_non_overlapping",
+            "temporal_aggregation": False,
+            "capabilities": {
+                "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
+                "preprocessing_owner": "policy_server",
+                "action_normalization": "server_denormalized",
+                "session_reset": "required",
+                "action_execution_owner": "evaluation",
+                "supported_action_execution": [
+                    "sequential_non_overlapping",
+                    "temporal_ensemble",
+                ],
+            },
+            "checkpoint_path": "fake.ckpt",
+            "checkpoint_sha256": "1" * 64,
+            "environment_config": environment,
+            "environment_identity": {
+                "task_id": "bimanual_assembly_single",
+                "environment_sha256": canonical_hash(environment),
+            },
+        }
+
+    def reset(self, episode_context):
+        assert episode_context["task_id"] == "bimanual_assembly_single"
+        return {"reset": True}
+
+    def predict(self, observation):
+        assert observation["task"]["task_id"] == "bimanual_assembly_single"
+        offset = self.predict_count * 10.0
+        self.predict_count += 1
+        actions = np.stack(
+            [np.full(6, offset + index + 2.0, dtype=np.float32) for index in range(3)]
+        )
+        return PolicyPrediction(actions, SINGLE_ARM_DELTA_POSE_6D.spec_id)
+
+
+@dataclass
+class _Snapshot:
+    task_id: str
+    task_variant: str
+    asset_id: None
+    applied_action: np.ndarray
+
+
+class _FakeEnvironment:
+    TASK_ID = "bimanual_assembly_single"
+    TASK_VARIANT = "fake"
+    camera_keys = ("front", "wrist")
+    metadata = {"render_fps": 20}
+
+    def __init__(self) -> None:
+        self.env_step = 0
+        self.applied_action = np.zeros(6, dtype=np.float32)
+        self.executed: list[np.ndarray] = []
+
+    def reset(self, seed=None):
+        self.env_step = 0
+        self.applied_action[:] = 0.0
+        self.executed.clear()
+        return np.zeros(1, dtype=np.float32), {"seed": seed}
+
+    def rollout_snapshot(self):
+        return _Snapshot(
+            task_id=self.TASK_ID,
+            task_variant=self.TASK_VARIANT,
+            asset_id=None,
+            applied_action=self.applied_action.copy(),
+        )
+
+    def render(self):
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        return [frame, frame.copy()]
+
+    def step_imitation_action(self, action):
+        self.applied_action = np.asarray(action, dtype=np.float32).copy()
+        self.executed.append(self.applied_action.copy())
+        self.env_step += 1
+        return (
+            np.asarray([self.env_step], dtype=np.float32),
+            float(self.env_step),
+            False,
+            self.env_step >= 5,
+            {"is_success": False, "invalid_physics": False},
+        )
+
+    def close(self):
+        return None
+
+
+def test_common_evaluation_executes_chunks_sequentially_without_modification(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    policy = _ChunkPolicy()
+    environment = _FakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        summary = evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "task_id": "bimanual_assembly_single",
+                    "environment_config": {"task_id": "bimanual_assembly_single"},
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 100,
+                    "episodes": 1,
+                    "max_steps": 5,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": False,
+                    "video_crf": 23,
+                    "output_dir": str(tmp_path / "evaluation"),
+                    "resume": False,
+                },
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    assert summary["action_clipping"] is False
+    assert summary["action_ema"] is False
+    assert policy.predict_count == 2
+    np.testing.assert_array_equal(
+        environment.executed,
+        np.asarray(
+            [
+                np.full(6, 2.0),
+                np.full(6, 3.0),
+                np.full(6, 4.0),
+                np.full(6, 12.0),
+                np.full(6, 13.0),
+            ],
+            dtype=np.float32,
+        ),
+    )
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "evaluation" / "steps.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [record["queried"] for record in records] == [True, False, False, True, False]
+    episodes = [
+        json.loads(line)
+        for line in (tmp_path / "evaluation" / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert episodes[0]["discarded_chunk_actions"] == 1
+
+
+def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    av = __import__("av")
+    policy = _ChunkPolicy()
+    environment = _FakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    output = tmp_path / "evaluation-video"
+    try:
+        evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "task_id": "bimanual_assembly_single",
+                    "environment_config": {"task_id": "bimanual_assembly_single"},
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 300,
+                    "episodes": 1,
+                    "max_steps": 2,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": True,
+                    "video_policy": "all",
+                    "video_every_n": 1,
+                    "save_terminal_frame": True,
+                    "video_crf": 23,
+                    "action_execution": {
+                        "strategy": "sequential_non_overlapping",
+                        "temporal_ensemble_decay": 0.25,
+                        "query_interval": 1,
+                    },
+                    "output_dir": str(output),
+                    "resume": False,
+                },
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    videos = sorted((output / "videos").glob("*.mp4"))
+    assert len(videos) == 2
+    assert all("failure" in path.name for path in videos)
+    assert not list((output / "videos").glob(".*.partial.mp4"))
+    for path in videos:
+        with av.open(path) as container:
+            assert sum(1 for _ in container.decode(video=0)) == 3
+    episodes = [
+        json.loads(line)
+        for line in (output / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert set(episodes[0]["videos"]) == {"front", "wrist"}
+    assert {value["frames"] for value in episodes[0]["videos"].values()} == {3}
+    manifest = json.loads((output / "video_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == "insertjoco.evaluation_videos.v1"
+    assert manifest["episodes"][0]["videos"] == episodes[0]["videos"]
+
+    validate_completed_videos(output, episodes)
+    videos[0].write_bytes(videos[0].read_bytes() + b"corrupt")
+    with pytest.raises(ValueError, match="size changed"):
+        validate_completed_videos(output, episodes)
