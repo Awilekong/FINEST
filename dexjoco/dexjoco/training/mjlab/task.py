@@ -14,17 +14,20 @@ from mjlab.tasks.registry import list_tasks, register_mjlab_task
 from dexjoco.training.mjlab.config import (
     DESIRED_KL,
     ENTROPY_COEF,
+    INSERT_CONTRACT,
     LEARNING_RATE,
-    TASK_ID,
     VALUE_LOSS_COEF,
-    WANDB_PROJECT,
-    WANDB_TAGS,
+    TaskContract,
     derive_training_plan,
     task_config,
     wandb_product_config,
 )
 from dexjoco.training.mjlab.env import make_single_arm_insert_env_cfg
 from dexjoco.training.mjlab.layout import run_dir_from_checkpoint
+
+# The insert task's env-config builder is the default; the gear task passes
+# its own builder + contract (see gear_task.py) through the same functions.
+EnvCfgBuilder = Any
 
 
 @dataclass
@@ -43,6 +46,7 @@ def make_runner_cfg(
     *,
     world_size: int = 1,
     max_iterations: int | None = None,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> ForceBenchRunnerCfg:
     plan = derive_training_plan(config, world_size=world_size)
     if max_iterations is None:
@@ -62,12 +66,14 @@ def make_runner_cfg(
                 "dexjoco.training.mjlab.wandb_logging:"
                 "ForceBenchWandbLogWriter"
             ),
-            "project_name": WANDB_PROJECT,
+            "project_name": task_contract.wandb_project,
             "run_name": str(config["experiment"]["name"]),
-            "tags": WANDB_TAGS,
+            "tags": task_contract.wandb_tags,
             "global_steps_per_iteration": plan.global_batch_size,
             "num_learning_epochs": plan.num_learning_epochs,
-            "product_config": wandb_product_config(config, plan),
+            "product_config": wandb_product_config(
+                config, plan, task_contract=task_contract
+            ),
             "resume_from": (
                 str(run_dir_from_checkpoint(Path(str(resume_checkpoint))))
                 if resume_checkpoint
@@ -83,8 +89,8 @@ def make_runner_cfg(
         experiment_name=str(config["experiment"]["name"]),
         run_name="",
         logger=logger,
-        wandb_project=WANDB_PROJECT,
-        wandb_tags=WANDB_TAGS,
+        wandb_project=task_contract.wandb_project,
+        wandb_tags=task_contract.wandb_tags,
         # ForceBench loads the explicit checkpoint in its runner. MJLab's
         # stock regex resolver only searches the run root and cannot resolve
         # the product checkpoints/ layout.
@@ -136,7 +142,14 @@ def make_runner_cfg(
             normalize_advantage_per_mini_batch=False,
             optimizer="adam",
         ),
-        forcebench={"config": dict(config), "training_plan": plan.to_dict()},
+        forcebench={
+            "config": dict(config),
+            "training_plan": plan.to_dict(),
+            "task_id": task_contract.task_id,
+            "contract_version": task_contract.contract_version,
+            "eval_script": task_contract.eval_script,
+            "render_script": task_contract.render_script,
+        },
     )
 
 
@@ -145,29 +158,33 @@ def register_task(
     *,
     world_size: int = 1,
     max_iterations: int | None = None,
+    task_contract: TaskContract = INSERT_CONTRACT,
+    env_cfg_fn: EnvCfgBuilder = make_single_arm_insert_env_cfg,
 ) -> str:
-    if TASK_ID in list_tasks():
-        return TASK_ID
+    task_id = task_contract.task_id
+    if task_id in list_tasks():
+        return task_id
     plan = derive_training_plan(config, world_size=world_size)
     num_envs = plan.num_envs_per_gpu
     seed = int(config["runtime"]["seed"])
-    contract = task_config(config)
-    env_cfg = make_single_arm_insert_env_cfg(contract, num_envs=num_envs, seed=seed)
-    play_cfg = make_single_arm_insert_env_cfg(contract, num_envs=1, seed=seed)
+    contract = task_config(config, task_contract=task_contract)
+    env_cfg = env_cfg_fn(contract, num_envs=num_envs, seed=seed)
+    play_cfg = env_cfg_fn(contract, num_envs=1, seed=seed)
     from dexjoco.training.mjlab.runner import ForceBenchOnPolicyRunner
 
     register_mjlab_task(
-        task_id=TASK_ID,
+        task_id=task_id,
         env_cfg=env_cfg,
         play_env_cfg=play_cfg,
         rl_cfg=make_runner_cfg(
             config,
             world_size=world_size,
             max_iterations=max_iterations,
+            task_contract=task_contract,
         ),
         runner_cls=ForceBenchOnPolicyRunner,
     )
-    return TASK_ID
+    return task_id
 
 
 def run_registered_training(
@@ -177,12 +194,16 @@ def run_registered_training(
     log_dir: Any,
     max_iterations: int,
     world_size: int,
+    task_contract: TaskContract = INSERT_CONTRACT,
+    env_cfg_fn: EnvCfgBuilder = make_single_arm_insert_env_cfg,
 ) -> None:
     """Populate the process-local registry before MJLab's stock worker runs."""
     register_task(
         config,
         world_size=world_size,
         max_iterations=max_iterations,
+        task_contract=task_contract,
+        env_cfg_fn=env_cfg_fn,
     )
     # MJLab's current stock worker hard-codes ManagerBasedRlEnv and its task
     # registry has no environment-class hook.  Keep the stock worker for

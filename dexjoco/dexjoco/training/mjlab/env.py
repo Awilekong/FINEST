@@ -88,6 +88,10 @@ def _task_spec() -> mujoco.MjSpec:
 @dataclass(kw_only=True)
 class SingleArmInsertActionCfg(ActionTermCfg):
     task_config: Mapping[str, Any]
+    # Overridable so other single-arm tasks (e.g. gear assembly) that reuse
+    # this action term's process/apply/reset plumbing can plug in their own
+    # state subclass without duplicating this class.
+    state_cls: type = SingleArmInsertState
 
     def build(self, env: Any) -> "SingleArmInsertAction":
         return SingleArmInsertAction(self, env)
@@ -100,7 +104,7 @@ class SingleArmInsertAction(ActionTerm):
         super().__init__(cfg, env)
         if hasattr(env, "forcebench_state"):
             raise RuntimeError("ForceBench MJLab state was initialized more than once")
-        env.forcebench_state = SingleArmInsertState(env, cfg.task_config)
+        env.forcebench_state = cfg.state_cls(env, cfg.task_config)
         self.state: SingleArmInsertState = env.forcebench_state
         self._raw_action = torch.zeros(env.num_envs, 6, device=env.device)
 

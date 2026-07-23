@@ -17,10 +17,12 @@ from mjlab.utils.torch import configure_torch_backends
 from omegaconf import DictConfig
 
 from dexjoco.training.mjlab.config import (
+    INSERT_CONTRACT,
     TASK_EPISODE_STEPS,
     VIDEO_DEVICE,
     VIDEO_EPISODES,
     VIDEO_SEED,
+    TaskContract,
     resolved_config,
     task_config,
 )
@@ -73,9 +75,11 @@ def render_checkpoint(
     device: str,
     width: int,
     height: int,
+    env_cfg_fn=make_single_arm_insert_env_cfg,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> dict[str, Any]:
     """Render deterministic MJLab policy episodes using GPU simulation."""
-    params = _load_training_params(run_dir)
+    params = _load_training_params(run_dir, task_contract=task_contract)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir.mkdir(parents=True, exist_ok=True)
     torch_device = torch.device(device)
@@ -86,8 +90,10 @@ def render_checkpoint(
         os.environ["MUJOCO_EGL_DEVICE_ID"] = str(torch_device.index)
     configure_torch_backends()
 
-    env_cfg = make_single_arm_insert_env_cfg(
-        task_config(params), num_envs=1, seed=int(seed)
+    env_cfg = env_cfg_fn(
+        task_config(params, task_contract=task_contract),
+        num_envs=1,
+        seed=int(seed),
     )
     env_cfg.viewer.width = int(width)
     env_cfg.viewer.height = int(height)
@@ -196,7 +202,12 @@ def render_checkpoint(
     return summary
 
 
-def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
+def render_from_config(
+    config: dict[str, Any],
+    *,
+    env_cfg_fn=make_single_arm_insert_env_cfg,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     run = config["run"]
     options = config["video"]
     if not run["dir"]:
@@ -206,7 +217,7 @@ def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
         run_dir,
         None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
-    params = _load_training_params(run_dir)
+    params = _load_training_params(run_dir, task_contract=task_contract)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
         Path(str(run["output_dir"])).expanduser().resolve()
@@ -224,6 +235,8 @@ def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
         device=VIDEO_DEVICE,
         width=int(options["width"]),
         height=int(options["height"]),
+        env_cfg_fn=env_cfg_fn,
+        task_contract=task_contract,
     )
 
 

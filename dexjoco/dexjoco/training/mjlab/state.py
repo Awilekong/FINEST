@@ -165,9 +165,6 @@ class SingleArmInsertState:
         self._peg_geom_mask = self._geom_mask_for_bodies({self.peg_body_id})
         self._socket_geom_mask = self._geom_mask_for_bodies({self.socket_body_id})
 
-        self.peg_geom_id = self._id(
-            mujoco.mjtObj.mjOBJ_GEOM, "industreal_round_peg_8mm_collision"
-        )
         self.socket_bottom_geom_id = self._id(
             mujoco.mjtObj.mjOBJ_GEOM,
             "industreal_tray_insert_round_peg_8mm_bottom_contact",
@@ -194,7 +191,7 @@ class SingleArmInsertState:
         self.profile_geom_ids = torch.tensor(
             sorted(
                 {
-                    self.peg_geom_id,
+                    *self._peg_profile_geom_ids(),
                     self.socket_bottom_geom_id,
                     *self.socket_wall_geom_ids,
                     *torch.nonzero(self._finger_geom_mask, as_tuple=False)
@@ -231,6 +228,19 @@ class SingleArmInsertState:
             raise RuntimeError("Arm inertia matrix is not structurally dense")
         self.arm_mass_indices = torch.tensor(
             dense_indices, device=self.device, dtype=torch.long
+        )
+
+    def _peg_profile_geom_ids(self) -> tuple[int, ...]:
+        """Peg geoms that get the reset-time soft-contact profile applied.
+
+        Insert's peg is a single simple collision proxy sharing the socket's
+        contact profile. Tasks whose peg carries its own tuned per-geom
+        contact profile (e.g. a multi-mesh gear body) should override this to
+        return an empty tuple, leaving those geoms' XML-authored
+        solref/solimp untouched.
+        """
+        return (
+            self._id(mujoco.mjtObj.mjOBJ_GEOM, "industreal_round_peg_8mm_collision"),
         )
 
     def _sensor_slice(self, name: str, expected_dim: int) -> slice:
@@ -596,6 +606,7 @@ class SingleArmInsertState:
         self.data.mocap_quat[env_ids, self.mocap_id] = self.target_quat[env_ids]
         self.env.sim.forward()
         self._set_peg_from_grasp(env_ids)
+        self._after_peg_placed(env_ids)
         self._settle_grasp(env_ids)
 
         # The CPU environment applies mass randomization after grasp settlement.
@@ -662,6 +673,12 @@ class SingleArmInsertState:
             self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = qpos
             self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
         self.env.sim.forward()
+
+    def _after_peg_placed(self, env_ids: torch.Tensor) -> None:
+        """Hook run after the held object is placed in the grasp, before the
+        grasp settles. Default is a no-op; tasks that rigidly hold the object
+        (e.g. a weld-assisted gear grasp) override this to engage the hold.
+        """
 
     def _set_peg_from_grasp(self, env_ids: torch.Tensor) -> None:
         held_cfg = self.cfg["randomization"]["reset"]["held_peg_position"]
@@ -944,8 +961,19 @@ class SingleArmInsertState:
             order = [name for name in order if name != "wrist_wrench"]
         return torch.cat([fields[name] for name in order], dim=-1).to(torch.float32)
 
+    def _socket_ref_pos(self) -> torch.Tensor:
+        """World position the peg is scored against (xy/z metrics, keypoints).
+
+        Defaults to the socket body origin, which for the insert arena sits
+        directly under the socket opening. Subclasses whose socket body origin
+        is offset from the true insertion target (e.g. the gear task, whose
+        base-plate origin is ~20 mm from the center shaft) override this to
+        return the socket site instead.
+        """
+        return self.data.xpos[:, self.socket_body_id]
+
     def root_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
-        delta = self.data.xpos[:, self.peg_body_id] - self.data.xpos[:, self.socket_body_id]
+        delta = self.data.xpos[:, self.peg_body_id] - self._socket_ref_pos()
         return torch.linalg.vector_norm(delta[:, :2], dim=-1), delta[:, 2]
 
     def tip_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
@@ -983,7 +1011,7 @@ class SingleArmInsertState:
             peg_quat[:, None, :].expand(-1, len(offsets), -1).reshape(-1, 4),
             local.reshape(-1, 3),
         ).reshape(self.num_envs, -1, 3)
-        socket_points = self.data.xpos[:, self.socket_body_id, None, :] + quat_apply(
+        socket_points = self._socket_ref_pos()[:, None, :] + quat_apply(
             socket_quat[:, None, :].expand(-1, len(offsets), -1).reshape(-1, 4),
             local.reshape(-1, 3),
         ).reshape(self.num_envs, -1, 3)

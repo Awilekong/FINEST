@@ -19,9 +19,12 @@ import torch
 import yaml
 from mjlab.rl import MjlabOnPolicyRunner
 
+from dataclasses import replace
+
 from dexjoco.training.mjlab.config import (
     DESIRED_KL,
     EVAL_DEVICE,
+    INSERT_CONTRACT,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
     TRAINING_RECIPE_VERSION,
@@ -60,6 +63,27 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         extension = train_cfg.get("forcebench") or {}
         self.forcebench_config = dict(extension.get("config") or {})
         self.training_plan = dict(extension.get("training_plan") or {})
+        # Task identity for run metadata + fingerprint (default: insert task).
+        # Only contract_version is consumed by config_fingerprint (via
+        # task_config); rebuilding from INSERT_CONTRACT keeps the fingerprint
+        # correct without shipping the whole contract object through the cfg.
+        self._task_contract = replace(
+            INSERT_CONTRACT,
+            task_id=str(extension.get("task_id") or INSERT_CONTRACT.task_id),
+            contract_version=str(
+                extension.get("contract_version")
+                or INSERT_CONTRACT.contract_version
+            ),
+        )
+        # Task-specific eval/video entry points (default to the insert task's).
+        self._eval_script = str(
+            extension.get("eval_script")
+            or "scripts/eval_single_arm_insert_mjlab.py"
+        )
+        self._render_script = str(
+            extension.get("render_script")
+            or "scripts/render_single_arm_insert_mjlab.py"
+        )
         self._target_iterations = int(train_cfg.get("max_iterations", MAX_ITERATIONS))
         env = Sb3VecNormalizeWrapper(
             env,
@@ -494,9 +518,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         fingerprint = config_fingerprint(
             self.forcebench_config,
             world_size=self.gpu_world_size,
+            task_contract=self._task_contract,
         )
         metadata = {
-            "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
+            "task": self._task_contract.task_id,
             "training_recipe_version": TRAINING_RECIPE_VERSION,
             "gpu_ids": list(self.forcebench_config["runtime"]["gpu_ids"]),
             "world_size": self.gpu_world_size,
@@ -712,7 +737,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         assert self._run_dir is not None
         command = [
             sys.executable,
-            "scripts/eval_single_arm_insert_mjlab.py",
+            self._eval_script,
             f"run.dir={self._run_dir}",
             f"run.checkpoint={checkpoint}",
             f"run.output_dir={output_dir}",
@@ -740,7 +765,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         cameras = ",".join(VIDEO_CAMERAS)
         command = [
             sys.executable,
-            "scripts/render_single_arm_insert_mjlab.py",
+            self._render_script,
             f"run.dir={self._run_dir}",
             f"run.checkpoint={checkpoint}",
             f"run.output_dir={output_dir}",

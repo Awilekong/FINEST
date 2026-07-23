@@ -1,0 +1,31 @@
+environment:
+  reset_randomization:
+    # Gear task: the base plate carries three shafts; small_gear / large_gear
+    # are mounted on the outer two. These randomize the base (socket) pose and
+    # table height every reset -- GearAssemblyState.reset then rigidly carries
+    # small_gear / large_gear along with the base (same relative pose) so the
+    # whole gear assembly moves as one and the mounted gears never slide, lift,
+    # or spin out from under the plate.
+    table_height_m: [0.0, 0.05]
+    socket_position_m:
+      low: [-0.05, -0.05, 0.0]
+      high: [0.05, 0.05, 0.0]
+    socket_yaw_rad: [0.0, 6.283185307179586]
+    hand_position_m:
+      low: [-0.02, -0.02, -0.01]
+      high: [0.02, 0.02, 0.01]
+    hand_yaw_rad: [-0.785, 0.785]
+    held_peg_position_m:
+      # A friction-held gear is not observed by the actor directly.  Starting
+      # it offset from the pinch therefore creates an unobservable insertion
+      # axis error before the policy's first action.  Keep the pre-grasp
+      # deterministic while validating shaft alignment; hand/base
+      # randomization remains enabled above.
+      low: [0.0, 0.0, 0.0]
+      high: [0.0, 0.0, 0.0]
+  observation_noise:
+    socket_position_m:
+      episode_bias_std: [0.0, 0.0, 0.0]
+      # Kept fixed while the contact-stage descent gate is relaxed separately.
+      # This was originally selected from 4.0 mm / 2.5 mm = 2.4 mm / 1.5 mm.
+      step_noise_std: [0.0024, 0.0024, 0.0024]

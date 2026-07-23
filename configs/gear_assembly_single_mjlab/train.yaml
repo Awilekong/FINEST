@@ -1,0 +1,39 @@
+defaults:
+  - environment
+  - _self_
+
+experiment:
+  name: gear_assembly_single_mjlab
+run:
+  log_root: logs
+  resume_checkpoint: null
+runtime:
+  seed: 0
+  gpu_ids: [0]
+  # num_envs drives both GPU utilization AND the PPO batch size
+  # (global_batch = num_envs * num_steps_per_env). The old value of 16 was
+  # sized for a 6 GB RTX 3060; on an A100-80GB it used ~1 GB and produced
+  # tiny, noisy batches -- a large part of why success stalled near 1%.
+  # 512 is a safe A100 starting point (gear collision is ~64 mesh geoms per
+  # movable gear, heavier than insert's 256-env recipe): expect it to use
+  # roughly 15-20 GB. Watch `nvidia-smi` and push toward 1024-2048 for fuller
+  # A100 utilization; if you OOM, drop num_envs (or the sim nconmax/njmax in
+  # gear_env.py) back down.
+  num_envs: 512
+training:
+  # Not a validated convergence budget -- this task has no product recipe yet.
+  # For a pipeline smoke test, cap iterations with FORCEBENCH_MAX_ITERATIONS.
+  total_timesteps: 20000000
+evaluation:
+  enabled: true
+  evaluations_per_training: 5
+video:
+  enabled: true
+logging:
+  mode: offline
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}

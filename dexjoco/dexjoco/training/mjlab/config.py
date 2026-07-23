@@ -39,8 +39,8 @@ VIDEO_EPISODES = 1
 VIDEO_SEED = 200_000
 VIDEO_DEVICE = "cuda:0"
 VIDEO_CAMERAS = ("front", "wrist")
-VIDEO_WIDTH = 320
-VIDEO_HEIGHT = 240
+VIDEO_WIDTH = 960
+VIDEO_HEIGHT = 720
 CAPACITY_CANDIDATES = (64, 128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
@@ -254,11 +254,50 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
 }
 
 
+@dataclass(frozen=True)
+class TaskContract:
+    """Task-identity values that vary between single-arm tasks.
+
+    Everything else in this module -- the PPO recipe, training-plan math,
+    policy contract, YAML schema, and W&B structure -- is shared. A task only
+    needs to supply these identity fields plus its frozen environment
+    contract; the functions below take a ``task_contract`` argument that
+    defaults to ``INSERT_CONTRACT`` so the insert task's behavior is
+    unchanged.
+
+    ``frozen_environment`` is the expanded, validated contract the schema
+    fills in (see ``_expand_environment``): reward, controller, gripper,
+    safety, and randomization defaults. Held-object mass lives here because a
+    gear is much lighter than the insert peg.
+    """
+
+    task_id: str
+    contract_version: str
+    wandb_project: str
+    wandb_tags: tuple[str, ...]
+    frozen_environment: dict[str, Any]
+    # Periodic GPU evaluation/video shell out to these entry points (see
+    # runner.py). Each task ships its own so the subprocess registers the
+    # matching task, scene, and contract.
+    eval_script: str = "scripts/eval_single_arm_insert_mjlab.py"
+    render_script: str = "scripts/render_single_arm_insert_mjlab.py"
+
+
+INSERT_CONTRACT = TaskContract(
+    task_id=TASK_ID,
+    contract_version=TASK_CONTRACT_VERSION,
+    wandb_project=WANDB_PROJECT,
+    wandb_tags=WANDB_TAGS,
+    frozen_environment=_FROZEN_ENVIRONMENT_CONTRACT,
+)
+
+
 def resolved_config(
     source: DictConfig | Mapping[str, Any],
     *,
     mode: str,
     allow_legacy: bool = False,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> dict[str, Any]:
     if isinstance(source, DictConfig):
         value = OmegaConf.to_container(source, resolve=True)
@@ -268,7 +307,9 @@ def resolved_config(
         raise TypeError("MJLab config must resolve to a mapping")
     if mode == "train":
         value["environment"] = _canonical_environment(
-            value.get("environment"), allow_legacy=allow_legacy
+            value.get("environment"),
+            allow_legacy=allow_legacy,
+            task_contract=task_contract,
         )
         if allow_legacy:
             value = _canonical_legacy_train(value)
@@ -280,18 +321,27 @@ def resolved_config(
     return value
 
 
-def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
+def task_config(
+    config: Mapping[str, Any],
+    *,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     return {
-        "contract_version": TASK_CONTRACT_VERSION,
+        "contract_version": task_contract.contract_version,
         "environment": copy.deepcopy(dict(config["environment"])),
         "policy": copy.deepcopy(POLICY_CONTRACT),
     }
 
 
-def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
+def config_fingerprint(
+    config: Mapping[str, Any],
+    *,
+    world_size: int,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> str:
     plan = derive_training_plan(config, world_size=world_size)
     stable = {
-        "task": task_config(config),
+        "task": task_config(config, task_contract=task_contract),
         "agent": task_calibrated_agent_contract(plan),
         # Keep topology in the fingerprint because it changes the recurrent
         # minibatch layout even though total environments are user-configurable.
@@ -303,10 +353,17 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
 
 
 def compatible_config_fingerprints(
-    config: Mapping[str, Any], *, world_size: int
+    config: Mapping[str, Any],
+    *,
+    world_size: int,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> set[str]:
     """Return resumable fingerprints for the collision-safe task contract."""
-    return {config_fingerprint(config, world_size=world_size)}
+    return {
+        config_fingerprint(
+            config, world_size=world_size, task_contract=task_contract
+        )
+    }
 
 
 def task_calibrated_agent_contract(
@@ -375,6 +432,8 @@ def task_calibrated_agent_contract(
 def wandb_product_config(
     config: Mapping[str, Any],
     plan: TrainingPlan,
+    *,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> dict[str, Any]:
     """Build the CPU-shaped, user-facing W&B configuration for a GPU run."""
     agent = task_calibrated_agent_contract(plan)
@@ -459,17 +518,21 @@ def wandb_product_config(
         },
         "wandb": {
             "mode": str(config["logging"]["mode"]),
-            "project": WANDB_PROJECT,
+            "project": task_contract.wandb_project,
             "entity": None,
             "name": None,
             "group": None,
-            "tags": list(WANDB_TAGS),
+            "tags": list(task_contract.wandb_tags),
             "dir": None,
         },
     }
 
 
-def load_run_config(run_dir: Path) -> dict[str, Any]:
+def load_run_config(
+    run_dir: Path,
+    *,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     path = run_dir / "params" / "forcebench.yaml"
     if not path.is_file():
         raise FileNotFoundError(f"MJLab run is missing {path}")
@@ -498,7 +561,9 @@ def load_run_config(run_dir: Path) -> dict[str, Any]:
                 metadata.get("world_size", LEGACY_DEFAULT_WORLD_SIZE)
             )
             runtime["gpu_ids"] = list(range(world_size))
-    return resolved_config(value, mode="train", allow_legacy=True)
+    return resolved_config(
+        value, mode="train", allow_legacy=True, task_contract=task_contract
+    )
 
 
 def _legacy_world_size(gpu_ids: Any) -> int:
@@ -551,7 +616,11 @@ def _vector_bounds(value: Any, path: str) -> tuple[list[float], list[float]]:
     return low, high
 
 
-def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
+def _expand_environment(
+    value: Mapping[str, Any],
+    *,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     _require_exact_keys(
         value,
         {"reset_randomization", "observation_noise"},
@@ -616,7 +685,7 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     if any(item < 0.0 for item in (*episode_std, *step_std)):
         raise ValueError("socket position noise std values must be non-negative")
 
-    expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
+    expanded = copy.deepcopy(task_contract.frozen_environment)
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,
@@ -709,13 +778,18 @@ def _minimal_environment_from_legacy(value: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
-def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
+def _canonical_environment(
+    value: Any,
+    *,
+    allow_legacy: bool,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     mapping = _require_mapping(value, "environment")
     if {str(key) for key in mapping} == {
         "reset_randomization",
         "observation_noise",
     }:
-        return _expand_environment(mapping)
+        return _expand_environment(mapping, task_contract=task_contract)
     if not allow_legacy:
         _require_exact_keys(
             mapping,
@@ -723,14 +797,14 @@ def _canonical_environment(value: Any, *, allow_legacy: bool) -> dict[str, Any]:
             "environment",
         )
     minimal = _minimal_environment_from_legacy(mapping)
-    expected = _expand_environment(minimal)
+    expected = _expand_environment(minimal, task_contract=task_contract)
     legacy = copy.deepcopy(dict(mapping))
     for obsolete_key in ("cameras", "task_id", "physics_profile", "mjlab"):
         legacy.pop(obsolete_key, None)
     if legacy != expected:
         raise ValueError(
             "legacy MJLab run uses a task contract that is not compatible "
-            f"with {TASK_CONTRACT_VERSION}"
+            f"with {task_contract.contract_version}"
         )
     return expected
 

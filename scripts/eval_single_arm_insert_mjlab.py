@@ -21,7 +21,9 @@ from dexjoco.training.mjlab.config import (
     EVAL_DEVICE,
     EVAL_NUM_ENVS,
     EVAL_SEED,
+    INSERT_CONTRACT,
     TASK_EPISODE_STEPS,
+    TaskContract,
     load_run_config,
     resolved_config,
     task_config,
@@ -39,8 +41,12 @@ from dexjoco.training.mjlab.layout import (
 )
 
 
-def _load_training_params(run_dir: Path) -> dict[str, Any]:
-    return load_run_config(run_dir)
+def _load_training_params(
+    run_dir: Path,
+    *,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
+    return load_run_config(run_dir, task_contract=task_contract)
 
 
 def _resolve_checkpoint(run_dir: Path, value: str | None) -> Path:
@@ -121,6 +127,19 @@ def _reward_component_summary(rows: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
+def _diagnostic_summary(
+    rows: list[dict[str, Any]], diagnostic_keys: tuple[str, ...]
+) -> dict[str, float]:
+    total_steps = max(1, sum(int(row["length"]) for row in rows))
+    return {
+        f"{key}_mean": (
+            sum(float(row[key]) * int(row["length"]) for row in rows)
+            / total_steps
+        )
+        for key in diagnostic_keys
+    }
+
+
 def evaluate_checkpoint(
     *,
     run_dir: Path,
@@ -131,9 +150,11 @@ def evaluate_checkpoint(
     max_steps: int,
     seed: int,
     device: str,
+    env_cfg_fn=make_single_arm_insert_env_cfg,
+    task_contract: TaskContract = INSERT_CONTRACT,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
-    params = _load_training_params(run_dir)
+    params = _load_training_params(run_dir, task_contract=task_contract)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir.mkdir(parents=True, exist_ok=True)
     torch_device = torch.device(device)
@@ -147,8 +168,8 @@ def evaluate_checkpoint(
     configure_torch_backends()
 
     vector_width = min(int(episodes), int(num_envs))
-    env_cfg = make_single_arm_insert_env_cfg(
-        task_config(params),
+    env_cfg = env_cfg_fn(
+        task_config(params, task_contract=task_contract),
         num_envs=vector_width,
         seed=int(seed),
     )
@@ -161,6 +182,10 @@ def evaluate_checkpoint(
         checkpoint_path=checkpoint,
     )
     rows: list[dict[str, Any]] = []
+    diagnostic_fn = getattr(environment.forcebench_state, "evaluation_diagnostics", None)
+    diagnostic_keys = (
+        tuple(diagnostic_fn()) if callable(diagnostic_fn) else ()
+    )
     start_time = time.perf_counter()
     try:
         episode_offset = 0
@@ -187,6 +212,14 @@ def evaluate_checkpoint(
                 )
                 for key in REWARD_COMPONENT_KEYS
             }
+            episode_diagnostics = {
+                key: torch.zeros(
+                    vector_width,
+                    device=torch_device,
+                    dtype=torch.float64,
+                )
+                for key in diagnostic_keys
+            }
             observations, _ = env.reset()
             episode_start = torch.ones_like(episode_success)
 
@@ -207,6 +240,12 @@ def evaluate_checkpoint(
                         environment.forcebench_state.reward_components[key][active]
                         .to(torch.float64)
                     )
+                if callable(diagnostic_fn):
+                    step_diagnostics = diagnostic_fn()
+                    for key in diagnostic_keys:
+                        episode_diagnostics[key][active] += step_diagnostics[key][active].to(
+                            torch.float64
+                        )
 
                 step_success = environment.forcebench_state.success().clone()
                 step_invalid = environment.forcebench_state.invalid_physics().clone()
@@ -234,6 +273,10 @@ def evaluate_checkpoint(
                 key: values[:batch_size].cpu().tolist()
                 for key, values in episode_components.items()
             }
+            host_diagnostics = {
+                key: values[:batch_size].cpu().tolist()
+                for key, values in episode_diagnostics.items()
+            }
             for local_index in range(batch_size):
                 length = int(host_length[local_index])
                 rows.append(
@@ -247,6 +290,10 @@ def evaluate_checkpoint(
                         **{
                             key: float(values[local_index]) / max(1, length)
                             for key, values in host_components.items()
+                        },
+                        **{
+                            key: float(values[local_index]) / max(1, length)
+                            for key, values in host_diagnostics.items()
                         },
                     }
                 )
@@ -276,7 +323,22 @@ def evaluate_checkpoint(
         ),
         **_episode_summary(rows),
         **_reward_component_summary(rows),
+        **_diagnostic_summary(rows, diagnostic_keys),
     }
+    # Gear diagnostics are stored as zero outside the shaft-contact zone so
+    # they remain well-defined for episodes that never reach it.  Also expose
+    # the conditional aggregate here, which is the directly useful quantity
+    # when diagnosing a near-shaft stall.  Other tasks have no such keys.
+    shaft_zone_key = "gear_shaft_zone_fraction_mean"
+    shaft_zone_fraction = float(summary.get(shaft_zone_key, 0.0))
+    if shaft_zone_fraction > 0.0:
+        for key in diagnostic_keys:
+            if key == "gear_shaft_zone_fraction":
+                continue
+            mean_key = f"{key}_mean"
+            summary[f"{key}_conditional_mean"] = (
+                float(summary[mean_key]) / shaft_zone_fraction
+            )
     with (output_dir / "episode_metrics.csv").open(
         "w", encoding="utf-8", newline=""
     ) as stream:
@@ -290,7 +352,12 @@ def evaluate_checkpoint(
     return summary
 
 
-def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
+def evaluate_from_config(
+    config: dict[str, Any],
+    *,
+    env_cfg_fn=make_single_arm_insert_env_cfg,
+    task_contract: TaskContract = INSERT_CONTRACT,
+) -> dict[str, Any]:
     run = config["run"]
     options = config["evaluation"]
     if not run["dir"]:
@@ -300,7 +367,7 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         run_dir,
         None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
-    params = _load_training_params(run_dir)
+    params = _load_training_params(run_dir, task_contract=task_contract)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
         Path(str(run["output_dir"])).expanduser().resolve()
@@ -316,6 +383,8 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         max_steps=TASK_EPISODE_STEPS,
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
+        env_cfg_fn=env_cfg_fn,
+        task_contract=task_contract,
     )
 
 

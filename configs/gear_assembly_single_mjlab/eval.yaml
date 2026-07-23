@@ -1,0 +1,16 @@
+run:
+  dir: ""
+  checkpoint: null
+  output_dir: null
+evaluation:
+  episodes: 1024
+video:
+  cameras: [front, wrist]
+  width: 320
+  height: 240
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: logs/hydra/gear_assembly_single_mjlab_tools/${now:%Y%m%d_%H%M%S}
