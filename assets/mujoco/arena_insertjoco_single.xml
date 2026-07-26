@@ -79,7 +79,10 @@
       <geom pos="-0.32 0.72 0.43" type="cylinder" size="0.04 0.43" contype="0" conaffinity="0" group="1" material="table_legs_metal" />
       <geom pos="-0.32 -0.72 0.43" type="cylinder" size="0.04 0.43" contype="0" conaffinity="0" group="1" material="table_legs_metal" />
     </body>
-    <camera name="front" pos="1.3 0.0 1.6" quat="0.5963678 0.3799282 0.3799282 0.5963678" fovy="45" />
+    <camera name="front_legacy" pos="1.3 0.0 1.6" quat="0.5963678 0.3799282 0.3799282 0.5963678" fovy="45" />
+    <camera name="front_1p05m" pos="0.8516232 0.0 1.3909185" quat="0.5963678 0.3799282 0.3799282 0.5963678" fovy="45" />
+    <camera name="front_0p90m" pos="0.7156770 0.0 1.3275257" quat="0.5963678 0.3799282 0.3799282 0.5963678" fovy="45" />
+    <camera name="front" pos="0.5797308 0.0 1.2641330" quat="0.5963678 0.3799282 0.3799282 0.5963678" fovy="45" />
     <camera name="back" pos="-0.8 0.0 0.7" quat="-0.5963678 -0.3799282 0.3799282 0.5963678" fovy="45" />
     <camera name="left" pos="-1 0.8 2" quat="-0.353500 -0.146424 0.353500 0.853424" fovy="45" />
     <camera name="right" pos="-1 -0.8 2" quat="0.853424 0.353500 -0.146424 -0.353500" fovy="45" />
