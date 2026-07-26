@@ -19,14 +19,18 @@ from benchmark.common import prepare_staging_output
 from benchmark.common import publish_staging_output
 from benchmark.common import repo_path
 from .contract import ACT_CONTRACT_V3
+from .contract import ACT_CONTRACT_V4
+from .contract import ActContract
 from .contract import validate_contract_metadata
 from .contract import validate_environment_identity
 from .contract import validate_rollout_contract
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1
+from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
 
-def _decode_video(path: Path, length: int) -> np.ndarray:
+def _decode_video(path: Path, length: int, contract: ActContract) -> np.ndarray:
     import av
 
     frames: list[np.ndarray] = []
@@ -38,13 +42,15 @@ def _decode_video(path: Path, length: int) -> np.ndarray:
     if len(frames) != length:
         raise ValueError(f"{path} decoded {len(frames)} frames, expected {length}")
     value = np.stack(frames).astype(np.uint8, copy=False)
-    expected = (length, *ACT_CONTRACT_V3.image_shape_hwc)
+    expected = (length, *contract.image_shape_hwc)
     if value.shape != expected:
         raise ValueError(f"{path} has image shape {value.shape}, expected {expected}")
     return value
 
 
-def _assign_split(records: list[dict[str, Any]], ratio: float, seed: int) -> dict[str, Any]:
+def _assign_split(
+    records: list[dict[str, Any]], ratio: float, seed: int, contract: ActContract
+) -> dict[str, Any]:
     if not 0.0 < ratio <= 1.0:
         raise ValueError("train_ratio must be in (0, 1]")
     count = len(records)
@@ -59,7 +65,7 @@ def _assign_split(records: list[dict[str, Any]], ratio: float, seed: int) -> dic
     for position, record in enumerate(records):
         record["split"] = "train" if position in train_positions else "validation"
     payload = {
-        "schema_version": ACT_CONTRACT_V3.schema_version,
+        "schema_version": contract.schema_version,
         "seed": int(seed),
         "train_ratio": float(ratio),
         "by_episode": True,
@@ -77,6 +83,7 @@ def _write_hdf5(
     images: dict[str, np.ndarray],
     record: dict[str, Any],
     compression_level: int,
+    contract: ActContract,
 ) -> None:
     import h5py
 
@@ -106,10 +113,10 @@ def _write_hdf5(
                 compression="gzip",
                 compression_opts=compression_level,
             )
-        root.attrs["schema_version"] = ACT_CONTRACT_V3.schema_version
+        root.attrs["schema_version"] = contract.schema_version
         root.attrs["source_episode"] = record["source_episode"]
-        root.attrs["capture_phase"] = ACT_CONTRACT_V3.capture_phase
-        root.attrs["action_target"] = ACT_CONTRACT_V3.training_action_target
+        root.attrs["capture_phase"] = contract.capture_phase
+        root.attrs["action_target"] = contract.training_action_target
 
 
 def convert_dataset(
@@ -135,15 +142,31 @@ def convert_dataset(
         raw_schema_version = ACT_CONTRACT_V3.schema_version
         capture_phase = ACT_CONTRACT_V3.capture_phase
         action_dataset_name = "action_applied_ema_6d"
+        contract = ACT_CONTRACT_V3
     else:
-        expected_contract = BENCHMARK_DATASET_CONTRACT_V1.to_metadata()
-        if dataset_meta.get("benchmark_contract") != expected_contract:
-            raise ValueError("Raw dataset does not implement the InsertJoco v1 contract")
-        if dataset_meta.get("action_spec") != SINGLE_ARM_DELTA_POSE_6D.to_metadata():
-            raise ValueError("ACT conversion requires the single-arm 6D action contract")
-        raw_schema_version = BENCHMARK_DATASET_CONTRACT_V1.schema_version
-        capture_phase = BENCHMARK_DATASET_CONTRACT_V1.capture_phase
-        action_dataset_name = "applied_action"
+        raw_version = int(dataset_meta.get("schema_version", -1))
+        if raw_version == BENCHMARK_DATASET_CONTRACT_V1.schema_version:
+            raw_contract = BENCHMARK_DATASET_CONTRACT_V1
+            expected_action_spec = SINGLE_ARM_DELTA_POSE_6D
+            action_dataset_name = "applied_action"
+            contract = ACT_CONTRACT_V3
+        elif raw_version == BENCHMARK_DATASET_CONTRACT_V2.schema_version:
+            raw_contract = BENCHMARK_DATASET_CONTRACT_V2
+            expected_action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            action_dataset_name = "demonstration_action"
+            contract = ACT_CONTRACT_V4
+            if dataset_meta.get("demonstration_mode") != "grasp_then_insert":
+                raise ValueError("Raw v2 dataset must declare grasp_then_insert mode")
+        else:
+            raise ValueError(f"Unsupported InsertJoco raw schema v{raw_version}")
+        if dataset_meta.get("benchmark_contract") != raw_contract.to_metadata():
+            raise ValueError(
+                f"Raw dataset does not implement InsertJoco v{raw_version} contract"
+            )
+        if dataset_meta.get("action_spec") != expected_action_spec.to_metadata():
+            raise ValueError("Raw dataset action contract does not match its schema")
+        raw_schema_version = raw_contract.schema_version
+        capture_phase = raw_contract.capture_phase
     validate_environment_identity(dataset_meta["environment_identity"])
     if canonical_hash(dataset_meta["environment_config"]) != dataset_meta[
         "environment_identity"
@@ -214,7 +237,7 @@ def convert_dataset(
                 "converted_length": length,
             }
         )
-    split = _assign_split(records, train_ratio, split_seed)
+    split = _assign_split(records, train_ratio, split_seed, contract)
     staging = prepare_staging_output(output_dir, overwrite)
     episode_output = staging / "episodes"
     episode_output.mkdir()
@@ -237,12 +260,17 @@ def convert_dataset(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
             state = np.concatenate((joint, wrench), axis=1)
+            if contract.schema_version == ACT_CONTRACT_V4.schema_version:
+                gripper = np.asarray(
+                    replay["data/gripper_width"][:length], dtype=np.float32
+                )
+                state = np.concatenate((state, gripper), axis=1)
             action = np.asarray(
                 replay[f"data/{action_dataset_name}"][:length], dtype=np.float32
             )
-            if state.shape != (length, ACT_CONTRACT_V3.state_dim):
+            if state.shape != (length, contract.state_dim):
                 raise ValueError(f"Invalid ACT state in {source_episode}: {state.shape}")
-            if action.shape != (length, ACT_CONTRACT_V3.policy_action_dim):
+            if action.shape != (length, contract.policy_action_dim):
                 raise ValueError(f"Invalid ACT action in {source_episode}: {action.shape}")
             if not np.isfinite(state).all() or not np.isfinite(action).all():
                 raise ValueError(f"Non-finite state/action in {source_episode}")
@@ -254,8 +282,10 @@ def convert_dataset(
             if length < stable_steps or not success[-stable_steps:].all():
                 raise ValueError(f"Episode does not end in stable success: {source_episode}")
             images = {
-                camera: _decode_video(source_episode / "videos" / f"{camera}.mp4", length)
-                for camera in ACT_CONTRACT_V3.camera_names
+                camera: _decode_video(
+                    source_episode / "videos" / f"{camera}.mp4", length, contract
+                )
+                for camera in contract.camera_names
             }
             target = episode_output / f"episode_{record['episode_id']:06d}.hdf5"
             _write_hdf5(
@@ -265,6 +295,7 @@ def convert_dataset(
                 images=images,
                 record=record,
                 compression_level=compression_level,
+                contract=contract,
             )
             converted.append(
                 {
@@ -291,8 +322,8 @@ def convert_dataset(
         split["split_sha256"] = canonical_hash({key: value for key, value in split.items() if key != "split_sha256"})
         atomic_write_json(staging / "split.json", split)
         summary = {
-            "schema_version": ACT_CONTRACT_V3.schema_version,
-            "act_contract": ACT_CONTRACT_V3.to_metadata(),
+            "schema_version": contract.schema_version,
+            "act_contract": contract.to_metadata(),
             "environment_identity": dataset_meta["environment_identity"],
             "environment_config": dataset_meta["environment_config"],
             "rollout_contract": rollout_contract,
@@ -303,6 +334,9 @@ def convert_dataset(
             "vecnormalize_sha256": dataset_meta["vecnormalize_sha256"],
             "source_git_revision": dataset_meta.get("git_revision"),
             "source_git_dirty": dataset_meta.get("git_dirty"),
+            "demonstration_mode": dataset_meta.get(
+                "demonstration_mode", "insert_only"
+            ),
             "episode_count": len(converted),
             "total_steps": total_steps,
             "split_sha256": split["split_sha256"],

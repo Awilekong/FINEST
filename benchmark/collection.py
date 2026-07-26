@@ -24,11 +24,60 @@ from .common import emit_event
 from .common import jsonable
 from .common import repo_path
 from .contract import BENCHMARK_DATASET_CONTRACT_V1
+from .contract import BENCHMARK_DATASET_CONTRACT_V2
 from .contract import SINGLE_ARM_DELTA_POSE_6D
+from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from .grasp_planning import DemonstrationPhase
+from .grasp_planning import DEFAULT_GRASP_PLANNING
+from .grasp_planning import GraspThenInsertAdapter
+from .grasp_planning import PlanningFailure
+from .grasp_planning import batch_observation
+from .grasp_planning import planning_phase_metadata
 
 
 _CHECKPOINT_RE = re.compile(r"model_(\d+)_steps\.zip$")
 _WORKER: "RolloutWorker | None" = None
+
+
+def _demonstration_mode(config: dict[str, Any]) -> str:
+    return str(config["collection"].get("demonstration_mode", "insert_only"))
+
+
+def _dataset_name(config: dict[str, Any]) -> str:
+    collection = config["collection"]
+    if _demonstration_mode(config) == "grasp_then_insert":
+        return str(
+            collection.get(
+                "grasp_dataset_name", "single_arm_grasp_then_insert_act_v4"
+            )
+        )
+    return str(collection["dataset_name"])
+
+
+def _dataset_contract(config: dict[str, Any]):
+    return (
+        BENCHMARK_DATASET_CONTRACT_V2
+        if _demonstration_mode(config) == "grasp_then_insert"
+        else BENCHMARK_DATASET_CONTRACT_V1
+    )
+
+
+def _dataset_action_spec(config: dict[str, Any]):
+    return (
+        SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        if _demonstration_mode(config) == "grasp_then_insert"
+        else SINGLE_ARM_DELTA_POSE_6D
+    )
+
+
+def _grasp_planning_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {**DEFAULT_GRASP_PLANNING, **dict(config.get("grasp_planning", {}))}
+
+
+def resolve_dataset_root(config: dict[str, Any]) -> Path:
+    """Resolve the selected mode's raw dataset directory."""
+
+    return repo_path(config["collection"]["output_dir"]) / _dataset_name(config)
 
 
 def resolve_expert_paths(checkpoint_value: str | Path) -> dict[str, Path]:
@@ -268,12 +317,16 @@ def _initialize_dataset(
     source_params: dict[str, Any],
 ) -> dict[str, Any]:
     hashes = {name: file_sha256(path) for name, path in paths.items()}
+    contract = _dataset_contract(config)
+    action_spec = _dataset_action_spec(config)
+    mode = _demonstration_mode(config)
     meta = {
-        "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
-        "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
-        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V1.to_metadata(),
-        "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
-        "dataset_name": config["collection"]["dataset_name"],
+        "schema_name": contract.schema_name,
+        "schema_version": contract.schema_version,
+        "benchmark_contract": contract.to_metadata(),
+        "action_spec": action_spec.to_metadata(),
+        "demonstration_mode": mode,
+        "dataset_name": _dataset_name(config),
         "collection_seed_start": int(config["collection"]["seed_start"]),
         "stable_success_steps": int(config["collection"]["stable_success_steps"]),
         "environment_identity": _environment_identity(source_params),
@@ -287,6 +340,10 @@ def _initialize_dataset(
         "vecnormalize_sha256": hashes["vecnormalize"],
         **_git_identity(),
     }
+    if mode == "grasp_then_insert":
+        meta["grasp_planning"] = _grasp_planning_config(config)
+        meta["grasp_planning_sha256"] = canonical_hash(meta["grasp_planning"])
+        meta["phase_contract"] = planning_phase_metadata()
     meta_path = root / "dataset_meta.json"
     if meta_path.is_file():
         existing = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -295,6 +352,7 @@ def _initialize_dataset(
             "schema_version",
             "benchmark_contract",
             "action_spec",
+            "demonstration_mode",
             "dataset_name",
             "collection_seed_start",
             "stable_success_steps",
@@ -303,7 +361,15 @@ def _initialize_dataset(
             "expert_params_sha256",
             "vecnormalize_sha256",
         )
-        changed = [key for key in immutable if existing.get(key) != meta.get(key)]
+        if mode == "grasp_then_insert":
+            immutable += ("grasp_planning_sha256", "phase_contract")
+        changed = []
+        for key in immutable:
+            existing_value = existing.get(key)
+            if key == "demonstration_mode" and existing_value is None:
+                existing_value = "insert_only"
+            if existing_value != meta.get(key):
+                changed.append(key)
         if changed:
             raise ValueError(f"Cannot resume dataset with changed fields: {changed}")
         meta = existing
@@ -371,12 +437,20 @@ class RolloutWorker:
             device=config["expert"]["device"],
         )
         self.config = config
+        self.demonstration_mode = _demonstration_mode(config)
         self.dataset_root = Path(runtime["dataset_root"])
         self.vec.reset()
         self._validate_contract()
 
     def _validate_contract(self) -> None:
         snapshot = self.raw_env.rollout_snapshot()
+        if (
+            self.demonstration_mode == "grasp_then_insert"
+            and snapshot.task_id != "regular_insert"
+        ):
+            raise ValueError(
+                "grasp_then_insert currently supports task_id='regular_insert' only"
+            )
         if tuple(snapshot.effective_action_indices) != (0, 1, 2, 5):
             raise ValueError(
                 "Environment effective action mapping differs from the task contract"
@@ -410,8 +484,7 @@ class RolloutWorker:
         }
         return {camera: frames[camera] for camera in self.camera_names}
 
-    @staticmethod
-    def _buffers() -> dict[str, list[np.ndarray]]:
+    def _buffers(self) -> dict[str, list[np.ndarray]]:
         names = (
             "rl_actor_obs_raw",
             "rl_actor_obs_normalized",
@@ -441,7 +514,17 @@ class RolloutWorker:
             "timestamp",
             "frame_index",
         )
-        return {name: [] for name in names}
+        result = {name: [] for name in names}
+        if self.demonstration_mode == "grasp_then_insert":
+            result.update(
+                {
+                    "demonstration_action": [],
+                    "gripper_command_width": [],
+                    "phase_id": [],
+                    "control_source": [],
+                }
+            )
+        return result
 
     def _start_video_writers(self, directory: Path, writer_class) -> dict[str, Any]:
         writers: dict[str, Any] = {}
@@ -483,13 +566,140 @@ class RolloutWorker:
             shutil.rmtree(temporary, ignore_errors=True)
             raise
         buffers = self._buffers()
-        step_infos = []
+        step_infos: list[dict[str, Any]] = []
         first_success = None
         stable_success = None
         success_streak = 0
         total_reward = 0.0
         termination_reason = "collector_horizon"
         started = time.time()
+        initial_snapshot = None
+        writers_stopped = False
+        contract = _dataset_contract(self.config)
+        action_spec = _dataset_action_spec(self.config)
+        adapter: GraspThenInsertAdapter | None = None
+
+        def stop_writers() -> None:
+            nonlocal writers_stopped
+            if not writers_stopped:
+                for writer in writers.values():
+                    writer.stop()
+                writers_stopped = True
+
+        def append_transition(
+            *,
+            raw_observation: Any,
+            observation: Any,
+            raw_command: np.ndarray,
+            command: np.ndarray,
+            gripper_command: float,
+            phase: DemonstrationPhase,
+            control_source: int,
+            frame_index: int,
+        ) -> tuple[Any, Any, bool, dict[str, Any], float, bool]:
+            snapshot = self.raw_env.rollout_snapshot()
+            frames = self._frames()
+            for camera, frame in frames.items():
+                if (
+                    frame.ndim != 3
+                    or frame.shape[-1] != 3
+                    or frame.dtype != np.uint8
+                ):
+                    raise ValueError(
+                        f"{camera} frame must be RGB uint8 HWC, got "
+                        f"{frame.dtype} {frame.shape}"
+                    )
+                writers[camera].write_frame(frame)
+
+            buffers["rl_actor_obs_raw"].append(self._actor(raw_observation))
+            buffers["rl_actor_obs_normalized"].append(self._actor(observation))
+            buffers["expert_action_raw"].append(raw_command.copy())
+            buffers["expert_action_command"].append(command.copy())
+            buffers["previous_applied_action"].append(snapshot.applied_action)
+            for name in (
+                "joint_pos",
+                "joint_vel",
+                "eef_pos",
+                "eef_quat_wxyz",
+                "eef_linvel",
+                "eef_angvel",
+                "wrist_wrench_raw",
+                "wrist_wrench_processed",
+                "gripper_width",
+                "held_pose_wxyz",
+                "fixed_pose_wxyz",
+                "fixed_position_true",
+                "fixed_position_observed",
+                "table_delta_height",
+            ):
+                buffers[name].append(np.asarray(getattr(snapshot, name)).copy())
+            buffers["timestamp"].append(
+                np.asarray([frame_index * snapshot.control_dt], dtype=np.float64)
+            )
+            buffers["frame_index"].append(
+                np.asarray([frame_index], dtype=np.int64)
+            )
+
+            next_observation, reward, done, infos = self.vec.step(command[None, :])
+            info = infos[0]
+            expected_applied = (
+                snapshot.action_ema_factor * command
+                + (1.0 - snapshot.action_ema_factor) * snapshot.applied_action
+            )
+            post_snapshot = self.raw_env.rollout_snapshot()
+            if not bool(done[0]) and not np.allclose(
+                post_snapshot.applied_action, expected_applied, atol=1.0e-6
+            ):
+                raise RuntimeError(
+                    "Environment action EMA contract changed during collection"
+                )
+            applied = expected_applied.astype(np.float32, copy=False)
+            buffers["applied_action"].append(applied)
+            if self.demonstration_mode == "grasp_then_insert":
+                buffers["demonstration_action"].append(
+                    np.concatenate(
+                        (applied, np.asarray([gripper_command], dtype=np.float32))
+                    )
+                )
+                buffers["gripper_command_width"].append(
+                    np.asarray([gripper_command], dtype=np.float32)
+                )
+                buffers["phase_id"].append(
+                    np.asarray([int(phase)], dtype=np.int8)
+                )
+                buffers["control_source"].append(
+                    np.asarray([int(control_source)], dtype=np.int8)
+                )
+            reward_value = float(reward[0])
+            done_value = bool(done[0])
+            truncated = bool(info.get("TimeLimit.truncated", False))
+            invalid = bool(info.get("invalid_physics", False))
+            success = bool(info.get("is_success", info.get("succeed", False)))
+            buffers["reward"].append(
+                np.asarray([reward_value], dtype=np.float32)
+            )
+            buffers["success"].append(np.asarray([success], dtype=bool))
+            buffers["terminated"].append(
+                np.asarray([done_value and not truncated], dtype=bool)
+            )
+            buffers["truncated"].append(np.asarray([truncated], dtype=bool))
+            buffers["invalid_physics"].append(np.asarray([invalid], dtype=bool))
+            step_infos.append(
+                {
+                    **jsonable(info),
+                    "demonstration_phase": phase.name.lower(),
+                    "control_source": "rl" if control_source else "planning",
+                }
+            )
+            return (
+                next_observation,
+                self.vec.get_original_obs(),
+                done_value,
+                info,
+                reward_value,
+                success,
+            )
+
         try:
             self.vec.seed(seed)
             observation = self.vec.reset()
@@ -497,21 +707,51 @@ class RolloutWorker:
             recurrent_state = None
             episode_start = np.ones((1,), dtype=bool)
             initial_snapshot = self.raw_env.rollout_snapshot()
-            horizon = int(self.config["collection"]["max_steps_per_attempt"])
-            for step in range(horizon):
-                snapshot = self.raw_env.rollout_snapshot()
-                frames = self._frames()
-                for camera, frame in frames.items():
-                    if (
-                        frame.ndim != 3
-                        or frame.shape[-1] != 3
-                        or frame.dtype != np.uint8
-                    ):
-                        raise ValueError(
-                            f"{camera} frame must be RGB uint8 HWC, got {frame.dtype} {frame.shape}"
-                        )
-                    writers[camera].write_frame(frame)
 
+            frame_index = 0
+            if self.demonstration_mode == "grasp_then_insert":
+                adapter = GraspThenInsertAdapter(
+                    self.raw_env, _grasp_planning_config(self.config)
+                )
+                planned_steps = adapter.prepare(seed)
+                raw_observation = batch_observation(adapter.raw_observation())
+                observation = self.vec.normalize_obs(raw_observation)
+                for planned_step in planned_steps:
+                    executed_step = adapter.before_step(planned_step)
+                    command = np.asarray(executed_step[:6], dtype=np.float32)
+                    (
+                        observation,
+                        raw_observation,
+                        done_value,
+                        info,
+                        reward_value,
+                        _,
+                    ) = append_transition(
+                        raw_observation=raw_observation,
+                        observation=observation,
+                        raw_command=command,
+                        command=command,
+                        gripper_command=float(executed_step[6]),
+                        phase=planned_step.phase,
+                        control_source=0,
+                        frame_index=frame_index,
+                    )
+                    frame_index += 1
+                    total_reward += reward_value
+                    if done_value:
+                        reason = str(
+                            info.get("invalid_physics_reason")
+                            or "environment_truncated"
+                        )
+                        raise PlanningFailure(reason, "planning environment terminated")
+                adapter.validate_and_restore_handoff()
+                raw_observation = batch_observation(adapter.raw_observation())
+                observation = self.vec.normalize_obs(raw_observation)
+                recurrent_state = None
+                episode_start = np.ones((1,), dtype=bool)
+
+            horizon = int(self.config["collection"]["max_steps_per_attempt"])
+            for _ in range(horizon):
                 action_batch, recurrent_state = self.model.predict(
                     observation,
                     state=recurrent_state,
@@ -528,74 +768,41 @@ class RolloutWorker:
                     self.raw_env.action_space.high,
                 )
 
-                buffers["rl_actor_obs_raw"].append(self._actor(raw_observation))
-                buffers["rl_actor_obs_normalized"].append(self._actor(observation))
-                buffers["expert_action_raw"].append(raw_command.copy())
-                buffers["expert_action_command"].append(command.copy())
-                buffers["previous_applied_action"].append(snapshot.applied_action)
-                for name in (
-                    "joint_pos",
-                    "joint_vel",
-                    "eef_pos",
-                    "eef_quat_wxyz",
-                    "eef_linvel",
-                    "eef_angvel",
-                    "wrist_wrench_raw",
-                    "wrist_wrench_processed",
-                    "gripper_width",
-                    "held_pose_wxyz",
-                    "fixed_pose_wxyz",
-                    "fixed_position_true",
-                    "fixed_position_observed",
-                    "table_delta_height",
-                ):
-                    buffers[name].append(np.asarray(getattr(snapshot, name)).copy())
-                buffers["timestamp"].append(
-                    np.asarray([step * snapshot.control_dt], dtype=np.float64)
+                gripper_command = float(self.raw_env._gripper_hold_width)
+                (
+                    next_observation,
+                    next_raw_observation,
+                    done_value,
+                    info,
+                    reward_value,
+                    success,
+                ) = append_transition(
+                    raw_observation=raw_observation,
+                    observation=observation,
+                    raw_command=raw_command,
+                    command=command,
+                    gripper_command=gripper_command,
+                    phase=DemonstrationPhase.INSERT,
+                    control_source=1,
+                    frame_index=frame_index,
                 )
-                buffers["frame_index"].append(np.asarray([step], dtype=np.int64))
-
-                next_observation, reward, done, infos = self.vec.step(command[None, :])
-                info = infos[0]
-                expected_applied = (
-                    snapshot.action_ema_factor * command
-                    + (1.0 - snapshot.action_ema_factor) * snapshot.applied_action
-                )
-                post_snapshot = self.raw_env.rollout_snapshot()
-                if not bool(done[0]) and not np.allclose(
-                    post_snapshot.applied_action, expected_applied, atol=1.0e-6
-                ):
-                    raise RuntimeError(
-                        "Environment action EMA contract changed during collection"
-                    )
-                buffers["applied_action"].append(
-                    expected_applied.astype(np.float32, copy=False)
-                )
-                reward_value = float(reward[0])
-                done_value = bool(done[0])
-                truncated = bool(info.get("TimeLimit.truncated", False))
-                invalid = bool(info.get("invalid_physics", False))
-                success = bool(info.get("is_success", info.get("succeed", False)))
-                buffers["reward"].append(np.asarray([reward_value], dtype=np.float32))
-                buffers["success"].append(np.asarray([success], dtype=bool))
-                buffers["terminated"].append(
-                    np.asarray([done_value and not truncated], dtype=bool)
-                )
-                buffers["truncated"].append(np.asarray([truncated], dtype=bool))
-                buffers["invalid_physics"].append(np.asarray([invalid], dtype=bool))
-                step_infos.append(jsonable(info))
+                frame_index += 1
                 total_reward += reward_value
 
                 if success:
-                    first_success = step if first_success is None else first_success
+                    first_success = (
+                        frame_index - 1 if first_success is None else first_success
+                    )
                     success_streak += 1
                     if stable_success is None and success_streak >= int(
                         self.config["collection"]["stable_success_steps"]
                     ):
-                        stable_success = step
+                        stable_success = frame_index - 1
                 else:
                     success_streak = 0
                 if done_value:
+                    truncated = bool(info.get("TimeLimit.truncated", False))
+                    invalid = bool(info.get("invalid_physics", False))
                     termination_reason = (
                         str(info.get("invalid_physics_reason"))
                         if invalid
@@ -605,11 +812,10 @@ class RolloutWorker:
                     )
                     break
                 observation = next_observation
-                raw_observation = self.vec.get_original_obs()
-                episode_start = done
+                raw_observation = next_raw_observation
+                episode_start = np.asarray([done_value], dtype=bool)
 
-            for writer in writers.values():
-                writer.stop()
+            stop_writers()
             episode_data = {
                 name: np.ascontiguousarray(np.stack(values))
                 for name, values in buffers.items()
@@ -625,8 +831,9 @@ class RolloutWorker:
                 for info in step_infos:
                     stream.write(json.dumps(info, ensure_ascii=False) + "\n")
             meta = {
-                "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
-                "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
+                "schema_name": contract.schema_name,
+                "schema_version": contract.schema_version,
+                "demonstration_mode": self.demonstration_mode,
                 "attempt_index": attempt,
                 "seed": seed,
                 "steps": len(step_infos),
@@ -638,8 +845,8 @@ class RolloutWorker:
                 ),
                 "stable_success": stable_success is not None,
                 "termination_reason": termination_reason,
-                "capture_phase": BENCHMARK_DATASET_CONTRACT_V1.capture_phase,
-                "action_spec_id": SINGLE_ARM_DELTA_POSE_6D.spec_id,
+                "capture_phase": contract.capture_phase,
+                "action_spec_id": action_spec.spec_id,
                 "camera_names": list(self.camera_names),
                 "task_id": initial_snapshot.task_id,
                 "task_variant": initial_snapshot.task_variant,
@@ -656,14 +863,47 @@ class RolloutWorker:
                 "camera_fovy_degrees": initial_snapshot.camera_fovy_degrees,
                 "collection_wall_time_s": time.time() - started,
             }
+            if self.demonstration_mode == "grasp_then_insert":
+                meta["phase_contract"] = planning_phase_metadata()
+                meta["planning_steps"] = int(
+                    np.count_nonzero(
+                        np.asarray(episode_data["control_source"]).reshape(-1) == 0
+                    )
+                )
+                meta["insertion_steps"] = len(step_infos) - meta["planning_steps"]
+            atomic_write_json(temporary / "meta.json", meta)
+            if pending.exists():
+                raise FileExistsError(f"Pending attempt exists: {pending}")
+            os.replace(temporary, pending)
+            return {"pending_path": str(pending), "meta": jsonable(meta)}
+        except PlanningFailure as error:
+            stop_writers()
+            snapshot = initial_snapshot or self.raw_env.rollout_snapshot()
+            meta = {
+                "schema_name": contract.schema_name,
+                "schema_version": contract.schema_version,
+                "demonstration_mode": self.demonstration_mode,
+                "attempt_index": attempt,
+                "seed": seed,
+                "steps": len(step_infos),
+                "total_reward": total_reward,
+                "first_success_step": None,
+                "stable_success_step": None,
+                "stable_success": False,
+                "termination_reason": error.reason,
+                "failure_detail": error.detail,
+                "task_id": snapshot.task_id,
+                "task_variant": snapshot.task_variant,
+                "asset_id": snapshot.asset_id,
+                "collection_wall_time_s": time.time() - started,
+            }
             atomic_write_json(temporary / "meta.json", meta)
             if pending.exists():
                 raise FileExistsError(f"Pending attempt exists: {pending}")
             os.replace(temporary, pending)
             return {"pending_path": str(pending), "meta": jsonable(meta)}
         except Exception:
-            for writer in writers.values():
-                writer.stop()
+            stop_writers()
             shutil.rmtree(temporary, ignore_errors=True)
             raise
 
@@ -717,9 +957,14 @@ def collect_expert_dataset(
     params = resolved_config(
         structure_single_arm_config("train", OmegaConf.load(paths["params"]))
     )
-    root = repo_path(config["collection"]["output_dir"]) / str(
-        config["collection"]["dataset_name"]
-    )
+    if (
+        _demonstration_mode(config) == "grasp_then_insert"
+        and str(params["environment"]["task_id"]) != "regular_insert"
+    ):
+        raise ValueError(
+            "grasp_then_insert currently supports task_id='regular_insert' only"
+        )
+    root = resolve_dataset_root(config)
     if root.exists() and not bool(config["collection"]["resume"]):
         raise FileExistsError(f"Dataset exists and resume is disabled: {root}")
     _initialize_dataset(root, config, paths, params)

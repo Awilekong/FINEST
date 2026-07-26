@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from benchmark.common import canonical_hash
-from .contract import ACT_CONTRACT_V3
+from .contract import act_contract_for_schema
 from .contract import validate_contract_metadata
 from .contract import validate_environment_identity
 from .contract import validate_rollout_contract
@@ -61,10 +61,12 @@ def save_checkpoint(
     absolute_batch: int,
     best_validation_l1: float | None,
 ) -> None:
+    contract = act_contract_for_schema(int(dataset_meta["schema_version"]))
+    validate_contract_metadata(dataset_meta["act_contract"], contract)
     payload = {
-        "schema_version": ACT_CONTRACT_V3.schema_version,
+        "schema_version": contract.schema_version,
         "policy_type": "act",
-        "act_contract": ACT_CONTRACT_V3.to_metadata(),
+        "act_contract": contract.to_metadata(),
         "global_step": int(global_step),
         "absolute_batch": int(absolute_batch),
         "best_validation_l1": best_validation_l1,
@@ -112,11 +114,10 @@ def load_payload(path: Path) -> dict[str, Any]:
     missing = required - payload.keys()
     if missing:
         raise ValueError(f"ACT checkpoint is missing keys: {sorted(missing)}")
-    if payload["schema_version"] != ACT_CONTRACT_V3.schema_version:
-        raise ValueError("Only ACT schema v3 checkpoints are supported")
+    contract = act_contract_for_schema(int(payload["schema_version"]))
     if payload["policy_type"] != "act":
         raise ValueError(f"Expected ACT checkpoint, got {payload['policy_type']!r}")
-    validate_contract_metadata(payload["act_contract"])
+    validate_contract_metadata(payload["act_contract"], contract)
     validate_environment_identity(payload["environment_identity"])
     if canonical_hash(payload["environment_config"]) != payload["environment_identity"][
         "environment_sha256"
@@ -125,9 +126,9 @@ def load_payload(path: Path) -> dict[str, Any]:
     if payload["dataset_meta_sha256"] != canonical_hash(payload["dataset_meta"]):
         raise ValueError("ACT checkpoint dataset metadata hash mismatch")
     dataset_meta = payload["dataset_meta"]
-    if dataset_meta.get("schema_version") != ACT_CONTRACT_V3.schema_version:
-        raise ValueError("ACT checkpoint dataset metadata is not schema v3")
-    validate_contract_metadata(dataset_meta.get("act_contract", {}))
+    if dataset_meta.get("schema_version") != contract.schema_version:
+        raise ValueError("ACT checkpoint dataset metadata schema mismatch")
+    validate_contract_metadata(dataset_meta.get("act_contract", {}), contract)
     if dataset_meta.get("environment_identity") != payload["environment_identity"]:
         raise ValueError("ACT checkpoint dataset environment identity mismatch")
     if dataset_meta.get("environment_config") != payload["environment_config"]:

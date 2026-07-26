@@ -20,6 +20,7 @@ from benchmark import msgpack_numpy  # noqa: E402
 from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyAdapter  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyServer  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
 
 
 class _FakeEngine:
@@ -37,6 +38,14 @@ class _FakeEngine:
     @staticmethod
     def denormalize(action):
         return np.asarray(action, dtype=np.float32)
+
+
+class _FakeV4Engine(_FakeEngine):
+    contract = ACT_CONTRACT_V4
+
+    def predict_chunk(self, state, front_rgb, wrist_rgb):
+        assert np.asarray(state).shape == (14,)
+        return np.zeros((self.chunk_size, 7), dtype=np.float32)
 
 
 def _available_port() -> int:
@@ -122,6 +131,32 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         stop.set()
         thread.join(timeout=5.0)
     assert not thread.is_alive()
+
+
+def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions() -> None:
+    adapter = ActPolicyAdapter(
+        _FakeV4Engine(),
+        {"demonstration_mode": "grasp_then_insert"},
+        {
+            "state": {"joint_pos": "joint", "wrist_wrench": "wrench"},
+            "images": {"front": "front", "wrist": "wrist"},
+        },
+    )
+    frame = np.zeros((640, 640, 3), dtype=np.uint8)
+    prediction = adapter.predict(
+        {
+            "task": {"task_id": "regular_insert"},
+            "state": {
+                "joint": np.zeros(7, dtype=np.float32),
+                "wrench": np.zeros(6, dtype=np.float32),
+                "gripper_width": np.asarray([0.04], dtype=np.float32),
+            },
+            "images": {"front": frame, "wrist": frame},
+        }
+    )
+    assert prediction.actions.shape == (3, 7)
+    assert prediction.action_spec_id == "single_arm_delta_pose_gripper_7d"
+    assert adapter.metadata["supported_task_ids"] == ["regular_insert"]
 
 
 def test_evaluation_resume_discards_only_uncommitted_steps(tmp_path: Path) -> None:

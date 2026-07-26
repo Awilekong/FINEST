@@ -15,10 +15,13 @@ h5py = pytest.importorskip("h5py")
 zarr = pytest.importorskip("zarr")
 
 from policy.ACT.contract import ACT_CONTRACT_V3  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
 from policy.ACT.conversion import convert_dataset  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1  # noqa: E402
+from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2  # noqa: E402
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D  # noqa: E402
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D  # noqa: E402
 
 
 def _write_video(path: Path, values: list[int]) -> None:
@@ -37,7 +40,9 @@ def _write_video(path: Path, values: list[int]) -> None:
             container.mux(packet)
 
 
-@pytest.mark.parametrize("source_schema", ["legacy_act_v3", "insertjoco_v1"])
+@pytest.mark.parametrize(
+    "source_schema", ["legacy_act_v3", "insertjoco_v1", "insertjoco_v2"]
+)
 def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     tmp_path: Path,
     source_schema: str,
@@ -48,23 +53,32 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     videos.mkdir(parents=True)
     state_joint = np.arange(28, dtype=np.float32).reshape(4, 7)
     state_wrench = np.arange(24, dtype=np.float32).reshape(4, 6)
-    actions = np.arange(24, dtype=np.float32).reshape(4, 6) / 24.0
+    action_dim = 7 if source_schema == "insertjoco_v2" else 6
+    actions = np.arange(4 * action_dim, dtype=np.float32).reshape(4, action_dim)
+    actions /= float(4 * action_dim)
     replay = zarr.open_group(str(episode / "replay.zarr"), mode="w")
     data = replay.create_group("data")
     data.create_dataset("joint_pos", data=state_joint)
     data.create_dataset("wrist_wrench_processed", data=state_wrench)
-    action_dataset = (
-        "action_applied_ema_6d"
-        if source_schema == "legacy_act_v3"
-        else "applied_action"
-    )
+    action_dataset = {
+        "legacy_act_v3": "action_applied_ema_6d",
+        "insertjoco_v1": "applied_action",
+        "insertjoco_v2": "demonstration_action",
+    }[source_schema]
     data.create_dataset(action_dataset, data=actions)
+    gripper = np.linspace(0.04, 0.01, 4, dtype=np.float32)[:, None]
+    if source_schema == "insertjoco_v2":
+        data.create_dataset("gripper_width", data=gripper)
     data.create_dataset("frame_index", data=np.arange(4, dtype=np.int64)[:, None])
     data.create_dataset("success", data=np.asarray([[False], [True], [True], [True]]))
     _write_video(videos / "front.mp4", [10, 20, 30, 40])
     _write_video(videos / "wrist.mp4", [50, 60, 70, 80])
 
-    raw_schema_version = 3 if source_schema == "legacy_act_v3" else 1
+    raw_schema_version = {
+        "legacy_act_v3": 3,
+        "insertjoco_v1": 1,
+        "insertjoco_v2": 2,
+    }[source_schema]
     (episode / "meta.json").write_text(
         json.dumps(
             {
@@ -102,15 +116,21 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
         encoding="utf-8",
     )
     environment = {"task_id": "regular_insert"}
-    contract_fields = (
-        {"act_contract": ACT_CONTRACT_V3.to_metadata()}
-        if source_schema == "legacy_act_v3"
-        else {
+    if source_schema == "legacy_act_v3":
+        contract_fields = {"act_contract": ACT_CONTRACT_V3.to_metadata()}
+    elif source_schema == "insertjoco_v1":
+        contract_fields = {
             "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
             "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V1.to_metadata(),
             "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
         }
-    )
+    else:
+        contract_fields = {
+            "schema_name": BENCHMARK_DATASET_CONTRACT_V2.schema_name,
+            "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V2.to_metadata(),
+            "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+            "demonstration_mode": "grasp_then_insert",
+        }
     (source / "dataset_meta.json").write_text(
         json.dumps(
             {
@@ -143,14 +163,25 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     assert summary["episode_count"] == 1
     assert summary["total_steps"] == 3
     with h5py.File(output / "episodes" / "episode_000000.hdf5", "r") as root:
+        state_fields = [state_joint[:3], state_wrench[:3]]
+        if source_schema == "insertjoco_v2":
+            state_fields.append(gripper[:3])
         np.testing.assert_array_equal(
-            root["observations/state"][:],
-            np.concatenate((state_joint[:3], state_wrench[:3]), axis=1),
+            root["observations/state"][:], np.concatenate(state_fields, axis=1)
         )
         np.testing.assert_array_equal(root["action"][:], actions[:3])
         assert root["observations/images/front"].shape == (3, 640, 640, 3)
         assert root.attrs["capture_phase"] == "pre_action"
-        assert root.attrs["action_target"] == "action_applied_ema_6d"
+        expected_target = (
+            "demonstration_action_7d"
+            if source_schema == "insertjoco_v2"
+            else "action_applied_ema_6d"
+        )
+        assert root.attrs["action_target"] == expected_target
+    expected_contract = (
+        ACT_CONTRACT_V4 if source_schema == "insertjoco_v2" else ACT_CONTRACT_V3
+    )
+    assert summary["act_contract"] == expected_contract.to_metadata()
     split = json.loads((output / "split.json").read_text(encoding="utf-8"))
     assert split["episodes"][0]["split"] == "train"
     assert split["episodes"][0]["converted_length"] == 3

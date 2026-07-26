@@ -11,6 +11,7 @@ from envs.tasks.catalog import (
     ActionSpec,
     DUAL_ARM_ABSOLUTE_POSE_16D,
     SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
     get_task_spec,
 )
 
@@ -28,6 +29,7 @@ class BenchmarkDatasetContract:
 
 
 BENCHMARK_DATASET_CONTRACT_V1 = BenchmarkDatasetContract()
+BENCHMARK_DATASET_CONTRACT_V2 = BenchmarkDatasetContract(schema_version=2)
 BENCHMARK_OBSERVATION_CONTRACT_ID = "benchmark_observation.v1"
 
 
@@ -115,10 +117,12 @@ def benchmark_observation(
 __all__ = [
     "ActionSpec",
     "BENCHMARK_DATASET_CONTRACT_V1",
+    "BENCHMARK_DATASET_CONTRACT_V2",
     "BENCHMARK_OBSERVATION_CONTRACT_ID",
     "BenchmarkDatasetContract",
     "DUAL_ARM_ABSOLUTE_POSE_16D",
     "SINGLE_ARM_DELTA_POSE_6D",
+    "SINGLE_ARM_DELTA_POSE_GRIPPER_7D",
     "action_spec_for_task",
     "benchmark_observation",
     "render_images",

@@ -25,6 +25,8 @@ from benchmark.common import emit_event
 from benchmark.common import EventCallback
 from benchmark.common import repo_path
 from .contract import ACT_CONTRACT_V3
+from .contract import ActContract
+from .contract import act_contract_for_schema
 from .contract import validate_contract_metadata
 from .contract import validate_environment_identity
 from .data import ActHdf5Dataset
@@ -44,12 +46,14 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def resolve_model_config(config: dict[str, Any]) -> ActModelConfig:
+def resolve_model_config(
+    config: dict[str, Any], contract: ActContract = ACT_CONTRACT_V3
+) -> ActModelConfig:
     model = config["model"]
     return ActModelConfig(
-        state_dim=ACT_CONTRACT_V3.state_dim,
-        action_dim=ACT_CONTRACT_V3.policy_action_dim,
-        camera_count=len(ACT_CONTRACT_V3.camera_names),
+        state_dim=contract.state_dim,
+        action_dim=contract.policy_action_dim,
+        camera_count=len(contract.camera_names),
         chunk_size=int(model["chunk_size"]),
         hidden_dim=int(model["hidden_dim"]),
         feedforward_dim=int(model["feedforward_dim"]),
@@ -163,9 +167,8 @@ def train_act(
     checkpoint_dir = output / "checkpoints"
     checkpoint_dir.mkdir(exist_ok=True)
     dataset_meta = json.loads((dataset_root / "dataset_meta.json").read_text(encoding="utf-8"))
-    if dataset_meta["schema_version"] != ACT_CONTRACT_V3.schema_version:
-        raise ValueError("Training dataset is not ACT schema v3")
-    validate_contract_metadata(dataset_meta["act_contract"])
+    contract = act_contract_for_schema(int(dataset_meta["schema_version"]))
+    validate_contract_metadata(dataset_meta["act_contract"], contract)
     validate_environment_identity(dataset_meta["environment_identity"])
     if canonical_hash(dataset_meta["environment_config"]) != dataset_meta[
         "environment_identity"
@@ -190,7 +193,7 @@ def train_act(
         raise RuntimeError("ACT training requested CUDA but CUDA is unavailable")
     if str(config["training"]["precision"]) == "bf16" and device.type != "cuda":
         raise ValueError("ACT bf16 training requires a CUDA device")
-    model_config = resolve_model_config(config)
+    model_config = resolve_model_config(config, contract)
     optimization = config["optimization"]
     model = ActModel(
         model_config,
@@ -248,7 +251,7 @@ def train_act(
     atomic_write_json(
         output / "run_metadata.json",
         {
-            "schema_version": ACT_CONTRACT_V3.schema_version,
+            "schema_version": contract.schema_version,
             "policy": "act",
             "config_sha256": canonical_hash(config),
             "split_sha256": split["split_sha256"],

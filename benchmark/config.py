@@ -22,6 +22,11 @@ class _ExpertConfig(_ConfigModel):
 
 class _CollectionConfig(_ConfigModel):
     dataset_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    grasp_dataset_name: str = Field(
+        default="single_arm_grasp_then_insert_act_v4",
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+    )
+    demonstration_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
     output_dir: str
     camera_keys: list[str] = Field(min_length=1)
     target_success_episodes: int = Field(gt=0)
@@ -50,10 +55,34 @@ class _StorageConfig(_ConfigModel):
     video_profile: str
 
 
+class _GraspPlanningConfig(_ConfigModel):
+    table_anchor_xy: tuple[float, float] = (-0.10, -0.16)
+    placement_xy_jitter_m: float = Field(default=0.01, ge=0.0)
+    placement_yaw_jitter_deg: float = Field(default=5.0, ge=0.0)
+    placement_clearance_m: float = Field(default=0.001, ge=0.0)
+    placement_settle_steps: int = Field(default=25, gt=0)
+    pregrasp_clearance_m: float = Field(default=0.08, gt=0.0)
+    lift_clearance_m: float = Field(default=0.08, gt=0.0)
+    max_translation_speed_m_s: float = Field(default=0.10, gt=0.0)
+    max_yaw_speed_rad_s: float = Field(default=0.5, gt=0.0)
+    close_duration_s: float = Field(default=0.6, gt=0.0)
+    dwell_duration_s: float = Field(default=0.4, ge=0.0)
+    grasp_alignment_steps: int = Field(default=60, gt=0)
+    handoff_settle_steps: int = Field(default=250, gt=0)
+    max_planning_steps: int = Field(default=800, gt=0)
+    stability_window_steps: int = Field(default=10, gt=0)
+    position_tolerance_m: float = Field(default=0.003, gt=0.0)
+    hand_orientation_tolerance_deg: float = Field(default=15.0, gt=0.0)
+    orientation_tolerance_deg: float = Field(default=2.0, gt=0.0)
+    placement_tilt_tolerance_deg: float = Field(default=5.0, gt=0.0)
+    minimum_lift_m: float = Field(default=0.02, gt=0.0)
+
+
 class _CollectRoot(_ConfigModel):
     expert: _ExpertConfig
     collection: _CollectionConfig
     storage: _StorageConfig
+    grasp_planning: _GraspPlanningConfig = Field(default_factory=_GraspPlanningConfig)
 
 
 class _PolicyEndpointConfig(_ConfigModel):

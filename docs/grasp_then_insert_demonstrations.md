@@ -1,0 +1,39 @@
+# 抓取—插入示教数据
+
+## 使用方式
+
+默认流程仍是 `insert_only`。启用完整抓取示教时，只修改
+`task_config/benchmark/collect.yaml` 中的一项：
+
+```yaml
+collection:
+  demonstration_mode: grasp_then_insert
+```
+
+运行 `bash policy/ACT/run_pipeline.sh` 后，脚本会自动选择
+`single_arm_grasp_then_insert_act_v4`，并把对应 raw、processed 和训练输出路径传给后续步骤。
+切回 `insert_only` 即继续使用原 `single_arm_insert_act_v3` 流程。
+
+当前新模式只接受 `regular_insert` 以及 `circular`、`regular_polygon` 资产。USB、Type-C、
+充电器和齿轮会在启动时被明确拒绝，等待后续稳定放置资产。
+
+## Handoff 语义
+
+环境先执行原始 RL reset，并保存孔位、桌面、手部目标、手—插杆相对变换、动力学、视觉和观测
+噪声状态。benchmark 随后把插杆放到带小幅 XY/yaw 随机的桌面位置，并通过现有 MuJoCo IK、
+opspace 控制器和 minimum-jerk waypoint 完成下降、闭合、抬升和转运。
+
+只有双指接触、抬升、手位姿和手—插杆相对位姿全部通过门槛，才会恢复 reset 时的安全参数、
+gravcomp、step-noise RNG，清零动作 EMA、速度、计步和 recurrent state，然后调用原 PPO expert。
+规划失败只淘汰当前 attempt，并在 manifest 中保留稳定的失败原因。
+
+## 数据与评测
+
+旧模式继续写 raw V1，并转换为 ACT V3 的 13D state / 6D action。新模式写 raw V2，完整轨迹
+额外包含 phase、control source、夹爪命令和 7D demonstration action，转换为 ACT V4 的
+14D state / 7D action。转换、训练、服务和评测都从 artifact metadata 选择合同，不需要第二个
+模式开关。
+
+V4 checkpoint 的公共评测从相同桌面初始化开始，由 ACT 自己控制手臂和夹爪。只有连续满足
+handoff 门槛后才启用插入阶段安全与成功判定；视频覆盖桌面初态、抓取、handoff 和插入全过程，
+并继续使用当前 front C 与 wrist 相机。

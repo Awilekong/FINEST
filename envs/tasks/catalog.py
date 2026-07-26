@@ -51,6 +51,20 @@ SINGLE_ARM_DELTA_POSE_6D = ActionSpec(
     order=("x", "y", "z", "roll_unused", "pitch_unused", "yaw"),
     semantics="task_scaled_delta_pose_without_eval_clipping_or_ema",
 )
+SINGLE_ARM_DELTA_POSE_GRIPPER_7D = ActionSpec(
+    spec_id="single_arm_delta_pose_gripper_7d",
+    shape=(7,),
+    order=(
+        "x",
+        "y",
+        "z",
+        "roll_unused",
+        "pitch_unused",
+        "yaw",
+        "gripper_width_m",
+    ),
+    semantics="task_scaled_delta_pose_and_absolute_gripper_width_m",
+)
 DUAL_ARM_ABSOLUTE_POSE_16D = ActionSpec(
     spec_id="dual_arm_absolute_pose_16d",
     shape=(16,),
@@ -318,6 +332,7 @@ __all__ = [
     "DUAL_ARM_ABSOLUTE_POSE_16D",
     "ResolvedTask",
     "SINGLE_ARM_DELTA_POSE_6D",
+    "SINGLE_ARM_DELTA_POSE_GRIPPER_7D",
     "TaskFamily",
     "TaskSpec",
     "create_bimanual_environment",

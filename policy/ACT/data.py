@@ -13,15 +13,19 @@ from torch.utils.data import Dataset, Sampler
 
 from benchmark.common import canonical_hash
 from .contract import ACT_CONTRACT_V3
+from .contract import ActContract
+from .contract import act_contract_for_schema
 
 
-def preprocess_images(images: np.ndarray) -> torch.Tensor:
+def preprocess_images(
+    images: np.ndarray, contract: ActContract = ACT_CONTRACT_V3
+) -> torch.Tensor:
     value = np.asarray(images)
-    expected_tail = ACT_CONTRACT_V3.image_shape_hwc
-    if value.shape != (len(ACT_CONTRACT_V3.camera_names), *expected_tail):
+    expected_tail = contract.image_shape_hwc
+    if value.shape != (len(contract.camera_names), *expected_tail):
         raise ValueError(
             "ACT images must have shape "
-            f"({len(ACT_CONTRACT_V3.camera_names)}, {expected_tail}), got {value.shape}"
+            f"({len(contract.camera_names)}, {expected_tail}), got {value.shape}"
         )
     if value.dtype != np.uint8:
         raise TypeError(f"ACT images must be uint8, got {value.dtype}")
@@ -31,8 +35,7 @@ def preprocess_images(images: np.ndarray) -> torch.Tensor:
 
 def load_split(dataset_root: Path) -> dict:
     value = json.loads((dataset_root / "split.json").read_text(encoding="utf-8"))
-    if value.get("schema_version") != ACT_CONTRACT_V3.schema_version:
-        raise ValueError("ACT dataset split schema is not v3")
+    act_contract_for_schema(int(value.get("schema_version", -1)))
     claimed_hash = value.get("split_sha256")
     actual_hash = canonical_hash(
         {key: item for key, item in value.items() if key != "split_sha256"}
@@ -79,9 +82,21 @@ def compute_normalization(dataset_root: Path, episode_ids: Sequence[int]) -> dic
             actions.append(np.asarray(root["action"], dtype=np.float32))
     state = np.concatenate(states, axis=0)
     action = np.concatenate(actions, axis=0)
-    if state.shape[1:] != (ACT_CONTRACT_V3.state_dim,):
+    metadata_path = dataset_root / "dataset_meta.json"
+    if metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        contract = act_contract_for_schema(int(metadata["schema_version"]))
+    elif state.shape[1:] == (ACT_CONTRACT_V3.state_dim,) and action.shape[1:] == (
+        ACT_CONTRACT_V3.policy_action_dim,
+    ):
+        contract = ACT_CONTRACT_V3
+    else:
+        raise ValueError(
+            "ACT dataset metadata is required for non-v3 state/action shapes"
+        )
+    if state.shape[1:] != (contract.state_dim,):
         raise ValueError(f"ACT state shape mismatch: {state.shape}")
-    if action.shape[1:] != (ACT_CONTRACT_V3.policy_action_dim,):
+    if action.shape[1:] != (contract.policy_action_dim,):
         raise ValueError(f"ACT action shape mismatch: {action.shape}")
     if not np.isfinite(state).all() or not np.isfinite(action).all():
         raise ValueError("ACT normalization input contains NaN or Inf")
@@ -109,6 +124,12 @@ class ActHdf5Dataset(Dataset):
         self.episode_ids = tuple(int(value) for value in episode_ids)
         self.normalization = normalization
         self.chunk_size = int(chunk_size)
+        metadata_path = self.dataset_root / "dataset_meta.json"
+        if metadata_path.is_file():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            self.contract = act_contract_for_schema(int(metadata["schema_version"]))
+        else:
+            self.contract = ACT_CONTRACT_V3
         self.sample_index: list[tuple[int, int]] = []
         for episode_id in self.episode_ids:
             with h5py.File(episode_path(self.dataset_root, episode_id), "r") as root:
@@ -127,7 +148,7 @@ class ActHdf5Dataset(Dataset):
             images = np.stack(
                 [
                     np.asarray(root[f"observations/images/{camera}"][step])
-                    for camera in ACT_CONTRACT_V3.camera_names
+                    for camera in self.contract.camera_names
                 ]
             )
             episode_length = int(root["action"].shape[0])
@@ -137,14 +158,14 @@ class ActHdf5Dataset(Dataset):
         state = (state - self.normalization["state_mean"]) / self.normalization["state_std"]
         padded = np.broadcast_to(
             self.normalization["action_mean"],
-            (self.chunk_size, ACT_CONTRACT_V3.policy_action_dim),
+            (self.chunk_size, self.contract.policy_action_dim),
         ).astype(np.float32, copy=True)
         padded[: len(action)] = action
         padded = (padded - self.normalization["action_mean"]) / self.normalization["action_std"]
         is_pad = np.ones((self.chunk_size,), dtype=bool)
         is_pad[: len(action)] = False
         return (
-            preprocess_images(images),
+            preprocess_images(images, self.contract),
             torch.from_numpy(state.astype(np.float32, copy=False)),
             torch.from_numpy(padded),
             torch.from_numpy(is_pad),

@@ -54,6 +54,53 @@ class ActContract:
 
 
 ACT_CONTRACT_V3 = ActContract()
+ACT_CONTRACT_V4 = ActContract(
+    schema_version=4,
+    state_dim=14,
+    state_order=(
+        "joint_pos[0:7]",
+        "wrist_wrench_processed[7:13]",
+        "gripper_width[13]",
+    ),
+    policy_action_dim=7,
+    policy_action_order=(
+        "x",
+        "y",
+        "z",
+        "roll_unused",
+        "pitch_unused",
+        "yaw",
+        "gripper_width_m",
+    ),
+    environment_action_dim=7,
+    environment_action_order=(
+        "x",
+        "y",
+        "z",
+        "roll_unused",
+        "pitch_unused",
+        "yaw",
+        "gripper_width_m",
+    ),
+    training_action_target="demonstration_action_7d",
+    collection_action_processing="planning_or_rl_pose_ema_and_absolute_gripper",
+    evaluation_action_processing="act_pose_direct_and_absolute_gripper",
+)
+
+_CONTRACTS = {
+    ACT_CONTRACT_V3.schema_version: ACT_CONTRACT_V3,
+    ACT_CONTRACT_V4.schema_version: ACT_CONTRACT_V4,
+}
+
+
+def act_contract_for_schema(schema_version: int) -> ActContract:
+    try:
+        return _CONTRACTS[int(schema_version)]
+    except KeyError as error:
+        raise ValueError(
+            f"Unsupported ACT schema v{schema_version}; expected one of: "
+            f"{sorted(_CONTRACTS)}"
+        ) from error
 
 
 class _MetadataModel(BaseModel):
@@ -94,22 +141,33 @@ class _RolloutContract(_MetadataModel):
         return self
 
 
-def validate_contract_metadata(metadata: Mapping[str, Any]) -> None:
-    expected = ACT_CONTRACT_V3.to_metadata()
+def validate_contract_metadata(
+    metadata: Mapping[str, Any], contract: ActContract | None = None
+) -> ActContract:
+    selected = contract or act_contract_for_schema(int(metadata.get("schema_version", -1)))
+    expected = selected.to_metadata()
     mismatches = [key for key, value in expected.items() if metadata.get(key) != value]
     if mismatches:
-        raise ValueError(f"ACT v3 contract mismatch: {sorted(mismatches)}")
-
-
-def act_state_from_snapshot(snapshot: Any) -> np.ndarray:
-    state = np.concatenate(
-        (
-            np.asarray(snapshot.joint_pos, dtype=np.float32),
-            np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
+        raise ValueError(
+            f"ACT v{selected.schema_version} contract mismatch: {sorted(mismatches)}"
         )
-    )
-    if state.shape != (ACT_CONTRACT_V3.state_dim,) or not np.isfinite(state).all():
-        raise ValueError(f"ACT state must be finite shape (13,), got {state.shape}")
+    return selected
+
+
+def act_state_from_snapshot(
+    snapshot: Any, contract: ActContract = ACT_CONTRACT_V3
+) -> np.ndarray:
+    fields = [
+        np.asarray(snapshot.joint_pos, dtype=np.float32),
+        np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
+    ]
+    if contract.schema_version >= ACT_CONTRACT_V4.schema_version:
+        fields.append(np.asarray(snapshot.gripper_width, dtype=np.float32))
+    state = np.concatenate(fields)
+    if state.shape != (contract.state_dim,) or not np.isfinite(state).all():
+        raise ValueError(
+            f"ACT state must be finite shape ({contract.state_dim},), got {state.shape}"
+        )
     return state.astype(np.float32, copy=False)
 
 
@@ -126,18 +184,25 @@ def effective_action_from_environment(action: Sequence[float]) -> np.ndarray:
     ).astype(np.float32, copy=False)
 
 
-def policy_action_to_environment(action: Sequence[float]) -> np.ndarray:
+def policy_action_to_environment(
+    action: Sequence[float], contract: ActContract = ACT_CONTRACT_V3
+) -> np.ndarray:
     policy_action = np.asarray(action, dtype=np.float32)
-    if policy_action.shape != (ACT_CONTRACT_V3.policy_action_dim,):
-        raise ValueError(f"ACT policy action must have shape (6,), got {policy_action.shape}")
+    if policy_action.shape != (contract.policy_action_dim,):
+        raise ValueError(
+            f"ACT policy action must have shape ({contract.policy_action_dim},), "
+            f"got {policy_action.shape}"
+        )
     if not np.isfinite(policy_action).all():
         raise ValueError("ACT policy action contains NaN or Inf")
     return policy_action.astype(np.float32, copy=False)
 
 
-def validate_image(name: str, image: np.ndarray) -> np.ndarray:
+def validate_image(
+    name: str, image: np.ndarray, contract: ActContract = ACT_CONTRACT_V3
+) -> np.ndarray:
     value = np.asarray(image)
-    expected = ACT_CONTRACT_V3.image_shape_hwc
+    expected = contract.image_shape_hwc
     if value.shape != expected or value.dtype != np.uint8:
         raise ValueError(
             f"{name} must be RGB uint8 with shape {expected}, got {value.dtype} {value.shape}"

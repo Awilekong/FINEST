@@ -4,7 +4,9 @@ expert:
   deterministic: true
 
 collection:
+  demonstration_mode: insert_only  # insert_only | grasp_then_insert
   dataset_name: single_arm_insert_act_v3
+  grasp_dataset_name: single_arm_grasp_then_insert_act_v4
   output_dir: data/single_arm_insert_act/raw
   camera_keys: [front, wrist]
   target_success_episodes: 300
@@ -20,3 +22,25 @@ collection:
 storage:
   video_crf: 18
   video_profile: high
+
+grasp_planning:
+  table_anchor_xy: [-0.10, -0.16]
+  placement_xy_jitter_m: 0.01
+  placement_yaw_jitter_deg: 5.0
+  placement_clearance_m: 0.001
+  placement_settle_steps: 25
+  pregrasp_clearance_m: 0.08
+  lift_clearance_m: 0.08
+  max_translation_speed_m_s: 0.10
+  max_yaw_speed_rad_s: 0.5
+  close_duration_s: 0.6
+  dwell_duration_s: 0.4
+  grasp_alignment_steps: 60
+  handoff_settle_steps: 250
+  max_planning_steps: 800
+  stability_window_steps: 10
+  position_tolerance_m: 0.003
+  hand_orientation_tolerance_deg: 15.0
+  orientation_tolerance_deg: 2.0
+  placement_tilt_tolerance_deg: 5.0
+  minimum_lift_m: 0.02

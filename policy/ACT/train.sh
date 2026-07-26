@@ -16,6 +16,8 @@ usage() {
     "Options:" \
     "  --config PATH                 Use another training YAML." \
     "  --output-dir PATH             Override experiment.output_dir." \
+    "  --dataset-dir PATH            Override dataset.directory." \
+    "  --experiment-name NAME        Override experiment.name." \
     "  --resume [PATH]               Resume PATH, or last.ckpt when omitted." \
     "  --max-optimizer-steps N       Override the optimizer step target." \
     "  --checkpoint-every-steps N    Override the checkpoint interval." \
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
       CONFIG_PATH="$2"
       shift 2
       ;;
-    --output-dir|--max-optimizer-steps|--checkpoint-every-steps)
+    --output-dir|--dataset-dir|--experiment-name|--max-optimizer-steps|--checkpoint-every-steps)
       [[ $# -ge 2 ]] || { echo "$1 requires a value" >&2; exit 2; }
       PYTHON_ARGS+=("$1" "$2")
       shift 2

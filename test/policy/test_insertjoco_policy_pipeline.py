@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D  # noqa: E402
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D  # noqa: E402
 from benchmark.contract import action_spec_for_task  # noqa: E402
 from benchmark.contract import (  # noqa: E402
     BENCHMARK_OBSERVATION_CONTRACT_ID,
@@ -209,6 +210,51 @@ class _FakeEnvironment:
         return None
 
 
+class _GraspChunkPolicy(_ChunkPolicy):
+    def __init__(self) -> None:
+        super().__init__()
+        self.metadata["action_spec"] = SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata()
+        self.metadata["demonstration_mode"] = "grasp_then_insert"
+        self.metadata["grasp_planning"] = {"max_planning_steps": 2}
+
+    def predict(self, observation):
+        self.predict_count += 1
+        actions = np.zeros((3, 7), dtype=np.float32)
+        actions[:, :6] = float(self.predict_count)
+        actions[:, 6] = np.asarray([0.04, 0.02, 0.0], dtype=np.float32)
+        return PolicyPrediction(
+            actions, SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id
+        )
+
+
+class _FakeGraspAdapter:
+    applied_gripper: list[float] = []
+
+    def __init__(self, environment, config) -> None:
+        self.environment = environment
+        self.config = config
+        self.activated = False
+        type(self).applied_gripper = []
+
+    def stage_for_policy(self, seed):
+        return np.zeros(3), 0.0
+
+    def raw_observation(self):
+        return np.zeros(1, dtype=np.float32)
+
+    def apply_policy_gripper(self, width):
+        type(self).applied_gripper.append(float(width))
+
+    def grasp_established(self):
+        return True
+
+    def try_activate_insertion(self):
+        if self.activated:
+            return False
+        self.activated = True
+        return True
+
+
 def test_common_evaluation_executes_chunks_sequentially_without_modification(
     tmp_path: Path,
     monkeypatch,
@@ -290,6 +336,63 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
         .splitlines()
     ]
     assert episodes[0]["discarded_chunk_actions"] == 1
+
+
+def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    policy = _GraspChunkPolicy()
+    environment = _FakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    monkeypatch.setattr(
+        "benchmark.evaluation.GraspThenInsertAdapter", _FakeGraspAdapter
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        summary = evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "task_id": "regular_insert",
+                    "environment_config": {"task_id": "regular_insert"},
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 500,
+                    "episodes": 1,
+                    "max_steps": 2,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": False,
+                    "video_crf": 23,
+                    "output_dir": str(tmp_path / "grasp-evaluation"),
+                    "resume": False,
+                },
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    assert summary["demonstration_mode"] == "grasp_then_insert"
+    assert summary["grasp_success_rate"] == 1.0
+    assert summary["handoff_success_rate"] == 1.0
+    assert all(action.shape == (6,) for action in environment.executed)
+    np.testing.assert_allclose(
+        _FakeGraspAdapter.applied_gripper, [0.04, 0.02, 0.0, 0.04]
+    )
 
 
 def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(

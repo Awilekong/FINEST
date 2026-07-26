@@ -13,7 +13,7 @@ import torch
 
 from .checkpoint import load_payload
 from benchmark.common import file_sha256
-from .contract import ACT_CONTRACT_V3
+from .contract import act_contract_for_schema
 from .contract import validate_image
 from .data import preprocess_images
 from .robotwin_adapter import ActModel
@@ -41,13 +41,14 @@ class ActInferenceEngine:
             if key in {"state_mean", "state_std", "action_mean", "action_std"}
         }
         self.payload = payload
+        self.contract = act_contract_for_schema(int(payload["schema_version"]))
         self.device = device
         self.precision = precision
         expected_shapes = {
-            "state_mean": (ACT_CONTRACT_V3.state_dim,),
-            "state_std": (ACT_CONTRACT_V3.state_dim,),
-            "action_mean": (ACT_CONTRACT_V3.policy_action_dim,),
-            "action_std": (ACT_CONTRACT_V3.policy_action_dim,),
+            "state_mean": (self.contract.state_dim,),
+            "state_std": (self.contract.state_dim,),
+            "action_mean": (self.contract.policy_action_dim,),
+            "action_std": (self.contract.policy_action_dim,),
         }
         for key, shape in expected_shapes.items():
             if self.normalization[key].shape != shape:
@@ -68,14 +69,20 @@ class ActInferenceEngine:
         wrist_rgb: np.ndarray,
     ) -> np.ndarray:
         state = np.asarray(state, dtype=np.float32)
-        if state.shape != (ACT_CONTRACT_V3.state_dim,) or not np.isfinite(state).all():
-            raise ValueError(f"ACT state must be finite shape (13,), got {state.shape}")
+        if state.shape != (self.contract.state_dim,) or not np.isfinite(state).all():
+            raise ValueError(
+                f"ACT state must be finite shape ({self.contract.state_dim},), "
+                f"got {state.shape}"
+            )
         images = np.stack(
-            (validate_image("front_rgb", front_rgb), validate_image("wrist_rgb", wrist_rgb))
+            (
+                validate_image("front_rgb", front_rgb, self.contract),
+                validate_image("wrist_rgb", wrist_rgb, self.contract),
+            )
         )
         state = (state - self.normalization["state_mean"]) / self.normalization["state_std"]
         state_tensor = torch.from_numpy(state).unsqueeze(0).to(self.device)
-        image_tensor = preprocess_images(images).unsqueeze(0).to(self.device)
+        image_tensor = preprocess_images(images, self.contract).unsqueeze(0).to(self.device)
         autocast = (
             torch.autocast(device_type="cuda", dtype=torch.bfloat16)
             if self.device.type == "cuda" and self.precision == "bf16"
@@ -84,7 +91,7 @@ class ActInferenceEngine:
         with torch.inference_mode(), autocast:
             normalized = self.model(state_tensor, image_tensor)
         result = normalized.float().cpu().numpy()[0]
-        expected = (self.chunk_size, ACT_CONTRACT_V3.policy_action_dim)
+        expected = (self.chunk_size, self.contract.policy_action_dim)
         if result.shape != expected or not np.isfinite(result).all():
             raise RuntimeError(f"ACT model returned invalid action chunk {result.shape}")
         return result
@@ -136,8 +143,8 @@ def load_inference_engine(
     )
     metadata = {
         "model_family": "act",
-        "schema_version": ACT_CONTRACT_V3.schema_version,
-        "act_contract": ACT_CONTRACT_V3.to_metadata(),
+        "schema_version": engine.contract.schema_version,
+        "act_contract": engine.contract.to_metadata(),
         "checkpoint_path": str(checkpoint),
         "checkpoint_sha256": file_sha256(checkpoint),
         "checkpoint_step": int(payload["global_step"]),
@@ -147,6 +154,10 @@ def load_inference_engine(
         "environment_config": payload["environment_config"],
         "rollout_contract": payload["dataset_meta"]["rollout_contract"],
         "chunk_size": engine.chunk_size,
+        "demonstration_mode": payload["dataset_meta"].get(
+            "demonstration_mode", "insert_only"
+        ),
+        "grasp_planning": payload["dataset_meta"].get("grasp_planning"),
         "normalization_id": hashlib.sha256(
             np.concatenate(
                 (

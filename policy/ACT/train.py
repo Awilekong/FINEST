@@ -26,12 +26,18 @@ def main() -> None:
     parser.add_argument("--resume", nargs="?", const="auto")
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--dataset-dir", type=Path)
+    parser.add_argument("--experiment-name")
     parser.add_argument("--max-optimizer-steps", type=int)
     parser.add_argument("--checkpoint-every-steps", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
     if args.output_dir is not None:
         config["experiment"]["output_dir"] = str(args.output_dir)
+    if args.dataset_dir is not None:
+        config["dataset"]["directory"] = str(args.dataset_dir)
+    if args.experiment_name is not None:
+        config["experiment"]["name"] = args.experiment_name
     if args.max_optimizer_steps is not None:
         config["training"]["max_optimizer_steps"] = args.max_optimizer_steps
     if args.checkpoint_every_steps is not None:

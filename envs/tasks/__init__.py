@@ -8,6 +8,8 @@ __all__ = [
     "ActionSpec",
     "BackendId",
     "ResolvedTask",
+    "SINGLE_ARM_DELTA_POSE_6D",
+    "SINGLE_ARM_DELTA_POSE_GRIPPER_7D",
     "TaskFamily",
     "TaskSpec",
     "create_bimanual_environment",

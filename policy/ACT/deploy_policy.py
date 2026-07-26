@@ -13,6 +13,7 @@ from benchmark.logging import configure_logging
 from benchmark.common import atomic_write_json
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
@@ -50,13 +51,24 @@ class ActPolicyAdapter:
             "state": dict(input_config["state"]),
             "images": dict(input_config["images"]),
         }
+        self.contract = getattr(engine, "contract", ACT_CONTRACT_V3)
+        self.action_spec = (
+            SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            if self.contract.schema_version >= 4
+            else SINGLE_ARM_DELTA_POSE_6D
+        )
+        self.supported_task_ids = (
+            ["regular_insert"]
+            if self.contract.schema_version >= 4
+            else list(_SUPPORTED_TASK_IDS)
+        )
         self._metadata = {
             **checkpoint_metadata,
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "act",
-            "supported_task_ids": list(_SUPPORTED_TASK_IDS),
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "supported_task_ids": self.supported_task_ids,
+            "action_spec": self.action_spec.to_metadata(),
             "action_chunk_size": engine.chunk_size,
             "chunk_execution": "sequential_non_overlapping",
             "temporal_aggregation": False,
@@ -71,7 +83,7 @@ class ActPolicyAdapter:
                     "temporal_ensemble",
                 ],
             },
-            "model_input_contract": ACT_CONTRACT_V3.to_metadata(),
+            "model_input_contract": self.contract.to_metadata(),
             "model_input_mapping": self.input_config,
         }
 
@@ -81,7 +93,7 @@ class ActPolicyAdapter:
 
     def reset(self, episode_context: dict[str, Any]) -> dict[str, Any]:
         task_id = str(episode_context.get("task_id", ""))
-        if task_id and task_id not in _SUPPORTED_TASK_IDS:
+        if task_id and task_id not in self.supported_task_ids:
             raise ValueError(f"ACT does not support task_id={task_id!r}")
         return {"buffer_owner": "benchmark_client", "buffered_actions": 0}
 
@@ -96,7 +108,7 @@ class ActPolicyAdapter:
         ):
             raise ValueError("ACT requires benchmark task, state, and images mappings")
         task_id = str(task.get("task_id", ""))
-        if task_id not in _SUPPORTED_TASK_IDS:
+        if task_id not in self.supported_task_ids:
             raise ValueError(f"ACT does not support task_id={task_id!r}")
         try:
             state_mapping = self.input_config["state"]
@@ -107,6 +119,13 @@ class ActPolicyAdapter:
                     np.asarray(state[state_mapping["wrist_wrench"]], dtype=np.float32),
                 )
             )
+            if self.contract.schema_version >= 4:
+                act_state = np.concatenate(
+                    (
+                        act_state,
+                        np.asarray(state["gripper_width"], dtype=np.float32),
+                    )
+                )
             front = np.asarray(images[image_mapping["front"]])
             wrist = np.asarray(images[image_mapping["wrist"]])
         except KeyError as error:
@@ -117,7 +136,7 @@ class ActPolicyAdapter:
         actions = self.engine.denormalize(normalized_chunk)
         return PolicyPrediction(
             actions=actions,
-            action_spec_id=SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            action_spec_id=self.action_spec.spec_id,
             diagnostics={"normalized_chunk_shape": list(normalized_chunk.shape)},
         )
 

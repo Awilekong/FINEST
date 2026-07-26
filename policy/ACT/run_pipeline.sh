@@ -33,6 +33,15 @@ fi
 
 echo "🚀 ACT End-to-End Pipeline Started"
 CONDA_ENV="${CONDA_ENV}" bash "${PROJECT_ROOT}/collect_data.sh"
-CONDA_ENV="${CONDA_ENV}" bash "${POLICY_DIR}/process_data.sh"
-CONDA_ENV="${CONDA_ENV}" GPU_ID="${GPU_ID}" bash "${POLICY_DIR}/train.sh"
+COLLECT_CONFIG="${INSERTJOCO_COLLECT_CONFIG:-task_config/benchmark/collect.yaml}"
+RAW_DATASET="$(cd "${PROJECT_ROOT}" && conda run --no-capture-output -n "${CONDA_ENV}" \
+  python -m script.collect_data --config "${COLLECT_CONFIG}" --print-output-dir)"
+DATASET_NAME="$(basename "${RAW_DATASET}")"
+PROCESSED_DATASET="${PROJECT_ROOT}/data/single_arm_insert_act/processed/${DATASET_NAME}"
+TRAIN_OUTPUT="${PROJECT_ROOT}/logs/single_arm_insert_act/${DATASET_NAME}"
+CONDA_ENV="${CONDA_ENV}" bash "${POLICY_DIR}/process_data.sh" \
+  --source-dir "${RAW_DATASET}" --output-dir "${PROCESSED_DATASET}"
+CONDA_ENV="${CONDA_ENV}" GPU_ID="${GPU_ID}" bash "${POLICY_DIR}/train.sh" \
+  --dataset-dir "${PROCESSED_DATASET}" --output-dir "${TRAIN_OUTPUT}" \
+  --experiment-name "${DATASET_NAME}"
 echo "⭐ ACT End-to-End Pipeline Completed"

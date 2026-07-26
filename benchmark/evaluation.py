@@ -22,6 +22,7 @@ from .common import jsonable
 from .common import load_yaml
 from .common import repo_path
 from .contract import action_spec_for_task
+from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import benchmark_observation
 from .protocol import WebSocketPolicyClient
 from .protocol import action_spec_from_metadata
@@ -29,6 +30,7 @@ from .video_artifacts import EpisodeVideoRecorder
 from .video_artifacts import remove_uncommitted_episode_videos
 from .video_artifacts import validate_completed_videos
 from .video_artifacts import write_video_manifest
+from .grasp_planning import GraspThenInsertAdapter
 
 
 class StableSuccessCounter:
@@ -247,14 +249,22 @@ def evaluate_policy(
             )
         task_spec = action_spec_for_task(task_id)
         policy_spec = action_spec_from_metadata(metadata)
-        if policy_spec != task_spec:
+        demonstration_mode = str(metadata.get("demonstration_mode", "insert_only"))
+        grasp_then_insert = demonstration_mode == "grasp_then_insert"
+        expected_policy_spec = (
+            SINGLE_ARM_DELTA_POSE_GRIPPER_7D if grasp_then_insert else task_spec
+        )
+        if policy_spec != expected_policy_spec:
             raise ValueError(
-                f"Policy action spec {policy_spec.spec_id!r} does not match task {task_spec.spec_id!r}"
+                f"Policy action spec {policy_spec.spec_id!r} does not match "
+                f"expected {expected_policy_spec.spec_id!r}"
             )
+        if grasp_then_insert and task_id != "regular_insert":
+            raise ValueError("grasp_then_insert evaluation supports regular_insert only")
         selected_action_execution = make_action_chunk_executor(
             evaluation,
             metadata,
-            task_spec,
+            policy_spec,
         ).strategy
         camera_keys = tuple(str(key) for key in config["benchmark"]["camera_keys"])
         eval_env = _make_environment(
@@ -320,6 +330,16 @@ def evaluate_policy(
             seed = seed_start + episode_index
             remove_uncommitted_episode_videos(output, episode_index)
             observation, _ = eval_env.reset(seed=seed)
+            grasp_adapter = None
+            insertion_active = not grasp_then_insert
+            grasp_success = False
+            handoff_step = None
+            if grasp_then_insert:
+                grasp_adapter = GraspThenInsertAdapter(
+                    eval_env, metadata.get("grasp_planning") or {}
+                )
+                grasp_adapter.stage_for_policy(seed)
+                observation = grasp_adapter.raw_observation()
             client.reset(
                 session_id=f"{metadata['policy_name']}-eval-{seed}",
                 context={"task_id": task_id, "seed": seed},
@@ -327,7 +347,7 @@ def evaluate_policy(
             action_executor = make_action_chunk_executor(
                 evaluation,
                 metadata,
-                task_spec,
+                policy_spec,
             )
             video_recorder = EpisodeVideoRecorder(
                 eval_env,
@@ -345,7 +365,15 @@ def evaluate_policy(
             steps_completed = 0
             episode_started = time.time()
             try:
-                for step in range(int(evaluation["max_steps"])):
+                planning_horizon = (
+                    int((metadata.get("grasp_planning") or {}).get(
+                        "max_planning_steps", 800
+                    ))
+                    if grasp_then_insert
+                    else 0
+                )
+                episode_horizon = int(evaluation["max_steps"]) + planning_horizon
+                for step in range(episode_horizon):
                     raw_observation = benchmark_observation(eval_env, observation)
                     video_recorder.write(raw_observation["images"])
                     execution_step = action_executor.next_action(
@@ -360,19 +388,35 @@ def evaluate_policy(
                         if hasattr(eval_env, "rollout_snapshot")
                         else None
                     )
+                    environment_action = action
+                    if grasp_adapter is not None:
+                        grasp_adapter.apply_policy_gripper(float(action[6]))
+                        environment_action = action[:6]
                     observation, reward, terminated, truncated, info = (
-                        eval_env.step_imitation_action(action)
+                        eval_env.step_imitation_action(environment_action)
                     )
                     if hasattr(eval_env, "rollout_snapshot"):
                         applied = eval_env.rollout_snapshot().applied_action
-                        if not np.array_equal(applied, action.astype(applied.dtype)):
+                        if not np.array_equal(
+                            applied, environment_action.astype(applied.dtype)
+                        ):
                             raise RuntimeError(
                                 "Imitation evaluation modified the policy action"
                             )
                     reward_value = float(reward)
-                    step_success = bool(
-                        info.get("is_success", info.get("succeed", False))
-                    )
+                    if grasp_adapter is not None and not insertion_active:
+                        grasp_success = (
+                            grasp_success or grasp_adapter.grasp_established()
+                        )
+                        if grasp_adapter.try_activate_insertion():
+                            insertion_active = True
+                            handoff_step = step
+                            observation = grasp_adapter.raw_observation()
+                        step_success = False
+                    else:
+                        step_success = bool(
+                            info.get("is_success", info.get("succeed", False))
+                        )
                     success.update(step_success, step)
                     total_reward += reward_value
                     steps_completed = step + 1
@@ -386,7 +430,10 @@ def evaluate_policy(
                             "seed": seed,
                             "step": step,
                             "capture_phase": "pre_action",
-                            "action_spec_id": task_spec.spec_id,
+                            "action_spec_id": policy_spec.spec_id,
+                            "demonstration_phase": (
+                                "insert" if insertion_active else "grasp"
+                            ),
                             "policy_action": action,
                             "previous_action": before,
                             "queried": execution_step.queried,
@@ -410,12 +457,16 @@ def evaluate_policy(
                         termination_reason = "stable_success"
                         break
                     if terminated or truncated:
-                        termination_reason = str(
-                            info.get("invalid_physics_reason")
-                            or (
-                                "environment_truncated"
-                                if truncated
-                                else "environment_terminated"
+                        termination_reason = (
+                            "handoff_timeout"
+                            if grasp_then_insert and not insertion_active
+                            else str(
+                                info.get("invalid_physics_reason")
+                                or (
+                                    "environment_truncated"
+                                    if truncated
+                                    else "environment_terminated"
+                                )
                             )
                         )
                         break
@@ -442,6 +493,10 @@ def evaluate_policy(
                 "stable_success": stable_success,
                 "invalid_physics": invalid_physics,
                 "termination_reason": termination_reason,
+                "demonstration_mode": demonstration_mode,
+                "grasp_success": grasp_success if grasp_then_insert else None,
+                "handoff_success": insertion_active if grasp_then_insert else None,
+                "handoff_step": handoff_step,
                 "discarded_chunk_actions": action_executor.pending_action_count,
                 "action_execution": action_executor.strategy,
                 "videos": videos,
@@ -467,9 +522,13 @@ def evaluate_policy(
         returns = [float(item["return"]) for item in completed]
         video_episode_count = sum(bool(item.get("videos")) for item in completed)
         video_file_count = sum(len(item.get("videos") or {}) for item in completed)
+        grasp_episodes = [
+            item for item in completed if item.get("demonstration_mode") == "grasp_then_insert"
+        ]
         summary = {
             "policy_name": metadata["policy_name"],
             "task_id": task_id,
+            "demonstration_mode": demonstration_mode,
             "episodes": len(completed),
             "stable_success_count": successes,
             "stable_success_rate": successes / len(completed) if completed else 0.0,
@@ -489,6 +548,18 @@ def evaluate_policy(
             "video_policy": str(evaluation.get("video_policy", "all")),
             "video_episode_count": video_episode_count,
             "video_file_count": video_file_count,
+            "grasp_success_rate": (
+                sum(bool(item.get("grasp_success")) for item in grasp_episodes)
+                / len(grasp_episodes)
+                if grasp_episodes
+                else None
+            ),
+            "handoff_success_rate": (
+                sum(bool(item.get("handoff_success")) for item in grasp_episodes)
+                / len(grasp_episodes)
+                if grasp_episodes
+                else None
+            ),
         }
         atomic_write_json(output / "summary.json", summary)
         emit_event(event_callback, "evaluation_completed", output=output, **summary)

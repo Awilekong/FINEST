@@ -16,23 +16,29 @@ pytest.importorskip("torchvision")
 from policy.ACT.checkpoint import load_payload  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V3  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
 from policy.ACT.inference import load_inference_engine  # noqa: E402
 from policy.ACT.training import train_act  # noqa: E402
 
 
-def _dataset(root: Path) -> None:
+def _dataset(root: Path, schema_version: int) -> None:
+    contract = ACT_CONTRACT_V4 if schema_version == 4 else ACT_CONTRACT_V3
     episode_dir = root / "episodes"
     episode_dir.mkdir(parents=True)
     with h5py.File(episode_dir / "episode_000000.hdf5", "w") as episode:
         observations = episode.create_group("observations")
-        observations.create_dataset("state", data=np.zeros((1, 13), dtype=np.float32))
+        observations.create_dataset(
+            "state", data=np.zeros((1, contract.state_dim), dtype=np.float32)
+        )
         images = observations.create_group("images")
         image = np.zeros((1, 640, 640, 3), dtype=np.uint8)
         images.create_dataset("front", data=image)
         images.create_dataset("wrist", data=image)
-        episode.create_dataset("action", data=np.zeros((1, 6), dtype=np.float32))
+        episode.create_dataset(
+            "action", data=np.zeros((1, contract.policy_action_dim), dtype=np.float32)
+        )
     split = {
-        "schema_version": 3,
+        "schema_version": schema_version,
         "seed": 0,
         "train_ratio": 1.0,
         "by_episode": True,
@@ -42,8 +48,8 @@ def _dataset(root: Path) -> None:
     (root / "split.json").write_text(json.dumps(split), encoding="utf-8")
     environment = {"task_id": "regular_insert", "asset_id": None}
     metadata = {
-        "schema_version": 3,
-        "act_contract": ACT_CONTRACT_V3.to_metadata(),
+        "schema_version": schema_version,
+        "act_contract": contract.to_metadata(),
         "environment_config": environment,
         "environment_identity": {
             "task_id": "regular_insert",
@@ -61,12 +67,19 @@ def _dataset(root: Path) -> None:
             "camera_fovy_degrees": {"front": 45.0, "wrist": 60.0},
         },
     }
+    if schema_version == 4:
+        metadata["demonstration_mode"] = "grasp_then_insert"
+        metadata["grasp_planning"] = {"max_planning_steps": 800}
     (root / "dataset_meta.json").write_text(json.dumps(metadata), encoding="utf-8")
 
 
-def test_one_step_training_writes_a_strict_resumable_checkpoint(tmp_path: Path) -> None:
+@pytest.mark.parametrize("schema_version", [3, 4])
+def test_one_step_training_writes_a_strict_resumable_checkpoint(
+    tmp_path: Path, schema_version: int
+) -> None:
+    contract = ACT_CONTRACT_V4 if schema_version == 4 else ACT_CONTRACT_V3
     dataset = tmp_path / "dataset"
-    _dataset(dataset)
+    _dataset(dataset, schema_version)
     output = tmp_path / "run"
     config = {
         "experiment": {
@@ -120,7 +133,10 @@ def test_one_step_training_writes_a_strict_resumable_checkpoint(tmp_path: Path) 
 
     engine, metadata = load_inference_engine(checkpoint, device="cpu")
     frame = np.zeros((640, 640, 3), dtype=np.uint8)
-    chunk = engine.predict_chunk(np.zeros(13, dtype=np.float32), frame, frame)
-    assert chunk.shape == (2, 6)
+    chunk = engine.predict_chunk(
+        np.zeros(contract.state_dim, dtype=np.float32), frame, frame
+    )
+    assert chunk.shape == (2, contract.policy_action_dim)
     assert np.isfinite(chunk).all()
     assert metadata["checkpoint_step"] == 1
+    assert metadata["schema_version"] == schema_version
