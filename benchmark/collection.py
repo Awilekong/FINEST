@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+from itertools import groupby
 import json
 import multiprocessing as mp
 import os
@@ -716,34 +717,50 @@ class RolloutWorker:
                 planned_steps = adapter.prepare(seed)
                 raw_observation = batch_observation(adapter.raw_observation())
                 observation = self.vec.normalize_obs(raw_observation)
-                for planned_step in planned_steps:
-                    executed_step = adapter.before_step(planned_step)
-                    command = np.asarray(executed_step[:6], dtype=np.float32)
-                    (
-                        observation,
-                        raw_observation,
-                        done_value,
-                        info,
-                        reward_value,
-                        _,
-                    ) = append_transition(
-                        raw_observation=raw_observation,
-                        observation=observation,
-                        raw_command=command,
-                        command=command,
-                        gripper_command=float(executed_step[6]),
-                        phase=planned_step.phase,
-                        control_source=0,
-                        frame_index=frame_index,
-                    )
-                    frame_index += 1
-                    total_reward += reward_value
-                    if done_value:
-                        reason = str(
-                            info.get("invalid_physics_reason")
-                            or "environment_truncated"
+                for phase, phase_steps in groupby(
+                    planned_steps, key=lambda step: step.phase
+                ):
+                    phase_completed = not adapter.phase_requires_completion(phase)
+                    for planned_step in phase_steps:
+                        executed_step = adapter.before_step(planned_step)
+                        raw_observation = batch_observation(
+                            adapter.raw_observation()
                         )
-                        raise PlanningFailure(reason, "planning environment terminated")
+                        observation = self.vec.normalize_obs(raw_observation)
+                        command = np.asarray(executed_step[:6], dtype=np.float32)
+                        (
+                            observation,
+                            raw_observation,
+                            done_value,
+                            info,
+                            reward_value,
+                            _,
+                        ) = append_transition(
+                            raw_observation=raw_observation,
+                            observation=observation,
+                            raw_command=command,
+                            command=command,
+                            gripper_command=float(executed_step[6]),
+                            phase=planned_step.phase,
+                            control_source=0,
+                            frame_index=frame_index,
+                        )
+                        frame_index += 1
+                        total_reward += reward_value
+                        if done_value:
+                            reason = str(
+                                info.get("invalid_physics_reason")
+                                or "environment_truncated"
+                            )
+                            raise PlanningFailure(
+                                reason, "planning environment terminated"
+                            )
+                        adapter.validate_runtime_collision(phase)
+                        if adapter.phase_complete(phase):
+                            phase_completed = True
+                            break
+                    if not phase_completed:
+                        adapter.require_phase_complete(phase)
                 adapter.validate_and_restore_handoff()
                 raw_observation = batch_observation(adapter.raw_observation())
                 observation = self.vec.normalize_obs(raw_observation)

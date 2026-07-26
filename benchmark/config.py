@@ -63,19 +63,27 @@ class _GraspPlanningConfig(_ConfigModel):
     placement_settle_steps: int = Field(default=25, gt=0)
     pregrasp_clearance_m: float = Field(default=0.08, gt=0.0)
     lift_clearance_m: float = Field(default=0.08, gt=0.0)
-    max_translation_speed_m_s: float = Field(default=0.10, gt=0.0)
-    max_yaw_speed_rad_s: float = Field(default=0.5, gt=0.0)
-    close_duration_s: float = Field(default=0.6, gt=0.0)
-    dwell_duration_s: float = Field(default=0.4, ge=0.0)
-    grasp_alignment_steps: int = Field(default=60, gt=0)
-    handoff_settle_steps: int = Field(default=250, gt=0)
-    max_planning_steps: int = Field(default=800, gt=0)
-    stability_window_steps: int = Field(default=10, gt=0)
+    max_translation_speed_m_s: float = Field(default=0.45, gt=0.0)
+    max_yaw_speed_rad_s: float = Field(default=1.7, gt=0.0)
+    alignment_timeout_s: float = Field(default=2.0, gt=0.0)
+    close_ramp_s: float = Field(default=0.6, gt=0.0)
+    close_timeout_s: float = Field(default=1.0, gt=0.0)
+    handoff_timeout_s: float = Field(default=8.0, gt=0.0)
+    max_planning_steps: int = Field(default=1000, gt=0)
+    stability_window_steps: int = Field(default=5, gt=0)
     position_tolerance_m: float = Field(default=0.003, gt=0.0)
     hand_orientation_tolerance_deg: float = Field(default=15.0, gt=0.0)
     orientation_tolerance_deg: float = Field(default=2.0, gt=0.0)
+    linear_velocity_tolerance_m_s: float = Field(default=0.02, gt=0.0)
+    angular_velocity_tolerance_rad_s: float = Field(default=0.2, gt=0.0)
     placement_tilt_tolerance_deg: float = Field(default=5.0, gt=0.0)
     minimum_lift_m: float = Field(default=0.02, gt=0.0)
+
+    @model_validator(mode="after")
+    def _valid_close_timing(self) -> "_GraspPlanningConfig":
+        if self.close_timeout_s < self.close_ramp_s:
+            raise ValueError("close_timeout_s must be >= close_ramp_s")
+        return self
 
 
 class _CollectRoot(_ConfigModel):

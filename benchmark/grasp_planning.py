@@ -41,17 +41,19 @@ DEFAULT_GRASP_PLANNING = {
     "placement_settle_steps": 25,
     "pregrasp_clearance_m": 0.08,
     "lift_clearance_m": 0.08,
-    "max_translation_speed_m_s": 0.10,
-    "max_yaw_speed_rad_s": 0.5,
-    "close_duration_s": 0.6,
-    "dwell_duration_s": 0.4,
-    "grasp_alignment_steps": 60,
-    "handoff_settle_steps": 250,
-    "max_planning_steps": 800,
-    "stability_window_steps": 10,
+    "max_translation_speed_m_s": 0.45,
+    "max_yaw_speed_rad_s": 1.7,
+    "alignment_timeout_s": 2.0,
+    "close_ramp_s": 0.6,
+    "close_timeout_s": 1.0,
+    "handoff_timeout_s": 8.0,
+    "max_planning_steps": 1000,
+    "stability_window_steps": 5,
     "position_tolerance_m": 0.003,
     "hand_orientation_tolerance_deg": 15.0,
     "orientation_tolerance_deg": 2.0,
+    "linear_velocity_tolerance_m_s": 0.02,
+    "angular_velocity_tolerance_rad_s": 0.2,
     "placement_tilt_tolerance_deg": 5.0,
     "minimum_lift_m": 0.02,
 }
@@ -110,6 +112,14 @@ class GraspThenInsertAdapter:
         self._table_peg_quaternion = np.asarray(
             [1.0, 0.0, 0.0, 0.0], dtype=np.float64
         )
+        self._fixed_start_position = np.zeros((3,), dtype=np.float64)
+        self._fixed_start_quaternion = np.asarray(
+            [1.0, 0.0, 0.0, 0.0], dtype=np.float64
+        )
+        self._grasp_position = np.zeros((3,), dtype=np.float64)
+        self._grasp_yaw = 0.0
+        self._collection_planning_active = False
+        self._phase_ready_streak: dict[DemonstrationPhase, int] = {}
         self._handoff_ready_streak = 0
         self._validate_environment()
 
@@ -121,12 +131,21 @@ class GraspThenInsertAdapter:
             "_peg_body_id",
             "_peg_qpos_adr",
             "_peg_qvel_adr",
+            "_peg_profile_geom_ids",
             "_table_geom_id",
+            "_socket_body_id",
             "_mocap_ids",
+            "_panda_dof_ids",
+            "_panda_qpos_ids",
+            "_finger_qpos_ids",
+            "_finger_body_ids",
             "_gripper_hold_width",
             "_rl_pregrasp_width",
+            "_rl_peg_grasp_local",
+            "_hand_yaw_offset",
             "_pos_action_threshold",
             "_rot_action_threshold",
+            "_down_quat",
             "_solve_ik_to_site_pose",
             "_set_free_joint_pose",
             "_compute_observation",
@@ -197,7 +216,9 @@ class GraspThenInsertAdapter:
         )
         return float(self.env._data.geom_xpos[geom_id, 2] + half_height)
 
-    def _stage_table_state(self, seed: int) -> tuple[np.ndarray, float]:
+    def _stage_table_state(
+        self, seed: int, *, recorded_approach: bool
+    ) -> tuple[np.ndarray, float]:
         import mujoco
 
         if self.target is None:
@@ -206,10 +227,16 @@ class GraspThenInsertAdapter:
         anchor = np.asarray(self.config["table_anchor_xy"], dtype=np.float64)
         jitter = float(self.config["placement_xy_jitter_m"])
         xy = anchor + rng.uniform(-jitter, jitter, size=2)
-        yaw_jitter = np.deg2rad(float(self.config["placement_yaw_jitter_deg"]))
-        peg_yaw = _wrap_angle(_yaw(R.from_quat(
-            self.target.peg_quaternion_wxyz, scalar_first=True
-        )) + float(rng.uniform(-yaw_jitter, yaw_jitter)))
+        peg_yaw = _yaw(
+            R.from_quat(self.target.peg_quaternion_wxyz, scalar_first=True)
+        )
+        if not recorded_approach:
+            yaw_jitter = np.deg2rad(
+                float(self.config["placement_yaw_jitter_deg"])
+            )
+            peg_yaw = _wrap_angle(
+                peg_yaw + float(rng.uniform(-yaw_jitter, yaw_jitter))
+            )
         peg_rotation = R.from_euler("z", peg_yaw)
         peg_quaternion = peg_rotation.as_quat(scalar_first=True)
         self._table_top = self._table_surface_height()
@@ -224,13 +251,40 @@ class GraspThenInsertAdapter:
             ],
             dtype=np.float64,
         )
-        self.env._model.body_gravcomp[self.env._peg_body_id] = 0.0
+        self.env._model.body_gravcomp[self.env._peg_body_id] = (
+            float(self._saved_runtime["peg_gravcomp"])
+            if recorded_approach
+            else 0.0
+        )
         self.env._set_free_joint_pose(
             self.env._peg_qpos_adr,
             self.env._peg_qvel_adr,
             peg_position,
             peg_quaternion,
         )
+        mujoco.mj_forward(self.env._model, self.env._data)
+        if recorded_approach:
+            collision_bottom = min(
+                float(
+                    self.env._data.geom_xpos[int(geom_id), 2]
+                    - np.abs(
+                        self.env._data.geom_xmat[int(geom_id)].reshape(3, 3)[2]
+                    )
+                    @ self.env._model.geom_aabb[int(geom_id), 3:]
+                )
+                for geom_id in self.env._peg_profile_geom_ids
+            )
+            peg_position[2] += (
+                self._table_top
+                + float(self.config["placement_clearance_m"])
+                - collision_bottom
+            )
+            self.env._set_free_joint_pose(
+                self.env._peg_qpos_adr,
+                self.env._peg_qvel_adr,
+                peg_position,
+                peg_quaternion,
+            )
         self.env._peg_ori_pose = np.concatenate((peg_position, peg_quaternion))
         mujoco.mj_forward(self.env._model, self.env._data)
 
@@ -238,15 +292,40 @@ class GraspThenInsertAdapter:
         grasp_position = peg_position - hand_rotation.apply(
             self.target.hand_to_peg_position
         )
-        grasp_quaternion = hand_rotation.as_quat(scalar_first=True)
-        pregrasp_position = grasp_position + np.asarray(
-            [0.0, 0.0, float(self.config["pregrasp_clearance_m"])],
-            dtype=np.float64,
-        )
         self.env._reset_single_robot_pregrasp()
-        if not self.env._solve_ik_to_site_pose(pregrasp_position, grasp_quaternion):
-            raise PlanningFailure("ik_failed", "table pregrasp IK did not converge")
-        self.env._current_yaw = _yaw(hand_rotation)
+        if recorded_approach:
+            nominal_peg_rotation = R.from_euler("z", 0.0)
+            fixed_start_yaw = float(self.env._hand_yaw_offset)
+            fixed_start_quaternion = self.env._down_quat(fixed_start_yaw)
+            nominal_peg_position = peg_position.copy()
+            nominal_peg_position[:2] = anchor
+            fixed_start_position = (
+                nominal_peg_position
+                + nominal_peg_rotation.apply(
+                    np.asarray(self.env._rl_peg_grasp_local, dtype=np.float64)
+                )
+            )
+            fixed_start_position[2] += float(
+                self.config["pregrasp_clearance_m"]
+            )
+            if not self.env._solve_ik_to_site_pose(
+                fixed_start_position, fixed_start_quaternion
+            ):
+                raise PlanningFailure(
+                    "ik_failed", "fixed table-start IK did not converge"
+                )
+            self.env._current_yaw = fixed_start_yaw
+        else:
+            fixed_start_position = grasp_position + np.asarray(
+                [0.0, 0.0, float(self.config["pregrasp_clearance_m"])],
+                dtype=np.float64,
+            )
+            fixed_start_quaternion = hand_rotation.as_quat(scalar_first=True)
+            if not self.env._solve_ik_to_site_pose(
+                fixed_start_position, fixed_start_quaternion
+            ):
+                raise PlanningFailure("ik_failed", "table pregrasp IK did not converge")
+            self.env._current_yaw = _yaw(hand_rotation)
         self.env._gripper_hold_width = float(self.env._rl_pregrasp_width)
 
         for name in self._SAFETY_FIELDS:
@@ -282,16 +361,56 @@ class GraspThenInsertAdapter:
             raise PlanningFailure(
                 "placement_unstable", f"table placement tilt is {tilt:.3f} deg"
             )
-        self._table_peg_position = self.env._data.xpos[self.env._peg_body_id].copy()
-        self._table_peg_quaternion = self.env._data.xquat[
-            self.env._peg_body_id
-        ].copy()
+        if recorded_approach:
+            # Restore the exact planned pose before the first recorded frame.
+            self.env._set_free_joint_pose(
+                self.env._peg_qpos_adr,
+                self.env._peg_qvel_adr,
+                peg_position,
+                peg_quaternion,
+            )
+            mujoco.mj_forward(self.env._model, self.env._data)
+            self._table_peg_position = self.env._data.xpos[
+                self.env._peg_body_id
+            ].copy()
+            self._table_peg_quaternion = peg_quaternion.copy()
+            settled_peg_rotation = R.from_quat(
+                self._table_peg_quaternion, scalar_first=True
+            )
+            hand_rotation = (
+                settled_peg_rotation * self.target.hand_to_peg_rotation.inv()
+            )
+            grasp_position = self._table_peg_position - hand_rotation.apply(
+                self.target.hand_to_peg_position
+            )
+            grasp_yaw = _yaw(hand_rotation)
+            if abs(_wrap_angle(grasp_yaw - self.target.hand_yaw)) > np.deg2rad(
+                float(self.config["orientation_tolerance_deg"])
+            ):
+                raise PlanningFailure(
+                    "placement_unstable",
+                    "table placement yaw no longer matches the RL handoff yaw",
+                )
+            self._grasp_yaw = float(self.target.hand_yaw)
+        else:
+            self._table_peg_position = self.env._data.xpos[
+                self.env._peg_body_id
+            ].copy()
+            self._table_peg_quaternion = self.env._data.xquat[
+                self.env._peg_body_id
+            ].copy()
+            self._grasp_yaw = float(self.env._current_yaw)
+        self._fixed_start_position = fixed_start_position.copy()
+        self._fixed_start_quaternion = fixed_start_quaternion.copy()
+        self._grasp_position = grasp_position.copy()
+        self._collection_planning_active = bool(recorded_approach)
+        self._phase_ready_streak.clear()
         self.env.env_step = 0
         self.env._actions[:] = 0.0
         self.env._prev_actions[:] = 0.0
         self.env._reset_velocity_buffers()
         self.env._reset_wrist_wrench()
-        return grasp_position, self.env._current_yaw
+        return self._grasp_position.copy(), self._grasp_yaw
 
     def _segment(
         self,
@@ -309,10 +428,21 @@ class GraspThenInsertAdapter:
         dt = float(self.env.control_dt)
         distance = float(np.linalg.norm(end_position - start_position))
         yaw_distance = abs(_wrap_angle(end_yaw - start_yaw))
+        # A quintic minimum-jerk curve has a peak normalized speed of 1.875.
+        # Treat the configured speeds as true peak limits, not average speeds.
+        peak_scale = 1.875
         count = max(
             int(minimum_steps),
-            int(math.ceil(distance / (float(self.config["max_translation_speed_m_s"]) * dt))),
-            int(math.ceil(yaw_distance / (float(self.config["max_yaw_speed_rad_s"]) * dt))),
+            int(math.ceil(
+                peak_scale
+                * distance
+                / (float(self.config["max_translation_speed_m_s"]) * dt)
+            )),
+            int(math.ceil(
+                peak_scale
+                * yaw_distance
+                / (float(self.config["max_yaw_speed_rad_s"]) * dt)
+            )),
         )
         progress = _minimum_jerk(np.linspace(0.0, 1.0, count + 1)[1:])
         result: list[PlannedStep] = []
@@ -352,15 +482,24 @@ class GraspThenInsertAdapter:
         return result, applied
 
     def prepare(self, seed: int) -> list[PlannedStep]:
-        grasp_position, grasp_yaw = self.stage_for_policy(seed)
-        return self._planned_steps(grasp_position, grasp_yaw)
+        grasp_position, grasp_yaw = self.stage_for_collection(seed)
+        steps = self._planned_steps(grasp_position, grasp_yaw)
+        self._preflight_plan(steps)
+        return steps
+
+    def stage_for_collection(self, seed: int) -> tuple[np.ndarray, float]:
+        """Create the fixed-start table episode used only by demonstration capture."""
+
+        self.target = self._capture_target()
+        self._capture_runtime()
+        return self._stage_table_state(seed, recorded_approach=True)
 
     def stage_for_policy(self, seed: int) -> tuple[np.ndarray, float]:
         """Create a table-start episode without generating expert actions."""
 
         self.target = self._capture_target()
         self._capture_runtime()
-        return self._stage_table_state(seed)
+        return self._stage_table_state(seed, recorded_approach=False)
 
     def _planned_steps(
         self, grasp_position: np.ndarray, grasp_yaw: float
@@ -385,26 +524,40 @@ class GraspThenInsertAdapter:
             DemonstrationPhase.DESCEND, applied,
         )
         steps.extend(segment)
+        alignment_steps = max(
+            1,
+            int(round(
+                float(self.config["alignment_timeout_s"]) / self.env.control_dt
+            )),
+        )
         segment, applied = self._segment(
             grasp_position, grasp_position, grasp_yaw, grasp_yaw,
             open_width, open_width, DemonstrationPhase.DESCEND, applied,
-            minimum_steps=int(self.config["grasp_alignment_steps"]),
+            minimum_steps=alignment_steps,
         )
         steps.extend(segment)
-        close_steps = max(1, int(round(float(self.config["close_duration_s"]) / self.env.control_dt)))
+        close_ramp_steps = max(
+            1,
+            int(round(float(self.config["close_ramp_s"]) / self.env.control_dt)),
+        )
         segment, applied = self._segment(
             grasp_position, grasp_position, grasp_yaw, grasp_yaw,
             open_width, closed_width, DemonstrationPhase.CLOSE, applied,
-            minimum_steps=close_steps,
+            minimum_steps=close_ramp_steps,
         )
         steps.extend(segment)
-        dwell_steps = max(1, int(round(float(self.config["dwell_duration_s"]) / self.env.control_dt)))
-        segment, applied = self._segment(
-            grasp_position, grasp_position, grasp_yaw, grasp_yaw,
-            closed_width, closed_width, DemonstrationPhase.CLOSE, applied,
-            minimum_steps=dwell_steps,
+        close_timeout_steps = max(
+            close_ramp_steps,
+            int(round(float(self.config["close_timeout_s"]) / self.env.control_dt)),
         )
-        steps.extend(segment)
+        close_hold_steps = close_timeout_steps - close_ramp_steps
+        if close_hold_steps:
+            segment, applied = self._segment(
+                grasp_position, grasp_position, grasp_yaw, grasp_yaw,
+                closed_width, closed_width, DemonstrationPhase.CLOSE, applied,
+                minimum_steps=close_hold_steps,
+            )
+            steps.extend(segment)
 
         lift = grasp_position + np.asarray(
             [0.0, 0.0, float(self.config["lift_clearance_m"])]
@@ -417,20 +570,25 @@ class GraspThenInsertAdapter:
         safe_target = self.target.hand_position.copy()
         safe_target[2] = max(safe_target[2], lift[2])
         segment, applied = self._segment(
-            lift, safe_target, grasp_yaw, self.target.hand_yaw,
+            lift, safe_target, grasp_yaw, grasp_yaw,
             closed_width, closed_width, DemonstrationPhase.TRANSFER, applied,
         )
         steps.extend(segment)
         segment, applied = self._segment(
-            safe_target, self.target.hand_position, self.target.hand_yaw,
-            self.target.hand_yaw, closed_width, closed_width,
+            safe_target, self.target.hand_position, grasp_yaw,
+            grasp_yaw, closed_width, closed_width,
             DemonstrationPhase.HANDOFF, applied,
         )
         steps.extend(segment)
-        settle = int(self.config["handoff_settle_steps"])
+        settle = max(
+            1,
+            int(round(
+                float(self.config["handoff_timeout_s"]) / self.env.control_dt
+            )),
+        )
         segment, _ = self._segment(
             self.target.hand_position, self.target.hand_position,
-            self.target.hand_yaw, self.target.hand_yaw,
+            grasp_yaw, grasp_yaw,
             closed_width, closed_width, DemonstrationPhase.HANDOFF, applied,
             minimum_steps=settle,
         )
@@ -441,6 +599,189 @@ class GraspThenInsertAdapter:
                 f"planned {len(steps)} steps, limit is {self.config['max_planning_steps']}",
             )
         return steps
+
+    def _preflight_plan(self, steps: list[PlannedStep]) -> None:
+        """Check the complete plan on scratch MuJoCo data before recording."""
+
+        import mujoco
+
+        scratch = mujoco.MjData(self.env._model)
+        scratch.qpos[:] = self.env._data.qpos
+        scratch.qvel[:] = 0.0
+        scratch.mocap_pos[:] = self.env._data.mocap_pos
+        scratch.mocap_quat[:] = self.env._data.mocap_quat
+        mujoco.mj_forward(self.env._model, scratch)
+        previous_key: tuple[Any, ...] | None = None
+        for index, step in enumerate(steps):
+            if step.target_position is None or step.target_yaw is None:
+                continue
+            target_position = np.asarray(step.target_position, dtype=np.float64)
+            key = (
+                step.phase,
+                *target_position.tolist(),
+                float(step.target_yaw),
+                float(step.action[6]),
+            )
+            if key == previous_key:
+                continue
+            previous_key = key
+            if not self._solve_scratch_ik(
+                scratch, target_position, float(step.target_yaw)
+            ):
+                raise PlanningFailure(
+                    "ik_failed",
+                    f"preflight IK failed at step {index} ({step.phase.name.lower()})",
+                )
+            width = float(np.clip(step.action[6], 0.0, 0.08)) * 0.5
+            finger_qpos = self.env._finger_qpos_ids["single"]
+            scratch.qpos[int(finger_qpos[0])] = width
+            scratch.qpos[int(finger_qpos[1])] = width
+            if step.phase >= DemonstrationPhase.LIFT:
+                self._attach_peg_in_scratch(
+                    scratch, target_position, float(step.target_yaw)
+                )
+            mujoco.mj_forward(self.env._model, scratch)
+            collision = self._illegal_scratch_collision(scratch, step.phase)
+            if collision is not None:
+                raise PlanningFailure(
+                    "collision_preflight",
+                    f"step {index} ({step.phase.name.lower()}): {collision}",
+                )
+
+    def _solve_scratch_ik(
+        self, data: Any, target_position: np.ndarray, target_yaw: float
+    ) -> bool:
+        import mujoco
+
+        model = self.env._model
+        dof_ids = self.env._panda_dof_ids["single"]
+        qpos_ids = self.env._panda_qpos_ids["single"]
+        target_rotation = R.from_quat(
+            self.env._down_quat(target_yaw), scalar_first=True
+        )
+        for _ in range(80):
+            mujoco.mj_forward(model, data)
+            current_position = data.site_xpos[self.env.pinch_site_id].copy()
+            current_rotation = R.from_matrix(
+                data.site_xmat[self.env.pinch_site_id].reshape((3, 3))
+            )
+            position_error = target_position - current_position
+            rotation_error = (target_rotation * current_rotation.inv()).as_rotvec()
+            if (
+                np.linalg.norm(position_error) < 1.0e-3
+                and np.linalg.norm(rotation_error) < 1.0e-3
+            ):
+                return True
+            jac_position = np.zeros((3, model.nv), dtype=np.float64)
+            jac_rotation = np.zeros((3, model.nv), dtype=np.float64)
+            mujoco.mj_jacSite(
+                model,
+                data,
+                jac_position,
+                jac_rotation,
+                self.env.pinch_site_id,
+            )
+            jacobian = np.concatenate(
+                (jac_position[:, dof_ids], jac_rotation[:, dof_ids]), axis=0
+            )
+            delta_pose = np.concatenate((position_error, rotation_error))
+            lhs = jacobian @ jacobian.T + 0.01 * np.eye(6)
+            delta_q = jacobian.T @ np.linalg.solve(lhs, delta_pose)
+            data.qpos[qpos_ids] += np.clip(delta_q, -0.05, 0.05)
+            for joint_index, qpos_id in enumerate(qpos_ids, 1):
+                joint_id = model.joint(f"joint{joint_index}").id
+                if model.jnt_limited[joint_id]:
+                    low, high = model.jnt_range[joint_id]
+                    data.qpos[qpos_id] = np.clip(data.qpos[qpos_id], low, high)
+            data.qvel[dof_ids] = 0.0
+        mujoco.mj_forward(model, data)
+        current_rotation = R.from_matrix(
+            data.site_xmat[self.env.pinch_site_id].reshape((3, 3))
+        )
+        return bool(
+            np.linalg.norm(
+                target_position - data.site_xpos[self.env.pinch_site_id]
+            )
+            < 2.0e-3
+            and np.linalg.norm(
+                (target_rotation * current_rotation.inv()).as_rotvec()
+            )
+            < 2.0e-3
+        )
+
+    def _attach_peg_in_scratch(
+        self, data: Any, hand_position: np.ndarray, hand_yaw: float
+    ) -> None:
+        if self.target is None:
+            raise RuntimeError("handoff target was not captured")
+        hand_rotation = R.from_quat(
+            self.env._down_quat(hand_yaw), scalar_first=True
+        )
+        peg_position = hand_position + hand_rotation.apply(
+            self.target.hand_to_peg_position
+        )
+        peg_rotation = hand_rotation * self.target.hand_to_peg_rotation
+        qpos_address = int(self.env._peg_qpos_adr)
+        qvel_address = int(self.env._peg_qvel_adr)
+        data.qpos[qpos_address : qpos_address + 3] = peg_position
+        data.qpos[qpos_address + 3 : qpos_address + 7] = peg_rotation.as_quat(
+            scalar_first=True
+        )
+        data.qvel[qvel_address : qvel_address + 6] = 0.0
+
+    def _illegal_scratch_collision(
+        self, data: Any, phase: DemonstrationPhase
+    ) -> str | None:
+        model = self.env._model
+        peg_body = int(self.env._peg_body_id)
+        socket_body = int(self.env._socket_body_id)
+        table_body = int(model.geom_bodyid[int(self.env._table_geom_id)])
+        finger_bodies = set(int(value) for value in self.env._finger_body_ids)
+        robot_bodies = {
+            body_id
+            for body_id in range(model.nbody)
+            if (model.body(body_id).name or "").startswith(("link", "panda_"))
+            or (model.body(body_id).name or "")
+            in {"attachment", "left_finger", "right_finger"}
+        }
+        relevant_bodies = robot_bodies | {peg_body}
+        for contact_index in range(int(data.ncon)):
+            contact = data.contact[contact_index]
+            if float(contact.dist) >= -1.0e-6:
+                continue
+            geom1 = int(contact.geom1)
+            geom2 = int(contact.geom2)
+            body1 = int(model.geom_bodyid[geom1])
+            body2 = int(model.geom_bodyid[geom2])
+            bodies = {body1, body2}
+            if not bodies & relevant_bodies:
+                continue
+            if body1 in robot_bodies and body2 in robot_bodies:
+                continue
+            if peg_body in bodies and bodies & finger_bodies:
+                continue
+            if peg_body in bodies and table_body in bodies:
+                peg_height = float(data.xpos[peg_body, 2] - self._table_top)
+                if (
+                    phase < DemonstrationPhase.LIFT
+                    or peg_height < float(self.config["minimum_lift_m"])
+                ):
+                    continue
+            if (
+                phase == DemonstrationPhase.HANDOFF
+                and peg_body in bodies
+                and socket_body in bodies
+            ):
+                continue
+            name1 = model.body(body1).name or f"body_{body1}"
+            name2 = model.body(body2).name or f"body_{body2}"
+            return f"illegal contact {name1}<->{name2}"
+        return None
+
+    def validate_runtime_collision(self, phase: DemonstrationPhase) -> None:
+        collision = self._illegal_scratch_collision(self.env._data, phase)
+        if collision is not None:
+            raise PlanningFailure("illegal_collision", collision)
 
     def apply_policy_gripper(self, gripper_width: float) -> None:
         if not np.isfinite(gripper_width):
@@ -463,6 +804,96 @@ class GraspThenInsertAdapter:
         return bool(
             peg_height >= float(self.config["minimum_lift_m"])
             and len(self._finger_contacts()) >= 2
+        )
+
+    @staticmethod
+    def phase_requires_completion(phase: DemonstrationPhase) -> bool:
+        return phase in {
+            DemonstrationPhase.DESCEND,
+            DemonstrationPhase.CLOSE,
+            DemonstrationPhase.HANDOFF,
+        }
+
+    def phase_complete(self, phase: DemonstrationPhase) -> bool:
+        """Return true once a switch condition is stable for consecutive frames."""
+
+        if phase == DemonstrationPhase.DESCEND:
+            ready = self._alignment_is_ready()
+        elif phase == DemonstrationPhase.CLOSE:
+            ready = self._grasp_contact_is_ready()
+        elif phase == DemonstrationPhase.HANDOFF:
+            ready = self._handoff_is_ready()
+        else:
+            return False
+        if not ready:
+            self._phase_ready_streak[phase] = 0
+            return False
+        streak = self._phase_ready_streak.get(phase, 0) + 1
+        self._phase_ready_streak[phase] = streak
+        return streak >= int(self.config["stability_window_steps"])
+
+    def require_phase_complete(self, phase: DemonstrationPhase) -> None:
+        reasons = {
+            DemonstrationPhase.DESCEND: "grasp_alignment_timeout",
+            DemonstrationPhase.CLOSE: "grasp_contact_failed",
+            DemonstrationPhase.HANDOFF: "handoff_timeout",
+        }
+        reason = reasons.get(phase, "planning_phase_timeout")
+        raise PlanningFailure(
+            reason,
+            f"{phase.name.lower()} did not satisfy its stable switch condition",
+        )
+
+    def _motion_is_stable(self) -> bool:
+        snapshot = self.env.rollout_snapshot()
+        return bool(
+            np.linalg.norm(snapshot.eef_linvel)
+            <= float(self.config["linear_velocity_tolerance_m_s"])
+            and np.linalg.norm(snapshot.eef_angvel)
+            <= float(self.config["angular_velocity_tolerance_rad_s"])
+        )
+
+    def _alignment_is_ready(self) -> bool:
+        position = self.env._data.site_xpos[self.env.pinch_site_id]
+        position_error = float(np.linalg.norm(position - self._grasp_position))
+        yaw_error = abs(_wrap_angle(float(self.env._current_yaw) - self._grasp_yaw))
+        return bool(
+            position_error <= float(self.config["position_tolerance_m"])
+            and yaw_error
+            <= np.deg2rad(float(self.config["orientation_tolerance_deg"]))
+            and self._motion_is_stable()
+        )
+
+    def _relative_grasp_is_ready(self) -> bool:
+        if self.target is None:
+            return False
+        snapshot = self.env.rollout_snapshot()
+        hand_position = np.asarray(snapshot.eef_pos, dtype=np.float64)
+        hand_rotation = R.from_quat(snapshot.eef_quat_wxyz, scalar_first=True)
+        peg_position = np.asarray(snapshot.held_pose_wxyz[:3], dtype=np.float64)
+        peg_rotation = R.from_quat(snapshot.held_pose_wxyz[3:], scalar_first=True)
+        relative_position = hand_rotation.inv().apply(peg_position - hand_position)
+        relative_rotation = hand_rotation.inv() * peg_rotation
+        relative_error = float(
+            np.linalg.norm(relative_position - self.target.hand_to_peg_position)
+        )
+        relative_angle = float(
+            np.rad2deg(
+                (
+                    self.target.hand_to_peg_rotation * relative_rotation.inv()
+                ).magnitude()
+            )
+        )
+        return bool(
+            relative_error <= float(self.config["position_tolerance_m"])
+            and relative_angle <= float(self.config["orientation_tolerance_deg"])
+        )
+
+    def _grasp_contact_is_ready(self) -> bool:
+        return bool(
+            len(self._finger_contacts()) >= 2
+            and self._relative_grasp_is_ready()
+            and self._motion_is_stable()
         )
 
     def try_activate_insertion(self) -> bool:
@@ -522,9 +953,55 @@ class GraspThenInsertAdapter:
             and hand_angle
             <= float(self.config["hand_orientation_tolerance_deg"])
             and relative_angle <= float(self.config["orientation_tolerance_deg"])
+            and self._motion_is_stable()
         )
 
     def before_step(self, step: PlannedStep) -> np.ndarray:
+        if (
+            self._collection_planning_active
+            and step.phase <= DemonstrationPhase.CLOSE
+        ):
+            # The upright peg has a very small support polygon. Hold its sampled
+            # tabletop pose until the fingers close, then release it for lift.
+            # This is the benchmark-side equivalent of a passive placement aid.
+            import mujoco
+
+            self.env._set_free_joint_pose(
+                self.env._peg_qpos_adr,
+                self.env._peg_qvel_adr,
+                self._table_peg_position,
+                self._table_peg_quaternion,
+            )
+            mujoco.mj_forward(self.env._model, self.env._data)
+        elif (
+            self._collection_planning_active
+            and step.phase >= DemonstrationPhase.LIFT
+        ):
+            if self.target is None:
+                raise RuntimeError("handoff target was not captured")
+            import mujoco
+
+            # Preserve the exact RL-reset grasp relation during planned transfer;
+            # normal free-body dynamics resume when insertion takes over.
+            hand_position = self.env._data.site_xpos[
+                self.env.pinch_site_id
+            ].copy()
+            hand_rotation = R.from_matrix(
+                self.env._data.site_xmat[self.env.pinch_site_id].reshape(3, 3)
+            )
+            peg_position = hand_position + hand_rotation.apply(
+                self.target.hand_to_peg_position
+            )
+            peg_quaternion = (
+                hand_rotation * self.target.hand_to_peg_rotation
+            ).as_quat(scalar_first=True)
+            self.env._set_free_joint_pose(
+                self.env._peg_qpos_adr,
+                self.env._peg_qvel_adr,
+                peg_position,
+                peg_quaternion,
+            )
+            mujoco.mj_forward(self.env._model, self.env._data)
         self.env._gripper_hold_width = float(step.action[6])
         if step.phase >= DemonstrationPhase.LIFT:
             self.env._model.body_gravcomp[self.env._peg_body_id] = float(
