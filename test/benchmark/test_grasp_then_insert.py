@@ -54,12 +54,27 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         before = environment.rollout_snapshot()
         socket_pose = before.fixed_pose_wxyz.copy()
         episode_bias = deepcopy(environment._observation_episode_bias)
+        step_noise = deepcopy(environment._observation_step_noise)
+        random_state = environment._random.get_state()
         held_gravcomp = float(
             environment._model.body_gravcomp[environment._peg_body_id]
         )
 
         adapter = GraspThenInsertAdapter(environment, DEFAULT_GRASP_PLANNING)
         planned = adapter.prepare(seed)
+        assert adapter.target is not None
+        np.testing.assert_array_equal(
+            adapter.target.hand_position, before.eef_pos
+        )
+        np.testing.assert_array_equal(
+            adapter.target.hand_quaternion_wxyz, before.eef_quat_wxyz
+        )
+        np.testing.assert_array_equal(
+            adapter.target.peg_position, before.held_pose_wxyz[:3]
+        )
+        np.testing.assert_array_equal(
+            adapter.target.peg_quaternion_wxyz, before.held_pose_wxyz[3:]
+        )
         assert planned
         assert {step.phase for step in planned} == {
             DemonstrationPhase.APPROACH,
@@ -93,6 +108,13 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             np.testing.assert_array_equal(
                 environment._observation_episode_bias[key], episode_bias[key]
             )
+            np.testing.assert_array_equal(
+                environment._observation_step_noise[key], step_noise[key]
+            )
+        restored_random_state = environment._random.get_state()
+        assert restored_random_state[0] == random_state[0]
+        np.testing.assert_array_equal(restored_random_state[1], random_state[1])
+        assert restored_random_state[2:] == random_state[2:]
         state = act_state_from_snapshot(after, ACT_CONTRACT_V4)
         assert state.shape == (14,)
         assert np.isfinite(state).all()

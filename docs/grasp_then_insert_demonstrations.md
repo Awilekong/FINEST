@@ -19,13 +19,15 @@ collection:
 
 ## Handoff 语义
 
-环境先执行原始 RL reset，并保存孔位、桌面、手部目标、手—插杆相对变换、动力学、视觉和观测
-噪声状态。benchmark 随后把插杆放到带小幅 XY/yaw 随机的桌面位置，并通过现有 MuJoCo IK、
-opspace 控制器和 minimum-jerk waypoint 完成下降、闭合、抬升和转运。
+环境先完整执行一次原始 RL reset。该次 reset 实际采样出的机械臂位姿就是唯一的 handoff 目标，
+不另设接管坐标，也不重新采样；同时保存 peg 的夹持偏差、孔位、桌面、动力学、视觉、观测噪声
+和 RNG 状态。benchmark 随后把插杆放到带小幅 XY/yaw 随机的桌面位置，并通过现有 MuJoCo
+IK、opspace 控制器和 minimum-jerk waypoint 完成下降、闭合、抬升和转运。
 
-只有双指接触、抬升、手位姿和手—插杆相对位姿全部通过门槛，才会恢复 reset 时的安全参数、
-gravcomp、step-noise RNG，清零动作 EMA、速度、计步和 recurrent state，然后调用原 PPO expert。
-规划失败只淘汰当前 attempt，并在 manifest 中保留稳定的失败原因。
+只有双指接触、抬升、手位姿和手—插杆相对位姿全部回到本次 reset 的状态并通过门槛，才会恢复
+reset 时的安全参数、gravcomp、episode/step noise 与 RNG，清零动作 EMA、速度、计步和
+recurrent state，然后调用原 PPO expert。也就是说，handoff 后的插入段与原 RL rollout 使用同一
+初态随机样本和同一后续噪声序列。规划失败只淘汰当前 attempt，并在 manifest 中保留稳定的失败原因。
 
 ## 数据与评测
 
