@@ -128,10 +128,26 @@ class _RolloutContract(_MetadataModel):
         if self.action_ema_enabled is not True:
             raise ValueError("collection rollout must apply environment action EMA")
         previous_action = self.policy_observation_slices.get("previous_action")
+        valid_slices = bool(self.policy_observation_slices) and all(
+            len(bounds) == 2
+            and int(bounds[0]) >= 0
+            and int(bounds[1]) > int(bounds[0])
+            for bounds in self.policy_observation_slices.values()
+        )
+        observed_dim = (
+            max(
+                int(bounds[1])
+                for bounds in self.policy_observation_slices.values()
+            )
+            if valid_slices
+            else -1
+        )
         if (
             previous_action is None
             or len(previous_action) != 2
-            or previous_action[1] != self.actor_observation_dim
+            or int(previous_action[1]) - int(previous_action[0])
+            != ACT_CONTRACT_V3.environment_action_dim
+            or observed_dim != self.actor_observation_dim
         ):
             raise ValueError("actor observation contract is invalid")
         if set(self.camera_fovy_degrees) != set(ACT_CONTRACT_V3.camera_names):

@@ -136,7 +136,10 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
 def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions() -> None:
     adapter = ActPolicyAdapter(
         _FakeV4Engine(),
-        {"demonstration_mode": "grasp_then_insert"},
+        {
+            "demonstration_mode": "grasp_then_insert",
+            "environment_identity": {"task_id": "regular_insert"},
+        },
         {
             "state": {"joint_pos": "joint", "wrist_wrench": "wrench"},
             "images": {"front": "front", "wrist": "wrist"},
@@ -157,6 +160,31 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
     assert prediction.actions.shape == (3, 7)
     assert prediction.action_spec_id == "single_arm_delta_pose_gripper_7d"
     assert adapter.metadata["supported_task_ids"] == ["regular_insert"]
+
+
+@pytest.mark.parametrize(
+    "task_id",
+    [
+        "regular_insert",
+        "connector_insert",
+        "charger_insert",
+        "gear_insert",
+    ],
+)
+def test_v4_adapter_advertises_the_checkpoint_task(task_id: str) -> None:
+    adapter = ActPolicyAdapter(
+        _FakeV4Engine(),
+        {
+            "demonstration_mode": "grasp_then_insert",
+            "environment_identity": {"task_id": task_id},
+        },
+        {
+            "state": {"joint_pos": "joint", "wrist_wrench": "wrench"},
+            "images": {"front": "front", "wrist": "wrist"},
+        },
+    )
+    assert adapter.metadata["supported_task_ids"] == [task_id]
+    assert adapter.reset({"task_id": task_id})["buffer_owner"] == "benchmark_client"
 
 
 def test_evaluation_resume_discards_only_uncommitted_steps(tmp_path: Path) -> None:

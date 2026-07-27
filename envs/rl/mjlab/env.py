@@ -123,6 +123,7 @@ class SingleArmInsertAction(ActionTerm):
 
     def __init__(self, cfg: SingleArmInsertActionCfg, env: Any):
         super().__init__(cfg, env)
+        self._forcebench_env = env
         if hasattr(env, "forcebench_state"):
             raise RuntimeError("ForceBench MJLab state was initialized more than once")
         env.forcebench_state = SingleArmInsertState(env, cfg.task_config)
@@ -139,7 +140,12 @@ class SingleArmInsertAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor) -> None:
         self._raw_action[:] = actions
-        self.state.process_action(actions)
+        if bool(
+            getattr(self._forcebench_env, "_forcebench_imitation_action", False)
+        ):
+            self.state.process_imitation_action(actions)
+        else:
+            self.state.process_action(actions)
 
     def apply_actions(self) -> None:
         self.state.apply_control(reset_controller=False)
@@ -309,6 +315,15 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             },
         }
         return result
+
+    def step_imitation_action(self, action: torch.Tensor):
+        """Execute one IL action without RL clipping, workspace bounds, or EMA."""
+
+        self._forcebench_imitation_action = True
+        try:
+            return self.step(action)
+        finally:
+            self._forcebench_imitation_action = False
 
     def _reset_idx(self, env_ids: torch.Tensor | None = None) -> None:
         if env_ids is None:

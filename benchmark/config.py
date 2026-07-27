@@ -55,13 +55,13 @@ class _StorageConfig(_ConfigModel):
     video_profile: str
 
 
-class _GraspPlanningConfig(_ConfigModel):
-    table_anchor_xy: tuple[float, float] = (-0.10, -0.16)
+class GraspPlanningConfig(_ConfigModel):
+    table_anchor_xy: tuple[float, float] = (-0.10, 0.04)
     placement_xy_jitter_m: float = Field(default=0.01, ge=0.0)
-    placement_yaw_jitter_deg: float = Field(default=5.0, ge=0.0)
     placement_clearance_m: float = Field(default=0.001, ge=0.0)
-    placement_settle_steps: int = Field(default=25, gt=0)
-    pregrasp_clearance_m: float = Field(default=0.08, gt=0.0)
+    placement_settle_steps: int = Field(default=250, gt=0)
+    initial_gripper_width_m: float = Field(default=0.06, gt=0.0, le=0.08)
+    pregrasp_clearance_m: float = Field(default=0.06, gt=0.0)
     lift_clearance_m: float = Field(default=0.08, gt=0.0)
     max_translation_speed_m_s: float = Field(default=0.45, gt=0.0)
     max_yaw_speed_rad_s: float = Field(default=1.7, gt=0.0)
@@ -74,13 +74,16 @@ class _GraspPlanningConfig(_ConfigModel):
     position_tolerance_m: float = Field(default=0.003, gt=0.0)
     hand_orientation_tolerance_deg: float = Field(default=15.0, gt=0.0)
     orientation_tolerance_deg: float = Field(default=2.0, gt=0.0)
+    close_orientation_tolerance_deg: float = Field(default=8.0, gt=0.0)
+    handoff_position_tolerance_m: float = Field(default=0.005, gt=0.0)
+    handoff_orientation_tolerance_deg: float = Field(default=6.0, gt=0.0)
     linear_velocity_tolerance_m_s: float = Field(default=0.02, gt=0.0)
     angular_velocity_tolerance_rad_s: float = Field(default=0.2, gt=0.0)
     placement_tilt_tolerance_deg: float = Field(default=5.0, gt=0.0)
     minimum_lift_m: float = Field(default=0.02, gt=0.0)
 
     @model_validator(mode="after")
-    def _valid_close_timing(self) -> "_GraspPlanningConfig":
+    def _valid_close_timing(self) -> "GraspPlanningConfig":
         if self.close_timeout_s < self.close_ramp_s:
             raise ValueError("close_timeout_s must be >= close_ramp_s")
         return self
@@ -90,7 +93,7 @@ class _CollectRoot(_ConfigModel):
     expert: _ExpertConfig
     collection: _CollectionConfig
     storage: _StorageConfig
-    grasp_planning: _GraspPlanningConfig = Field(default_factory=_GraspPlanningConfig)
+    grasp_planning: GraspPlanningConfig = Field(default_factory=GraspPlanningConfig)
 
 
 class _PolicyEndpointConfig(_ConfigModel):
@@ -100,6 +103,8 @@ class _PolicyEndpointConfig(_ConfigModel):
 
 
 class _BenchmarkConfig(_ConfigModel):
+    backend: Literal["cpu_sb3", "mjlab"] = "cpu_sb3"
+    device: str = "cpu"
     task_id: str | None = Field(default=None, min_length=1)
     environment_config: dict[str, Any] | None
     environment_config_path: str | None = Field(default=None, min_length=1)
@@ -120,6 +125,8 @@ class _BenchmarkConfig(_ConfigModel):
                 "Exactly one of benchmark.environment_config or "
                 "benchmark.environment_config_path is required"
             )
+        if self.backend == "mjlab" and not self.device.startswith("cuda"):
+            raise ValueError("MJLab benchmark evaluation requires a CUDA device")
         return self
 
 
@@ -133,6 +140,7 @@ class _ActionExecutionConfig(_ConfigModel):
 
 
 class _EvaluationConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] = "grasp_then_insert"
     seed_start: int
     episodes: int = Field(gt=0)
     max_steps: int = Field(gt=0)
@@ -162,6 +170,7 @@ class _EvalRoot(_ConfigModel):
     )
     benchmark: _BenchmarkConfig
     evaluation: _EvaluationConfig
+    grasp_planning: GraspPlanningConfig = Field(default_factory=GraspPlanningConfig)
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -176,4 +185,16 @@ def validate_eval(config: dict[str, Any]) -> None:
     _EvalRoot.model_validate(config)
 
 
-__all__ = ["load_config", "validate_collect", "validate_eval"]
+def resolve_grasp_planning_config(value: dict[str, Any] | None) -> dict[str, Any]:
+    """Return the complete canonical grasp-and-handoff configuration."""
+
+    return GraspPlanningConfig.model_validate(value or {}).model_dump(mode="python")
+
+
+__all__ = [
+    "GraspPlanningConfig",
+    "load_config",
+    "resolve_grasp_planning_config",
+    "validate_collect",
+    "validate_eval",
+]

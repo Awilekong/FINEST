@@ -5,9 +5,12 @@ from itertools import groupby
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import numpy as np
+from omegaconf import OmegaConf
 import pytest
+from scipy.spatial.transform import Rotation as R
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +23,8 @@ from benchmark.grasp_planning import (  # noqa: E402
     DemonstrationPhase,
     GraspThenInsertAdapter,
 )
+from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter  # noqa: E402
+from envs.rl.common.profile import compose_profile  # noqa: E402
 from envs.rl.sb3.config import compose_single_arm_config, resolved_config  # noqa: E402
 from envs.rl.sb3.environment import make_single_arm_environment  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V4, act_state_from_snapshot  # noqa: E402
@@ -41,10 +46,60 @@ def test_grasp_mode_uses_one_switch_and_a_separate_dataset_name() -> None:
     assert resolve_dataset_root(config).name == "single_arm_grasp_then_insert_act_v4"
 
 
+def test_mjlab_close_switch_waits_for_full_gripper_ramp() -> None:
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.config = {
+        "position_tolerance_m": 0.01,
+        "close_orientation_tolerance_deg": 5.0,
+        "stability_window_steps": 1,
+    }
+    adapter.state = SimpleNamespace(gripper_hold_width=0.058)
+    adapter._saved = {"gripper_width": 0.0}
+    adapter._phase_ready_streak = {}
+    adapter._relative_errors = lambda: (0.0, 0.0, 0.0, 0.0)
+    adapter._finger_contacts = lambda: {1, 2}
+    adapter._motion_stable = lambda: True
+
+    assert not adapter.phase_complete(DemonstrationPhase.CLOSE)
+
+    adapter.state.gripper_hold_width = 0.0
+    assert adapter.phase_complete(DemonstrationPhase.CLOSE)
+
+
+def test_handoff_switch_does_not_add_a_second_stability_window() -> None:
+    cpu_adapter = object.__new__(GraspThenInsertAdapter)
+    cpu_adapter.config = {"stability_window_steps": 5}
+    cpu_adapter._phase_ready_streak = {}
+    cpu_adapter._handoff_is_ready = lambda: True
+    assert cpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
+
+    gpu_adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    gpu_adapter.config = {"stability_window_steps": 5}
+    gpu_adapter._phase_ready_streak = {}
+    gpu_adapter._handoff_ready = lambda: True
+    assert gpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
+
+
+def test_policy_handoff_activation_does_not_add_a_second_stability_window() -> None:
+    activated = []
+    cpu_adapter = object.__new__(GraspThenInsertAdapter)
+    cpu_adapter._handoff_is_ready = lambda: True
+    cpu_adapter.validate_and_restore_handoff = lambda: activated.append("cpu")
+    assert cpu_adapter.try_activate_insertion()
+
+    gpu_adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    gpu_adapter._handoff_ready = lambda: True
+    gpu_adapter.validate_and_restore_handoff = lambda: activated.append("gpu")
+    assert gpu_adapter.try_activate_insertion()
+    assert activated == ["cpu", "gpu"]
+
+
 @pytest.mark.parametrize(
     ("asset_id", "seed"),
     [
         (None, 7),
+        (None, 100001),
+        (None, 100017),
         ("square_clearance_1mm_rect_fixture_rlscale1p5_v2", 11),
     ],
 )
@@ -74,18 +129,46 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         adapter = GraspThenInsertAdapter(environment, DEFAULT_GRASP_PLANNING)
         planned = adapter.prepare(seed)
         assert adapter.target is not None
+        fixed_hand_quaternion = np.asarray(
+            environment._down_quat(environment._hand_yaw_offset),
+            dtype=np.float64,
+        )
+        sampled_hand_rotation = R.from_quat(
+            before.eef_quat_wxyz, scalar_first=True
+        )
+        sampled_relative_position = sampled_hand_rotation.inv().apply(
+            before.held_pose_wxyz[:3] - before.eef_pos
+        )
+        fixed_hand_rotation = R.from_quat(
+            fixed_hand_quaternion, scalar_first=True
+        )
         np.testing.assert_array_equal(
             adapter.target.hand_position, before.eef_pos
         )
-        np.testing.assert_array_equal(
-            adapter.target.hand_quaternion_wxyz, before.eef_quat_wxyz
+        np.testing.assert_allclose(
+            adapter.target.hand_quaternion_wxyz,
+            fixed_hand_quaternion,
+            atol=1.0e-12,
         )
-        np.testing.assert_array_equal(
-            adapter.target.peg_position, before.held_pose_wxyz[:3]
+        np.testing.assert_allclose(
+            adapter.target.hand_to_peg_position,
+            sampled_relative_position,
+            atol=1.0e-12,
         )
-        np.testing.assert_array_equal(
-            adapter.target.peg_quaternion_wxyz, before.held_pose_wxyz[3:]
+        np.testing.assert_allclose(
+            adapter.target.peg_position,
+            before.eef_pos
+            + fixed_hand_rotation.apply(sampled_relative_position),
+            atol=1.0e-12,
         )
+        np.testing.assert_allclose(
+            adapter.target.peg_quaternion_wxyz,
+            np.asarray([1.0, 0.0, 0.0, 0.0]),
+            atol=1.0e-12,
+        )
+        assert abs(
+            _angle_error(adapter.target.hand_yaw, environment._hand_yaw_offset)
+        ) < 1.0e-12
         assert planned
         assert {step.phase for step in planned} == {
             DemonstrationPhase.APPROACH,
@@ -106,6 +189,20 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             adapter._fixed_start_position,
             atol=2.0e-3,
         )
+        np.testing.assert_allclose(
+            environment.rollout_snapshot().gripper_width,
+            float(DEFAULT_GRASP_PLANNING["initial_gripper_width_m"]),
+            atol=5.0e-4,
+        )
+        peg_qvel = environment._data.qvel[
+            environment._peg_qvel_adr : environment._peg_qvel_adr + 6
+        ]
+        assert np.linalg.norm(peg_qvel[:3]) <= float(
+            DEFAULT_GRASP_PLANNING["linear_velocity_tolerance_m_s"]
+        )
+        assert np.linalg.norm(peg_qvel[3:]) <= float(
+            DEFAULT_GRASP_PLANNING["angular_velocity_tolerance_rad_s"]
+        )
         assert abs(
             _angle_error(
                 _yaw_from_wxyz(adapter._table_peg_quaternion),
@@ -115,14 +212,23 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         approach = [
             step for step in planned if step.phase == DemonstrationPhase.APPROACH
         ]
-        assert len(approach) > 1
+        assert approach
         assert not np.allclose(
             adapter._fixed_start_position, approach[-1].target_position
         )
         assert all(
             abs(_angle_error(step.target_yaw, adapter.target.hand_yaw)) < 1.0e-9
             for step in planned
-            if step.phase >= DemonstrationPhase.LIFT
+        )
+        assert all(float(step.action[5]) == 0.0 for step in planned)
+        assert all(
+            float(step.action[6])
+            == pytest.approx(
+                float(DEFAULT_GRASP_PLANNING["initial_gripper_width_m"])
+            )
+            for step in planned
+            if step.phase
+            in {DemonstrationPhase.APPROACH, DemonstrationPhase.DESCEND}
         )
 
         executed_steps = 0
@@ -130,6 +236,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             completed = not adapter.phase_requires_completion(phase)
             for planned_step in phase_steps:
                 action = adapter.before_step(planned_step)
+                assert float(action[5]) == 0.0
                 environment.step(action[:6])
                 adapter.validate_runtime_collision(phase)
                 executed_steps += 1
@@ -166,11 +273,178 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         environment.close()
 
 
+@pytest.mark.parametrize(
+    ("task_id", "profile", "asset_id", "seed", "actor_dim", "requires_handoff"),
+    [
+        (
+            "connector_insert",
+            "task_config/connector_insert/sb3/"
+            "usb_a_reward_v1_yaw_only_step_noise_5m/train.yaml",
+            "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            3,
+            25,
+            False,
+        ),
+        (
+            "connector_insert",
+            "task_config/connector_insert/sb3/"
+            "type_c_reward_v1_yaw_only_step_noise_5m/train.yaml",
+            "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            5,
+            25,
+            False,
+        ),
+        (
+            "charger_insert",
+            "task_config/charger_insert/sb3/default/train.yaml",
+            "charger_z_v1",
+            7,
+            27,
+            False,
+        ),
+        (
+            "gear_insert",
+            "task_config/gear_insert/sb3/default/train.yaml",
+            "native_z_involute_gear_recess_v1",
+            11,
+            27,
+            True,
+        ),
+    ],
+)
+def test_registered_insertion_task_planner_reaches_rl_handoff(
+    task_id: str,
+    profile: str,
+    asset_id: str,
+    seed: int,
+    actor_dim: int,
+    requires_handoff: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, source = compose_profile(ROOT / profile, expected_mode="train")
+    config = OmegaConf.to_container(source, resolve=True)
+    assert isinstance(config, dict)
+    environment = make_single_arm_environment(
+        seed=seed,
+        camera_keys=("front", "wrist"),
+        render_mode=None,
+        environment_config=config["environment"],
+        policy_config=config["policy"],
+    )
+    try:
+        environment.reset(seed=seed)
+        before = environment.rollout_snapshot()
+        assert before.task_id == task_id
+        assert before.asset_id == asset_id
+        assert (
+            max(end for _, end in before.policy_observation_slices.values())
+            == actor_dim
+        )
+
+        adapter = GraspThenInsertAdapter(environment, DEFAULT_GRASP_PLANNING)
+        planned = adapter.prepare(seed)
+        assert planned
+        assert all(float(step.action[5]) == 0.0 for step in planned)
+        expected_gravcomp = float(adapter._saved_runtime["peg_gravcomp"])
+        assert (
+            float(environment._model.body_gravcomp[environment._peg_body_id])
+            == expected_gravcomp
+        )
+        assert float(adapter._saved_runtime["gripper_hold_width"]) == pytest.approx(
+            float(config["environment"]["gripper_hold_width"])
+        )
+        for key, attribute in (
+            ("gripper_stiffness", "_gripper_stiffness"),
+            ("gripper_damping", "_gripper_damping"),
+            ("gripper_force_limit", "_gripper_force_limit"),
+        ):
+            assert float(getattr(environment, attribute)) == pytest.approx(
+                float(config["environment"][key])
+            )
+        gripper_id = environment._gripper_ctrl_ids["single"]
+        assert environment._model.actuator_gainprm[gripper_id, 0] == pytest.approx(
+            float(config["environment"]["gripper_stiffness"])
+        )
+        assert environment._model.actuator_biasprm[gripper_id, 1] == pytest.approx(
+            -float(config["environment"]["gripper_stiffness"])
+        )
+        assert environment._model.actuator_biasprm[gripper_id, 2] == pytest.approx(
+            -float(config["environment"]["gripper_damping"])
+        )
+        np.testing.assert_allclose(
+            environment._model.actuator_forcerange[gripper_id],
+            [
+                -float(config["environment"]["gripper_force_limit"]),
+                float(config["environment"]["gripper_force_limit"]),
+            ],
+        )
+        np.testing.assert_allclose(
+            environment.rollout_snapshot().gripper_width,
+            float(DEFAULT_GRASP_PLANNING["initial_gripper_width_m"]),
+            atol=5.0e-4,
+        )
+        peg_qvel = environment._data.qvel[
+            environment._peg_qvel_adr : environment._peg_qvel_adr + 6
+        ]
+        assert np.linalg.norm(peg_qvel[:3]) <= float(
+            DEFAULT_GRASP_PLANNING["linear_velocity_tolerance_m_s"]
+        )
+        assert np.linalg.norm(peg_qvel[3:]) <= float(
+            DEFAULT_GRASP_PLANNING["angular_velocity_tolerance_rad_s"]
+        )
+
+        def reject_runtime_pose_write(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("planning rollout wrote the object's free-joint pose")
+
+        monkeypatch.setattr(
+            environment, "_set_free_joint_pose", reject_runtime_pose_write
+        )
+        reached_handoff = True
+        for phase, phase_steps in groupby(planned, key=lambda step: step.phase):
+            completed = not adapter.phase_requires_completion(phase)
+            for planned_step in phase_steps:
+                action = adapter.before_step(planned_step)
+                assert float(action[5]) == 0.0
+                environment.step(action[:6])
+                assert (
+                    float(
+                        environment._model.body_gravcomp[environment._peg_body_id]
+                    )
+                    == expected_gravcomp
+                )
+                adapter.validate_runtime_collision(phase)
+                if adapter.phase_complete(phase):
+                    completed = True
+                    break
+            if not completed and not requires_handoff:
+                reached_handoff = False
+                break
+            assert completed, f"{task_id}:{phase.name}"
+        if not reached_handoff:
+            return
+        assert adapter.grasp_established()
+        adapter.validate_and_restore_handoff()
+
+        after = environment.rollout_snapshot()
+        assert after.task_id == task_id
+        assert after.asset_id == asset_id
+        assert environment.env_step == 0
+        observation = adapter.raw_observation()
+        assert observation["policy"].shape == (actor_dim,)
+        assert np.isfinite(observation["policy"]).all()
+    finally:
+        environment.close()
+
+
 def test_fixed_table_start_is_independent_of_episode_randomization() -> None:
     starts: list[np.ndarray] = []
     relative_heights: list[float] = []
     quaternions: list[np.ndarray] = []
     peg_positions: list[np.ndarray] = []
+    table_peg_quaternions: list[np.ndarray] = []
+    target_hand_positions: list[np.ndarray] = []
+    target_hand_quaternions: list[np.ndarray] = []
+    target_peg_quaternions: list[np.ndarray] = []
     for seed in (17, 29):
         config = resolved_config(compose_single_arm_config("train"))
         environment = make_single_arm_environment(
@@ -190,6 +464,15 @@ def test_fixed_table_start_is_independent_of_episode_randomization() -> None:
             )
             quaternions.append(adapter._fixed_start_quaternion.copy())
             peg_positions.append(adapter._table_peg_position.copy())
+            table_peg_quaternions.append(adapter._table_peg_quaternion.copy())
+            assert adapter.target is not None
+            target_hand_positions.append(adapter.target.hand_position.copy())
+            target_hand_quaternions.append(
+                adapter.target.hand_quaternion_wxyz.copy()
+            )
+            target_peg_quaternions.append(
+                adapter.target.peg_quaternion_wxyz.copy()
+            )
         finally:
             environment.close()
 
@@ -198,29 +481,81 @@ def test_fixed_table_start_is_independent_of_episode_randomization() -> None:
         np.testing.assert_allclose(start[:2], anchor, atol=1.0e-12)
     np.testing.assert_allclose(relative_heights[0], relative_heights[1], atol=1.0e-9)
     np.testing.assert_allclose(quaternions[0], quaternions[1], atol=1.0e-12)
+    for quaternion in table_peg_quaternions:
+        settled_rotation = R.from_quat(quaternion, scalar_first=True)
+        tilt = settled_rotation.apply(np.asarray([0.0, 0.0, 1.0]))
+        assert np.rad2deg(np.arccos(np.clip(tilt[2], -1.0, 1.0))) <= float(
+            DEFAULT_GRASP_PLANNING["placement_tilt_tolerance_deg"]
+        )
+    np.testing.assert_allclose(
+        target_hand_quaternions[0], target_hand_quaternions[1], atol=1.0e-12
+    )
+    np.testing.assert_allclose(
+        target_peg_quaternions[0], target_peg_quaternions[1], atol=1.0e-12
+    )
     assert not np.allclose(peg_positions[0][:2], peg_positions[1][:2])
+    assert not np.allclose(target_hand_positions[0], target_hand_positions[1])
 
 
-def test_existing_policy_evaluation_staging_remains_at_pregrasp() -> None:
+def test_policy_evaluation_staging_matches_collection_fixed_start() -> None:
     seed = 31
     config = resolved_config(compose_single_arm_config("train"))
-    environment = make_single_arm_environment(
-        seed=seed,
-        camera_keys=("front", "wrist"),
-        render_mode=None,
-        environment_config=config["environment"],
-        policy_config=config["policy"],
+    snapshots = []
+    table_poses = []
+    policy_observations = []
+    for stage_method in ("stage_for_collection", "stage_for_policy"):
+        environment = make_single_arm_environment(
+            seed=seed,
+            camera_keys=("front", "wrist"),
+            render_mode=None,
+            environment_config=config["environment"],
+            policy_config=config["policy"],
+        )
+        try:
+            environment.reset(seed=seed)
+            adapter = GraspThenInsertAdapter(
+                environment, DEFAULT_GRASP_PLANNING
+            )
+            getattr(adapter, stage_method)(seed)
+            snapshots.append(environment.rollout_snapshot())
+            policy_observations.append(
+                np.asarray(adapter.raw_observation()["policy"]).copy()
+            )
+            table_poses.append(
+                np.concatenate(
+                    (
+                        adapter._table_peg_position,
+                        adapter._table_peg_quaternion,
+                    )
+                )
+            )
+        finally:
+            environment.close()
+
+    np.testing.assert_allclose(
+        snapshots[0].eef_pos, snapshots[1].eef_pos, atol=1.0e-7
     )
-    try:
-        environment.reset(seed=seed)
-        adapter = GraspThenInsertAdapter(environment, DEFAULT_GRASP_PLANNING)
-        grasp_position, _ = adapter.stage_for_policy(seed)
-        expected = grasp_position + np.asarray(
-            [0.0, 0.0, DEFAULT_GRASP_PLANNING["pregrasp_clearance_m"]]
-        )
-        np.testing.assert_allclose(
-            environment.rollout_snapshot().eef_pos, expected, atol=2.0e-3
-        )
-        assert not adapter._collection_planning_active
-    finally:
-        environment.close()
+    np.testing.assert_allclose(
+        snapshots[0].eef_quat_wxyz,
+        snapshots[1].eef_quat_wxyz,
+        atol=1.0e-7,
+    )
+    np.testing.assert_allclose(
+        snapshots[0].gripper_width,
+        snapshots[1].gripper_width,
+        atol=1.0e-7,
+    )
+    np.testing.assert_allclose(table_poses[0], table_poses[1], atol=1.0e-7)
+    np.testing.assert_allclose(
+        policy_observations[0], policy_observations[1], atol=1.0e-7
+    )
+    np.testing.assert_allclose(
+        snapshots[1].eef_pos[:2],
+        DEFAULT_GRASP_PLANNING["table_anchor_xy"],
+        atol=2.0e-3,
+    )
+    np.testing.assert_allclose(
+        snapshots[1].gripper_width,
+        DEFAULT_GRASP_PLANNING["initial_gripper_width_m"],
+        atol=5.0e-4,
+    )

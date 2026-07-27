@@ -24,6 +24,7 @@ from benchmark.common import REPO_ROOT  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from benchmark.common import repo_path  # noqa: E402
 from benchmark.evaluation import evaluate_policy  # noqa: E402
+from benchmark.evaluation import _resolve_task_setup  # noqa: E402
 from benchmark.evaluation import _resolve_environment  # noqa: E402
 from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
 from benchmark.protocol import PROTOCOL_VERSION  # noqa: E402
@@ -73,6 +74,21 @@ def test_evaluator_owns_environment_and_rejects_policy_mismatch() -> None:
     }
     with pytest.raises(ValueError, match="does not match"):
         _resolve_environment(config, metadata)
+
+
+def test_evaluation_task_mode_and_planning_are_evaluator_owned() -> None:
+    config = {
+        "evaluation": {"task_mode": "grasp_then_insert"},
+        "grasp_planning": {"max_planning_steps": 37},
+    }
+    mode, planning = _resolve_task_setup(config)
+    assert mode == "grasp_then_insert"
+    assert planning is not None
+    assert planning["max_planning_steps"] == 37
+    assert len(planning) > 1
+
+    config["evaluation"]["task_mode"] = "insert_only"
+    assert _resolve_task_setup(config) == ("insert_only", None)
 
 
 @pytest.mark.parametrize(
@@ -214,8 +230,6 @@ class _GraspChunkPolicy(_ChunkPolicy):
     def __init__(self) -> None:
         super().__init__()
         self.metadata["action_spec"] = SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata()
-        self.metadata["demonstration_mode"] = "grasp_then_insert"
-        self.metadata["grasp_planning"] = {"max_planning_steps": 2}
 
     def predict(self, observation):
         self.predict_count += 1
@@ -284,6 +298,7 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
+                    "task_mode": "insert_only",
                     "seed_start": 100,
                     "episodes": 1,
                     "max_steps": 5,
@@ -370,6 +385,7 @@ def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
+                    "task_mode": "grasp_then_insert",
                     "seed_start": 500,
                     "episodes": 1,
                     "max_steps": 2,
@@ -380,13 +396,14 @@ def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
                     "output_dir": str(tmp_path / "grasp-evaluation"),
                     "resume": False,
                 },
+                "grasp_planning": {"max_planning_steps": 2},
             }
         )
     finally:
         stop.set()
         thread.join(timeout=5.0)
 
-    assert summary["demonstration_mode"] == "grasp_then_insert"
+    assert summary["task_mode"] == "grasp_then_insert"
     assert summary["grasp_success_rate"] == 1.0
     assert summary["handoff_success_rate"] == 1.0
     assert all(action.shape == (6,) for action in environment.executed)
@@ -426,6 +443,7 @@ def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
+                    "task_mode": "insert_only",
                     "seed_start": 300,
                     "episodes": 1,
                     "max_steps": 2,

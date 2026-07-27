@@ -7,6 +7,8 @@ CONDA_ENV="${CONDA_ENV:-forcejoco}"
 GPU_ID="${GPU_ID:-0}"
 EGL_DEVICE_ID="${EGL_DEVICE_ID:-${GPU_ID}}"
 CONFIG_PATH="${INSERTJOCO_EVAL_CONFIG:-task_config/benchmark/eval.yaml}"
+EVAL_BACKEND="${INSERTJOCO_EVAL_BACKEND:-cpu_sb3}"
+EVAL_DEVICE="${INSERTJOCO_EVAL_DEVICE:-cpu}"
 PYTHON_ARGS=()
 
 usage() {
@@ -15,6 +17,9 @@ usage() {
     "" \
     "Options:" \
     "  --config PATH        Use another evaluation YAML." \
+    "  --backend BACKEND    cpu_sb3 or mjlab." \
+    "  --device DEVICE      Simulation device (cpu or cuda:0)." \
+    "  --task-mode MODE     insert_only or grasp_then_insert." \
     "  --host HOST          Override policy server host." \
     "  --port PORT          Override policy server port." \
     "  --task-id TASK       Override benchmark task." \
@@ -35,7 +40,9 @@ usage() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --config) CONFIG_PATH="$2"; shift 2 ;;
-    --host|--port|--task-id|--environment-config-path|--output-dir|--episodes|--max-steps|--video-policy|--video-every-n|--action-execution)
+    --backend) EVAL_BACKEND="$2"; shift 2 ;;
+    --device) EVAL_DEVICE="$2"; shift 2 ;;
+    --host|--port|--task-id|--task-mode|--environment-config-path|--output-dir|--episodes|--max-steps|--video-policy|--video-every-n|--action-execution)
       PYTHON_ARGS+=("$1" "$2"); shift 2 ;;
     --resume|--no-videos|--check-server) PYTHON_ARGS+=("$1"); shift ;;
     -h|--help) usage; exit 0 ;;
@@ -46,4 +53,5 @@ done
 cd "${PROJECT_ROOT}"
 CUDA_VISIBLE_DEVICES="${GPU_ID}" MUJOCO_GL=egl MUJOCO_EGL_DEVICE_ID="${EGL_DEVICE_ID}" \
   PYTHONUNBUFFERED=1 conda run --no-capture-output -n "${CONDA_ENV}" \
-  python -m script.eval_policy --config "${CONFIG_PATH}" "${PYTHON_ARGS[@]}"
+  python -m script.eval_policy --config "${CONFIG_PATH}" \
+  --backend "${EVAL_BACKEND}" --device "${EVAL_DEVICE}" "${PYTHON_ARGS[@]}"

@@ -28,6 +28,12 @@ def main() -> None:
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
     parser.add_argument("--task-id")
+    parser.add_argument("--backend", choices=("cpu_sb3", "mjlab"))
+    parser.add_argument("--device")
+    parser.add_argument(
+        "--task-mode",
+        choices=("insert_only", "grasp_then_insert"),
+    )
     parser.add_argument("--environment-config-path", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--episodes", type=int)
@@ -59,6 +65,12 @@ def main() -> None:
         endpoint["port"] = args.port
     if args.task_id is not None:
         config["benchmark"]["task_id"] = args.task_id
+    if args.backend is not None:
+        config["benchmark"]["backend"] = args.backend
+    if args.device is not None:
+        config["benchmark"]["device"] = args.device
+    if args.task_mode is not None:
+        config["evaluation"]["task_mode"] = args.task_mode
     if args.environment_config_path is not None:
         config["benchmark"]["environment_config"] = None
         config["benchmark"]["environment_config_path"] = str(

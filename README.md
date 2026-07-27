@@ -62,12 +62,23 @@ python -m script.rl.train \
   --resolve
 
 # benchmark 与 ACT
-bash collect_data.sh --config task_config/benchmark/collect.yaml
+bash collect_data.sh \
+  --config task_config/benchmark/collect.yaml \
+  --checkpoint /path/to/rl/checkpoint
 bash policy/ACT/process_data.sh
 bash policy/ACT/train.sh
 bash policy/ACT/deploy_policy.sh
 bash policy/ACT/eval.sh --check-server
+
+# GPU/MJLab IL eval（另一个终端先启动 policy server）
+bash eval_policy_gpu.sh
+
+# 默认评测完整抓取插入场景；也可显式选择 insert_only
+bash eval_policy.sh --task-mode grasp_then_insert
 ```
+
+`collect_data.sh` 会读取 RL run 的 manifest：SB3 `.zip` 自动进入 `forcejoco`
+CPU 环境，MJLab `.pt` 自动进入 `forcejoco-mjlab` GPU 环境，不做跨后端策略适配。
 
 同一 backend 的所有任务都使用统一 launcher，只需传入对应 profile 的
 `train.yaml` 或 `eval.yaml`。四类任务是 `regular_insert`、`connector_insert`、

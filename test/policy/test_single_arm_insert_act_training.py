@@ -140,3 +140,5 @@ def test_one_step_training_writes_a_strict_resumable_checkpoint(
     assert np.isfinite(chunk).all()
     assert metadata["checkpoint_step"] == 1
     assert metadata["schema_version"] == schema_version
+    if schema_version == 4:
+        assert metadata["grasp_planning"]["max_planning_steps"] == 800

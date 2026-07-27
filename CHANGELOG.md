@@ -8,20 +8,30 @@
 
 ### 新增
 
+- 公共 RL expert 数采现在从 checkpoint 的 `run_manifest.json` 自动选择 CPU/SB3 或
+  GPU/MJLab 原生后端；MJLab expert 在训练后端直接完成 planning、策略推理、物理推进和视频采集。
+- 增加 `eval_policy_gpu.sh` 与 `task_config/benchmark/eval_mjlab.yaml`，让 ACT 等公共策略可在
+  原生 MJLab/CUDA 环境中评测，同时保留原 `eval_policy.sh` CPU 路径。
 - 数采增加 `grasp_then_insert` 模式：常规插杆从带小幅随机的桌面位姿开始，由确定性
   minimum-jerk 抓取规划物理衔接原 PPO 插入 expert，并保存完整 front/wrist 轨迹和视频。
 - 增加 raw V2 与 ACT V4 合同；新流程使用关节、腕力和夹爪宽度组成的 14 维状态，以及
   6 维位姿动作加绝对夹爪开度组成的 7 维动作。
 - ACT 公共评测支持从桌面抓取到稳定插入的端到端状态机，并单独报告抓取与 handoff 成功率。
+- 公共 eval 增加 evaluator-owned `evaluation.task_mode`，默认使用
+  grasp-then-insert，也可通过 `--task-mode insert_only` 显式选择仅插入场景。
 
 ### 变更
 
+- 删除把 MJLab checkpoint 重建为 CPU 策略的跨后端适配；CPU checkpoint 只走 CPU，
+  MJLab checkpoint 只走 GPU，两个后端继续复用同一 benchmark 数据与评测合同。
 - ACT 转换、训练、checkpoint、推理与服务改为从制品元数据严格选择 V3 或 V4；原 V1/V3
   insert-only 数据、6 维 checkpoint 和评测路径保持兼容。
 - 抓取数采改为从桌面区域中心上方的固定机械臂姿态开始并记录完整 approach；桌面 peg 精确复用
   原 RL reset yaw，闭爪后不再旋转，handoff 继续严格恢复原随机状态与噪声序列。
 - 抓取轨迹在录制前一次性生成并经 MuJoCo scratch-data IK、关节限位和碰撞预检；下降、闭爪与
   handoff 改为稳定条件提前切换。五种常规形状共 500 个 seed 验收达到 100%、0 非法碰撞。
+- grasp-then-insert eval 与数采复用同一固定起点、随机化和规划配置；task mode 与
+  `grasp_planning` 由 evaluator 配置持有，不给 ACT 或后续新策略增加 checkpoint metadata 合约。
 
 ## 0.1.0 - 2026-07-26
 

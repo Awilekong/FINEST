@@ -28,12 +28,6 @@ from .inference import load_inference_engine
 from .terminal import print_server_started
 
 
-_SUPPORTED_TASK_IDS = [
-    "regular_insert",
-    "connector_insert",
-    "charger_insert",
-    "gear_insert",
-]
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yml"
 
 
@@ -57,11 +51,11 @@ class ActPolicyAdapter:
             if self.contract.schema_version >= 4
             else SINGLE_ARM_DELTA_POSE_6D
         )
-        self.supported_task_ids = (
-            ["regular_insert"]
-            if self.contract.schema_version >= 4
-            else list(_SUPPORTED_TASK_IDS)
-        )
+        identity = checkpoint_metadata.get("environment_identity")
+        task_id = identity.get("task_id") if isinstance(identity, dict) else None
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("ACT checkpoint metadata must declare its environment task")
+        self.supported_task_ids = [task_id]
         self._metadata = {
             **checkpoint_metadata,
             "protocol": PROTOCOL_VERSION,

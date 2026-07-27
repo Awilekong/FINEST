@@ -910,6 +910,26 @@ class SingleArmInsertState:
         self.data.mocap_pos[:, self.mocap_id] = self.target_pos
         self.data.mocap_quat[:, self.mocap_id] = self.target_quat
 
+    def process_imitation_action(self, action: torch.Tensor) -> None:
+        """Apply the ACT evaluation contract directly, without RL filtering."""
+
+        action = action.to(device=self.device, dtype=torch.float32)
+        if action.shape != (self.num_envs, _ACTION_DIM):
+            raise ValueError(
+                "MJLab imitation action must have shape "
+                f"({self.num_envs}, {_ACTION_DIM}), got {tuple(action.shape)}"
+            )
+        if not bool(torch.isfinite(action).all()):
+            raise ValueError("MJLab imitation action contains NaN or Inf")
+        self.prev_actions[:] = self.actions
+        self.actions[:] = action
+        current_pos = self.data.site_xpos[:, self.pinch_site_id]
+        self.target_pos[:] = current_pos + action[:, :3] * self.pos_action_threshold
+        self.current_yaw += action[:, 5] * self.rot_action_threshold[2]
+        self.target_quat[:] = down_quat(self.current_yaw)
+        self.data.mocap_pos[:, self.mocap_id] = self.target_pos
+        self.data.mocap_quat[:, self.mocap_id] = self.target_quat
+
     def site_jacobian(self, env_ids: torch.Tensor | None = None) -> torch.Tensor:
         if env_ids is None:
             env_ids = self.all_env_ids

@@ -13,6 +13,7 @@ from benchmark.console import console
 from benchmark.logging import configure_logging
 from benchmark.collection import collect_expert_dataset
 from benchmark.collection import resolve_dataset_root
+from benchmark.collection import resolve_expert_backend
 from benchmark.config import load_config
 from benchmark.config import validate_collect
 from benchmark.terminal import CollectionTerminal
@@ -28,16 +29,23 @@ def main() -> None:
     )
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument(
+        "--demonstration-mode",
+        choices=("insert_only", "grasp_then_insert"),
+    )
     parser.add_argument("--dataset-name")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--target-success-episodes", type=int)
     parser.add_argument("--num-workers", type=int)
     parser.add_argument("--max-attempts", type=int)
     parser.add_argument("--print-output-dir", action="store_true")
+    parser.add_argument("--print-backend", action="store_true")
     args = parser.parse_args()
     config = load_config(args.config)
     if args.checkpoint is not None:
         config["expert"]["checkpoint"] = str(args.checkpoint)
+    if args.demonstration_mode is not None:
+        config["collection"]["demonstration_mode"] = args.demonstration_mode
     if args.dataset_name is not None:
         name_key = (
             "grasp_dataset_name"
@@ -53,6 +61,9 @@ def main() -> None:
         if value is not None:
             config["collection"][name] = value
     validate_collect(config)
+    if args.print_backend:
+        print(resolve_expert_backend(config["expert"]["checkpoint"]))
+        return
     if args.print_output_dir:
         print(resolve_dataset_root(config))
         return

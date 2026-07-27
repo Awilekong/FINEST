@@ -16,6 +16,7 @@ from policy.ACT.contract import ACT_CONTRACT_V3  # noqa: E402
 from policy.ACT.contract import act_state_from_snapshot  # noqa: E402
 from policy.ACT.contract import effective_action_from_environment  # noqa: E402
 from policy.ACT.contract import policy_action_to_environment  # noqa: E402
+from policy.ACT.contract import validate_rollout_contract  # noqa: E402
 from policy.ACT.data import DeterministicBatchSampler  # noqa: E402
 from envs.rl.sb3.config import (  # noqa: E402
     compose_single_arm_config,
@@ -47,6 +48,24 @@ def test_act_action_adapter_preserves_native_six_axis_action() -> None:
     np.testing.assert_array_equal(
         effective_action_from_environment(environment_action),
         np.asarray([1.0, -0.5, 0.25, -1.0], dtype=np.float32),
+    )
+
+
+def test_rollout_contract_allows_task_fields_after_previous_action() -> None:
+    validate_rollout_contract(
+        {
+            "control_dt": 0.02,
+            "render_fps": 50,
+            "policy_observation_slices": {
+                "fingertip_position": [0, 3],
+                "previous_action": [19, 25],
+                "phase_symmetry": [25, 27],
+            },
+            "actor_observation_dim": 27,
+            "action_ema_factor": 0.07,
+            "action_ema_enabled": True,
+            "camera_fovy_degrees": {"front": 45.0, "wrist": 60.0},
+        }
     )
 
 
@@ -243,7 +262,11 @@ def test_collection_coordinator_recovers_only_atomically_pending_attempts(
     second = coordinator.allocate()
     second_meta = _attempt_meta(second["attempt_index"], second["seed"], success=False)
     second_pending = _pending_attempt(root, second_meta)
+    (second_pending / "videos").mkdir()
+    (second_pending / "videos" / "front.mp4").write_bytes(b"failure-video")
     assert coordinator.finalize({"pending_path": str(second_pending), "meta": second_meta}) == "failure"
+    failure_path = root / "failure" / "attempt_000001"
+    assert (failure_path / "videos" / "front.mp4").read_bytes() == b"failure-video"
 
     third_meta = _attempt_meta(2, 1002, success=True)
     _pending_attempt(root, third_meta)

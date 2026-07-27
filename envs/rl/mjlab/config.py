@@ -813,6 +813,12 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
     return expected
 
 
+def canonical_environment(value: Any) -> dict[str, Any]:
+    """Resolve the backend-specific environment profile to the task contract."""
+
+    return _canonical_environment(value)
+
+
 def _validate_train(value: Mapping[str, Any]) -> None:
     _TrainConfig.model_validate(value)
 

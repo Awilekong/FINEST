@@ -80,6 +80,23 @@ def test_mjlab_reset_and_step_contract(gpu_env) -> None:
     assert float(state.processed_wrist_wrench.abs().max()) > 1.0e-7
 
 
+def test_mjlab_imitation_action_bypasses_rl_clipping_and_ema(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    state = gpu_env.forcebench_state
+    before = state.actions.clone()
+    action = torch.tensor(
+        [[1.25, -1.1, 0.3, 0.0, 0.0, 1.4]],
+        device=gpu_env.device,
+    ).repeat(gpu_env.num_envs, 1)
+
+    gpu_env.step_imitation_action(action)
+
+    torch.testing.assert_close(state.prev_actions, before)
+    torch.testing.assert_close(state.actions, action)
+
+
 def test_randomized_mocap_props_keep_gpu_collision_geometry_in_sync(gpu_env) -> None:
     import mujoco
     import torch

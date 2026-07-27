@@ -21,6 +21,7 @@ from .common import emit_event
 from .common import jsonable
 from .common import load_yaml
 from .common import repo_path
+from .config import resolve_grasp_planning_config
 from .contract import action_spec_for_task
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import benchmark_observation
@@ -138,6 +139,7 @@ def _resolve_environment(
     config: dict[str, Any], metadata: dict[str, Any]
 ) -> tuple[str, dict]:
     benchmark = config["benchmark"]
+    backend = str(benchmark.get("backend", "cpu_sb3"))
     environment = benchmark.get("environment_config")
     environment_path = benchmark.get("environment_config_path")
     if environment is not None and environment_path is not None:
@@ -146,8 +148,35 @@ def _resolve_environment(
             "benchmark.environment_config_path may be set"
         )
     if environment_path is not None:
-        loaded = load_yaml(repo_path(environment_path))
-        environment = loaded.get("environment", loaded)
+        selected_path = repo_path(environment_path)
+        try:
+            from omegaconf import OmegaConf
+
+            from envs.rl.common.profile import compose_profile
+            from envs.tasks import BackendId
+
+            profile, source = compose_profile(
+                selected_path, expected_mode="environment"
+            )
+            expected_backend = BackendId(backend)
+            if profile.backend_id is not expected_backend:
+                raise ValueError(
+                    f"Evaluation backend={backend!r} does not match "
+                    f"environment profile backend={profile.backend_name!r}"
+                )
+            resolved = OmegaConf.to_container(source, resolve=True)
+            if not isinstance(resolved, dict):
+                raise TypeError("Environment profile did not resolve to a mapping")
+            environment = resolved.get("environment")
+            if expected_backend is BackendId.MJLAB:
+                from envs.rl.mjlab.config import canonical_environment
+
+                environment = canonical_environment(environment)
+        except ValueError:
+            raise
+        except Exception:
+            loaded = load_yaml(selected_path)
+            environment = loaded.get("environment", loaded)
     if not isinstance(environment, dict):
         raise ValueError(
             "The evaluator must own its environment through "
@@ -184,14 +213,31 @@ def _resolve_environment(
     return task_id, environment
 
 
+def _resolve_task_setup(
+    config: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    task_mode = str(
+        config["evaluation"].get("task_mode", "grasp_then_insert")
+    )
+    if task_mode == "insert_only":
+        return task_mode, None
+    if task_mode != "grasp_then_insert":
+        raise ValueError(f"Unsupported evaluation task_mode={task_mode!r}")
+    return task_mode, resolve_grasp_planning_config(config.get("grasp_planning"))
+
+
 def _make_environment(
     task_id: str,
     environment: dict[str, Any],
     *,
     seed: int,
     camera_keys: tuple[str, ...],
+    backend: str,
+    device: str,
 ) -> Any:
     if task_id == "bimanual_assembly":
+        if backend != "cpu_sb3":
+            raise ValueError("bimanual_assembly evaluation only supports cpu_sb3")
         from envs.tasks import create_bimanual_environment
 
         kwargs = dict(environment.get("kwargs", {}))
@@ -203,6 +249,17 @@ def _make_environment(
             **kwargs,
         )
         return _unwrap_env(wrapped)
+
+    if backend == "mjlab":
+        from benchmark.mjlab_runtime import make_mjlab_benchmark_environment
+        from envs.rl.mjlab.config import task_config
+
+        return make_mjlab_benchmark_environment(
+            task_config({"environment": environment}),
+            seed=seed,
+            device=device,
+            camera_keys=camera_keys,
+        )
 
     from envs.rl.sb3.environment import make_single_arm_environment
 
@@ -249,8 +306,8 @@ def evaluate_policy(
             )
         task_spec = action_spec_for_task(task_id)
         policy_spec = action_spec_from_metadata(metadata)
-        demonstration_mode = str(metadata.get("demonstration_mode", "insert_only"))
-        grasp_then_insert = demonstration_mode == "grasp_then_insert"
+        task_mode, grasp_planning = _resolve_task_setup(config)
+        grasp_then_insert = task_mode == "grasp_then_insert"
         expected_policy_spec = (
             SINGLE_ARM_DELTA_POSE_GRIPPER_7D if grasp_then_insert else task_spec
         )
@@ -259,8 +316,6 @@ def evaluate_policy(
                 f"Policy action spec {policy_spec.spec_id!r} does not match "
                 f"expected {expected_policy_spec.spec_id!r}"
             )
-        if grasp_then_insert and task_id != "regular_insert":
-            raise ValueError("grasp_then_insert evaluation supports regular_insert only")
         selected_action_execution = make_action_chunk_executor(
             evaluation,
             metadata,
@@ -272,6 +327,8 @@ def evaluate_policy(
             environment,
             seed=int(evaluation["seed_start"]),
             camera_keys=camera_keys,
+            backend=str(config["benchmark"].get("backend", "cpu_sb3")),
+            device=str(config["benchmark"].get("device", "cpu")),
         )
     except Exception:
         client.close()
@@ -335,9 +392,18 @@ def evaluate_policy(
             grasp_success = False
             handoff_step = None
             if grasp_then_insert:
-                grasp_adapter = GraspThenInsertAdapter(
-                    eval_env, metadata.get("grasp_planning") or {}
-                )
+                if str(config["benchmark"].get("backend", "cpu_sb3")) == "mjlab":
+                    from benchmark.mjlab_runtime import (
+                        MjlabGraspThenInsertAdapter,
+                    )
+
+                    grasp_adapter = MjlabGraspThenInsertAdapter(
+                        eval_env, grasp_planning or {}
+                    )
+                else:
+                    grasp_adapter = GraspThenInsertAdapter(
+                        eval_env, grasp_planning or {}
+                    )
                 grasp_adapter.stage_for_policy(seed)
                 observation = grasp_adapter.raw_observation()
             client.reset(
@@ -366,9 +432,7 @@ def evaluate_policy(
             episode_started = time.time()
             try:
                 planning_horizon = (
-                    int((metadata.get("grasp_planning") or {}).get(
-                        "max_planning_steps", 800
-                    ))
+                    int((grasp_planning or {})["max_planning_steps"])
                     if grasp_then_insert
                     else 0
                 )
@@ -493,7 +557,7 @@ def evaluate_policy(
                 "stable_success": stable_success,
                 "invalid_physics": invalid_physics,
                 "termination_reason": termination_reason,
-                "demonstration_mode": demonstration_mode,
+                "task_mode": task_mode,
                 "grasp_success": grasp_success if grasp_then_insert else None,
                 "handoff_success": insertion_active if grasp_then_insert else None,
                 "handoff_step": handoff_step,
@@ -523,12 +587,15 @@ def evaluate_policy(
         video_episode_count = sum(bool(item.get("videos")) for item in completed)
         video_file_count = sum(len(item.get("videos") or {}) for item in completed)
         grasp_episodes = [
-            item for item in completed if item.get("demonstration_mode") == "grasp_then_insert"
+            item for item in completed if item.get("task_mode") == "grasp_then_insert"
         ]
         summary = {
             "policy_name": metadata["policy_name"],
             "task_id": task_id,
-            "demonstration_mode": demonstration_mode,
+            "task_mode": task_mode,
+            "grasp_planning_sha256": (
+                canonical_hash(grasp_planning) if grasp_planning is not None else None
+            ),
             "episodes": len(completed),
             "stable_success_count": successes,
             "stable_success_rate": successes / len(completed) if completed else 0.0,

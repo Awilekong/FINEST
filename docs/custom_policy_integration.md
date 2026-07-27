@@ -93,6 +93,17 @@ bash policy/ACT/deploy_policy.sh
 bash eval_policy.sh
 ```
 
+For native MJLab/CUDA simulation evaluation, use the same policy server and
+shared evaluator through:
+
+```bash
+bash eval_policy_gpu.sh
+```
+
+The CPU and GPU launchers select only the simulation backend. They share the
+same WebSocket policy protocol, action execution, success accounting, and video
+artifact implementation.
+
 These are deliberately two terminal commands so the model and simulator may
 use independent Conda environments and retain independent logs, exit codes and
 signal handling. The evaluator waits for the endpoint and validates the
@@ -103,6 +114,13 @@ The evaluation configuration owns the simulator environment through exactly one
 of `benchmark.environment_config` or `benchmark.environment_config_path`.
 Policy metadata advertises the checkpoint's expected environment identity and
 the evaluator rejects a hash mismatch before rollout.
+
+`evaluation.task_mode` is evaluator-owned and defaults to
+`grasp_then_insert`. Use `--task-mode insert_only` for the legacy insertion-only
+setup. The evaluator neither requires nor reads task mode or grasp-planning
+metadata from a policy checkpoint; it reads `grasp_planning` from its own
+configuration and reproduces the collection start state and randomization. It
+never executes demonstration planning actions during policy evaluation.
 
 The transport classes are named `WebSocketPolicyClient` and
 `WebSocketPolicyServer` to distinguish them from the environment-owning

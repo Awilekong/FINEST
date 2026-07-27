@@ -7,7 +7,6 @@ from itertools import groupby
 import json
 import multiprocessing as mp
 import os
-import re
 import shutil
 import subprocess
 import time
@@ -24,20 +23,45 @@ from .common import EventCallback
 from .common import emit_event
 from .common import jsonable
 from .common import repo_path
+from .checkpoint import resolve_checkpoint_backend
+from .checkpoint import resolve_expert_checkpoint
+from .config import resolve_grasp_planning_config
 from .contract import BENCHMARK_DATASET_CONTRACT_V1
 from .contract import BENCHMARK_DATASET_CONTRACT_V2
 from .contract import SINGLE_ARM_DELTA_POSE_6D
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .grasp_planning import DemonstrationPhase
-from .grasp_planning import DEFAULT_GRASP_PLANNING
 from .grasp_planning import GraspThenInsertAdapter
 from .grasp_planning import PlanningFailure
 from .grasp_planning import batch_observation
+from .grasp_planning import grasp_planning_metadata
 from .grasp_planning import planning_phase_metadata
 
 
-_CHECKPOINT_RE = re.compile(r"model_(\d+)_steps\.zip$")
 _WORKER: "RolloutWorker | None" = None
+
+
+class _StableSuccessTracker:
+    def __init__(self, required_steps: int) -> None:
+        if required_steps <= 0:
+            raise ValueError("required_steps must be positive")
+        self.required_steps = int(required_steps)
+        self.streak = 0
+        self.first_success_step: int | None = None
+        self.stable_success_step: int | None = None
+
+    def update(self, success: bool, step: int) -> bool:
+        """Update the success window and return whether collection should stop."""
+
+        if success:
+            if self.first_success_step is None:
+                self.first_success_step = int(step)
+            self.streak += 1
+            if self.streak >= self.required_steps:
+                self.stable_success_step = int(step)
+        else:
+            self.streak = 0
+        return self.stable_success_step is not None
 
 
 def _demonstration_mode(config: dict[str, Any]) -> str:
@@ -72,7 +96,23 @@ def _dataset_action_spec(config: dict[str, Any]):
 
 
 def _grasp_planning_config(config: dict[str, Any]) -> dict[str, Any]:
-    return {**DEFAULT_GRASP_PLANNING, **dict(config.get("grasp_planning", {}))}
+    return resolve_grasp_planning_config(config.get("grasp_planning"))
+
+
+def _policy_observation_dim(
+    slices: dict[str, tuple[int, int]],
+) -> int:
+    if not slices:
+        raise ValueError("Policy observation slices must not be empty")
+    ends: list[int] = []
+    for name, bounds in slices.items():
+        if len(bounds) != 2:
+            raise ValueError(f"Invalid policy observation slice for {name!r}")
+        start, end = (int(bounds[0]), int(bounds[1]))
+        if start < 0 or end <= start:
+            raise ValueError(f"Invalid policy observation slice for {name!r}")
+        ends.append(end)
+    return max(ends)
 
 
 def resolve_dataset_root(config: dict[str, Any]) -> Path:
@@ -82,25 +122,37 @@ def resolve_dataset_root(config: dict[str, Any]) -> Path:
 
 
 def resolve_expert_paths(checkpoint_value: str | Path) -> dict[str, Path]:
-    checkpoint = repo_path(checkpoint_value)
-    if not checkpoint.is_file():
-        raise FileNotFoundError(f"RL checkpoint does not exist: {checkpoint}")
-    params = checkpoint.parent / "params.yaml"
-    match = _CHECKPOINT_RE.fullmatch(checkpoint.name)
-    if match:
-        vecnormalize = checkpoint.with_name(
-            f"model_vecnormalize_{match.group(1)}_steps.pkl"
+    return resolve_expert_checkpoint(repo_path(checkpoint_value)).paths()
+
+
+def resolve_expert_backend(checkpoint_value: str | Path) -> str:
+    return resolve_checkpoint_backend(repo_path(checkpoint_value)).value
+
+
+def _expert_backend(paths: dict[str, Path]) -> str:
+    return "mjlab" if paths["checkpoint"].suffix == ".pt" else "cpu_sb3"
+
+
+def _load_expert_source_params(paths: dict[str, Path]) -> dict[str, Any]:
+    if _expert_backend(paths) == "mjlab":
+        from envs.rl.mjlab.config import load_run_config
+        from envs.rl.mjlab.config import task_config
+        from envs.rl.mjlab.layout import run_dir_from_checkpoint
+
+        source = task_config(
+            load_run_config(run_dir_from_checkpoint(paths["checkpoint"]))
         )
-    elif checkpoint.name == "model.zip":
-        vecnormalize = checkpoint.with_name("vecnormalize.pkl")
-    else:
-        raise ValueError(
-            "RL checkpoint must be named model_<steps>_steps.zip or model.zip"
-        )
-    for name, path in (("params", params), ("vecnormalize", vecnormalize)):
-        if not path.is_file():
-            raise FileNotFoundError(f"RL expert is missing {name}: {path}")
-    return {"checkpoint": checkpoint, "params": params, "vecnormalize": vecnormalize}
+        source["backend"] = "mjlab"
+        return source
+
+    from omegaconf import OmegaConf
+
+    from envs.rl.sb3.config import resolved_config
+    from envs.rl.sb3.config import structure_single_arm_config
+
+    return resolved_config(
+        structure_single_arm_config("train", OmegaConf.load(paths["params"]))
+    )
 
 
 def validate_collection_config(config: dict[str, Any]) -> None:
@@ -143,9 +195,15 @@ class DatasetCoordinator:
         self.seed_start = int(seed_start)
         self.manifest_path = root / "manifest.jsonl"
         self.success_dir = root / "success"
+        self.failure_dir = root / "failure"
         self.in_progress_dir = root / "staging" / "in_progress"
         self.pending_dir = root / "staging" / "pending"
-        for path in (self.success_dir, self.in_progress_dir, self.pending_dir):
+        for path in (
+            self.success_dir,
+            self.failure_dir,
+            self.in_progress_dir,
+            self.pending_dir,
+        ):
             path.mkdir(parents=True, exist_ok=True)
         for path in self.in_progress_dir.iterdir():
             shutil.rmtree(path) if path.is_dir() else path.unlink()
@@ -259,10 +317,13 @@ class DatasetCoordinator:
                 status = "success"
                 relative_path = str(destination.relative_to(self.root))
         else:
-            shutil.rmtree(pending)
+            destination = self.failure_dir / f"attempt_{attempt:06d}"
+            if destination.exists():
+                raise FileExistsError(f"Failure attempt exists: {destination}")
+            os.replace(pending, destination)
             self.failure_count += 1
             status = "failure"
-            relative_path = None
+            relative_path = str(destination.relative_to(self.root))
         entry = self._entry(meta, status, relative_path)
         _append_manifest(self.manifest_path, entry)
         self.entries[attempt] = entry
@@ -321,6 +382,9 @@ def _initialize_dataset(
     contract = _dataset_contract(config)
     action_spec = _dataset_action_spec(config)
     mode = _demonstration_mode(config)
+    expert_backend = _expert_backend(paths)
+    normalization_path = paths.get("vecnormalize", paths["checkpoint"])
+    normalization_hash = hashes.get("vecnormalize", hashes["checkpoint"])
     meta = {
         "schema_name": contract.schema_name,
         "schema_version": contract.schema_version,
@@ -333,18 +397,18 @@ def _initialize_dataset(
         "environment_identity": _environment_identity(source_params),
         "environment_config": source_params["environment"],
         "policy_config": source_params["policy"],
+        "expert_backend": expert_backend,
         "expert_checkpoint": str(paths["checkpoint"]),
         "expert_checkpoint_sha256": hashes["checkpoint"],
         "expert_params": str(paths["params"]),
         "expert_params_sha256": hashes["params"],
-        "vecnormalize": str(paths["vecnormalize"]),
-        "vecnormalize_sha256": hashes["vecnormalize"],
+        "vecnormalize": str(normalization_path),
+        "vecnormalize_sha256": normalization_hash,
+        "vecnormalize_embedded": expert_backend == "mjlab",
         **_git_identity(),
     }
     if mode == "grasp_then_insert":
-        meta["grasp_planning"] = _grasp_planning_config(config)
-        meta["grasp_planning_sha256"] = canonical_hash(meta["grasp_planning"])
-        meta["phase_contract"] = planning_phase_metadata()
+        meta.update(grasp_planning_metadata(config.get("grasp_planning")))
     meta_path = root / "dataset_meta.json"
     if meta_path.is_file():
         existing = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -358,6 +422,7 @@ def _initialize_dataset(
             "collection_seed_start",
             "stable_success_steps",
             "environment_identity",
+            "expert_backend",
             "expert_checkpoint_sha256",
             "expert_params_sha256",
             "vecnormalize_sha256",
@@ -369,6 +434,8 @@ def _initialize_dataset(
             existing_value = existing.get(key)
             if key == "demonstration_mode" and existing_value is None:
                 existing_value = "insert_only"
+            if key == "expert_backend" and existing_value is None:
+                existing_value = "cpu_sb3"
             if existing_value != meta.get(key):
                 changed.append(key)
         if changed:
@@ -393,50 +460,63 @@ class RolloutWorker:
         )
         if not self.camera_names:
             raise ValueError("collection.camera_keys must not be empty")
+        paths = {name: Path(value) for name, value in runtime["paths"].items()}
+        self.expert_backend = _expert_backend(paths)
+        selected_device = devices[worker_index % len(devices)]
         os.environ["MUJOCO_GL"] = "egl"
-        os.environ["MUJOCO_EGL_DEVICE_ID"] = str(devices[worker_index % len(devices)])
+        os.environ["MUJOCO_EGL_DEVICE_ID"] = str(selected_device)
         threads = str(config["collection"]["torch_num_threads"])
         os.environ["OMP_NUM_THREADS"] = threads
         os.environ["MKL_NUM_THREADS"] = threads
 
-        import torch
-        from omegaconf import OmegaConf
-        from stable_baselines3 import PPO
-        from stable_baselines3.common.vec_env import VecNormalize
+        self.params = dict(runtime["source_params"])
+        if self.expert_backend == "mjlab":
+            os.environ["CUDA_VISIBLE_DEVICES"] = str(selected_device)
+            import torch
 
-        from envs.rl.sb3.config import resolved_config
-        from envs.rl.sb3.config import structure_single_arm_config
-        from envs.rl.sb3.environment import make_single_arm_vec_env
-        from envs.rl.sb3.environment import unwrap_single_env
+            torch.set_num_threads(int(threads))
+            from benchmark.mjlab_runtime import make_mjlab_collection_runtime
 
-        torch.set_num_threads(int(threads))
-        source = OmegaConf.load(runtime["paths"]["params"])
-        self.params = resolved_config(structure_single_arm_config("train", source))
-        raw_vec = make_single_arm_vec_env(
-            num_envs=1,
-            seed=int(config["collection"]["seed_start"]) + worker_index,
-            vec_env="dummy",
-            camera_keys=self.camera_names,
-            render_mode="rgb_array",
-            environment_config=self.params["environment"],
-            policy_config=self.params["policy"],
-        )
-        self.vec = VecNormalize.load(runtime["paths"]["vecnormalize"], raw_vec)
-        self.vec.training = False
-        self.vec.norm_reward = False
-        self.raw_env = unwrap_single_env(self.vec)
-        recurrent = bool(self.params["policy"]["recurrent"]["enabled"])
-        if recurrent:
-            from sb3_contrib import RecurrentPPO
-
-            model_class = RecurrentPPO
+            self.vec, self.model, self.raw_env = make_mjlab_collection_runtime(
+                checkpoint=paths["checkpoint"],
+                seed=int(config["collection"]["seed_start"]) + worker_index,
+                device="cuda:0",
+                camera_keys=self.camera_names,
+            )
         else:
-            model_class = PPO
-        self.model = model_class.load(
-            runtime["paths"]["checkpoint"],
-            env=self.vec,
-            device=config["expert"]["device"],
-        )
+            import torch
+
+            torch.set_num_threads(int(threads))
+            from envs.rl.sb3.environment import make_single_arm_vec_env
+            from envs.rl.sb3.environment import unwrap_single_env
+            from stable_baselines3 import PPO
+            from stable_baselines3.common.vec_env import VecNormalize
+
+            raw_vec = make_single_arm_vec_env(
+                num_envs=1,
+                seed=int(config["collection"]["seed_start"]) + worker_index,
+                vec_env="dummy",
+                camera_keys=self.camera_names,
+                render_mode="rgb_array",
+                environment_config=self.params["environment"],
+                policy_config=self.params["policy"],
+            )
+            self.vec = VecNormalize.load(paths["vecnormalize"], raw_vec)
+            self.vec.training = False
+            self.vec.norm_reward = False
+            recurrent = bool(self.params["policy"]["recurrent"]["enabled"])
+            if recurrent:
+                from sb3_contrib import RecurrentPPO
+
+                model_class = RecurrentPPO
+            else:
+                model_class = PPO
+            self.model = model_class.load(
+                paths["checkpoint"],
+                env=self.vec,
+                device=config["expert"]["device"],
+            )
+            self.raw_env = unwrap_single_env(self.vec)
         self.config = config
         self.demonstration_mode = _demonstration_mode(config)
         self.dataset_root = Path(runtime["dataset_root"])
@@ -445,13 +525,6 @@ class RolloutWorker:
 
     def _validate_contract(self) -> None:
         snapshot = self.raw_env.rollout_snapshot()
-        if (
-            self.demonstration_mode == "grasp_then_insert"
-            and snapshot.task_id != "regular_insert"
-        ):
-            raise ValueError(
-                "grasp_then_insert currently supports task_id='regular_insert' only"
-            )
         if tuple(snapshot.effective_action_indices) != (0, 1, 2, 5):
             raise ValueError(
                 "Environment effective action mapping differs from the task contract"
@@ -466,7 +539,13 @@ class RolloutWorker:
         actor_dim = int(observation_space["policy"].shape[0])
         critic_dim = int(observation_space["critic"].shape[0])
         slices = snapshot.policy_observation_slices
-        if slices["previous_action"][1] != actor_dim:
+        environment_actor_dim = int(
+            self.raw_env.observation_space["policy"].shape[0]
+        )
+        if (
+            _policy_observation_dim(slices) != actor_dim
+            or environment_actor_dim != actor_dim
+        ):
             raise ValueError("RL expert actor dimension does not match environment")
         actual_critic_dim = int(self.raw_env.observation_space["critic"].shape[0])
         if critic_dim != actual_critic_dim:
@@ -568,9 +647,9 @@ class RolloutWorker:
             raise
         buffers = self._buffers()
         step_infos: list[dict[str, Any]] = []
-        first_success = None
-        stable_success = None
-        success_streak = 0
+        success_tracker = _StableSuccessTracker(
+            int(self.config["collection"]["stable_success_steps"])
+        )
         total_reward = 0.0
         termination_reason = "collector_horizon"
         started = time.time()
@@ -711,9 +790,18 @@ class RolloutWorker:
 
             frame_index = 0
             if self.demonstration_mode == "grasp_then_insert":
-                adapter = GraspThenInsertAdapter(
-                    self.raw_env, _grasp_planning_config(self.config)
-                )
+                if self.expert_backend == "mjlab":
+                    from benchmark.mjlab_runtime import (
+                        MjlabGraspThenInsertAdapter,
+                    )
+
+                    adapter = MjlabGraspThenInsertAdapter(
+                        self.raw_env, _grasp_planning_config(self.config)
+                    )
+                else:
+                    adapter = GraspThenInsertAdapter(
+                        self.raw_env, _grasp_planning_config(self.config)
+                    )
                 planned_steps = adapter.prepare(seed)
                 raw_observation = batch_observation(adapter.raw_observation())
                 observation = self.vec.normalize_obs(raw_observation)
@@ -785,7 +873,11 @@ class RolloutWorker:
                     self.raw_env.action_space.high,
                 )
 
-                gripper_command = float(self.raw_env._gripper_hold_width)
+                gripper_command = (
+                    float(self.raw_env.state.gripper_hold_width)
+                    if self.expert_backend == "mjlab"
+                    else float(self.raw_env._gripper_hold_width)
+                )
                 (
                     next_observation,
                     next_raw_observation,
@@ -806,17 +898,9 @@ class RolloutWorker:
                 frame_index += 1
                 total_reward += reward_value
 
-                if success:
-                    first_success = (
-                        frame_index - 1 if first_success is None else first_success
-                    )
-                    success_streak += 1
-                    if stable_success is None and success_streak >= int(
-                        self.config["collection"]["stable_success_steps"]
-                    ):
-                        stable_success = frame_index - 1
-                else:
-                    success_streak = 0
+                if success_tracker.update(success, frame_index - 1):
+                    termination_reason = "stable_success"
+                    break
                 if done_value:
                     truncated = bool(info.get("TimeLimit.truncated", False))
                     invalid = bool(info.get("invalid_physics", False))
@@ -855,12 +939,12 @@ class RolloutWorker:
                 "seed": seed,
                 "steps": len(step_infos),
                 "total_reward": total_reward,
-                "first_success_step": first_success,
-                "stable_success_step": stable_success,
+                "first_success_step": success_tracker.first_success_step,
+                "stable_success_step": success_tracker.stable_success_step,
                 "stable_success_steps": int(
                     self.config["collection"]["stable_success_steps"]
                 ),
-                "stable_success": stable_success is not None,
+                "stable_success": success_tracker.stable_success_step is not None,
                 "termination_reason": termination_reason,
                 "capture_phase": contract.capture_phase,
                 "action_spec_id": action_spec.spec_id,
@@ -871,8 +955,8 @@ class RolloutWorker:
                 "control_dt": initial_snapshot.control_dt,
                 "render_fps": initial_snapshot.render_fps,
                 "policy_observation_slices": initial_snapshot.policy_observation_slices,
-                "actor_observation_dim": int(
-                    initial_snapshot.policy_observation_slices["previous_action"][1]
+                "actor_observation_dim": _policy_observation_dim(
+                    initial_snapshot.policy_observation_slices
                 ),
                 "action_ema_factor": initial_snapshot.action_ema_factor,
                 "action_ema_enabled": initial_snapshot.action_ema_enabled,
@@ -966,21 +1050,7 @@ def collect_expert_dataset(
     started = time.time()
     validate_collection_config(config)
     paths = resolve_expert_paths(config["expert"]["checkpoint"])
-    from omegaconf import OmegaConf
-
-    from envs.rl.sb3.config import resolved_config
-    from envs.rl.sb3.config import structure_single_arm_config
-
-    params = resolved_config(
-        structure_single_arm_config("train", OmegaConf.load(paths["params"]))
-    )
-    if (
-        _demonstration_mode(config) == "grasp_then_insert"
-        and str(params["environment"]["task_id"]) != "regular_insert"
-    ):
-        raise ValueError(
-            "grasp_then_insert currently supports task_id='regular_insert' only"
-        )
+    params = _load_expert_source_params(paths)
     root = resolve_dataset_root(config)
     if root.exists() and not bool(config["collection"]["resume"]):
         raise FileExistsError(f"Dataset exists and resume is disabled: {root}")
@@ -1007,9 +1077,12 @@ def collect_expert_dataset(
     runtime = {
         "config": config,
         "paths": {name: str(path) for name, path in paths.items()},
+        "source_params": params,
         "dataset_root": str(root),
     }
     workers = min(int(collection["num_workers"]), coordinator.remaining)
+    if _expert_backend(paths) == "mjlab":
+        workers = min(workers, len(collection["egl_device_ids"]))
     max_attempts = collection.get("max_attempts")
     max_attempts = None if max_attempts is None else int(max_attempts)
     context = mp.get_context("spawn")

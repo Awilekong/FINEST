@@ -82,6 +82,7 @@ def test_backend_launcher_rejects_a_profile_for_the_other_backend() -> None:
 def test_benchmark_owns_collection_and_evaluation_entrypoints() -> None:
     assert (ROOT / "collect_data.sh").is_file()
     assert (ROOT / "eval_policy.sh").is_file()
+    assert (ROOT / "eval_policy_gpu.sh").is_file()
     assert (ROOT / "script/collect_data.py").is_file()
     assert (ROOT / "script/eval_policy.py").is_file()
 

@@ -82,7 +82,25 @@ python script/eval_policy.py --validate-config
 
 bash collect_data.sh
 bash eval_policy.sh
+bash eval_policy_gpu.sh
 ```
+
+`collect_data.sh` 根据 RL checkpoint 所在 run 的 `run_manifest.json` 自动选择后端：
+CPU/SB3 checkpoint 在 CPU 环境数采，MJLab checkpoint 在原生 CUDA/MJLab 环境数采。
+每张 GPU 最多运行一个单环境 worker；可通过 `collection.egl_device_ids` 指定设备。
+两种后端写出相同的 raw dataset 合同。
+
+IL 仿真评测由启动脚本显式选择后端。`eval_policy.sh` 使用 CPU/SB3，
+`eval_policy_gpu.sh` 使用 `task_config/benchmark/eval_mjlab.yaml` 和 CUDA/MJLab。
+`evaluation.task_mode` 由 evaluator 自己管理，默认为 `grasp_then_insert`；可通过
+`--task-mode insert_only` 显式切换到旧的仅插入场景。evaluator 不要求、也不读取策略或
+checkpoint 中的 task mode 与抓取规划字段，因此集成新策略时不需要为该功能改动策略接口。
+CPU/MJLab 后端仍由评测启动脚本显式选择，并继续严格校验任务和 environment identity。
+
+grasp-then-insert eval 不会调用示教 planning。IL policy 从与数采第 0 帧相同的固定机械臂
+起点开始，使用 7 维动作完成 approach、物理抓取、handoff 和插入。桌面中心、位置 jitter、
+固定姿态、夹爪初始宽度、settle 参数与 handoff 阈值均来自 eval YAML 的
+`grasp_planning`，与数采配置保持一致。
 
 ACT 保留策略特定阶段。转换、训练、输入映射和 model server 的配置与 Shell 都位于
 `policy/ACT/`。公共 `script/` 只保留 benchmark 数采和 eval：
