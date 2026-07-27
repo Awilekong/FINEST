@@ -63,10 +63,23 @@ DIAGNOSTIC_METRIC_KEYS = (
 )
 
 
-def _task_spec(asset_id: str | None = None) -> mujoco.MjSpec:
+def _task_spec(
+    asset_id: str | None = None,
+    include_grasp_fixture: bool = False,
+) -> mujoco.MjSpec:
     asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
+    if include_grasp_fixture and asset is not None:
+        fixture = asset.grasp_fixture
+        if fixture is not None and not fixture.supports_backend("mjlab"):
+            raise ValueError(
+                f"Grasp fixture {fixture.fixture_id!r} does not support mjlab"
+            )
     xml_path = (
-        insert_assets.build_insert_arena_xml(asset, bimanual=False)
+        insert_assets.build_insert_arena_xml(
+            asset,
+            bimanual=False,
+            include_grasp_fixture=include_grasp_fixture,
+        )
         if asset
         else _XML_PATH
     )
@@ -405,6 +418,7 @@ def make_single_arm_insert_env_cfg(
     *,
     num_envs: int,
     seed: int,
+    include_grasp_fixture: bool = False,
 ) -> ManagerBasedRlEnvCfg:
     """Build the MJLab environment while preserving the CPU task contract."""
     actor_group = ObservationGroupCfg(
@@ -423,7 +437,11 @@ def make_single_arm_insert_env_cfg(
             env_spacing=2.0,
             entities={
                 "task": EntityCfg(
-                    spec_fn=partial(_task_spec, asset_id=asset_id),
+                    spec_fn=partial(
+                        _task_spec,
+                        asset_id=asset_id,
+                        include_grasp_fixture=include_grasp_fixture,
+                    ),
                     # MJLab rewrites the root body pose from ``init_state`` while
                     # attaching an entity.  Preserve the Panda base transform
                     # authored in insertjoco_panda_hand.xml instead of accepting

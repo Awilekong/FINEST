@@ -11,30 +11,36 @@ collection:
 ```
 
 运行 `bash policy/ACT/run_pipeline.sh` 后，脚本会自动选择
-`single_arm_grasp_then_insert_act_v4`，并把对应 raw、processed 和训练输出路径传给后续步骤。
+`single_arm_grasp_then_insert_act_v4_fixture_v1`，并把对应 raw、processed
+和训练输出路径传给后续步骤。
 切回 `insert_only` 即继续使用原 `single_arm_insert_act_v3` 流程。
 
-当前新模式只接受 `regular_insert` 以及 `circular`、`regular_polygon` 资产。USB、Type-C、
-充电器和齿轮会在启动时被明确拒绝，等待后续稳定放置资产。
+当前模式覆盖 regular shape、gear、USB-A、Type-C 和 Charger。Type-C、USB-A 与
+Charger 在 `grasp_then_insert` 场景中分别加载版本化固定容器；其中 Type-C/USB-A
+同时支持 CPU/SB3 与 GPU/MJLab，Charger 当前按其 RL backend 仅支持 CPU/SB3。
 
 ## Handoff 语义
 
 环境先完整执行一次原始 RL reset。该次 reset 实际采样出的机械臂位姿就是唯一的 handoff 目标，
 不另设接管坐标，也不重新采样；同时保存 peg 的夹持偏差、孔位、桌面、动力学、视觉、观测噪声
 和 RNG 状态。benchmark 随后把插杆放到带小幅 XY 随机的桌面位置；桌面 yaw 严格复用本次 RL
-reset 的 peg yaw，不叠加第二次随机。机械臂从桌面随机区域中心上方的固定姿态开始，其 Z 相对
+reset 采样只保留 handoff XYZ 与手—物体位置偏差，桌面物体和机械臂都使用全局固定的直接抓取
+姿态，不引入姿态随机。机械臂从桌面随机区域中心上方的固定姿态开始，其 Z 相对
 随机桌面高度固定，因此第一个被记录的控制步就是真实的 fixed-start → pre-grasp 轨迹。
 
 每回合在录制前一次性生成 approach、descend、close、lift、transfer 和 handoff 的同步
-minimum-jerk 轨迹。8 cm pre-grasp/lift 安全高度保持不变；闭爪前完成全部必要 yaw 对齐，闭爪后
-不再旋转。完整离散轨迹先在独立 MuJoCo data 上顺序求 IK、检查关节限位与分阶段碰撞；lift 后
+minimum-jerk 轨迹。pre-grasp 与 lift 安全高度分别为 6 cm 和 8 cm；整个 planning 使用同一
+固定姿态，不执行 yaw 旋转。闭爪后先只沿 Z 轴抬到安全高度，再保持该高度只移动 XY，
+最后只沿 Z 轴到达 handoff；因此抓取物不会斜向擦过固定容器。完整离散轨迹先在独立
+MuJoCo data 上顺序求 IK、检查关节限位与分阶段碰撞；lift 后
 的预检把 peg 按本次 RL hand–peg 关系附着到手上。线上只跟踪既定 waypoint，不重新规划。
 
-竖直 peg 的桌面支撑面很小。为避免等待抓取时的数值倾倒，数采适配器在 close 完成前保持本次
-随机桌面位姿；双指接触后按原 RL reset 的 hand–peg 相对变换保持刚性抓取，handoff 后立即解除。
-这两个约束只存在于示教数采阶段，不进入 RL 环境、RL 训练或 IL 训练/评测代码。
+竖直 connector 的桌面支撑面很小。固定容器随本回合采样的物体 XY 位置移动一次，之后保持固定；
+物体仍由自由关节、重力、容器接触和双指接触共同驱动。规划阶段不会 weld 物体、写物体位姿，
+也不会让物体直接跟随夹爪，因此从闭爪、抬升到 handoff 始终是纯物理抓取。固定容器只在
+`grasp_then_insert` 数采与同模式评测中加载，不进入 RL 训练或 `insert_only` 场景。
 
-下降对齐、双指闭合和 handoff 均使用连续 5 帧稳定条件，满足即切换；配置中的时间只作为失败
+下降对齐、双指闭合、固定座脱离和 handoff 均使用连续 5 帧稳定条件，满足即切换；配置中的时间只作为失败
 上限，不再固定等待。只有双指接触、抬升、手位姿和手—插杆相对位姿全部回到本次 reset 的状态并通过门槛，才会恢复
 reset 时的安全参数、gravcomp、episode/step noise 与 RNG，清零动作 EMA、速度、计步和
 recurrent state，然后调用原 PPO expert。也就是说，handoff 后的插入段与原 RL rollout 使用同一
@@ -45,7 +51,8 @@ recurrent state，然后调用原 PPO expert。也就是说，handoff 后的插�
 产品使用现有 NumPy/SciPy/MuJoCo 的解析轨迹与 opspace 执行链，不增加 motion-planning 依赖。
 MPlib 候选要求 URDF/SRDF，而当前产品资产只有 MJCF，运行环境也未安装 MPlib；它无法在不增加
 转换资产和新依赖的前提下参加同输入 A/B，因此未进入产品代码。当前无杂物工作空间内，解析方案
-的直线 approach/transfer 与竖直 descend/lift 是最短的分段路径，MuJoCo 预检负责拒绝不可行回合。
+的直线 approach、竖直 descend/lift、等高 transfer 和竖直 handoff 是最短的分段路径，
+MuJoCo 预检负责拒绝不可行回合。
 
 速度小样本筛选在 0.35、0.40、0.45 m/s 三档上各执行 5 种形状 × 20 seed，三档均为
 100/100 成功和 0 非法碰撞，平均物理时长分别为 9.947、9.869、9.814 s，因此采用 0.45 m/s

@@ -23,7 +23,7 @@ class _ExpertConfig(_ConfigModel):
 class _CollectionConfig(_ConfigModel):
     dataset_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     grasp_dataset_name: str = Field(
-        default="single_arm_grasp_then_insert_act_v4",
+        default="single_arm_grasp_then_insert_act_v4_fixture_v1",
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
     )
     demonstration_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"

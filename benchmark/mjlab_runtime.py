@@ -14,6 +14,7 @@ from benchmark.grasp_planning import DemonstrationPhase
 from benchmark.grasp_planning import HandoffTarget
 from benchmark.grasp_planning import PlannedStep
 from benchmark.grasp_planning import PlanningFailure
+from benchmark.grasp_planning import lift_transfer_waypoints
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 from envs.tasks.insertion.cpu_contract import SingleArmInsertRolloutSnapshot
 
@@ -319,6 +320,7 @@ def make_mjlab_benchmark_environment(
     seed: int,
     device: str,
     camera_keys: Sequence[str],
+    include_grasp_fixture: bool = False,
 ) -> MjlabBenchmarkEnvironment:
     import torch
     from mjlab.utils.torch import configure_torch_backends
@@ -331,7 +333,12 @@ def make_mjlab_benchmark_environment(
         raise RuntimeError("Native MJLab benchmark execution requires CUDA")
     torch.cuda.set_device(torch_device)
     configure_torch_backends()
-    env_cfg = make_single_arm_insert_env_cfg(task_config, num_envs=1, seed=int(seed))
+    env_cfg = make_single_arm_insert_env_cfg(
+        task_config,
+        num_envs=1,
+        seed=int(seed),
+        include_grasp_fixture=include_grasp_fixture,
+    )
     env_cfg.auto_reset = False
     env_cfg.viewer.width = 640
     env_cfg.viewer.height = 640
@@ -487,6 +494,7 @@ def make_mjlab_collection_runtime(
     seed: int,
     device: str,
     camera_keys: Sequence[str],
+    include_grasp_fixture: bool = False,
 ) -> tuple[MjlabCollectionVecAdapter, MjlabCollectionPolicy, MjlabBenchmarkEnvironment]:
     from envs.rl.mjlab.config import load_run_config
     from envs.rl.mjlab.config import task_config
@@ -498,6 +506,7 @@ def make_mjlab_collection_runtime(
         seed=seed,
         device=device,
         camera_keys=camera_keys,
+        include_grasp_fixture=include_grasp_fixture,
     )
     vec = MjlabCollectionVecAdapter(raw_env, checkpoint, source_config)
     return vec, MjlabCollectionPolicy(vec), raw_env
@@ -527,6 +536,28 @@ class MjlabGraspThenInsertAdapter:
         self._grasp_position = np.zeros(3, dtype=np.float64)
         self._grasp_yaw = 0.0
         self._phase_ready_streak: dict[DemonstrationPhase, int] = {}
+        self._fixture = (
+            self.state.asset.grasp_fixture if self.state.asset is not None else None
+        )
+        self._fixture_body_id: int | None = None
+        self._fixture_mocap_id: int | None = None
+        if self._fixture is not None:
+            import mujoco
+
+            try:
+                self._fixture_body_id = self.state._id(
+                    mujoco.mjtObj.mjOBJ_BODY, self._fixture.body
+                )
+            except KeyError as error:
+                raise ValueError(
+                    "grasp_then_insert asset declares a grasp fixture, but the "
+                    "MJLab environment was built without it"
+                ) from error
+            self._fixture_mocap_id = int(
+                self.state.model.body_mocapid[self._fixture_body_id]
+            )
+            if self._fixture_mocap_id < 0:
+                raise ValueError("MJLab grasp fixture body must be a mocap body")
         self._build_contact_masks()
 
     def _build_contact_masks(self) -> None:
@@ -552,6 +583,7 @@ class MjlabGraspThenInsertAdapter:
             "left": left,
             "right": right,
             "table": table,
+            "fixture": self._fixture_body_id,
             "robot": robot,
         }
         self._geom_body = torch.as_tensor(
@@ -646,6 +678,19 @@ class MjlabGraspThenInsertAdapter:
         jitter = float(self.config["placement_xy_jitter_m"])
         xy = anchor + rng.uniform(-jitter, jitter, size=2)
         self._table_top = self._table_surface_height()
+        if self._fixture_mocap_id is not None:
+            state = self.state
+            state.data.mocap_pos[0, self._fixture_mocap_id] = torch.as_tensor(
+                [xy[0], xy[1], self._table_top],
+                device=state.device,
+                dtype=torch.float32,
+            )
+            state.data.mocap_quat[0, self._fixture_mocap_id] = torch.as_tensor(
+                [1.0, 0.0, 0.0, 0.0],
+                device=state.device,
+                dtype=torch.float32,
+            )
+            self.environment.sim.forward()
         tip_local_z = float(
             self.state.model.site_pos[self.state.peg_tip_site_id, 2]
         )
@@ -903,21 +948,35 @@ class MjlabGraspThenInsertAdapter:
                 closed_width,
                 close_timeout - close_ramp,
             )
-        lift = grasp + np.asarray(
-            [0.0, 0.0, float(self.config["lift_clearance_m"])]
+        lift, transfer_target = lift_transfer_waypoints(
+            grasp,
+            self.target.hand_position,
+            float(self.config["lift_clearance_m"]),
         )
         add(grasp, lift, DemonstrationPhase.LIFT, closed_width, closed_width)
-        safe_target = self.target.hand_position.copy()
-        safe_target[2] = max(safe_target[2], lift[2])
         add(
             lift,
-            safe_target,
+            lift,
+            DemonstrationPhase.LIFT,
+            closed_width,
+            closed_width,
+            max(
+                1,
+                round(
+                    float(self.config["alignment_timeout_s"])
+                    / self.env.control_dt
+                ),
+            ),
+        )
+        add(
+            lift,
+            transfer_target,
             DemonstrationPhase.TRANSFER,
             closed_width,
             closed_width,
         )
         add(
-            safe_target,
+            transfer_target,
             self.target.hand_position,
             DemonstrationPhase.HANDOFF,
             closed_width,
@@ -955,16 +1014,13 @@ class MjlabGraspThenInsertAdapter:
         current_position = _to_numpy(
             self.state.data.site_xpos[0, self.state.pinch_site_id]
         )
-        desired = np.zeros(6, dtype=np.float64)
-        desired[:3] = (
+        command = np.zeros(6, dtype=np.float64)
+        command[:3] = (
             np.asarray(step.target_position) - current_position
         ) / _to_numpy(self.state.pos_action_threshold)
-        desired[5] = _wrap_angle(
+        command[5] = _wrap_angle(
             float(step.target_yaw) - float(self.state.current_yaw[0].item())
         ) / float(self.state.rot_action_threshold[2].item())
-        alpha = float(self.state.ema_factor)
-        applied = _to_numpy(self.state.actions[0])
-        command = (desired - (1.0 - alpha) * applied) / alpha
         return np.asarray(
             [*np.clip(command, -1.0, 1.0), float(step.action[6])],
             dtype=np.float32,
@@ -975,7 +1031,11 @@ class MjlabGraspThenInsertAdapter:
 
         contact = self.state.data.contact
         geom = contact.geom
-        valid = (contact.type > 0) & (contact.worldid == 0)
+        active = torch.arange(
+            contact.type.shape[0],
+            device=self.state.device,
+        ) < self.state.data.nacon[0]
+        valid = active & (contact.type > 0) & (contact.worldid == 0)
         safe = geom.clamp(0, self.state.model.ngeom - 1)
         body0 = self._geom_body[safe[:, 0]]
         body1 = self._geom_body[safe[:, 1]]
@@ -1043,19 +1103,47 @@ class MjlabGraspThenInsertAdapter:
         )
 
     def grasp_established(self) -> bool:
-        peg_z = float(self.state.data.xpos[0, self.state.peg_body_id, 2].item())
+        import torch
+
+        contact = self.state.data.contact
+        active = torch.arange(
+            contact.type.shape[0],
+            device=self.state.device,
+        ) < self.state.data.nacon[0]
+        valid = active & (
+            (contact.type > 0)
+            & (contact.worldid == 0)
+            & (contact.dist <= 1.0e-5)
+        )
+        safe = contact.geom.clamp(0, self.state.model.ngeom - 1)
+        body0 = self._geom_body[safe[:, 0]]
+        body1 = self._geom_body[safe[:, 1]]
+        peg = self._body_ids["peg"]
+        supported = torch.zeros_like(valid)
+        for support in (
+            self._body_ids["table"],
+            self._body_ids["fixture"],
+        ):
+            if support is None:
+                continue
+            supported |= valid & (
+                ((body0 == peg) & (body1 == support))
+                | ((body1 == peg) & (body0 == support))
+            )
         return bool(
-            peg_z - self._table_top >= float(self.config["minimum_lift_m"])
-            and len(self._finger_contacts()) >= 2
+            len(self._finger_contacts()) >= 2
+            and not bool(torch.any(supported))
         )
 
-    @staticmethod
-    def phase_requires_completion(phase: DemonstrationPhase) -> bool:
+    def phase_requires_completion(self, phase: DemonstrationPhase) -> bool:
         return phase in {
             DemonstrationPhase.DESCEND,
             DemonstrationPhase.CLOSE,
             DemonstrationPhase.HANDOFF,
-        }
+        } or (
+            phase == DemonstrationPhase.LIFT
+            and getattr(self, "_fixture_body_id", None) is not None
+        )
 
     def phase_complete(self, phase: DemonstrationPhase) -> bool:
         if phase == DemonstrationPhase.DESCEND:
@@ -1083,6 +1171,19 @@ class MjlabGraspThenInsertAdapter:
                 <= float(self.config["close_orientation_tolerance_deg"])
                 and self._motion_stable()
             )
+        elif phase == DemonstrationPhase.LIFT:
+            lift = self._grasp_position + np.asarray(
+                [0.0, 0.0, float(self.config["lift_clearance_m"])]
+            )
+            position = _to_numpy(
+                self.state.data.site_xpos[0, self.state.pinch_site_id]
+            )
+            ready = bool(
+                np.linalg.norm(position - lift)
+                <= float(self.config["position_tolerance_m"])
+                and self.grasp_established()
+                and self._motion_stable()
+            )
         elif phase == DemonstrationPhase.HANDOFF:
             # Handoff readiness already includes pose, grasp, and motion checks.
             # Requiring another stability streak creates a visible idle period
@@ -1101,6 +1202,7 @@ class MjlabGraspThenInsertAdapter:
         reasons = {
             DemonstrationPhase.DESCEND: "grasp_alignment_timeout",
             DemonstrationPhase.CLOSE: "grasp_contact_failed",
+            DemonstrationPhase.LIFT: "lift_clearance_timeout",
             DemonstrationPhase.HANDOFF: "handoff_timeout",
         }
         raise PlanningFailure(
@@ -1176,8 +1278,14 @@ class MjlabGraspThenInsertAdapter:
         self.state.gripper_hold_width = float(gripper_width)
 
     def validate_runtime_collision(self, phase: DemonstrationPhase) -> None:
+        import torch
+
         contact = self.state.data.contact
-        valid = (
+        active = torch.arange(
+            contact.type.shape[0],
+            device=self.state.device,
+        ) < self.state.data.nacon[0]
+        valid = active & (
             (contact.type > 0)
             & (contact.worldid == 0)
             & (contact.dist < -1.0e-6)
@@ -1202,6 +1310,16 @@ class MjlabGraspThenInsertAdapter:
             }:
                 continue
             if peg in bodies and self._body_ids["table"] in bodies:
+                peg_height = float(
+                    self.state.data.xpos[0, peg, 2].item() - self._table_top
+                )
+                if (
+                    phase < DemonstrationPhase.LIFT
+                    or peg_height < float(self.config["minimum_lift_m"])
+                ):
+                    continue
+            fixture = self._body_ids["fixture"]
+            if fixture is not None and peg in bodies and fixture in bodies:
                 peg_height = float(
                     self.state.data.xpos[0, peg, 2].item() - self._table_top
                 )

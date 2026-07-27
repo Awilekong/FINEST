@@ -344,6 +344,56 @@ def profile_wall_box_specs(
     return specs
 
 
+def rectangular_fixture_wall_box_specs(
+    inner_vertices: np.ndarray,
+    fixture_size: list[float],
+    z0: float,
+    z1: float,
+) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    outer_half = np.asarray(fixture_size[:2], dtype=np.float64) / 2.0
+    inner_half = np.max(np.abs(inner_vertices), axis=0)
+    if np.any(inner_half >= outer_half):
+        raise ValueError("Fixture collision size must be larger than the socket profile.")
+
+    gap = outer_half - inner_half
+    center_z = (z0 + z1) / 2.0
+    half_height = (z1 - z0) / 2.0
+    return [
+        (
+            "x_pos",
+            np.asarray(
+                [inner_half[0] + gap[0] / 2.0, 0.0, center_z],
+                dtype=np.float64,
+            ),
+            np.asarray([gap[0] / 2.0, outer_half[1], half_height]),
+        ),
+        (
+            "x_neg",
+            np.asarray(
+                [-inner_half[0] - gap[0] / 2.0, 0.0, center_z],
+                dtype=np.float64,
+            ),
+            np.asarray([gap[0] / 2.0, outer_half[1], half_height]),
+        ),
+        (
+            "y_pos",
+            np.asarray(
+                [0.0, inner_half[1] + gap[1] / 2.0, center_z],
+                dtype=np.float64,
+            ),
+            np.asarray([inner_half[0], gap[1] / 2.0, half_height]),
+        ),
+        (
+            "y_neg",
+            np.asarray(
+                [0.0, -inner_half[1] - gap[1] / 2.0, center_z],
+                dtype=np.float64,
+            ),
+            np.asarray([inner_half[0], gap[1] / 2.0, half_height]),
+        ),
+    ]
+
+
 def prism_triangles(vertices_2d: np.ndarray, z0: float, z1: float) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     n = len(vertices_2d)
     bottom = np.column_stack([vertices_2d, np.full(n, z0)])
@@ -1327,8 +1377,23 @@ def generate_asset(
         base_t_m,
         base_t_m + wall_h_m,
     )
+    fixture_wall_specs = (
+        rectangular_fixture_wall_box_specs(
+            bottom_vertices,
+            fixture_size_m,
+            base_t_m,
+            base_t_m + wall_h_m,
+        )
+        if bool(shape["socket_collision"].get("rectangular_fixture_collision", False))
+        else []
+    )
     socket_target_mass_kg = float(socket_cfg.get("target_total_mass_kg", 0.06))
-    socket_component_count = 2 + len(wall_specs) + int(socket_tongue_visual_mesh is not None)
+    socket_component_count = (
+        2
+        + len(wall_specs)
+        + len(fixture_wall_specs)
+        + int(socket_tongue_visual_mesh is not None)
+    )
     socket_component_mass_kg = socket_target_mass_kg / socket_component_count
 
     if socket_outer_style not in {"rectangular_tray", "profile_offset_ring"}:
@@ -1609,6 +1674,29 @@ def generate_asset(
             mass=fmt_float(socket_component_mass_kg),
             group=str(export_cfg["geom_groups"]["collision"]),
         )
+    socket_fixture_geom_names = [
+        f"{asset_id}_socket_fixture_wall_{suffix}"
+        for suffix, _, _ in fixture_wall_specs
+    ]
+    for fixture_name, (_, center, half_size) in zip(
+        socket_fixture_geom_names,
+        fixture_wall_specs,
+        strict=True,
+    ):
+        add(
+            socket_body,
+            "geom",
+            name=fixture_name,
+            type="box",
+            pos=fmt_vec(center),
+            size=fmt_vec(half_size),
+            friction=fmt_vec(contact_cfg["friction_socket"]),
+            solref=fmt_vec(contact_cfg["solref"]),
+            solimp=fmt_vec(contact_cfg["solimp"]),
+            density="100",
+            mass=fmt_float(socket_component_mass_kg),
+            group=str(export_cfg["geom_groups"]["collision"]),
+        )
     socket_tongue_collision_name = None
     if connector_detail and connector_detail["socket_tongue_enabled"] and socket_tongue_visual_mesh:
         socket_tongue_collision_name = f"{asset_id}_socket_tongue_collision"
@@ -1663,7 +1751,12 @@ def generate_asset(
     if not socket_fixed_body:
         resolved_names["socket_joint"] = f"{asset_id}_socket_joint"
     resolved_names["peg_handle_collision_geom"] = f"{asset_id}_peg_handle_collision"
-    resolved_names["socket_wall_geoms"] = socket_wall_geom_names
+    resolved_names["socket_profile_geoms"] = socket_wall_geom_names
+    resolved_names["socket_fixture_geoms"] = socket_fixture_geom_names
+    resolved_names["socket_wall_geoms"] = [
+        *socket_wall_geom_names,
+        *socket_fixture_geom_names,
+    ]
     if socket_tongue_collision_name:
         resolved_names["socket_tongue_collision_geom"] = socket_tongue_collision_name
     mesh_paths = {
@@ -1685,6 +1778,11 @@ def generate_asset(
         "asset_id": asset_id,
         "shape": shape["id"],
         "family": shape["family"],
+        **(
+            {"grasp_fixture_id": str(shape["grasp_fixture_id"])}
+            if shape.get("grasp_fixture_id")
+            else {}
+        ),
         "yaw_symmetry_order": YAW_SYMMETRY_ORDER.get(shape["id"], 0),
         "mujoco_memory": shape.get("mujoco_memory"),
         "clearance_mm": clearance_mm,
@@ -1729,6 +1827,7 @@ def generate_asset(
         "clearance_exported_m": clearance_m,
         "insertable_length_mm": insertable_len_mm,
         "handle_length_mm": handle_len_mm,
+        "handle_exported_length_m": handle_len_m,
         "handle_profile_scale": handle_scale,
         "handle_collision_profile_scale": handle_collision_scale,
         "regular_handle_shape": resolved_regular_handle_shape,
@@ -1737,6 +1836,7 @@ def generate_asset(
         "peg_root_reference": spec.get("coordinate_convention", {}).get("body_root", "peg_tip"),
         "tip_site_z_mm": tip_site_z_mm,
         "grasp_site_z_mm": grasp_site_z_mm,
+        "grasp_site_from_tip_mm": grasp_site_z_mm - tip_site_z_mm,
         "socket_inner_profile_size_mm": (
             max(socket_inner_profile_dimensions_mm["width"], socket_inner_profile_dimensions_mm["height"])
             if socket_inner_profile_dimensions_mm
@@ -1752,6 +1852,7 @@ def generate_asset(
         "socket_fixed_body": socket_fixed_body,
         "socket_collision_component_count": socket_component_count,
         "socket_collision_component_mass_kg": socket_component_mass_kg,
+        "socket_fixture_collision_count": len(fixture_wall_specs),
         "socket_entry_site_z_mm": socket_entry_site_z_mm,
         "socket_bottom_site_z_mm": socket_bottom_site_z_mm,
         "rl_insertion_depth_m": (
@@ -1781,7 +1882,8 @@ def generate_asset(
     closing_dimension = shape.get("gripper_closing_profile_dimension")
     if profile_dimensions_mm and closing_dimension:
         metadata["peg_grip_width_m"] = mm_to_m(
-            profile_dimensions_mm[closing_dimension], scale
+            profile_dimensions_mm[closing_dimension] * handle_collision_scale,
+            scale,
         )
     metadata_path = asset_dir / "metadata.yaml"
     with metadata_path.open("w", encoding="utf-8") as f:

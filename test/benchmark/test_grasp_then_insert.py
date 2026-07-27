@@ -22,6 +22,7 @@ from benchmark.grasp_planning import (  # noqa: E402
     DEFAULT_GRASP_PLANNING,
     DemonstrationPhase,
     GraspThenInsertAdapter,
+    lift_transfer_waypoints,
 )
 from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter  # noqa: E402
 from envs.rl.common.profile import compose_profile  # noqa: E402
@@ -39,11 +40,22 @@ def _angle_error(first: float, second: float) -> float:
     return float((first - second + np.pi) % (2.0 * np.pi) - np.pi)
 
 
+def test_lift_transfer_waypoints_are_axis_aligned() -> None:
+    grasp = np.asarray([-0.11, 0.03, 0.94])
+    handoff = np.asarray([0.02, -0.01, 1.01])
+    lift, transfer = lift_transfer_waypoints(grasp, handoff, 0.06)
+    np.testing.assert_allclose(lift, [-0.11, 0.03, 1.0])
+    np.testing.assert_allclose(transfer, [0.02, -0.01, 1.0])
+
+
 def test_grasp_mode_uses_one_switch_and_a_separate_dataset_name() -> None:
     config = load_config(ROOT / "task_config/benchmark/collect.yaml")
     config["collection"]["demonstration_mode"] = "grasp_then_insert"
     validate_collect(config)
-    assert resolve_dataset_root(config).name == "single_arm_grasp_then_insert_act_v4"
+    assert (
+        resolve_dataset_root(config).name
+        == "single_arm_grasp_then_insert_act_v4_fixture_v1"
+    )
 
 
 def test_mjlab_close_switch_waits_for_full_gripper_ramp() -> None:
@@ -64,6 +76,64 @@ def test_mjlab_close_switch_waits_for_full_gripper_ramp() -> None:
 
     adapter.state.gripper_hold_width = 0.0
     assert adapter.phase_complete(DemonstrationPhase.CLOSE)
+
+
+def test_mjlab_contact_queries_ignore_inactive_capacity_slots() -> None:
+    import torch
+
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.state = SimpleNamespace(
+        device=torch.device("cpu"),
+        model=SimpleNamespace(ngeom=3),
+        data=SimpleNamespace(
+            nacon=torch.tensor([1]),
+            contact=SimpleNamespace(
+                type=torch.tensor([1, 1]),
+                worldid=torch.tensor([0, 0]),
+                geom=torch.tensor([[0, 1], [0, 2]]),
+            ),
+        ),
+    )
+    adapter._geom_body = torch.tensor([10, 11, 12])
+    adapter._body_ids = {
+        "peg": 10,
+        "left": 11,
+        "right": 12,
+    }
+
+    assert adapter._finger_contacts() == {11}
+
+
+def test_mjlab_planning_action_targets_the_waypoint_without_rl_ema() -> None:
+    import torch
+
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.state = SimpleNamespace(
+        gripper_hold_width=0.0,
+        pinch_site_id=0,
+        data=SimpleNamespace(
+            site_xpos=torch.tensor([[[0.10, -0.02, 0.90]]]),
+        ),
+        pos_action_threshold=torch.tensor([0.02, 0.02, 0.01]),
+        current_yaw=torch.tensor([0.10]),
+        rot_action_threshold=torch.tensor([0.1, 0.1, 0.2]),
+        ema_factor=0.07,
+        actions=torch.tensor([[0.8, -0.8, 0.8, 0.0, 0.0, 0.8]]),
+    )
+    step = SimpleNamespace(
+        action=np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.006]),
+        target_position=np.asarray([0.11, -0.03, 0.905]),
+        target_yaw=0.20,
+    )
+
+    action = adapter.before_step(step)
+
+    np.testing.assert_allclose(
+        action,
+        [0.5, -0.5, 0.5, 0.0, 0.0, 0.5, 0.006],
+        atol=5.0e-6,
+    )
+    assert adapter.state.gripper_hold_width == 0.006
 
 
 def test_handoff_switch_does_not_add_a_second_stability_window() -> None:
@@ -283,7 +353,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             3,
             25,
-            False,
+            True,
         ),
         (
             "connector_insert",
@@ -292,7 +362,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             5,
             25,
-            False,
+            True,
         ),
         (
             "charger_insert",
@@ -300,7 +370,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             "charger_z_v1",
             7,
             27,
-            False,
+            True,
         ),
         (
             "gear_insert",
@@ -330,6 +400,7 @@ def test_registered_insertion_task_planner_reaches_rl_handoff(
         render_mode=None,
         environment_config=config["environment"],
         policy_config=config["policy"],
+        include_grasp_fixture=True,
     )
     try:
         environment.reset(seed=seed)
@@ -344,7 +415,45 @@ def test_registered_insertion_task_planner_reaches_rl_handoff(
         adapter = GraspThenInsertAdapter(environment, DEFAULT_GRASP_PLANNING)
         planned = adapter.prepare(seed)
         assert planned
+        np.testing.assert_allclose(
+            adapter._fixed_start_arm_qpos[:-1],
+            adapter._canonical_start_arm_qpos[:-1],
+            atol=2.0e-3,
+        )
+        if task_id == "charger_insert":
+            assert environment._hand_yaw_offset == pytest.approx(np.pi / 2.0)
+            assert abs(
+                adapter._fixed_start_arm_qpos[-1]
+                - adapter._canonical_start_arm_qpos[-1]
+            ) == pytest.approx(np.pi / 2.0, abs=2.0e-3)
         assert all(float(step.action[5]) == 0.0 for step in planned)
+        lift_steps = [
+            step for step in planned if step.phase == DemonstrationPhase.LIFT
+        ]
+        transfer_steps = [
+            step for step in planned if step.phase == DemonstrationPhase.TRANSFER
+        ]
+        handoff_steps = [
+            step for step in planned if step.phase == DemonstrationPhase.HANDOFF
+        ]
+        assert lift_steps and transfer_steps and handoff_steps
+        lift_xy = lift_steps[0].target_position[:2]
+        lift_height = lift_steps[-1].target_position[2]
+        assert all(
+            np.allclose(step.target_position[:2], lift_xy)
+            for step in lift_steps
+        )
+        assert all(
+            float(step.target_position[2]) == pytest.approx(float(lift_height))
+            for step in transfer_steps
+        )
+        assert all(
+            np.allclose(
+                step.target_position[:2],
+                adapter.target.hand_position[:2],
+            )
+            for step in handoff_steps
+        )
         expected_gravcomp = float(adapter._saved_runtime["peg_gravcomp"])
         assert (
             float(environment._model.body_gravcomp[environment._peg_body_id])

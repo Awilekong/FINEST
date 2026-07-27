@@ -2,6 +2,7 @@ schema_version: "0.4"
 asset_id: charger_z_v1
 shape: charger
 family: specialized_insertion
+grasp_fixture_id: charger_grasp_fixture_v1
 task_variant: charger_insertion_v1
 supported_backends: [cpu_sb3]
 supported_arm_modes: [single]

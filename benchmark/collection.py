@@ -15,6 +15,8 @@ from typing import Any
 
 import numpy as np
 
+from envs.assets import load_insert_asset
+
 from .common import atomic_write_json
 from .common import atomic_write_yaml
 from .common import canonical_hash
@@ -73,7 +75,8 @@ def _dataset_name(config: dict[str, Any]) -> str:
     if _demonstration_mode(config) == "grasp_then_insert":
         return str(
             collection.get(
-                "grasp_dataset_name", "single_arm_grasp_then_insert_act_v4"
+                "grasp_dataset_name",
+                "single_arm_grasp_then_insert_act_v4_fixture_v1",
             )
         )
     return str(collection["dataset_name"])
@@ -97,6 +100,28 @@ def _dataset_action_spec(config: dict[str, Any]):
 
 def _grasp_planning_config(config: dict[str, Any]) -> dict[str, Any]:
     return resolve_grasp_planning_config(config.get("grasp_planning"))
+
+
+def _grasp_fixture_metadata(
+    environment: dict[str, Any],
+    *,
+    backend: str,
+) -> dict[str, str]:
+    asset_id = environment.get("asset_id")
+    if asset_id is None:
+        return {}
+    fixture = load_insert_asset(str(asset_id)).grasp_fixture
+    if fixture is None:
+        return {}
+    if not fixture.supports_backend(backend):
+        raise ValueError(
+            f"Grasp fixture {fixture.fixture_id!r} does not support backend "
+            f"{backend!r}"
+        )
+    return {
+        "grasp_fixture_id": fixture.fixture_id,
+        "grasp_fixture_sha256": fixture.sha256,
+    }
 
 
 def _policy_observation_dim(
@@ -409,6 +434,12 @@ def _initialize_dataset(
     }
     if mode == "grasp_then_insert":
         meta.update(grasp_planning_metadata(config.get("grasp_planning")))
+        meta.update(
+            _grasp_fixture_metadata(
+                source_params["environment"],
+                backend=expert_backend,
+            )
+        )
     meta_path = root / "dataset_meta.json"
     if meta_path.is_file():
         existing = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -428,7 +459,12 @@ def _initialize_dataset(
             "vecnormalize_sha256",
         )
         if mode == "grasp_then_insert":
-            immutable += ("grasp_planning_sha256", "phase_contract")
+            immutable += (
+                "grasp_planning_sha256",
+                "phase_contract",
+                "grasp_fixture_id",
+                "grasp_fixture_sha256",
+            )
         changed = []
         for key in immutable:
             existing_value = existing.get(key)
@@ -470,6 +506,8 @@ class RolloutWorker:
         os.environ["MKL_NUM_THREADS"] = threads
 
         self.params = dict(runtime["source_params"])
+        self.demonstration_mode = _demonstration_mode(config)
+        include_grasp_fixture = self.demonstration_mode == "grasp_then_insert"
         if self.expert_backend == "mjlab":
             os.environ["CUDA_VISIBLE_DEVICES"] = str(selected_device)
             import torch
@@ -482,6 +520,7 @@ class RolloutWorker:
                 seed=int(config["collection"]["seed_start"]) + worker_index,
                 device="cuda:0",
                 camera_keys=self.camera_names,
+                include_grasp_fixture=include_grasp_fixture,
             )
         else:
             import torch
@@ -500,6 +539,7 @@ class RolloutWorker:
                 render_mode="rgb_array",
                 environment_config=self.params["environment"],
                 policy_config=self.params["policy"],
+                include_grasp_fixture=include_grasp_fixture,
             )
             self.vec = VecNormalize.load(paths["vecnormalize"], raw_vec)
             self.vec.training = False
@@ -518,7 +558,6 @@ class RolloutWorker:
             )
             self.raw_env = unwrap_single_env(self.vec)
         self.config = config
-        self.demonstration_mode = _demonstration_mode(config)
         self.dataset_root = Path(runtime["dataset_root"])
         self.vec.reset()
         self._validate_contract()

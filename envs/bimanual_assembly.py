@@ -82,12 +82,21 @@ class _PandaAssemblyBase(MujocoGymEnv):
         hz=30,
         camera_keys: Tuple[str, ...] | None = None,
         asset_id: str | None = None,
+        include_grasp_fixture: bool = False,
     ):
         self.bimanual = bimanual
         self.asset_id = asset_id
         self._asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
         self._asset_metadata = self._asset.metadata if self._asset else None
         self._asset_names = self._asset.names if self._asset else {}
+        self._grasp_fixture = (
+            self._asset.grasp_fixture
+            if self._asset is not None and include_grasp_fixture
+            else None
+        )
+        self._grasp_fixture_metadata = (
+            self._grasp_fixture.metadata if self._grasp_fixture else None
+        )
         self.hz = hz
         self._action_scale = action_scale
         self.randomize = randomize
@@ -95,7 +104,11 @@ class _PandaAssemblyBase(MujocoGymEnv):
 
         super().__init__(
             xml_path=(
-                insert_assets.build_insert_arena_xml(self._asset, bimanual=bimanual)
+                insert_assets.build_insert_arena_xml(
+                    self._asset,
+                    bimanual=bimanual,
+                    include_grasp_fixture=include_grasp_fixture,
+                )
                 if self._asset
                 else (_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH)
             ),

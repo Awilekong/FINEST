@@ -8,6 +8,9 @@
 
 ### 新增
 
+- 为 Type-C、USB-A 和 Charger 的 `grasp_then_insert` 数采与评测场景新增
+  可复现的低矮固定容器资产；容器跟随 episode 放置中心随机化一次，保持纯物理
+  抓取，并记录资产版本哈希。
 - 公共 RL expert 数采现在从 checkpoint 的 `run_manifest.json` 自动选择 CPU/SB3 或
   GPU/MJLab 原生后端；MJLab expert 在训练后端直接完成 planning、策略推理、物理推进和视频采集。
 - 增加 `eval_policy_gpu.sh` 与 `task_config/benchmark/eval_mjlab.yaml`，让 ACT 等公共策略可在
@@ -22,6 +25,13 @@
 
 ### 变更
 
+- 全局重生成 Type-C RL/benchmark 资产：标称 handle 加长至 16 mm（导出 24 mm），
+  grasp 点距 tip 调整为 15 mm，handle visual/collision 横截面统一为 1.25×；
+  socket 保留 tongue 与 10 块 profile wall，并新增 4 块矩形 fixture collision。
+- 固定容器改用深海军蓝主体与橙色唇边，避免在白色桌面上失去轮廓；CPU 与 MJLab
+  planning 均固定为竖直抬升、等高水平移动、竖直到达 handoff，不再斜向抬升。
+- 修正 MJLab planning waypoint 在无 EMA 的 imitation step 上误用 RL EMA 反卷积、
+  导致目标过冲的问题；该修正只作用于 planning，不改变 RL/IL 策略动作合同。
 - 删除把 MJLab checkpoint 重建为 CPU 策略的跨后端适配；CPU checkpoint 只走 CPU，
   MJLab checkpoint 只走 GPU，两个后端继续复用同一 benchmark 数据与评测合同。
 - ACT 转换、训练、checkpoint、推理与服务改为从制品元数据严格选择 V3 或 V4；原 V1/V3

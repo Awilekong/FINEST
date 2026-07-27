@@ -1368,8 +1368,8 @@ def test_triangle_v2_uses_circular_handle_for_grasp_width():
         ),
         (
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-            0.0039,
             0.004875,
+            0.00609375,
         ),
     ),
 )

@@ -6,7 +6,7 @@ expert:
 collection:
   demonstration_mode: insert_only  # insert_only | grasp_then_insert
   dataset_name: single_arm_insert_act_v3
-  grasp_dataset_name: single_arm_grasp_then_insert_act_v4
+  grasp_dataset_name: single_arm_grasp_then_insert_act_v4_fixture_v1
   output_dir: data/single_arm_insert_act/raw
   camera_keys: [front, wrist]
   target_success_episodes: 300

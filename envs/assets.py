@@ -18,11 +18,12 @@ from ._GLOBAL_CONFIGS import MUJOCO_ASSETS_PATH
 
 _XML_ROOT = MUJOCO_ASSETS_PATH
 _ASSET_ROOT = _XML_ROOT / "insertjoco_assets"
+_GRASP_FIXTURE_ROOT = _XML_ROOT / "grasp_fixtures"
 GENERATED_ARENA_ROOT = GENERATED_ASSETS_PATH / "arenas"
 BIMANUAL_XML_PATH = _XML_ROOT / "arena_insertjoco_bimanual.xml"
 SINGLE_XML_PATH = _XML_ROOT / "arena_insertjoco_single.xml"
 _ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_GENERATED_ARENA_LAYOUT_VERSION = b"assets/generated/arenas-v1"
+_GENERATED_ARENA_LAYOUT_VERSION = b"assets/generated/arenas-v2-grasp-fixtures"
 
 PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4), dtype=np.float64)
 GENERATED_PEG_INIT_POS = np.asarray([-0.10, -0.16, 0.94], dtype=np.float64)
@@ -93,6 +94,76 @@ def _vector(value: Any, path: str, size: int) -> np.ndarray:
     if result.shape != (size,) or not np.isfinite(result).all():
         raise ValueError(f"{path} must contain {size} finite values")
     return result
+
+
+@dataclass(frozen=True)
+class GraspFixtureAsset:
+    fixture_id: str
+    metadata_path: Path
+    xml_path: Path
+    metadata: dict[str, Any]
+    names: dict[str, Any]
+
+    @property
+    def body(self) -> str:
+        return str(self.names["body"])
+
+    @property
+    def collision_geoms(self) -> tuple[str, ...]:
+        return _string_sequence(
+            self.names["collision_geoms"], "names.collision_geoms"
+        )
+
+    @property
+    def supported_backends(self) -> tuple[str, ...]:
+        return _string_sequence(
+            self.metadata["supported_backends"], "supported_backends"
+        )
+
+    def supports_backend(self, backend: str) -> bool:
+        return str(backend) in self.supported_backends
+
+    @property
+    def sha256(self) -> str:
+        digest = hashlib.sha256()
+        for source in (self.metadata_path, self.xml_path):
+            digest.update(source.read_bytes())
+        return digest.hexdigest()
+
+
+def load_grasp_fixture(fixture_id: str) -> GraspFixtureAsset:
+    if not isinstance(fixture_id, str) or not _ASSET_ID_PATTERN.fullmatch(fixture_id):
+        raise ValueError(f"Invalid grasp fixture_id: {fixture_id!r}")
+    fixture_dir = _GRASP_FIXTURE_ROOT / fixture_id
+    metadata_path = fixture_dir / "metadata.yaml"
+    xml_path = fixture_dir / f"{fixture_id}.xml"
+    if not metadata_path.is_file() or not xml_path.is_file():
+        raise FileNotFoundError(
+            f"Unknown grasp fixture_id '{fixture_id}': {metadata_path}"
+        )
+    with metadata_path.open("r", encoding="utf-8") as handle:
+        metadata = _plain_mapping(yaml.safe_load(handle) or {}, "fixture metadata")
+    if metadata.get("fixture_id") != fixture_id:
+        raise ValueError(
+            f"Fixture metadata id {metadata.get('fixture_id')!r} does not match "
+            f"{fixture_id!r}"
+        )
+    if str(metadata.get("schema_version", "")) != "0.1":
+        raise ValueError(f"Unsupported grasp fixture schema: {metadata_path}")
+    names = _plain_mapping(metadata.get("names"), "fixture metadata names")
+    for key in ("body", "collision_geoms"):
+        if key not in names:
+            raise ValueError(f"Fixture metadata is missing names.{key}: {metadata_path}")
+    fixture = GraspFixtureAsset(
+        fixture_id=fixture_id,
+        metadata_path=metadata_path,
+        xml_path=xml_path,
+        metadata=metadata,
+        names=names,
+    )
+    fixture.collision_geoms
+    fixture.supported_backends
+    return fixture
 
 
 @dataclass(frozen=True)
@@ -211,6 +282,11 @@ class InsertAsset:
     def connector_diagnostics_applicable(self) -> bool:
         return self.family == "connector_profile"
 
+    @property
+    def grasp_fixture(self) -> GraspFixtureAsset | None:
+        fixture_id = self.metadata.get("grasp_fixture_id")
+        return None if fixture_id is None else load_grasp_fixture(str(fixture_id))
+
 
 def load_insert_asset(asset_id: str) -> InsertAsset:
     if not isinstance(asset_id, str) or not _ASSET_ID_PATTERN.fullmatch(asset_id):
@@ -249,6 +325,17 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
         metadata=metadata,
         names=names,
     )
+    fixture = asset.grasp_fixture
+    if fixture is not None:
+        compatible = _string_sequence(
+            fixture.metadata.get("compatible_insert_asset_ids"),
+            "compatible_insert_asset_ids",
+        )
+        if asset.asset_id not in compatible:
+            raise ValueError(
+                f"Grasp fixture {fixture.fixture_id!r} is not compatible with "
+                f"{asset.asset_id!r}"
+            )
     if schema_version == "0.4":
         if asset.family != "specialized_insertion":
             raise ValueError(
@@ -322,15 +409,27 @@ def _indent_xml(element: ET.Element, level: int = 0) -> None:
         element.tail = space
 
 
-def _arena_fingerprint(asset: InsertAsset, base_path: Path) -> str:
+def _arena_fingerprint(
+    asset: InsertAsset,
+    base_path: Path,
+    fixture: GraspFixtureAsset | None,
+) -> str:
     digest = hashlib.sha256()
     digest.update(_GENERATED_ARENA_LAYOUT_VERSION)
     for source in (base_path, asset.metadata_path, asset.xml_path):
         digest.update(source.read_bytes())
+    if fixture is not None:
+        digest.update(fixture.metadata_path.read_bytes())
+        digest.update(fixture.xml_path.read_bytes())
     return digest.hexdigest()[:16]
 
 
-def build_insert_arena_xml(asset: InsertAsset, *, bimanual: bool) -> Path:
+def build_insert_arena_xml(
+    asset: InsertAsset,
+    *,
+    bimanual: bool,
+    include_grasp_fixture: bool = False,
+) -> Path:
     arm_mode = "bimanual" if bimanual else "single"
     if not asset.supports_arm_mode(arm_mode):
         raise ValueError(
@@ -338,9 +437,11 @@ def build_insert_arena_xml(asset: InsertAsset, *, bimanual: bool) -> Path:
         )
     base_path = BIMANUAL_XML_PATH if bimanual else SINGLE_XML_PATH
     mode = "bimanual" if bimanual else "single"
+    fixture = asset.grasp_fixture if include_grasp_fixture else None
     cache_root = GENERATED_ARENA_ROOT
-    fingerprint = _arena_fingerprint(asset, base_path)
-    arena_path = cache_root / f"{asset.asset_id}_{mode}_{fingerprint}.xml"
+    fingerprint = _arena_fingerprint(asset, base_path, fixture)
+    variant = "_grasp_fixture" if fixture is not None else ""
+    arena_path = cache_root / f"{asset.asset_id}_{mode}{variant}_{fingerprint}.xml"
     if arena_path.is_file():
         return arena_path
 
@@ -386,6 +487,14 @@ def build_insert_arena_xml(asset: InsertAsset, *, bimanual: bool) -> Path:
             {"file": os.path.relpath(asset.xml_path.resolve(), cache_root)},
         ),
     )
+    if fixture is not None:
+        root.insert(
+            insertion_index + 1,
+            ET.Element(
+                "include",
+                {"file": os.path.relpath(fixture.xml_path.resolve(), cache_root)},
+            ),
+        )
 
     for sensor in root.findall("sensor/*"):
         sensor_name = sensor.get("name")

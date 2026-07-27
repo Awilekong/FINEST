@@ -1,0 +1,39 @@
+schema_version: '0.1'
+fixture_id: usb_a_grasp_fixture_v1
+compatible_insert_asset_ids:
+- usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+supported_backends:
+- cpu_sb3
+- mjlab
+xml_path: assets/mujoco/grasp_fixtures/usb_a_grasp_fixture_v1/usb_a_grasp_fixture_v1.xml
+inner_size_m:
+- 0.0194
+- 0.0082
+outer_size_m:
+- 0.0334
+- 0.0222
+support_height_m: 0.008
+appearance:
+  outer_rgba:
+  - 0.08
+  - 0.22
+  - 0.34
+  - 1.0
+  lip_rgba:
+  - 0.95
+  - 0.42
+  - 0.1
+  - 1.0
+names:
+  body: usb_a_grasp_fixture_v1_body
+  collision_geoms:
+  - usb_a_grasp_fixture_v1_wall_x_pos
+  - usb_a_grasp_fixture_v1_wall_x_neg
+  - usb_a_grasp_fixture_v1_wall_y_pos
+  - usb_a_grasp_fixture_v1_wall_y_neg
+  visual_geoms:
+  - usb_a_grasp_fixture_v1_wall_x_pos_visual
+  - usb_a_grasp_fixture_v1_wall_x_neg_visual
+  - usb_a_grasp_fixture_v1_wall_y_pos_visual
+  - usb_a_grasp_fixture_v1_wall_y_neg_visual
+generated_by: script.asset.generate_grasp_fixtures

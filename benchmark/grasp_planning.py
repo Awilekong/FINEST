@@ -71,6 +71,19 @@ def _minimum_jerk(value: np.ndarray) -> np.ndarray:
     return 10.0 * value**3 - 15.0 * value**4 + 6.0 * value**5
 
 
+def lift_transfer_waypoints(
+    grasp_position: np.ndarray,
+    handoff_position: np.ndarray,
+    lift_clearance_m: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return a vertical lift point and an equal-height XY transfer point."""
+    lift = np.asarray(grasp_position, dtype=np.float64).copy()
+    lift[2] += float(lift_clearance_m)
+    transfer = np.asarray(handoff_position, dtype=np.float64).copy()
+    transfer[2] = lift[2]
+    return lift, transfer
+
+
 class GraspThenInsertAdapter:
     """Own benchmark-only staging while leaving the RL environment unchanged."""
 
@@ -149,10 +162,44 @@ class GraspThenInsertAdapter:
         self._fixed_start_quaternion = np.asarray(
             [1.0, 0.0, 0.0, 0.0], dtype=np.float64
         )
+        self._canonical_start_arm_qpos = np.zeros((7,), dtype=np.float64)
+        self._fixed_start_arm_qpos = np.zeros((7,), dtype=np.float64)
         self._grasp_position = np.zeros((3,), dtype=np.float64)
         self._grasp_yaw = 0.0
         self._phase_ready_streak: dict[DemonstrationPhase, int] = {}
         self._validate_environment()
+        self._fixture = getattr(self.env, "_grasp_fixture", None)
+        declared_fixture = (
+            self.env._asset.grasp_fixture
+            if getattr(self.env, "_asset", None) is not None
+            else None
+        )
+        if declared_fixture is not None and self._fixture is None:
+            raise ValueError(
+                "grasp_then_insert asset declares a grasp fixture, but the "
+                "environment was built without include_grasp_fixture=True"
+            )
+        self._fixture_body_id: int | None = None
+        self._fixture_mocap_id: int | None = None
+        if self._fixture is not None:
+            import mujoco
+
+            self._fixture_body_id = int(
+                mujoco.mj_name2id(
+                    self.env._model,
+                    mujoco.mjtObj.mjOBJ_BODY,
+                    self._fixture.body,
+                )
+            )
+            if self._fixture_body_id < 0:
+                raise ValueError(
+                    f"Grasp fixture body {self._fixture.body!r} is absent"
+                )
+            self._fixture_mocap_id = int(
+                self.env._model.body_mocapid[self._fixture_body_id]
+            )
+            if self._fixture_mocap_id < 0:
+                raise ValueError("Grasp fixture body must be a mocap body")
 
     def _validate_environment(self) -> None:
         required = (
@@ -290,6 +337,14 @@ class GraspThenInsertAdapter:
         peg_rotation = R.from_euler("z", peg_yaw)
         peg_quaternion = peg_rotation.as_quat(scalar_first=True)
         self._table_top = self._table_surface_height()
+        if self._fixture_mocap_id is not None:
+            self.env._data.mocap_pos[self._fixture_mocap_id] = np.asarray(
+                [xy[0], xy[1], self._table_top], dtype=np.float64
+            )
+            self.env._data.mocap_quat[self._fixture_mocap_id] = np.asarray(
+                [1.0, 0.0, 0.0, 0.0], dtype=np.float64
+            )
+            mujoco.mj_forward(self.env._model, self.env._data)
         tip_local_z = float(self.env._model.site_pos[self.env.peg_tip_site_id, 2])
         peg_position = np.asarray(
             [
@@ -357,12 +412,32 @@ class GraspThenInsertAdapter:
             )
         )
         fixed_start_position[2] += float(self.config["pregrasp_clearance_m"])
+        canonical_start_quaternion = self.env._down_quat(0.0)
         if not self.env._solve_ik_to_site_pose(
-            fixed_start_position, fixed_start_quaternion
+            fixed_start_position, canonical_start_quaternion
         ):
             raise PlanningFailure(
                 "ik_failed", "fixed table-start IK did not converge"
             )
+        arm_qpos_ids = self.env._panda_qpos_ids["single"]
+        self._canonical_start_arm_qpos = self.env._data.qpos[
+            arm_qpos_ids
+        ].copy()
+        if abs(fixed_start_yaw) > 1.0e-12:
+            # Preserve the common shoulder/elbow IK branch. Joint 7 is coaxial
+            # with the downward tool axis, so task grasp yaw does not change
+            # the whole-arm start posture or add rotation to the trajectory.
+            self.env._data.qpos[int(arm_qpos_ids[-1])] -= fixed_start_yaw
+            mujoco.mj_forward(self.env._model, self.env._data)
+            if not self.env._solve_ik_to_site_pose(
+                fixed_start_position, fixed_start_quaternion
+            ):
+                raise PlanningFailure(
+                    "ik_failed", "fixed table-start grasp yaw did not converge"
+                )
+        self._fixed_start_arm_qpos = self.env._data.qpos[
+            arm_qpos_ids
+        ].copy()
         self.env._current_yaw = fixed_start_yaw
         self.env._gripper_hold_width = float(
             self.config["initial_gripper_width_m"]
@@ -623,23 +698,29 @@ class GraspThenInsertAdapter:
             )
             steps.extend(segment)
 
-        lift = grasp_position + np.asarray(
-            [0.0, 0.0, float(self.config["lift_clearance_m"])]
+        lift, transfer_target = lift_transfer_waypoints(
+            grasp_position,
+            self.target.hand_position,
+            float(self.config["lift_clearance_m"]),
         )
         segment, applied = self._segment(
             grasp_position, lift, grasp_yaw, grasp_yaw,
             closed_width, closed_width, DemonstrationPhase.LIFT, applied,
         )
         steps.extend(segment)
-        safe_target = self.target.hand_position.copy()
-        safe_target[2] = max(safe_target[2], lift[2])
         segment, applied = self._segment(
-            lift, safe_target, grasp_yaw, grasp_yaw,
+            lift, lift, grasp_yaw, grasp_yaw,
+            closed_width, closed_width, DemonstrationPhase.LIFT, applied,
+            minimum_steps=alignment_steps,
+        )
+        steps.extend(segment)
+        segment, applied = self._segment(
+            lift, transfer_target, grasp_yaw, grasp_yaw,
             closed_width, closed_width, DemonstrationPhase.TRANSFER, applied,
         )
         steps.extend(segment)
         segment, applied = self._segment(
-            safe_target, self.target.hand_position, grasp_yaw,
+            transfer_target, self.target.hand_position, grasp_yaw,
             grasp_yaw, closed_width, closed_width,
             DemonstrationPhase.HANDOFF, applied,
         )
@@ -832,6 +913,17 @@ class GraspThenInsertAdapter:
                 ):
                     continue
             if (
+                self._fixture_body_id is not None
+                and peg_body in bodies
+                and self._fixture_body_id in bodies
+            ):
+                peg_height = float(data.xpos[peg_body, 2] - self._table_top)
+                if (
+                    phase < DemonstrationPhase.LIFT
+                    or peg_height < float(self.config["minimum_lift_m"])
+                ):
+                    continue
+            if (
                 phase == DemonstrationPhase.HANDOFF
                 and peg_body in bodies
                 and socket_body in bodies
@@ -862,21 +954,36 @@ class GraspThenInsertAdapter:
             )
 
     def grasp_established(self) -> bool:
-        peg_height = float(
-            self.env._data.xpos[self.env._peg_body_id, 2] - self._table_top
-        )
-        return bool(
-            peg_height >= float(self.config["minimum_lift_m"])
-            and len(self._finger_contacts()) >= 2
-        )
+        model = self.env._model
+        peg_body = int(self.env._peg_body_id)
+        support_bodies = {
+            int(model.geom_bodyid[int(self.env._table_geom_id)]),
+        }
+        if self._fixture_body_id is not None:
+            support_bodies.add(self._fixture_body_id)
+        supported = False
+        for contact_index in range(int(self.env._data.ncon)):
+            contact = self.env._data.contact[contact_index]
+            if float(contact.dist) > 1.0e-5:
+                continue
+            bodies = {
+                int(model.geom_bodyid[int(contact.geom1)]),
+                int(model.geom_bodyid[int(contact.geom2)]),
+            }
+            if peg_body in bodies and bodies & support_bodies:
+                supported = True
+                break
+        return bool(len(self._finger_contacts()) >= 2 and not supported)
 
-    @staticmethod
-    def phase_requires_completion(phase: DemonstrationPhase) -> bool:
+    def phase_requires_completion(self, phase: DemonstrationPhase) -> bool:
         return phase in {
             DemonstrationPhase.DESCEND,
             DemonstrationPhase.CLOSE,
             DemonstrationPhase.HANDOFF,
-        }
+        } or (
+            phase == DemonstrationPhase.LIFT
+            and getattr(self, "_fixture_body_id", None) is not None
+        )
 
     def phase_complete(self, phase: DemonstrationPhase) -> bool:
         """Return true once the phase-specific safe switch condition is satisfied."""
@@ -885,6 +992,17 @@ class GraspThenInsertAdapter:
             ready = self._alignment_is_ready()
         elif phase == DemonstrationPhase.CLOSE:
             ready = self._grasp_contact_is_ready()
+        elif phase == DemonstrationPhase.LIFT:
+            lift = self._grasp_position + np.asarray(
+                [0.0, 0.0, float(self.config["lift_clearance_m"])]
+            )
+            position = self.env._data.site_xpos[self.env.pinch_site_id]
+            ready = bool(
+                np.linalg.norm(position - lift)
+                <= float(self.config["position_tolerance_m"])
+                and self.grasp_established()
+                and self._motion_is_stable()
+            )
         elif phase == DemonstrationPhase.HANDOFF:
             # Handoff readiness already includes pose, grasp, and motion checks.
             # Requiring another stability streak creates a visible idle period
@@ -903,6 +1021,7 @@ class GraspThenInsertAdapter:
         reasons = {
             DemonstrationPhase.DESCEND: "grasp_alignment_timeout",
             DemonstrationPhase.CLOSE: "grasp_contact_failed",
+            DemonstrationPhase.LIFT: "lift_clearance_timeout",
             DemonstrationPhase.HANDOFF: "handoff_timeout",
         }
         reason = reasons.get(phase, "planning_phase_timeout")
@@ -1093,12 +1212,14 @@ class GraspThenInsertAdapter:
         relative_angle_tolerance = float(
             self.config["handoff_orientation_tolerance_deg"]
         )
-        lifted = float(peg_position[2] - self._table_top)
-        if lifted < float(self.config["minimum_lift_m"]):
-            raise PlanningFailure("grasp_slip", f"peg lift is only {lifted:.6f} m")
         if len(self._finger_contacts()) < 2:
             raise PlanningFailure(
                 "grasp_contact_failed", "peg is not in contact with both fingers"
+            )
+        if not self.grasp_established():
+            raise PlanningFailure(
+                "grasp_slip",
+                "peg remains supported by the table or grasp fixture",
             )
         if (
             hand_error > hand_position_tolerance
@@ -1181,5 +1302,6 @@ __all__ = [
     "PlanningFailure",
     "batch_observation",
     "grasp_planning_metadata",
+    "lift_transfer_waypoints",
     "planning_phase_metadata",
 ]

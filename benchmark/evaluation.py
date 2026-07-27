@@ -12,6 +12,8 @@ from typing import Any
 
 import numpy as np
 
+from envs.assets import load_insert_asset
+
 from .action_execution import make_action_chunk_executor
 from .common import EventCallback
 from .common import atomic_write_json
@@ -226,6 +228,23 @@ def _resolve_task_setup(
     return task_mode, resolve_grasp_planning_config(config.get("grasp_planning"))
 
 
+def _grasp_fixture_provenance(
+    environment: dict[str, Any],
+    *,
+    enabled: bool,
+) -> dict[str, str | None]:
+    asset_id = environment.get("asset_id")
+    fixture = (
+        load_insert_asset(str(asset_id)).grasp_fixture
+        if enabled and asset_id is not None
+        else None
+    )
+    return {
+        "grasp_fixture_id": fixture.fixture_id if fixture is not None else None,
+        "grasp_fixture_sha256": fixture.sha256 if fixture is not None else None,
+    }
+
+
 def _make_environment(
     task_id: str,
     environment: dict[str, Any],
@@ -234,6 +253,7 @@ def _make_environment(
     camera_keys: tuple[str, ...],
     backend: str,
     device: str,
+    include_grasp_fixture: bool = False,
 ) -> Any:
     if task_id == "bimanual_assembly":
         if backend != "cpu_sb3":
@@ -259,6 +279,7 @@ def _make_environment(
             seed=seed,
             device=device,
             camera_keys=camera_keys,
+            include_grasp_fixture=include_grasp_fixture,
         )
 
     from envs.rl.sb3.environment import make_single_arm_environment
@@ -271,6 +292,7 @@ def _make_environment(
         environment_config=environment,
         policy_config=policy_config,
         action_ema_enabled=True,
+        include_grasp_fixture=include_grasp_fixture,
     )
     return _unwrap_env(eval_env)
 
@@ -308,6 +330,10 @@ def evaluate_policy(
         policy_spec = action_spec_from_metadata(metadata)
         task_mode, grasp_planning = _resolve_task_setup(config)
         grasp_then_insert = task_mode == "grasp_then_insert"
+        grasp_fixture = _grasp_fixture_provenance(
+            environment,
+            enabled=grasp_then_insert,
+        )
         expected_policy_spec = (
             SINGLE_ARM_DELTA_POSE_GRIPPER_7D if grasp_then_insert else task_spec
         )
@@ -329,6 +355,7 @@ def evaluate_policy(
             camera_keys=camera_keys,
             backend=str(config["benchmark"].get("backend", "cpu_sb3")),
             device=str(config["benchmark"].get("device", "cpu")),
+            include_grasp_fixture=grasp_then_insert,
         )
     except Exception:
         client.close()
@@ -558,6 +585,7 @@ def evaluate_policy(
                 "invalid_physics": invalid_physics,
                 "termination_reason": termination_reason,
                 "task_mode": task_mode,
+                **grasp_fixture,
                 "grasp_success": grasp_success if grasp_then_insert else None,
                 "handoff_success": insertion_active if grasp_then_insert else None,
                 "handoff_step": handoff_step,
@@ -593,6 +621,7 @@ def evaluate_policy(
             "policy_name": metadata["policy_name"],
             "task_id": task_id,
             "task_mode": task_mode,
+            **grasp_fixture,
             "grasp_planning_sha256": (
                 canonical_hash(grasp_planning) if grasp_planning is not None else None
             ),
