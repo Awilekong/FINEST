@@ -1,0 +1,53 @@
+version: 1
+profile_name: xarm7_XS130505P66E05_insertjoco_model120
+control_rate_hz: 50.0
+torch_num_threads: 4
+
+# Filled after exporting model_120.pt. Artifacts remain outside Git.
+policy_artifact: ../artifacts/model_120_insertjoco.ts
+policy_artifact_sha256: e3c3f952dc8a84de673cb08ed8d70869eb29b78ab963c685a6cda12964379abe
+
+robot:
+  ip: 192.168.1.219
+  expected_serial: XS130505P66E05
+  expected_axis_count: 7
+  expected_firmware: v2.7.1
+  report_type: real
+
+calibration:
+  # A is the xArm configured API/TCP frame (already including the 237 mm TCP
+  # offset). T is the simulated panda_fingertip_centered policy frame.
+  policy_from_api:
+    position_m: [0.0, 0.0, 0.0]
+    quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
+    verified: false
+  socket:
+    position_base_m: [0.5, 0.0, 0.2]
+    verified: false
+
+wrench:
+  # The HOME sign checks are informative but not yet a complete frame
+  # calibration, so execution remains fail-closed.
+  rotation_sensor_to_policy:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+    - [0.0, 0.0, 1.0]
+  axis_sign: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  input_scale: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  input_bias: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  ema_alpha: 0.25
+  tare_samples: 100
+  hard_force_norm_n: 35.0
+  hard_torque_norm_nm: 4.0
+  frame_verified: false
+
+safety:
+  workspace_lower_m: [0.10, -0.40, 0.00]
+  workspace_upper_m: [0.70, 0.40, 0.80]
+  max_translation_step_m: [0.0005, 0.0005, 0.00035]
+  max_yaw_step_rad: 0.0035
+  max_initial_down_tilt_rad: 0.035
+  command_speed_mm_s: 20.0
+  command_acc_mm_s2: 100.0
+  stop_force_norm_n: 20.0
+  stop_torque_norm_nm: 2.0

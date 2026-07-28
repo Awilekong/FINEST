@@ -1,0 +1,211 @@
+"""Validated YAML configuration for one InsertJoco real-robot deployment."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+import numpy as np
+import yaml
+
+from .action import ActionLimits
+from .contract import INSERTION_DEPLOYMENT_CONTRACT
+from .transforms import finite_vector, normalize_quat_wxyz
+from .wrench import WrenchProcessorConfig
+
+
+def _mapping(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} must be a mapping")
+    return dict(value)
+
+
+def _pose(value: Any, name: str) -> tuple[float, ...]:
+    node = _mapping(value, name)
+    position = finite_vector(node.get("position_m"), 3, f"{name}.position_m")
+    quat = normalize_quat_wxyz(node.get("quaternion_wxyz"), name)
+    return tuple(np.concatenate((position, quat)).tolist())
+
+
+@dataclass(frozen=True)
+class RobotConfig:
+    ip: str
+    expected_serial: str
+    expected_axis_count: int
+    expected_firmware: str
+    report_type: str
+
+
+@dataclass(frozen=True)
+class CalibrationConfig:
+    policy_from_api_pose: tuple[float, ...]
+    policy_from_api_verified: bool
+    socket_position_base_m: tuple[float, ...]
+    socket_position_verified: bool
+    wrench_frame_verified: bool
+
+
+@dataclass(frozen=True)
+class SafetyConfig:
+    workspace_lower_m: tuple[float, ...]
+    workspace_upper_m: tuple[float, ...]
+    max_translation_step_m: tuple[float, ...]
+    max_yaw_step_rad: float
+    max_initial_down_tilt_rad: float
+    command_speed_mm_s: float
+    command_acc_mm_s2: float
+    stop_force_norm_n: float
+    stop_torque_norm_nm: float
+
+
+@dataclass(frozen=True)
+class DeploymentConfig:
+    path: Path
+    sha256: str
+    profile_name: str
+    policy_artifact: Path
+    expected_artifact_sha256: str
+    torch_num_threads: int
+    robot: RobotConfig
+    calibration: CalibrationConfig
+    wrench: WrenchProcessorConfig
+    safety: SafetyConfig
+
+    def motion_readiness_errors(self) -> list[str]:
+        errors: list[str] = []
+        if not self.calibration.policy_from_api_verified:
+            errors.append("policy_from_api transform is not physically verified")
+        if not self.calibration.socket_position_verified:
+            errors.append("socket position is not physically verified")
+        if not self.calibration.wrench_frame_verified:
+            errors.append("six-axis wrench frame/sign mapping is not verified")
+        if not self.expected_artifact_sha256 or "placeholder" in self.expected_artifact_sha256:
+            errors.append("policy artifact SHA256 is not pinned")
+        return errors
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def load_deployment_config(path: str | Path) -> DeploymentConfig:
+    config_path = Path(path).expanduser().resolve()
+    encoded = config_path.read_bytes()
+    root = _mapping(yaml.safe_load(encoded), "deployment config")
+    if int(root.get("version", -1)) != 1:
+        raise ValueError("deployment config version must be 1")
+    robot_node = _mapping(root.get("robot"), "robot")
+    calibration_node = _mapping(root.get("calibration"), "calibration")
+    wrench_node = _mapping(root.get("wrench"), "wrench")
+    safety_node = _mapping(root.get("safety"), "safety")
+
+    policy_from_api_node = _mapping(
+        calibration_node.get("policy_from_api"), "calibration.policy_from_api"
+    )
+    socket_node = _mapping(calibration_node.get("socket"), "calibration.socket")
+    workspace_lower = finite_vector(
+        safety_node.get("workspace_lower_m"), 3, "safety.workspace_lower_m"
+    )
+    workspace_upper = finite_vector(
+        safety_node.get("workspace_upper_m"), 3, "safety.workspace_upper_m"
+    )
+    if np.any(workspace_lower >= workspace_upper):
+        raise ValueError("workspace lower bounds must be below upper bounds")
+    action_limits = ActionLimits(
+        max_translation_step_m=tuple(
+            finite_vector(
+                safety_node.get("max_translation_step_m"),
+                3,
+                "safety.max_translation_step_m",
+            )
+        ),
+        max_yaw_step_rad=float(safety_node["max_yaw_step_rad"]),
+        max_initial_down_tilt_rad=float(
+            safety_node["max_initial_down_tilt_rad"]
+        ),
+    )
+    wrench = WrenchProcessorConfig(
+        rotation_sensor_to_policy=tuple(
+            tuple(float(item) for item in row)
+            for row in wrench_node["rotation_sensor_to_policy"]
+        ),
+        axis_sign=tuple(float(item) for item in wrench_node["axis_sign"]),
+        input_scale=tuple(float(item) for item in wrench_node["input_scale"]),
+        input_bias=tuple(float(item) for item in wrench_node["input_bias"]),
+        ema_alpha=float(wrench_node.get("ema_alpha", 0.25)),
+        tare_samples=int(wrench_node.get("tare_samples", 100)),
+        hard_force_norm_n=float(wrench_node["hard_force_norm_n"]),
+        hard_torque_norm_nm=float(wrench_node["hard_torque_norm_nm"]),
+    )
+    artifact = Path(str(root["policy_artifact"])).expanduser()
+    if not artifact.is_absolute():
+        artifact = (config_path.parent / artifact).resolve()
+    config = DeploymentConfig(
+        path=config_path,
+        sha256=sha256_bytes(encoded),
+        profile_name=str(root["profile_name"]),
+        policy_artifact=artifact,
+        expected_artifact_sha256=str(root["policy_artifact_sha256"]).lower(),
+        torch_num_threads=int(root.get("torch_num_threads", 4)),
+        robot=RobotConfig(
+            ip=str(robot_node["ip"]),
+            expected_serial=str(robot_node["expected_serial"]),
+            expected_axis_count=int(robot_node.get("expected_axis_count", 7)),
+            expected_firmware=str(robot_node["expected_firmware"]),
+            report_type=str(robot_node.get("report_type", "real")),
+        ),
+        calibration=CalibrationConfig(
+            policy_from_api_pose=_pose(
+                policy_from_api_node, "calibration.policy_from_api"
+            ),
+            policy_from_api_verified=bool(policy_from_api_node.get("verified", False)),
+            socket_position_base_m=tuple(
+                finite_vector(
+                    socket_node.get("position_base_m"),
+                    3,
+                    "calibration.socket.position_base_m",
+                )
+            ),
+            socket_position_verified=bool(socket_node.get("verified", False)),
+            wrench_frame_verified=bool(wrench_node.get("frame_verified", False)),
+        ),
+        wrench=wrench,
+        safety=SafetyConfig(
+            workspace_lower_m=tuple(workspace_lower),
+            workspace_upper_m=tuple(workspace_upper),
+            max_translation_step_m=action_limits.max_translation_step_m,
+            max_yaw_step_rad=action_limits.max_yaw_step_rad,
+            max_initial_down_tilt_rad=action_limits.max_initial_down_tilt_rad,
+            command_speed_mm_s=float(safety_node["command_speed_mm_s"]),
+            command_acc_mm_s2=float(safety_node["command_acc_mm_s2"]),
+            stop_force_norm_n=float(safety_node["stop_force_norm_n"]),
+            stop_torque_norm_nm=float(safety_node["stop_torque_norm_nm"]),
+        ),
+    )
+    if float(root.get("control_rate_hz", -1.0)) != INSERTION_DEPLOYMENT_CONTRACT.control_rate_hz:
+        raise ValueError("deployment control rate does not match the trained policy")
+    if config.robot.report_type != "real":
+        raise ValueError("xArm deployment requires the real report stream")
+    if config.torch_num_threads < 1:
+        raise ValueError("torch_num_threads must be positive")
+    for name, value in (
+        ("command_speed_mm_s", config.safety.command_speed_mm_s),
+        ("command_acc_mm_s2", config.safety.command_acc_mm_s2),
+        ("stop_force_norm_n", config.safety.stop_force_norm_n),
+        ("stop_torque_norm_nm", config.safety.stop_torque_norm_nm),
+    ):
+        if not np.isfinite(value) or value <= 0.0:
+            raise ValueError(f"safety.{name} must be positive and finite")
+    return config
+
+
+__all__ = [
+    "CalibrationConfig",
+    "DeploymentConfig",
+    "RobotConfig",
+    "SafetyConfig",
+    "load_deployment_config",
+    "sha256_bytes",
+]

@@ -7,6 +7,7 @@ __pycache__/
 .cache/
 .ruff_cache/
 .pytest_cache/
+.pytest_tmp*/
 .mypy_cache/
 .codegraph/
 
@@ -32,6 +33,7 @@ __pycache__/
 /scripts/archive_rlscale1p5_old/
 /assets/generated/*
 !/assets/generated/.gitkeep
+/sim2real/artifacts/
 /data/*
 !/data/README.md
 MUJOCO_LOG.TXT
