@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +27,9 @@ from envs.rl.mjlab.config import (
     task_config,
 )
 from envs.rl.mjlab.env import (
-    ForceBenchManagerBasedRlEnv,
     REWARD_COMPONENT_KEYS,
+    ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
-)
-from envs.rl.mjlab.state import (
-    CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
-    CONNECTOR_STRICT_YAW_TOLERANCE_RAD,
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.layout import (
@@ -39,7 +37,10 @@ from envs.rl.mjlab.layout import (
     latest_checkpoint,
     run_dir_from_checkpoint,
 )
-
+from envs.rl.mjlab.state import (
+    CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
+    CONNECTOR_STRICT_YAW_TOLERANCE_RAD,
+)
 
 TERMINAL_DIAGNOSTIC_KEYS = {
     "root_xy_m": "terminal_root_to_socket_xy_m",
@@ -491,3 +492,34 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
     )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Evaluate an MJLab checkpoint from an existing training run."
+    )
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--episodes", type=int, required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = _parser().parse_args(argv)
+    if args.episodes <= 0:
+        raise ValueError("--episodes must be positive")
+    evaluate_from_config(
+        {
+            "run": {
+                "dir": str(args.run_dir),
+                "checkpoint": str(args.checkpoint),
+                "output_dir": str(args.output_dir),
+            },
+            "evaluation": {"episodes": args.episodes},
+        }
+    )
+
+
+if __name__ == "__main__":
+    main()

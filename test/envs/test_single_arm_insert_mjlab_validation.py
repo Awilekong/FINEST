@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-# ruff: noqa: E402
-
 import json
 import os
+import subprocess
 import sys
 from collections import deque
 from pathlib import Path
@@ -20,6 +19,7 @@ pytest.importorskip("mjlab")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.config import (
     config_fingerprint,
     derive_training_plan,
@@ -27,7 +27,6 @@ from envs.rl.mjlab.config import (
     resolved_config,
     wandb_product_config,
 )
-from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.console import (
     format_evaluation_summary,
     format_training_summary,
@@ -38,6 +37,12 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
+from envs.rl.mjlab.eval import (
+    _checkpoint_step,
+    _episode_summary,
+    _resolve_checkpoint,
+    _reward_component_summary,
+)
 from envs.rl.mjlab.layout import (
     checkpoints_dir,
     latest_checkpoint,
@@ -46,23 +51,17 @@ from envs.rl.mjlab.layout import (
 from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner
 from envs.rl.mjlab.task import make_runner_cfg
-from envs.rl.mjlab.wandb_logging import (
-    ForceBenchWandbLogWriter,
-    compatible_resume_run_id,
-    cpu_metric_name,
-)
-from envs.rl.mjlab.eval import (
-    _checkpoint_step,
-    _episode_summary,
-    _reward_component_summary,
-    _resolve_checkpoint,
-)
-from script.visualize.render_single_arm_insert_mjlab import _resolve_camera_name
 from envs.rl.mjlab.train import (
     _configure_logging,
     _configure_run_logging,
     _training_log_dir,
 )
+from envs.rl.mjlab.wandb_logging import (
+    ForceBenchWandbLogWriter,
+    compatible_resume_run_id,
+    cpu_metric_name,
+)
+from script.visualize.render_single_arm_insert_mjlab import _resolve_camera_name
 
 
 def _config() -> dict:
@@ -238,6 +237,61 @@ def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> N
     assert runner._should_evaluate(364)
     assert runner._should_evaluate(488)
     assert not runner._should_evaluate(610)
+
+
+def test_gpu_eval_module_exposes_the_training_subprocess_cli() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "envs.rl.mjlab.eval", "--help"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "--run-dir" in result.stdout
+    assert "--checkpoint" in result.stdout
+    assert "--output-dir" in result.stdout
+    assert "--episodes" in result.stdout
+
+
+def test_gpu_eval_runner_uses_the_runnable_module_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner._run_dir = tmp_path.resolve()
+    checkpoint = checkpoints_dir(tmp_path) / "model_120.pt"
+    checkpoint.parent.mkdir()
+    checkpoint.touch()
+    output_dir = tmp_path / "gpu_eval" / "iteration_00121"
+    expected_summary = {"success_rate": 0.99}
+    captured: dict[str, object] = {}
+
+    def fake_run_tool(**kwargs: object) -> float:
+        captured.update(kwargs)
+        output_dir.mkdir(parents=True)
+        (output_dir / "summary.json").write_text(
+            json.dumps(expected_summary), encoding="utf-8"
+        )
+        return 1.0
+
+    monkeypatch.setattr(runner, "_run_tool", fake_run_tool)
+    assert runner._run_evaluator(
+        checkpoint=checkpoint,
+        output_dir=output_dir,
+    ) == expected_summary
+    assert captured["command"] == [
+        sys.executable,
+        "-m",
+        "envs.rl.mjlab.eval",
+        "--run-dir",
+        str(tmp_path.resolve()),
+        "--checkpoint",
+        str(checkpoint),
+        "--output-dir",
+        str(output_dir),
+        "--episodes",
+        "256",
+    ]
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:

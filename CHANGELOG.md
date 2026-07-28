@@ -43,6 +43,11 @@
 - grasp-then-insert eval 与数采复用同一固定起点、随机化和规划配置；task mode 与
   `grasp_planning` 由 evaluator 配置持有，不给 ACT 或后续新策略增加 checkpoint metadata 合约。
 
+### 修复
+
+- 修复 MJLab 训练里程碑调用了无命令行入口的内部评估模块、导致首次 GPU 评估未生成
+  `summary.json` 并中止训练的问题；内部 evaluator 现在提供显式 CLI，训练器与回归测试共同校验参数合同。
+
 ## 0.1.0 - 2026-07-26
 
 ### 新增

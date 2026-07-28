@@ -44,8 +44,8 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
-from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.layout import checkpoints_dir
+from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 
 
 class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
@@ -717,11 +717,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             sys.executable,
             "-m",
             "envs.rl.mjlab.eval",
-            f"run.dir={self._run_dir}",
-            f"run.checkpoint={checkpoint}",
-            f"run.output_dir={output_dir}",
-            f"evaluation.episodes={TRAIN_EVAL_EPISODES}",
-            f"hydra.run.dir={output_dir / 'hydra'}",
+            "--run-dir",
+            str(self._run_dir),
+            "--checkpoint",
+            str(checkpoint),
+            "--output-dir",
+            str(output_dir),
+            "--episodes",
+            str(TRAIN_EVAL_EPISODES),
         ]
         console.print(
             f"[EVAL]    running {TRAIN_EVAL_EPISODES} GPU episodes for "
@@ -733,7 +736,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             output_dir=output_dir,
             device=EVAL_DEVICE,
         )
-        return json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
+        summary_path = output_dir / "summary.json"
+        if not summary_path.is_file():
+            raise RuntimeError(
+                f"GPU evaluator completed without writing its summary: {summary_path}"
+            )
+        return json.loads(summary_path.read_text(encoding="utf-8"))
 
     def _run_video(self, *, checkpoint: Path, iteration: int) -> None:
         assert self._run_dir is not None
