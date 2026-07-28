@@ -62,6 +62,26 @@ exact config SHA256, and
 mode 1 with `set_servo_cartesian`, stops on loop deadline or force/torque limit,
 and requests controller state 4 on exit.
 
+## Laboratory HOME motion
+
+Do not call the controller factory `move_gohome` on this installation. Its
+controller-zero path is not environment-aware and contacted the table on
+2026-07-28, producing controller collision code C31. The
+`script.sim2real.home_xarm` entry point is therefore diagnostic-only and
+rejects `--execute` before making any robot mutation.
+
+The laboratory custom HOME joint values also have no reliable commissioning
+provenance: the current YAML values were last overwritten by an uncommitted
+`save_current_home.sh` run on 2026-07-16. Treat them only as a source for the
+known Cartesian workspace point, not as a collision-free joint trajectory.
+
+The verified Cartesian workspace pose is `[511.278, -0.109, 244.540] mm` with
+RPY `[-180, 0, 0] deg` (tool pointing down). It was reached without error by
+four separately checked low-speed segments: vertical retreat to `Z=300 mm`,
+orientation at that height, XY translation at that height, and final vertical
+descent. This observation is not a general-purpose motion primitive: re-check
+the current scene and clearance before every reuse.
+
 ## Commissioning gates
 
 The checked-in laboratory profile is intentionally not motion-ready until

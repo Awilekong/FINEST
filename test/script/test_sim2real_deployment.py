@@ -22,6 +22,7 @@ from sim2real.transforms import (
 )
 from sim2real.wrench import WrenchProcessor, WrenchProcessorConfig
 from sim2real.xarm import XArmClient, XArmError
+from script.sim2real.home_xarm import execute_home, home_preflight
 
 
 def test_deployment_contract_has_exact_actor_layout() -> None:
@@ -218,6 +219,13 @@ class _FakeArm:
         self.state = state
         return 0
 
+    def move_gohome(self, **_kwargs):
+        self.mutations.append("move_gohome")
+        return 0
+
+    def get_is_moving(self):
+        return 0, False
+
     def disconnect(self):
         self.connected = False
 
@@ -233,6 +241,31 @@ def test_xarm_client_read_is_non_mutating_and_unverified_motion_is_blocked() -> 
     assert arm.mutations == []
     with pytest.raises(XArmError, match="not physically verified"):
         client.prepare_motion()
+    assert arm.mutations == []
+
+
+def test_home_preflight_is_read_only_and_marks_factory_home_disabled() -> None:
+    config = load_deployment_config(
+        Path("sim2real/configs/xarm7_lab_model120.yaml")
+    )
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = home_preflight(client)
+    assert report["valid"]
+    assert report["target"] == "xArm controller factory Home (diagnostic only)"
+    assert not report["execution_allowed"]
+    assert "contacted the table" in report["execution_disabled_reason"]
+    assert arm.mutations == []
+
+
+def test_factory_home_execution_is_disabled_without_robot_mutation() -> None:
+    config = load_deployment_config(
+        Path("sim2real/configs/xarm7_lab_model120.yaml")
+    )
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    with pytest.raises(XArmError, match="contacted the table"):
+        execute_home(client, home_preflight(client))
     assert arm.mutations == []
 
 
