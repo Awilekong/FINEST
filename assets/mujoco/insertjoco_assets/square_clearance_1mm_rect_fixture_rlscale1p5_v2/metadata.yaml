@@ -36,8 +36,9 @@ socket_wall_height_mm: 25.0
 socket_bottom_contact_thickness_mm: 0.45
 socket_target_total_mass_kg: 0.06
 socket_fixed_body: true
-socket_collision_component_count: 6
-socket_collision_component_mass_kg: 0.01
+socket_collision_component_count: 10
+socket_collision_component_mass_kg: 0.006
+socket_fixture_frame_collision_count: 4
 socket_entry_site_z_mm: 28.0
 socket_bottom_site_z_mm: 3.0
 rl_insertion_depth_m: 0.0375
@@ -75,3 +76,7 @@ names:
   - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_2
   - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
   - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top

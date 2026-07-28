@@ -59,6 +59,23 @@ def validate_collection_config(config: dict[str, Any]) -> None:
     validate_collect(config)
 
 
+def _resolved_expert_params(
+    params_path: str | Path, environment_overrides: dict[str, Any]
+) -> dict[str, Any]:
+    from omegaconf import OmegaConf
+
+    from envs.rl.sb3.config import resolved_config
+    from envs.rl.sb3.config import structure_single_arm_config
+
+    source = OmegaConf.load(params_path)
+    if environment_overrides:
+        source = OmegaConf.merge(
+            source,
+            {"environment": environment_overrides},
+        )
+    return resolved_config(structure_single_arm_config("train", source))
+
+
 def _append_manifest(path: Path, value: dict[str, Any]) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(jsonable(value), ensure_ascii=False) + "\n")
@@ -333,18 +350,17 @@ class RolloutWorker:
         os.environ["MKL_NUM_THREADS"] = threads
 
         import torch
-        from omegaconf import OmegaConf
         from stable_baselines3 import PPO
         from stable_baselines3.common.vec_env import VecNormalize
 
-        from envs.rl.sb3.config import resolved_config
-        from envs.rl.sb3.config import structure_single_arm_config
         from envs.rl.sb3.environment import make_single_arm_vec_env
         from envs.rl.sb3.environment import unwrap_single_env
 
         torch.set_num_threads(int(threads))
-        source = OmegaConf.load(runtime["paths"]["params"])
-        self.params = resolved_config(structure_single_arm_config("train", source))
+        self.params = _resolved_expert_params(
+            runtime["paths"]["params"],
+            config["expert"].get("environment_overrides", {}),
+        )
         raw_vec = make_single_arm_vec_env(
             num_envs=1,
             seed=int(config["collection"]["seed_start"]) + worker_index,
@@ -593,8 +609,11 @@ class RolloutWorker:
                         self.config["collection"]["stable_success_steps"]
                     ):
                         stable_success = step
+                        termination_reason = "collector_stable_success"
                 else:
                     success_streak = 0
+                if stable_success is not None:
+                    break
                 if done_value:
                     termination_reason = (
                         str(info.get("invalid_physics_reason"))
@@ -709,13 +728,9 @@ def collect_expert_dataset(
     started = time.time()
     validate_collection_config(config)
     paths = resolve_expert_paths(config["expert"]["checkpoint"])
-    from omegaconf import OmegaConf
-
-    from envs.rl.sb3.config import resolved_config
-    from envs.rl.sb3.config import structure_single_arm_config
-
-    params = resolved_config(
-        structure_single_arm_config("train", OmegaConf.load(paths["params"]))
+    params = _resolved_expert_params(
+        paths["params"],
+        config["expert"].get("environment_overrides", {}),
     )
     root = repo_path(config["collection"]["output_dir"]) / str(
         config["collection"]["dataset_name"]

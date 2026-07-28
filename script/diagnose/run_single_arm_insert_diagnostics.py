@@ -39,6 +39,7 @@ METRIC_KEYS = (
     "finger_peg_max_penetration",
     "hand_socket_max_penetration",
     "peg_socket_max_penetration",
+    "peg_table_max_penetration",
     "contact_count",
     "arm_tau_norm",
     "arm_tau_max_abs",
@@ -89,6 +90,7 @@ SUMMARY_FIELDNAMES = (
     "finger_peg_max_penetration_p95",
     "hand_socket_max_penetration_p95",
     "peg_socket_max_penetration_p95",
+    "peg_table_max_penetration_p95",
     "peg_tilt_deg_p95",
     "peg_qacc_max_p95",
     "arm_tau_saturation_frac_mean",
@@ -561,6 +563,9 @@ def summarize_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             ),
             "peg_socket_max_penetration_p95": _percentile(
                 config_rows, "peg_socket_max_penetration", 95.0
+            ),
+            "peg_table_max_penetration_p95": _percentile(
+                config_rows, "peg_table_max_penetration", 95.0
             ),
             "peg_tilt_deg_p95": _percentile(config_rows, "peg_tilt_deg", 95.0),
             "peg_qacc_max_p95": _percentile(config_rows, "peg_qacc_max", 95.0),

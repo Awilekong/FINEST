@@ -36,8 +36,9 @@ socket_wall_height_mm: 25.0
 socket_bottom_contact_thickness_mm: 0.45
 socket_target_total_mass_kg: 0.06
 socket_fixed_body: true
-socket_collision_component_count: 66
-socket_collision_component_mass_kg: 0.0009090909090909091
+socket_collision_component_count: 70
+socket_collision_component_mass_kg: 0.0008571428571428571
+socket_fixture_frame_collision_count: 4
 socket_entry_site_z_mm: 28.0
 socket_bottom_site_z_mm: 3.0
 rl_insertion_depth_m: 0.0375
@@ -135,3 +136,7 @@ names:
   - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_62
   - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_63
   - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_wall_64
+  - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - circle_clearance_2mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top

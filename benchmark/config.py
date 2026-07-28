@@ -18,6 +18,7 @@ class _ExpertConfig(_ConfigModel):
     checkpoint: str
     device: str
     deterministic: bool
+    environment_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 class _CollectionConfig(_ConfigModel):
@@ -66,6 +67,7 @@ class _BenchmarkConfig(_ConfigModel):
     task_id: str | None = Field(default=None, min_length=1)
     environment_config: dict[str, Any] | None
     environment_config_path: str | None = Field(default=None, min_length=1)
+    allow_environment_mismatch: bool = False
     camera_keys: list[str] = Field(min_length=1)
 
     @model_validator(mode="after")

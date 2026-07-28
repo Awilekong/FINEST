@@ -53,6 +53,7 @@ DETAIL_FIELDS = (
     "max_peg_tilt_deg",
     "max_peg_qacc",
     "max_peg_socket_penetration",
+    "max_peg_table_penetration",
     "max_finger_peg_penetration",
     "max_grasp_assist_force_norm",
     "max_grasp_assist_torque_norm",
@@ -312,6 +313,9 @@ def _init_metrics(info: dict[str, Any], gravcomp: float) -> dict[str, Any]:
         "max_peg_socket_penetration": float(
             info.get("peg_socket_max_penetration", np.nan)
         ),
+        "max_peg_table_penetration": float(
+            info.get("peg_table_max_penetration", np.nan)
+        ),
         "max_finger_peg_penetration": float(
             info.get("finger_peg_max_penetration", np.nan)
         ),
@@ -329,6 +333,7 @@ def _update_metrics(metrics: dict[str, Any], info: dict[str, Any]) -> None:
         ("max_peg_tilt_deg", "peg_tilt_deg"),
         ("max_peg_qacc", "peg_qacc_max"),
         ("max_peg_socket_penetration", "peg_socket_max_penetration"),
+        ("max_peg_table_penetration", "peg_table_max_penetration"),
         ("max_finger_peg_penetration", "finger_peg_max_penetration"),
         ("max_grasp_assist_force_norm", "grasp_assist_force_norm"),
         ("max_grasp_assist_torque_norm", "grasp_assist_torque_norm"),

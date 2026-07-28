@@ -136,6 +136,9 @@ def _resolve_environment(
     config: dict[str, Any], metadata: dict[str, Any]
 ) -> tuple[str, dict]:
     benchmark = config["benchmark"]
+    allow_environment_mismatch = bool(
+        benchmark.get("allow_environment_mismatch", False)
+    )
     environment = benchmark.get("environment_config")
     environment_path = benchmark.get("environment_config_path")
     if environment is not None and environment_path is not None:
@@ -168,17 +171,23 @@ def _resolve_environment(
         )
     environment_hash = canonical_hash(environment)
     if str(identity.get("environment_sha256") or "") != environment_hash:
-        raise ValueError(
-            "Evaluation environment does not match the policy checkpoint "
-            "environment identity"
-        )
+        if not allow_environment_mismatch:
+            raise ValueError(
+                "Evaluation environment does not match the policy checkpoint "
+                "environment identity"
+            )
+        if identity.get("asset_id") != environment.get("asset_id"):
+            raise ValueError(
+                "Cross-environment evaluation requires the same asset_id"
+            )
     advertised_environment = metadata.get("environment_config")
     if advertised_environment is not None and canonical_hash(
         advertised_environment
     ) != canonical_hash(environment):
-        raise ValueError(
-            "Policy environment metadata differs from the evaluator-owned config"
-        )
+        if not allow_environment_mismatch:
+            raise ValueError(
+                "Policy environment metadata differs from the evaluator-owned config"
+            )
     return task_id, environment
 
 

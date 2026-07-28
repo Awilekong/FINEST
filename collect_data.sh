@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-forcejoco-mjlab}"
 CONFIG_PATH="${INSERTJOCO_COLLECT_CONFIG:-task_config/benchmark/collect.yaml}"
 PYTHON_ARGS=()
 

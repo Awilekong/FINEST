@@ -1,0 +1,12 @@
+source:
+  dataset_dirs:
+    - data/expert_raw/regular_circle_2mm_expert_v1
+
+split:
+  train_ratio: 0.9
+  seed: 42
+
+output:
+  dataset_dir: data/vitacformer/processed/regular_circle_2mm_v1
+  compression_level: 4
+  overwrite: false

@@ -48,6 +48,7 @@ from .cpu_contract import (
     _RL_ISAACLAB_NULLSPACE_STIFFNESS,
     _RL_ISAACLAB_RESET_PROP_GAINS,
     _RL_ISAACLAB_TORQUE_LIMIT,
+    _RL_INVALID_PEG_TABLE_PENETRATION,
     _RL_KEYPOINT_COEF_BASELINE,
     _RL_KEYPOINT_COEF_COARSE,
     _RL_KEYPOINT_COEF_FINE,
@@ -195,6 +196,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._invalid_physics_qacc_threshold = np.inf
         self._invalid_finger_peg_penetration = np.inf
         self._invalid_peg_socket_penetration = np.inf
+        self._invalid_peg_table_penetration = float(_RL_INVALID_PEG_TABLE_PENETRATION)
         self._invalid_peg_tilt_deg = np.inf
         self._invalid_pinch_to_grasp = np.inf
         if self._safety_profile == "tail_safe":
@@ -1139,6 +1141,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         obs: np.ndarray | dict[str, np.ndarray] | None = None,
         reward: float | None = None,
     ) -> str:
+        peg_body_ids = {int(self._peg_body_id)}
+        table_body_ids = {int(self._table_body_id)}
+        peg_table_pen = self._max_penetration_between_bodies(peg_body_ids, table_body_ids)
+        if peg_table_pen > self._invalid_peg_table_penetration:
+            return "peg_table_penetration"
         if self._safety_profile == "current":
             return ""
         obs_values = obs.values() if isinstance(obs, dict) else (() if obs is None else (obs,))
@@ -1154,7 +1161,6 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         if peg_qacc > self._invalid_physics_qacc_threshold:
             return "peg_qacc"
 
-        peg_body_ids = {int(self._peg_body_id)}
         socket_body_ids = {int(self._socket_body_id)}
         finger_peg_pen = self._max_penetration_between_bodies(self._finger_body_ids, peg_body_ids)
         if finger_peg_pen > self._invalid_finger_peg_penetration:
@@ -1337,6 +1343,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             peg_body_ids,
             socket_body_ids,
         )
+        peg_table_penetration = self._max_penetration_between_bodies(
+            peg_body_ids,
+            {int(self._table_body_id)},
+        )
         config = self._reward_config["tacinsert"]
         if bool(config.get("enabled", False)):
             root_success = self._success_mask_for_threshold(
@@ -1388,6 +1398,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
                 socket_body_ids,
             ),
             "peg_socket_max_penetration": peg_socket_penetration,
+            "peg_table_max_penetration": peg_table_penetration,
             "contact_count": int(self._data.ncon),
             "arm_tau_norm": float(np.linalg.norm(self._last_arm_tau)),
             "arm_tau_max_abs": float(np.max(np.abs(self._last_arm_tau))),

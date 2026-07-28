@@ -1,0 +1,29 @@
+policy_endpoint:
+  host: 127.0.0.1
+  port: 10200
+  connect_timeout_s: 300.0
+
+benchmark:
+  task_id: regular_insert
+  environment_config: null
+  environment_config_path: data/expert_raw/circle_2mm_100ep_epnoise0mm_step0/source_params.yaml
+  allow_environment_mismatch: true
+  camera_keys: [front, wrist]
+
+evaluation:
+  seed_start: 320000
+  episodes: 100
+  max_steps: 500
+  stable_success_steps: 30
+  stop_on_stable_success: true
+  save_videos: true
+  video_policy: all
+  video_every_n: 1
+  save_terminal_frame: true
+  video_crf: 23
+  action_execution:
+    strategy: temporal_ensemble
+    temporal_ensemble_decay: 0.25
+    query_interval: 1
+  output_dir: outputs/vitacformer/circle_2mm_epnoise_ablation_placeholder
+  resume: false

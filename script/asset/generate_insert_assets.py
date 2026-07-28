@@ -609,6 +609,52 @@ def rectangle_vertices_2d(center: np.ndarray, half_size: np.ndarray, yaw: float 
     return corners @ rot.T + center[:2]
 
 
+def rectangular_fixture_frame_box_specs(
+    hole_vertices: np.ndarray,
+    fixture_size: list[float],
+    z0: float,
+    z1: float,
+    bridge_margin: float = 0.00025,
+) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Cover the rectangular fixture while profile walls preserve the exact hole."""
+    outer_half = np.asarray(fixture_size[:2], dtype=np.float64) / 2.0
+    inner_half = np.max(np.abs(np.asarray(hole_vertices)[:, :2]), axis=0)
+    inner_half += float(bridge_margin)
+    if np.any(inner_half >= outer_half):
+        raise ValueError(
+            "Fixture collision frame has no room outside the profile wall pieces."
+        )
+
+    z_center = (z0 + z1) / 2.0
+    z_half = (z1 - z0) / 2.0
+    side_half_x = (outer_half[0] - inner_half[0]) / 2.0
+    side_center_x = (outer_half[0] + inner_half[0]) / 2.0
+    cap_half_y = (outer_half[1] - inner_half[1]) / 2.0
+    cap_center_y = (outer_half[1] + inner_half[1]) / 2.0
+    return [
+        (
+            np.asarray([-side_center_x, 0.0, z_center]),
+            np.asarray([side_half_x, outer_half[1], z_half]),
+            0.0,
+        ),
+        (
+            np.asarray([side_center_x, 0.0, z_center]),
+            np.asarray([side_half_x, outer_half[1], z_half]),
+            0.0,
+        ),
+        (
+            np.asarray([0.0, -cap_center_y, z_center]),
+            np.asarray([inner_half[0], cap_half_y, z_half]),
+            0.0,
+        ),
+        (
+            np.asarray([0.0, cap_center_y, z_center]),
+            np.asarray([inner_half[0], cap_half_y, z_half]),
+            0.0,
+        ),
+    ]
+
+
 def triangle_normal(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
     normal = np.cross(b - a, c - a)
     norm = np.linalg.norm(normal)
@@ -1327,8 +1373,23 @@ def generate_asset(
         base_t_m,
         base_t_m + wall_h_m,
     )
+    fixture_frame_specs = (
+        rectangular_fixture_frame_box_specs(
+            bottom_vertices,
+            fixture_size_m,
+            base_t_m,
+            base_t_m + wall_h_m,
+        )
+        if socket_visual_strategy == "base_plate_with_rectangular_fixture_visual"
+        else []
+    )
     socket_target_mass_kg = float(socket_cfg.get("target_total_mass_kg", 0.06))
-    socket_component_count = 2 + len(wall_specs) + int(socket_tongue_visual_mesh is not None)
+    socket_component_count = (
+        2
+        + len(wall_specs)
+        + len(fixture_frame_specs)
+        + int(socket_tongue_visual_mesh is not None)
+    )
     socket_component_mass_kg = socket_target_mass_kg / socket_component_count
 
     if socket_outer_style not in {"rectangular_tray", "profile_offset_ring"}:
@@ -1609,6 +1670,37 @@ def generate_asset(
             mass=fmt_float(socket_component_mass_kg),
             group=str(export_cfg["geom_groups"]["collision"]),
         )
+    socket_fixture_frame_geom_names = [
+        f"{asset_id}_socket_fixture_frame_{side}"
+        for side in ("left", "right", "bottom", "top")
+    ][: len(fixture_frame_specs)]
+    for frame_name, (center, half_size, tangent_angle) in zip(
+        socket_fixture_frame_geom_names,
+        fixture_frame_specs,
+        strict=True,
+    ):
+        quat = [
+            math.cos(tangent_angle / 2.0),
+            0.0,
+            0.0,
+            math.sin(tangent_angle / 2.0),
+        ]
+        add(
+            socket_body,
+            "geom",
+            name=frame_name,
+            type="box",
+            pos=fmt_vec(center),
+            quat=fmt_vec(quat),
+            size=fmt_vec(half_size),
+            friction=fmt_vec(contact_cfg["friction_socket"]),
+            solref=fmt_vec(contact_cfg["solref"]),
+            solimp=fmt_vec(contact_cfg["solimp"]),
+            density="100",
+            mass=fmt_float(socket_component_mass_kg),
+            group=str(export_cfg["geom_groups"]["collision"]),
+        )
+    socket_wall_geom_names.extend(socket_fixture_frame_geom_names)
     socket_tongue_collision_name = None
     if connector_detail and connector_detail["socket_tongue_enabled"] and socket_tongue_visual_mesh:
         socket_tongue_collision_name = f"{asset_id}_socket_tongue_collision"
@@ -1752,6 +1844,7 @@ def generate_asset(
         "socket_fixed_body": socket_fixed_body,
         "socket_collision_component_count": socket_component_count,
         "socket_collision_component_mass_kg": socket_component_mass_kg,
+        "socket_fixture_frame_collision_count": len(fixture_frame_specs),
         "socket_entry_site_z_mm": socket_entry_site_z_mm,
         "socket_bottom_site_z_mm": socket_bottom_site_z_mm,
         "rl_insertion_depth_m": (
@@ -1797,7 +1890,7 @@ def generate_asset(
             "peg_vertices": peg_vertices,
             "socket_vertices": bottom_vertices,
             "base_size_m": base_size_m,
-            "wall_specs": wall_specs,
+            "wall_specs": [*wall_specs, *fixture_frame_specs],
             "socket_outer_style": socket_outer_style,
             "socket_visual_strategy": socket_visual_strategy,
             "fixture_size_m": fixture_size_m,

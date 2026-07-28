@@ -150,11 +150,11 @@ shapes:
     gripper_closing_profile_dimension: height
     connector_lengths_mm:
       insertable_length: 14.0
-      rear_body_length: 6.0
-      grasp_site_from_tip: 17.0
+      rear_body_length: 16.0
+      grasp_site_from_tip: 22.0
     socket_wall_height_mm: 12.0
     connector_handle_profile_scale: 1.2
-    connector_handle_collision_profile_scale: 1.0
+    connector_handle_collision_profile_scale: 1.2
     connector_collision:
       peg_shell: wall_pieces
       peg_tongue: true
@@ -173,11 +173,11 @@ shapes:
     collision_arc_segments: 2
     connector_lengths_mm:
       insertable_length: 7.0
-      rear_body_length: 5.0
-      grasp_site_from_tip: 9.5
+      rear_body_length: 16.0
+      grasp_site_from_tip: 15.0
     socket_wall_height_mm: 6.2
     connector_handle_profile_scale: 1.25
-    connector_handle_collision_profile_scale: 1.0
+    connector_handle_collision_profile_scale: 1.25
     connector_collision:
       peg_shell: wall_pieces
       peg_tongue: false

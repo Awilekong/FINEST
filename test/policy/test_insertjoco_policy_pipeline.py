@@ -72,6 +72,41 @@ def test_evaluator_owns_environment_and_rejects_policy_mismatch() -> None:
     }
     with pytest.raises(ValueError, match="does not match"):
         _resolve_environment(config, metadata)
+    config["benchmark"]["allow_environment_mismatch"] = True
+    assert _resolve_environment(config, metadata) == (
+        "regular_insert",
+        {"task_id": "regular_insert", "randomize": True},
+    )
+
+
+def test_cross_environment_evaluation_still_rejects_another_asset() -> None:
+    trained_environment = {
+        "task_id": "regular_insert",
+        "asset_id": "circle",
+        "noise": 0.002,
+    }
+    evaluation_environment = {
+        "task_id": "regular_insert",
+        "asset_id": "square",
+        "noise": 0.0,
+    }
+    metadata = {
+        "environment_config": trained_environment,
+        "environment_identity": {
+            "task_id": "regular_insert",
+            "asset_id": "circle",
+            "environment_sha256": canonical_hash(trained_environment),
+        },
+    }
+    config = {
+        "benchmark": {
+            "task_id": "regular_insert",
+            "environment_config": evaluation_environment,
+            "allow_environment_mismatch": True,
+        }
+    }
+    with pytest.raises(ValueError, match="same asset_id"):
+        _resolve_environment(config, metadata)
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,22 @@
+expert:
+  checkpoint: checkpoints/experts/original_round_2mm/model.zip
+  device: cpu
+  deterministic: true
+
+collection:
+  dataset_name: original_round_2mm_expert_100ep_v2
+  output_dir: data/expert_raw
+  camera_keys: [front, wrist]
+  target_success_episodes: 100
+  seed_start: 250000
+  max_steps_per_attempt: 500
+  stable_success_steps: 30
+  max_attempts: null
+  resume: false
+  num_workers: 4
+  egl_device_ids: [0, 1, 2, 3]
+  torch_num_threads: 1
+
+storage:
+  video_crf: 18
+  video_profile: high

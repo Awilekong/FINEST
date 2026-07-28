@@ -5,11 +5,8 @@ defaults:
 - _self_
 experiment:
   name: main_ppo_square_2mm_v2_20m
-run:
-  resume: true
-  resume_checkpoint: checkpoints/model_13999776_steps.zip
 training:
-  total_timesteps: 6000224
+  total_timesteps: 20000000
   max_total_timesteps: 20000000
   num_envs: 24
 eval_video:

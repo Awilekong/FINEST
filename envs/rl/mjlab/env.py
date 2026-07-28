@@ -51,6 +51,7 @@ INVALID_REASON_METRIC_KEYS = (
     "invalid_qacc_limit",
     "invalid_finger_peg_penetration",
     "invalid_peg_socket_penetration",
+    "invalid_peg_table_penetration",
     "invalid_peg_tilt",
     "invalid_grasp_separation",
 )

@@ -198,6 +198,7 @@ class SingleArmInsertState:
         self._finger_geom_mask = self._geom_mask_for_bodies(finger_body_ids)
         self._peg_geom_mask = self._geom_mask_for_bodies({self.peg_body_id})
         self._socket_geom_mask = self._geom_mask_for_bodies({self.socket_body_id})
+        self._table_geom_mask = self._geom_mask_for_bodies({self.table_body_id})
 
         self.peg_geom_id = self._id(
             mujoco.mjtObj.mjOBJ_GEOM,
@@ -368,6 +369,9 @@ class SingleArmInsertState:
         self.invalid_qacc_threshold = float("inf")
         self.invalid_finger_peg_penetration = float("inf")
         self.invalid_peg_socket_penetration = float("inf")
+        self.invalid_peg_table_penetration = float(
+            CONTRACT.invalid_peg_table_penetration
+        )
         self.invalid_peg_tilt_deg = float("inf")
         self.invalid_pinch_to_grasp = float("inf")
         if str(self.cfg["safety_profile"]) == "tail_safe":
@@ -643,12 +647,14 @@ class SingleArmInsertState:
         peg_socket_penetration = self.max_penetration(
             self._peg_geom_mask, self._socket_geom_mask
         )
+        peg_table_penetration = self.peg_table_penetration_m()
         return (
             ~finite
             | ~self.ik_solved
             | (peg_qacc > self.invalid_qacc_threshold)
             | (finger_penetration > self.invalid_finger_peg_penetration)
             | (peg_socket_penetration > self.invalid_peg_socket_penetration)
+            | (peg_table_penetration > self.invalid_peg_table_penetration)
             | (self.peg_tilt_deg() > self.invalid_peg_tilt_deg)
             | (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp)
         )
@@ -1212,6 +1218,9 @@ class SingleArmInsertState:
     def peg_socket_penetration_m(self) -> torch.Tensor:
         return self.max_penetration(self._peg_geom_mask, self._socket_geom_mask)
 
+    def peg_table_penetration_m(self) -> torch.Tensor:
+        return self.max_penetration(self._peg_geom_mask, self._table_geom_mask)
+
     def strict_connector_success(self) -> torch.Tensor:
         legacy = self.success()
         if not self.connector_diagnostics_applicable:
@@ -1367,9 +1376,14 @@ class SingleArmInsertState:
         step = int(self.env.common_step_counter)
         if self._invalid_physics_step == step:
             return self._invalid_physics_mask
+        peg_table_pen = self.peg_table_penetration_m()
         if str(self.cfg["safety_profile"]) == "current":
-            self.invalid_reason_code[:] = 0
-            self._invalid_physics_mask[:] = False
+            self.invalid_reason_code[:] = torch.where(
+                peg_table_pen > self.invalid_peg_table_penetration,
+                7,
+                0,
+            )
+            self._invalid_physics_mask[:] = self.invalid_reason_code != 0
             self._invalid_physics_step = step
             return self._invalid_physics_mask
         self.prepare_post_step()
@@ -1406,12 +1420,17 @@ class SingleArmInsertState:
             code,
         )
         code = torch.where(
-            (code == 0) & (self.peg_tilt_deg() > self.invalid_peg_tilt_deg), 7, code
+            (code == 0) & (peg_table_pen > self.invalid_peg_table_penetration),
+            7,
+            code,
+        )
+        code = torch.where(
+            (code == 0) & (self.peg_tilt_deg() > self.invalid_peg_tilt_deg), 8, code
         )
         code = torch.where(
             (code == 0)
             & (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp),
-            8,
+            9,
             code,
         )
         self.invalid_reason_code[:] = code

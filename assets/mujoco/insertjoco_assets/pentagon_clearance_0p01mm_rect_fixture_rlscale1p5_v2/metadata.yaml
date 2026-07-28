@@ -36,8 +36,9 @@ socket_wall_height_mm: 25.0
 socket_bottom_contact_thickness_mm: 0.45
 socket_target_total_mass_kg: 0.06
 socket_fixed_body: true
-socket_collision_component_count: 7
-socket_collision_component_mass_kg: 0.008571428571428572
+socket_collision_component_count: 11
+socket_collision_component_mass_kg: 0.005454545454545454
+socket_fixture_frame_collision_count: 4
 socket_entry_site_z_mm: 28.0
 socket_bottom_site_z_mm: 3.0
 rl_insertion_depth_m: 0.0375
@@ -76,3 +77,7 @@ names:
   - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_3
   - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_4
   - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_5
+  - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top

@@ -1,0 +1,11 @@
+source:
+  dataset_dir: data/expert_raw/regular_circle_2mm_expert_100ep_collision_v2
+
+split:
+  train_ratio: 0.9
+  seed: 42
+
+output:
+  dataset_dir: data/single_arm_insert_act/processed/circle_2mm_100ep_collision_v2
+  compression_level: 4
+  overwrite: false

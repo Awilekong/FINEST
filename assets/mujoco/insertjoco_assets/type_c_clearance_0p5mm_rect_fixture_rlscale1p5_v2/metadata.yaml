@@ -37,15 +37,15 @@ connector_visual_detail_specs:
   contact_pad_collision_enabled: false
 clearance_exported_m: 0.0005
 insertable_length_mm: 7.0
-handle_length_mm: 5.0
+handle_length_mm: 16.0
 handle_profile_scale: 1.25
-handle_collision_profile_scale: 1.0
+handle_collision_profile_scale: 1.25
 regular_handle_shape: profile
-total_length_mm: 12.0
-root_to_top_length_mm: 15.0
+total_length_mm: 23.0
+root_to_top_length_mm: 26.0
 peg_root_reference: socket_base_underside
 tip_site_z_mm: 3.0
-grasp_site_z_mm: 12.5
+grasp_site_z_mm: 18.0
 socket_inner_profile_size_mm: 13.1
 socket_outer_style: rectangular_tray
 socket_visual_strategy: base_plate_with_rectangular_fixture_visual
@@ -57,8 +57,9 @@ socket_wall_height_mm: 6.2
 socket_bottom_contact_thickness_mm: 0.45
 socket_target_total_mass_kg: 0.06
 socket_fixed_body: true
-socket_collision_component_count: 13
-socket_collision_component_mass_kg: 0.004615384615384615
+socket_collision_component_count: 17
+socket_collision_component_mass_kg: 0.003529411764705882
+socket_fixture_frame_collision_count: 4
 socket_entry_site_z_mm: 9.2
 socket_bottom_site_z_mm: 3.0
 rl_insertion_depth_m: 0.0093
@@ -114,4 +115,8 @@ names:
   - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_8
   - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_9
   - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_wall_10
+  - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top
   socket_tongue_collision_geom: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2_socket_tongue_collision

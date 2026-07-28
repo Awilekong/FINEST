@@ -1,0 +1,41 @@
+experiment:
+  name: act_circle_2mm_100ep_collision_v2
+  seed: 42
+  device: cuda:0
+  output_dir: outputs/act/circle_2mm_100ep_collision_v2
+
+dataset:
+  directory: data/single_arm_insert_act/processed/circle_2mm_100ep_collision_v2
+
+model:
+  chunk_size: 16
+  hidden_dim: 512
+  feedforward_dim: 3200
+  encoder_layers: 4
+  decoder_layers: 7
+  heads: 8
+  dropout: 0.1
+  latent_dim: 32
+  kl_weight: 10.0
+  pretrained_backbone: true
+
+optimization:
+  learning_rate: 0.00001
+  backbone_learning_rate: 0.00001
+  weight_decay: 0.0001
+  micro_batch_size: 8
+  gradient_accumulation_steps: 1
+
+training:
+  precision: fp32
+  num_workers: 4
+  max_optimizer_steps: 50000
+  checkpoint_every_steps: 5000
+  validation_every_steps: 1000
+  log_every_steps: 10
+
+wandb:
+  enabled: false
+  project: single_arm_insert_act
+  mode: disabled
+  entity: null

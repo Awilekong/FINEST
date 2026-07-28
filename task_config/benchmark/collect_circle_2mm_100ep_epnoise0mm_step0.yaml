@@ -1,0 +1,27 @@
+expert:
+  checkpoint: checkpoints/experts/regular_2mm/circle/model.zip
+  device: cpu
+  deterministic: true
+  environment_overrides:
+    observation_noise:
+      socket_position:
+        episode_bias_std: [0.0, 0.0, 0.0]
+        step_noise_std: [0.0, 0.0, 0.0]
+
+collection:
+  dataset_name: circle_2mm_100ep_epnoise0mm_step0
+  output_dir: data/expert_raw
+  camera_keys: [front, wrist]
+  target_success_episodes: 100
+  seed_start: 300000
+  max_steps_per_attempt: 500
+  stable_success_steps: 30
+  max_attempts: null
+  resume: false
+  num_workers: 2
+  egl_device_ids: [0, 1, 2]
+  torch_num_threads: 1
+
+storage:
+  video_crf: 18
+  video_profile: high

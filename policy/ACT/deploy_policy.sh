@@ -7,6 +7,7 @@ PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
 CONDA_ENV="${CONDA_ENV:-forcejoco}"
 GPU_ID="${GPU_ID:-0}"
 CONFIG_PATH="${ACT_DEPLOY_CONFIG:-${POLICY_DIR}/deploy_policy.yml}"
+TRACE_POLICY_IO="${INSERTJOCO_TRACE_POLICY_IO:-0}"
 PYTHON_ARGS=()
 
 usage() {
@@ -19,6 +20,7 @@ usage() {
     "  --host HOST         Override server.host." \
     "  --port PORT         Override server.port." \
     "  --gpu-id ID         Set CUDA_VISIBLE_DEVICES." \
+    "  --trace-io          Print received observation and returned action shapes." \
     "  --validate-config   Validate ACT server/input config and exit." \
     "  -h, --help          Show this help message." \
     "" \
@@ -42,6 +44,10 @@ while [[ $# -gt 0 ]]; do
       GPU_ID="$2"
       shift 2
       ;;
+    --trace-io)
+      TRACE_POLICY_IO=1
+      shift
+      ;;
     --validate-config)
       PYTHON_ARGS+=("$1")
       shift
@@ -61,6 +67,7 @@ done
 command -v conda >/dev/null 2>&1 || { echo "conda is not available on PATH" >&2; exit 1; }
 cd "${PROJECT_ROOT}"
 CUDA_VISIBLE_DEVICES="${GPU_ID}" \
+  INSERTJOCO_TRACE_POLICY_IO="${TRACE_POLICY_IO}" \
   PYTHONUNBUFFERED=1 conda run --no-capture-output -n "${CONDA_ENV}" \
   python -m policy.ACT.deploy_policy --config "${CONFIG_PATH}" "${PYTHON_ARGS[@]}" \
   2> >(sed -u '/^CondaError: KeyboardInterrupt$/d' >&2)

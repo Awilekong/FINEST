@@ -37,6 +37,7 @@ METRIC_KEYS = (
     "finger_peg_max_penetration",
     "hand_socket_max_penetration",
     "peg_socket_max_penetration",
+    "peg_table_max_penetration",
     "peg_qacc_max",
     "contact_count",
     "held_peg_mass",

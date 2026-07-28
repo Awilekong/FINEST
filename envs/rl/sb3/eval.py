@@ -316,6 +316,9 @@ def _metric_row(
         "peg_socket_max_penetration": float(
             info.get("peg_socket_max_penetration", np.nan)
         ),
+        "peg_table_max_penetration": float(
+            info.get("peg_table_max_penetration", np.nan)
+        ),
         "contact_count": int(info.get("contact_count", 0)),
         "arm_tau_norm": float(info.get("arm_tau_norm", np.nan)),
         "arm_tau_max_abs": float(info.get("arm_tau_max_abs", np.nan)),
@@ -402,6 +405,7 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "finger_peg_max_penetration",
         "hand_socket_max_penetration",
         "peg_socket_max_penetration",
+        "peg_table_max_penetration",
         "contact_count",
         "arm_tau_norm",
         "arm_tau_max_abs",

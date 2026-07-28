@@ -256,6 +256,7 @@ _STABILITY_INFO_KEYS = (
     "finger_peg_max_penetration",
     "hand_socket_max_penetration",
     "peg_socket_max_penetration",
+    "peg_table_max_penetration",
     "contact_count",
     "arm_tau_norm",
     "arm_tau_max_abs",
@@ -480,6 +481,29 @@ def test_tail_safe_profile_tightens_actions_and_reports_invalid_physics():
         assert info["safety_profile"] == "tail_safe"
         assert info["invalid_physics"] is True
         assert info["invalid_physics_reason"] == "peg_qacc"
+    finally:
+        env.close()
+
+
+def test_peg_table_penetration_is_reported_and_invalid_for_current_profile():
+    env = _regular_environment(
+        policy_mode=True,
+        render_mode="rgb_array",
+        seed=44,
+        safety_profile="current",
+    )
+    try:
+        env.reset(seed=44)
+        base = _base(env)
+        base._invalid_peg_table_penetration = -1.0
+        _, _, terminated, truncated, info = env.step(
+            np.zeros(env.action_space.shape, dtype=np.float32)
+        )
+        assert terminated is False
+        assert truncated is True
+        assert info["peg_table_max_penetration"] >= 0.0
+        assert info["invalid_physics"] is True
+        assert info["invalid_physics_reason"] == "peg_table_penetration"
     finally:
         env.close()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import time
 import uuid
@@ -22,6 +23,25 @@ from .contract import validate_action
 PROTOCOL_VERSION = "insertjoco.policy.msgpack.v1"
 POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v2"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+
+
+def _environment_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _observation_trace_summary(observation: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for key, value in observation.items():
+        if isinstance(value, dict):
+            summary[key] = {
+                child_key: list(np.asarray(child_value).shape)
+                for child_key, child_value in value.items()
+            }
+        elif isinstance(value, np.ndarray):
+            summary[key] = list(value.shape)
+        else:
+            summary[key] = type(value).__name__
+    return summary
 
 
 class _MetadataModel(BaseModel):
@@ -137,6 +157,7 @@ class WebSocketPolicyServer:
             raise ValueError("Policy server port must be in [1, 65535]")
         validate_policy_metadata(adapter.metadata)
         self._inference_lock: asyncio.Lock | None = None
+        self._trace_policy_io = _environment_flag("INSERTJOCO_TRACE_POLICY_IO")
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -160,6 +181,8 @@ class WebSocketPolicyServer:
             max_size=MAX_MESSAGE_BYTES,
         ) as server:
             logger.info("Policy server listening on {}:{}", self.host, self.port)
+            if self._trace_policy_io:
+                logger.info("Policy I/O tracing enabled")
             if stop_event is None:
                 await server.serve_forever()
             else:
@@ -191,12 +214,27 @@ class WebSocketPolicyServer:
                         observation = request.get("payload", {}).get("observation")
                         if not isinstance(observation, dict):
                             raise ValueError("infer requires payload.observation")
+                        if self._trace_policy_io:
+                            logger.info(
+                                "Policy I/O receive session={} request={} observation={}",
+                                active_session_id,
+                                request_id,
+                                _observation_trace_summary(observation),
+                            )
                         started = time.perf_counter()
                         assert self._inference_lock is not None
                         async with self._inference_lock:
                             prediction = await asyncio.to_thread(self.adapter.predict, observation)
                         data = self._prediction_data(prediction)
                         data["server_inference_ms"] = (time.perf_counter() - started) * 1000.0
+                        if self._trace_policy_io:
+                            logger.info(
+                                "Policy I/O send session={} request={} actions={} inference_ms={:.3f}",
+                                active_session_id,
+                                request_id,
+                                list(np.asarray(data["actions"]).shape),
+                                data["server_inference_ms"],
+                            )
                     else:
                         raise ValueError(f"Unsupported request type {message_type!r}")
                     response = {

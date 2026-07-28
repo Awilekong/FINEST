@@ -1,0 +1,17 @@
+policy:
+  checkpoint: outputs/act/circle_2mm_100ep_collision_v2/selected.ckpt
+  device: cuda:0
+  precision: fp32
+
+input:
+  state:
+    joint_pos: joint_pos
+    wrist_wrench: wrist_wrench_processed
+  images:
+    front: front
+    wrist: wrist
+
+server:
+  host: 127.0.0.1
+  port: 10102
+  metadata_output: null
