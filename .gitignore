@@ -32,6 +32,8 @@ __pycache__/
 /scripts/archive_rlscale1p5_old/
 /assets/generated/*
 !/assets/generated/.gitkeep
+/smoke/runs/
+/wandb/
 /data/*
 !/data/README.md
 MUJOCO_LOG.TXT
@@ -54,3 +56,7 @@ outputs_rand_dyn/
 repomix-output.xml
 repomix.config.json
 converted_datasets/
+AGENTS.md
+/envs/rl/mjlab/environment.yml
+/envs/tasks/catalog.py
+/debugs/

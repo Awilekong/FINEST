@@ -38,6 +38,8 @@ def resolve_expert_paths(checkpoint_value: str | Path) -> dict[str, Path]:
     params = checkpoint.parent / "params.yaml"
     match = _CHECKPOINT_RE.fullmatch(checkpoint.name)
     if match:
+        if not params.is_file():
+            params = checkpoint.parent.parent / "params.yaml"
         vecnormalize = checkpoint.with_name(
             f"model_vecnormalize_{match.group(1)}_steps.pkl"
         )

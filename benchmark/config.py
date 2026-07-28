@@ -89,8 +89,10 @@ class _BenchmarkConfig(_ConfigModel):
 class _ActionExecutionConfig(_ConfigModel):
     strategy: Literal[
         "sequential_non_overlapping",
+        "receding_horizon",
         "temporal_ensemble",
     ] = "sequential_non_overlapping"
+    execution_horizon: int = Field(default=1, gt=0)
     temporal_ensemble_decay: float = Field(default=0.25, ge=0.0)
     query_interval: int = Field(default=1, gt=0)
 

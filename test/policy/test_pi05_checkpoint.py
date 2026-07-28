@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from dataclasses import replace
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+torch = pytest.importorskip("torch")
+pytest.importorskip("openpi")
+
+from policy.pi05.checkpoint import CheckpointPolicy  # noqa: E402
+from policy.pi05.checkpoint import ManagedCheckpointIO  # noqa: E402
+from policy.pi05.checkpoint import _gather_rng_states  # noqa: E402
+from policy.pi05.checkpoint import latest_checkpoint_step  # noqa: E402
+from policy.pi05.config import Pi05TrainConfig  # noqa: E402
+from policy.pi05.config import load_train_config  # noqa: E402
+from policy.pi05.train import _checkpoint_directory  # noqa: E402
+from policy.pi05.train import _apply_overrides  # noqa: E402
+from policy.pi05.train import _disable_rank_local_overwrite  # noqa: E402
+from policy.pi05.train import _prepare_run_directory  # noqa: E402
+
+
+@dataclass(frozen=True)
+class _TestConfig:
+    checkpoint_dir: Path
+    save_interval: int = 1
+    num_train_steps: int = 4
+    keep_period: int | None = 3
+    wandb_enabled: bool = False
+
+
+def test_distributed_rng_states_are_gathered_on_a_cpu_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cpu_group = object()
+    gathered_call = {}
+    group_calls = {}
+
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+
+    def new_group(*, backend):
+        group_calls["backend"] = backend
+        return cpu_group
+
+    monkeypatch.setattr(torch.distributed, "new_group", new_group)
+    monkeypatch.setattr(
+        torch.distributed,
+        "get_world_size",
+        lambda group=None: 2,
+    )
+
+    def gather_object(local_state, gathered, *, dst, group) -> None:
+        gathered_call.update(dst=dst, group=group)
+        gathered[:] = [local_state, local_state]
+
+    monkeypatch.setattr(torch.distributed, "gather_object", gather_object)
+
+    def destroy_process_group(group) -> None:
+        group_calls["destroyed"] = group
+
+    monkeypatch.setattr(
+        torch.distributed,
+        "destroy_process_group",
+        destroy_process_group,
+    )
+
+    states = _gather_rng_states(is_main=True)
+
+    assert states is not None
+    assert len(states) == 2
+    assert gathered_call == {"dst": 0, "group": cpu_group}
+    assert group_calls == {"backend": "gloo", "destroyed": cpu_group}
+
+
+def test_managed_checkpoint_is_atomic_bounded_and_restorable(tmp_path) -> None:
+    model = torch.nn.Linear(3, 2)
+    optimizer = torch.optim.AdamW(model.parameters())
+    optimizer.zero_grad()
+    model(torch.ones(1, 3)).sum().backward()
+    optimizer.step()
+    expected = {
+        key: value.detach().clone() for key, value in model.state_dict().items()
+    }
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=2))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _TestConfig(checkpoint_dir=tmp_path)
+
+    for step in range(1, 5):
+        manager.save(model, optimizer, step, config, True, data_config)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["3", "4"]
+    (tmp_path / "5").mkdir()
+    assert latest_checkpoint_step(tmp_path) == 4
+
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.zero_()
+    restored_step = manager.load(model, optimizer, tmp_path, torch.device("cpu"))
+    assert restored_step == 4
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(value, expected[key])
+
+
+def test_managed_checkpoint_saves_exact_final_step(tmp_path) -> None:
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = replace(
+        _TestConfig(checkpoint_dir=tmp_path),
+        save_interval=100,
+    )
+
+    for step in range(1, config.num_train_steps + 1):
+        manager.save(model, optimizer, step, config, True, data_config)
+
+    assert latest_checkpoint_step(tmp_path) == config.num_train_steps
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["4"]
+
+
+def test_managed_checkpoint_restores_random_states(tmp_path) -> None:
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _TestConfig(checkpoint_dir=tmp_path)
+
+    torch.manual_seed(42)
+    np.random.seed(42)
+    manager.save(model, optimizer, 1, config, True, data_config)
+    expected_torch = torch.rand(4)
+    expected_numpy = np.random.rand(4)
+
+    torch.manual_seed(7)
+    np.random.seed(7)
+    manager.load(model, optimizer, tmp_path, torch.device("cpu"))
+
+    torch.testing.assert_close(torch.rand(4), expected_torch)
+    np.testing.assert_array_equal(np.random.rand(4), expected_numpy)
+
+
+def test_managed_checkpoint_can_disable_all_saves(tmp_path) -> None:
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1, enabled=False))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = replace(
+        _TestConfig(checkpoint_dir=tmp_path),
+        save_interval=1,
+    )
+
+    for step in range(1, config.num_train_steps + 1):
+        manager.save(model, optimizer, step, config, True, data_config)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pi05_cli_can_enable_wandb_and_disable_checkpoints() -> None:
+    config = load_train_config(ROOT / "policy/pi05/configs/train_smoke.yaml")
+    args = argparse.Namespace(
+        experiment_name="two_gpu_5step_wandb_no_ckpt_smoke",
+        base_checkpoint=None,
+        checkpoint_base_dir=None,
+        num_train_steps=5,
+        global_batch_size=128,
+        wandb=True,
+        no_wandb=False,
+        no_checkpoint=True,
+        resume=False,
+        overwrite=False,
+    )
+
+    overridden = _apply_overrides(config, args)
+
+    assert overridden.experiment.name == "two_gpu_5step_wandb_no_ckpt_smoke"
+    assert overridden.training.num_train_steps == 5
+    assert overridden.optimization.global_batch_size == 128
+    assert overridden.training.wandb_enabled is True
+    assert overridden.training.checkpoint_enabled is False
+
+
+def test_pi05_cli_can_disable_formal_config_wandb() -> None:
+    config = load_train_config(ROOT / "policy/pi05/configs/train_8gpu.yaml")
+    args = argparse.Namespace(
+        experiment_name=None,
+        base_checkpoint=None,
+        checkpoint_base_dir=None,
+        num_train_steps=1,
+        global_batch_size=16,
+        wandb=False,
+        no_wandb=True,
+        no_checkpoint=True,
+        resume=False,
+        overwrite=False,
+    )
+
+    overridden = _apply_overrides(config, args)
+
+    assert overridden.optimization.global_batch_size == 16
+    assert overridden.training.num_train_steps == 1
+    assert overridden.training.wandb_enabled is False
+    assert overridden.training.checkpoint_enabled is False
+
+
+def test_run_directory_overwrite_is_prepared_once_before_ddp(tmp_path) -> None:
+    payload = load_train_config(
+        ROOT / "policy/pi05/configs/train_smoke.yaml"
+    ).model_dump()
+    payload["training"]["checkpoint_base_dir"] = str(tmp_path)
+    config = Pi05TrainConfig.model_validate(payload)
+    checkpoint_dir = _checkpoint_directory(config)
+    checkpoint_dir.mkdir(parents=True)
+    stale = checkpoint_dir / "stale"
+    stale.write_text("old", encoding="utf-8")
+
+    assert _prepare_run_directory(config) == checkpoint_dir
+    assert checkpoint_dir.is_dir()
+    assert not stale.exists()
+
+    rank_config = _disable_rank_local_overwrite(config)
+    assert rank_config.training.overwrite is False
+    assert rank_config.training.resume is False

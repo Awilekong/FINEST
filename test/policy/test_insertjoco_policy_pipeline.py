@@ -190,7 +190,7 @@ class _FakeEnvironment:
         )
 
     def render(self):
-        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        frame = np.zeros((64, 64, 3), dtype=np.uint8)
         return [frame, frame.copy()]
 
     def step_imitation_action(self, action):

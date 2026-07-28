@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from loguru import logger
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -22,6 +22,7 @@ from .contract import validate_action
 PROTOCOL_VERSION = "insertjoco.policy.msgpack.v1"
 POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v2"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 class _MetadataModel(BaseModel):
@@ -48,7 +49,11 @@ class _PolicyCapabilities(_MetadataModel):
     session_reset: Literal["required"]
     action_execution_owner: Literal["evaluation"]
     supported_action_execution: list[
-        Literal["sequential_non_overlapping", "temporal_ensemble"]
+        Literal[
+            "sequential_non_overlapping",
+            "receding_horizon",
+            "temporal_ensemble",
+        ]
     ] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -159,7 +164,7 @@ class WebSocketPolicyServer:
             compression=None,
             max_size=MAX_MESSAGE_BYTES,
         ) as server:
-            logger.info("Policy server listening on {}:{}", self.host, self.port)
+            logger.info("Policy server listening on %s:%s", self.host, self.port)
             if stop_event is None:
                 await server.serve_forever()
             else:
@@ -206,7 +211,7 @@ class WebSocketPolicyServer:
                         "data": data,
                     }
                 except Exception as error:
-                    logger.exception("Policy request failed: {}", message_type)
+                    logger.exception("Policy request failed: %s", message_type)
                     response = {
                         "status": "error",
                         "request_id": request_id,
