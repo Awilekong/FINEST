@@ -28,13 +28,12 @@ from envs.rl.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
 )
-from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.eval import (
     _checkpoint_step,
     _load_training_params,
     _resolve_checkpoint,
 )
-
+from envs.rl.mjlab.inference import MjlabInferencePolicy
 
 _CAMERA_ALIASES = {
     "front": "front",
@@ -225,8 +224,8 @@ def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../task_config/regular_insert/mjlab/default",
-    config_name="eval",
+    config_path="../../task_config",
+    config_name="regular_insert/mjlab/default/eval",
 )
 def main(source: DictConfig) -> None:
     render_from_config(resolved_config(source, mode="eval"))

@@ -253,6 +253,25 @@ def test_gpu_eval_module_exposes_the_training_subprocess_cli() -> None:
     assert "--episodes" in result.stdout
 
 
+def test_gpu_video_module_resolves_the_shared_profile_from_cli() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "script.visualize.render_single_arm_insert_mjlab",
+            "--cfg",
+            "job",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "cameras:" in result.stdout
+    assert "run:" in result.stdout
+    assert "episodes: 1024" in result.stdout
+
+
 def test_gpu_eval_runner_uses_the_runnable_module_cli(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
