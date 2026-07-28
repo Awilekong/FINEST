@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,11 @@ from torch import nn
 
 from sim2real.action import ActionLimits, ActionPostprocessor
 from sim2real.config import load_deployment_config
+from sim2real.contact import (
+    ContactMode,
+    ContactRecoveryConfig,
+    ContactRecoverySupervisor,
+)
 from sim2real.contract import INSERTION_DEPLOYMENT_CONTRACT
 from sim2real.observation import ObservationBuilder
 from sim2real.policy_artifact import load_policy_artifact, save_policy_artifact
@@ -23,6 +29,13 @@ from sim2real.transforms import (
 from sim2real.wrench import WrenchProcessor, WrenchProcessorConfig
 from sim2real.xarm import XArmClient, XArmError
 from script.sim2real.home_xarm import execute_home, home_preflight
+from script.sim2real.replay_contact_recovery import replay
+from script.sim2real.run_xarm_policy import _warmup_policy
+from script.sim2real.teach_xarm import (
+    enter_teach_mode,
+    exit_teach_mode,
+    teach_preflight,
+)
 
 
 def test_deployment_contract_has_exact_actor_layout() -> None:
@@ -68,6 +81,18 @@ def test_observation_builder_matches_25d_order_and_velocity() -> None:
     np.testing.assert_allclose(first.observation[7:13], 0.0)
     np.testing.assert_allclose(first.observation[13:19], np.arange(6))
     np.testing.assert_allclose(first.observation[19:25], np.arange(6) / 10.0)
+
+    noisy = ObservationBuilder(
+        socket_position_base_m=[0.5, 0.0, 0.2],
+        policy_from_api_pose=[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+    ).build(
+        api_pose_base=first_pose,
+        timestamp_s=10.0,
+        processed_wrench=np.zeros(6),
+        previous_applied_action=np.zeros(6),
+        socket_position_noise_m=[0.004, -0.002, 0.001],
+    )
+    np.testing.assert_allclose(noisy.observation[:3], [0.006, -0.008, 0.039])
 
     second_pose = first_pose.copy()
     second_pose[0] += 0.001
@@ -127,7 +152,9 @@ def test_action_postprocessor_preserves_ema_and_reports_real_limit() -> None:
     sample = processor.process(np.ones(6), pose)
     np.testing.assert_allclose(sample.previous_applied_action, 0.0)
     np.testing.assert_allclose(sample.filtered_action, 0.07)
-    np.testing.assert_allclose(sample.target_pose_base[:3] - pose[:3], [0.0005, 0.0005, 0.00035])
+    np.testing.assert_allclose(
+        sample.target_pose_base[:3] - pose[:3], [0.0005, 0.0005, 0.00035]
+    )
     np.testing.assert_allclose(sample.effective_action[:3], [0.05, 0.05, 0.05])
     assert sample.translation_was_limited
     assert not sample.yaw_was_limited
@@ -135,11 +162,81 @@ def test_action_postprocessor_preserves_ema_and_reports_real_limit() -> None:
 
 def test_action_postprocessor_rejects_non_downward_start() -> None:
     processor = ActionPostprocessor()
-    tilted = np.concatenate(
-        ([0.5, 0.0, 0.25], euler_xyz_to_quat_wxyz(np.pi, 0.1, 0.0))
-    )
+    tilted = np.concatenate(([0.5, 0.0, 0.25], euler_xyz_to_quat_wxyz(np.pi, 0.1, 0.0)))
     with pytest.raises(RuntimeError, match="not aligned"):
         processor.reset(tilted)
+
+
+def test_contact_recovery_blocks_only_inward_axis_and_unloads() -> None:
+    supervisor = ContactRecoverySupervisor(
+        ContactRecoveryConfig(
+            enabled=True,
+            verified=True,
+            contact_force_enter_n=12.0,
+            unload_until_force_n=8.0,
+            contact_force_release_n=4.0,
+            unload_step_m=0.0001,
+            lateral_force_stop_n=12.0,
+        )
+    )
+    decision = supervisor.step(
+        [0.0002, -0.00015, -0.00035],
+        [0.2, -0.3, -12.5, 0.0, 0.0, 0.0],
+    )
+    assert decision.mode is ContactMode.RECOVERY
+    assert decision.entered_recovery
+    assert decision.inward_motion_blocked
+    assert decision.unloading
+    np.testing.assert_allclose(
+        decision.translation_m,
+        [0.0002, -0.00015, 0.0001],
+    )
+
+
+def test_contact_recovery_uses_hysteresis_before_resuming_insertion() -> None:
+    supervisor = ContactRecoverySupervisor(
+        ContactRecoveryConfig(
+            enabled=True,
+            verified=True,
+            contact_force_enter_n=10.0,
+            unload_until_force_n=6.0,
+            contact_force_release_n=3.0,
+            enter_confirm_steps=1,
+            release_confirm_steps=2,
+            minimum_recovery_steps=3,
+            maximum_recovery_steps=10,
+            lateral_force_stop_n=8.0,
+        )
+    )
+    entered = supervisor.step([0.0, 0.0, -0.0002], [0, 0, -11, 0, 0, 0])
+    assert entered.mode is ContactMode.RECOVERY
+    still_recovering = supervisor.step(
+        [0.0001, 0.0, -0.0002],
+        [0, 0, -2, 0, 0, 0],
+    )
+    assert not still_recovering.exited_recovery
+    exited = supervisor.step(
+        [0.0001, 0.0, -0.0002],
+        [0, 0, -2, 0, 0, 0],
+    )
+    assert exited.exited_recovery
+    assert supervisor.mode is ContactMode.FREE
+
+
+def test_contact_recovery_still_hard_stops_large_lateral_force() -> None:
+    supervisor = ContactRecoverySupervisor(
+        ContactRecoveryConfig(
+            enabled=True,
+            verified=True,
+            lateral_force_stop_n=5.0,
+        )
+    )
+    decision = supervisor.step(
+        [0.0001, 0.0, -0.0002],
+        [6.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    )
+    assert decision.emergency_reason is not None
+    assert "lateral force" in decision.emergency_reason
 
 
 class _StatefulPolicy(nn.Module):
@@ -156,7 +253,9 @@ class _StatefulPolicy(nn.Module):
         self.state.zero_()
 
 
-def test_policy_artifact_round_trip_preserves_metadata_and_reset(tmp_path: Path) -> None:
+def test_policy_artifact_round_trip_preserves_metadata_and_reset(
+    tmp_path: Path,
+) -> None:
     artifact = tmp_path / "policy.ts"
     scripted = torch.jit.script(_StatefulPolicy())
     save_policy_artifact(scripted, artifact, {"contract_id": "test", "value": 7})
@@ -168,14 +267,43 @@ def test_policy_artifact_round_trip_preserves_metadata_and_reset(tmp_path: Path)
     assert loaded(torch.zeros(1)).item() == 1.0
 
 
-def test_lab_config_is_readable_but_not_motion_ready() -> None:
-    config = load_deployment_config(
-        Path("sim2real/configs/xarm7_lab_model120.yaml")
-    )
+def test_policy_warmup_does_not_advance_recurrent_state() -> None:
+    scripted = torch.jit.script(_StatefulPolicy())
+    _warmup_policy(scripted, torch)
+    output = scripted(torch.zeros(25))
+    np.testing.assert_allclose(output.numpy(), np.ones(25))
+
+
+def test_lab_config_contains_commissioned_motion_profile() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     assert config.robot.expected_serial == "XS130505P66E05"
     assert config.torch_num_threads == 4
     assert config.wrench.ema_alpha == 0.25
-    assert len(config.motion_readiness_errors()) == 3
+    assert config.observation_noise.seed == 0
+    assert config.observation_noise.socket_position_step_std_m == (
+        0.004,
+        0.004,
+        0.004,
+    )
+    assert config.safety.max_translation_step_m == (0.00035, 0.00025, 0.0005)
+    assert config.contact_recovery.enabled
+    assert not config.contact_recovery.verified
+    assert config.contact_recovery.contact_force_enter_n == 12.0
+    np.testing.assert_allclose(
+        config.calibration.socket_position_base_m,
+        [0.507764152, 0.010041032, 0.025741294],
+    )
+    assert config.motion_readiness_errors() == [
+        "directional contact-recovery thresholds are not physically verified"
+    ]
+
+
+def _motion_ready_config():
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    return replace(
+        config,
+        contact_recovery=replace(config.contact_recovery, verified=True),
+    )
 
 
 class _FakeArm:
@@ -193,6 +321,9 @@ class _FakeArm:
     def get_robot_sn(self):
         return 0, "XS130505P66E05"
 
+    def get_state(self):
+        return 0, self.state
+
     def get_position(self, **_kwargs):
         return 0, [500.0, 0.0, 250.0, np.pi, 0.0, 0.0]
 
@@ -209,7 +340,7 @@ class _FakeArm:
         self.mutations.append("motion_enable")
         return 0
 
-    def set_mode(self, mode):
+    def set_mode(self, mode, **_kwargs):
         self.mutations.append("set_mode")
         self.mode = mode
         return 0
@@ -230,24 +361,63 @@ class _FakeArm:
         self.connected = False
 
 
-def test_xarm_client_read_is_non_mutating_and_unverified_motion_is_blocked() -> None:
-    config = load_deployment_config(
-        Path("sim2real/configs/xarm7_lab_model120.yaml")
-    )
+class _SleepingServoFakeArm(_FakeArm):
+    def set_state(self, state):
+        result = super().set_state(state)
+        if state == 0:
+            self.state = 2
+        return result
+
+
+def test_xarm_client_read_is_non_mutating_until_explicit_motion_prepare() -> None:
+    config = _motion_ready_config()
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
     state = client.read_state()
     assert state.gripper_position_mm == 15
     assert arm.mutations == []
+    client.prepare_motion()
+    assert client.motion_prepared
+    assert arm.mutations == ["motion_enable", "set_mode", "set_state"]
+
+
+def test_motion_prepare_accepts_mode_one_sleeping_idle_state() -> None:
+    config = _motion_ready_config()
+    arm = _SleepingServoFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    assert client.motion_prepared
+    assert arm.mode == 1
+    assert arm.state == 2
+
+
+def test_motion_prepare_blocks_uncommissioned_contact_recovery() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    with pytest.raises(XArmError, match="contact-recovery thresholds"):
+        client.prepare_motion()
+    assert arm.mutations == []
+
+
+def test_xarm_client_still_blocks_an_unverified_profile() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    unverified = replace(
+        config,
+        calibration=replace(
+            config.calibration,
+            policy_from_api_verified=False,
+        ),
+    )
+    arm = _FakeArm()
+    client = XArmClient(unverified, api_factory=lambda *_args, **_kwargs: arm)
     with pytest.raises(XArmError, match="not physically verified"):
         client.prepare_motion()
     assert arm.mutations == []
 
 
 def test_home_preflight_is_read_only_and_marks_factory_home_disabled() -> None:
-    config = load_deployment_config(
-        Path("sim2real/configs/xarm7_lab_model120.yaml")
-    )
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
     report = home_preflight(client)
@@ -259,14 +429,46 @@ def test_home_preflight_is_read_only_and_marks_factory_home_disabled() -> None:
 
 
 def test_factory_home_execution_is_disabled_without_robot_mutation() -> None:
-    config = load_deployment_config(
-        Path("sim2real/configs/xarm7_lab_model120.yaml")
-    )
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
     with pytest.raises(XArmError, match="contacted the table"):
         execute_home(client, home_preflight(client))
     assert arm.mutations == []
+
+
+def test_teach_mode_requires_read_only_preflight_then_explicit_entry() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = teach_preflight(client)
+    assert report["valid"]
+    assert arm.mutations == []
+    enter_teach_mode(client, report)
+    assert arm.mode == 2
+    assert arm.state == 0
+    assert arm.mutations == ["motion_enable", "set_mode", "set_state"]
+
+
+def test_teach_preflight_accepts_lab_state_five_when_other_gates_are_clean() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    arm.state = 5
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = teach_preflight(client)
+    assert report["valid"]
+    assert report["controller_state"] == 5
+    assert arm.mutations == []
+
+
+def test_exit_teach_mode_stops_then_returns_to_position_mode() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    exit_teach_mode(client)
+    assert arm.state == 4
+    assert arm.mode == 0
+    assert arm.mutations == ["set_state", "set_mode"]
 
 
 def test_execute_cli_contains_three_independent_arming_requirements() -> None:
@@ -275,3 +477,31 @@ def test_execute_cli_contains_three_independent_arming_requirements() -> None:
     assert "--config-sha256" in source
     assert "INSERTJOCO_CONTACT" in source
     assert json.loads(json.dumps({"ok": True})) == {"ok": True}
+
+
+def test_contact_recovery_replay_uses_existing_deployment_log_shape(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "episode.jsonl"
+    row = {
+        "step": 8,
+        "elapsed_s": 0.16,
+        "api_pose_base": [0.5, 0.0, 0.1, 0.0, 1.0, 0.0, 0.0],
+        "processed_wrench": [0.0, 0.0, -13.0, 0.0, 0.0, 0.0],
+        "target_fingertip_pose_base": [
+            0.5002,
+            -0.0001,
+            0.0997,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+        ],
+    }
+    source.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    rows = replay("sim2real/configs/xarm7_lab_model120.yaml", source)
+    assert len(rows) == 1
+    decision = rows[0]["contact_recovery"]
+    assert decision["entered_recovery"]
+    assert decision["inward_motion_blocked"]
+    assert decision["translation_m"][2] > 0.0

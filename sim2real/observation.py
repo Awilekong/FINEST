@@ -47,11 +47,15 @@ class ObservationBuilder:
         timestamp_s: float,
         processed_wrench,
         previous_applied_action,
+        socket_position_noise_m=(0.0, 0.0, 0.0),
     ) -> ObservationSample:
         api_pose = finite_vector(api_pose_base, 7, "api_pose_base")
         wrench = finite_vector(processed_wrench, 6, "processed_wrench")
         previous_action = finite_vector(
             previous_applied_action, 6, "previous_applied_action"
+        )
+        socket_noise = finite_vector(
+            socket_position_noise_m, 3, "socket_position_noise_m"
         )
         if not np.isfinite(timestamp_s):
             raise ValueError("timestamp_s must be finite")
@@ -64,14 +68,14 @@ class ObservationBuilder:
             if not 0.005 <= dt <= 0.100:
                 raise RuntimeError(f"robot observation interval is invalid: {dt:.6f}s")
             linear_velocity = (fingertip[:3] - self.previous_pose[:3]) / dt
-            angular_velocity = quat_delta_rotvec_wxyz(
-                fingertip[3:], self.previous_pose[3:]
-            ) / dt
+            angular_velocity = (
+                quat_delta_rotvec_wxyz(fingertip[3:], self.previous_pose[3:]) / dt
+            )
         self.previous_pose = fingertip.copy()
         self.previous_timestamp_s = float(timestamp_s)
         observation = np.concatenate(
             (
-                fingertip[:3] - self.socket_position,
+                fingertip[:3] - self.socket_position - socket_noise,
                 fingertip[3:],
                 linear_velocity,
                 angular_velocity,
@@ -81,7 +85,9 @@ class ObservationBuilder:
         ).astype(np.float32)
         expected = INSERTION_DEPLOYMENT_CONTRACT.observation_dim
         if observation.shape != (expected,) or not np.all(np.isfinite(observation)):
-            raise RuntimeError(f"actor observation must be finite with shape ({expected},)")
+            raise RuntimeError(
+                f"actor observation must be finite with shape ({expected},)"
+            )
         return ObservationSample(
             observation=observation,
             fingertip_pose_base=fingertip,

@@ -19,7 +19,46 @@ ELU MLP. The TorchScript artifact includes observation normalization from the
 checkpoint. The policy runs at 50 Hz. Raw actions are clipped to `[-1, 1]`,
 filtered with alpha `0.07`, and mapped to XYZ/yaw using
 `[10, 10, 7] mm` and `0.035 rad`. The real runtime additionally limits every
-command to `[0.5, 0.5, 0.35] mm` and `0.0035 rad`.
+command to `[0.35, 0.25, 0.5] mm` and `0.0035 rad`. These values were
+commissioned against a successful model-120 MJLab trace: actual 20 ms motion
+was about 0.35/0.23 mm p95 for X/Y and 0.50 mm mean for Z. They match realized
+simulated closed-loop motion rather than the 10/10/7 mm controller targets.
+
+## Directional contact recovery
+
+The real deployment no longer treats every contact-force limit as an immediate
+episode stop. `sim2real.contact.ContactRecoverySupervisor` implements a
+unilateral insertion-axis constraint:
+
+- below the contact threshold, the actor controls XYZ/yaw normally;
+- once compressive insertion-axis force crosses the soft threshold, further
+  inward translation is removed while tangential XY/yaw commands remain;
+- while force remains above the unload target, the supervisor commands a
+  bounded outward step instead of merely holding the loaded position;
+- hysteresis, minimum recovery time, and a maximum recovery duration prevent
+  threshold chatter and unbounded sliding;
+- processed total force/torque, raw force/torque, and lateral force retain
+  independent emergency-stop paths.
+
+The actor still observes its filtered policy action rather than the guarded
+physical displacement. This matches the simulator contract, where a requested
+inward target can remain active while contact prevents the realized inward
+motion. The guarded target and complete recovery decision are logged on every
+step for later comparison.
+
+The checked-in thresholds are replay-only provisional values. The profile has
+`contact_recovery.verified: false`, so execute mode fails closed until the
+complete G2/F-T/peg tool chain has been recommissioned. Shadow inference and
+offline replay remain available.
+
+Offline replay never connects to the robot:
+
+```bash
+python -m script.sim2real.replay_contact_recovery \
+  --config sim2real/configs/xarm7_lab_model120.yaml \
+  --input logs/sim2real/execute_contact.jsonl \
+  --output logs/sim2real/execute_contact_replayed.jsonl
+```
 
 ## Artifact provenance
 
@@ -84,16 +123,47 @@ the current scene and clearance before every reuse.
 
 ## Commissioning gates
 
-The checked-in laboratory profile is intentionally not motion-ready until
-these three facts are physically recorded:
+The laboratory profile was commissioned on 2026-07-28:
 
-- `policy_from_api`: transform from the configured xArm API/TCP frame to the
-  simulated `panda_fingertip_centered` policy frame. The configured 237 mm TCP
-  offset must not be added a second time.
-- `socket.position_base_m`: centre of the selected circular socket at its entry
-  plane, not the socket body origin or bottom.
-- six-axis wrench frame/sign mapping from the compensated xArm reading into the
-  simulated wrist-site frame.
+- The configured xArm API/TCP is the physical gripper-end pinch point and is
+  used as the simulated `panda_fingertip_centered` frame. The controller's
+  configured 237 mm offset is already included and is not added again.
+- The white peg was manually taught with its tip flush to the selected black
+  circular socket. Taught TCP was `[510.334, 9.861, 85.681] mm`, with RPY
+  `[-179.800, 2.678, 0.259] deg` and no contact load.
+- The peg protrusion was measured with a ruler as 50--60 mm. Using the 55 mm
+  midpoint gives physical entry `[507.764, 10.041, 30.741] mm`; the uncertainty
+  contributes only about +/-0.24 mm laterally at the taught tilt.
+- The checked-in socket position `[507.764, 10.041, 25.741] mm` is the policy
+  observation proxy, not the literal top surface. Its 5 mm axial compensation
+  preserves the trained 60 mm pinch-to-tip relationship. At the commissioned
+  initial TCP `[507.764, 10.041, 106.741] mm`, the actor sees 81 mm while the
+  real peg tip is about 21 mm above the physical entry.
+- The six-direction paired xArm F/T sign calibration from the same physical
+  tool chain and down-facing pose is reused. The MuJoCo attachment/pinch axes
+  and configured xArm TCP axes use the identity mapping. Runtime per-episode
+  tare remains enabled.
+
+This sign check is not a force-control-grade system calibration. Before
+verifying directional thresholds or enabling the controller's native
+admittance/force-control applications, commission all of the following:
+
+- controller-side load and centre-of-mass compensation for the complete
+  F/T/G2/peg tool chain;
+- controller zero/offset health after the previous sensor overload;
+- signed insertion-axis force and force magnitude against a known reference;
+- sensor/TCP/policy wrench-frame rotation and, if their origins differ, the
+  torque shift caused by the sensor-to-TCP lever arm;
+- no-contact per-episode tare at the fixed downward start pose.
+
+The installed xArm SDK exposes native admittance and force-position control,
+but the policy runner deliberately does not enable either while the robot is
+offline. The vendor examples use controller mode 0 and controller-side F/T
+configuration, whereas the current policy path streams Cartesian servo targets
+in mode 1. Their command-mode interaction must be verified on the real
+controller before a native force-control path is added. Software tare affects
+the actor observation only and cannot calibrate the controller's internal
+force loop.
 
 The initial fingertip down-axis must also be within 0.035 rad (2.0 degrees) of
 base `-Z`. The first laboratory shadow attempt correctly stopped before policy
@@ -104,6 +174,20 @@ The trained default physical geometry is the legacy round asset scaled by 1.5:
 an 11.9 mm diameter insertion shaft, a policy grasp centre 60 mm above its
 insertion tip, and a socket-entry observation frame. The physical peg and the
 chosen circular hole must match that geometry before contact trials.
+
+During manual teaching the user briefly overloaded the F/T sensor, producing
+controller error 53. The controller disabled F/T sampling and held the last
+sample. Sampling was explicitly re-enabled without changing zero or load
+parameters; the recovered no-contact baseline was about 3.5 N and 0.055 Nm.
+The overload pose was discarded. The final flush pose above is a later clean
+sample with about 3.35 N and 0.052 Nm.
+
+`script.sim2real.teach_xarm` provides a serial-checked joint-teaching session,
+continuous health logging, signal-aware shutdown, and return to state 4/mode 0.
+On this controller, state 5 is an observed stopped/not-ready state after manual
+stop or teaching exit; it is accepted only when error/warning, command queue,
+and moving checks are all clean, after which the normal enable/mode-2/state-0
+sequence must still succeed.
 
 ## Cameras
 

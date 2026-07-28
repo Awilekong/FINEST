@@ -14,6 +14,7 @@ import numpy as np
 
 from sim2real.action import ActionLimits, ActionPostprocessor
 from sim2real.config import DeploymentConfig, load_deployment_config
+from sim2real.contact import ContactDecision, ContactRecoverySupervisor
 from sim2real.contract import INSERTION_DEPLOYMENT_CONTRACT
 from sim2real.observation import ObservationBuilder
 from sim2real.transforms import compose_pose_wxyz
@@ -67,6 +68,42 @@ def _verify_artifact(config: DeploymentConfig) -> None:
         )
 
 
+def _policy_action(module: Any, observation: np.ndarray, torch_module: Any):
+    if torch_module is None:
+        return module(observation)
+    with torch_module.inference_mode():
+        return (
+            module(torch_module.from_numpy(observation).unsqueeze(0))
+            .squeeze(0)
+            .cpu()
+            .numpy()
+        )
+
+
+def _warmup_policy(module: Any, torch_module: Any) -> None:
+    """Pay one-time runtime costs without advancing recurrent policy state."""
+    module.reset()
+    dummy = np.zeros((INSERTION_DEPLOYMENT_CONTRACT.observation_dim,), dtype=np.float32)
+    _policy_action(module, dummy, torch_module)
+    module.reset()
+
+
+def _contact_dict(decision: ContactDecision) -> dict[str, Any]:
+    return {
+        "mode": decision.mode.value,
+        "compressive_force_n": decision.compressive_force_n,
+        "signed_axial_force_n": decision.signed_axial_force_n,
+        "lateral_force_norm_n": decision.lateral_force_norm_n,
+        "requested_inward_step_m": decision.requested_inward_step_m,
+        "inward_motion_blocked": decision.inward_motion_blocked,
+        "unloading": decision.unloading,
+        "entered_recovery": decision.entered_recovery,
+        "exited_recovery": decision.exited_recovery,
+        "recovery_step": decision.recovery_step,
+        "emergency_reason": decision.emergency_reason,
+    }
+
+
 def _read_only(
     client: XArmClient,
     *,
@@ -113,6 +150,7 @@ def _run_policy(
         raise ValueError("policy artifact contract does not match the runtime")
     if float(metadata.get("control_rate_hz", -1.0)) != 50.0:
         raise ValueError("policy artifact control rate does not match the runtime")
+    _warmup_policy(module, torch)
     identity_errors = client.identity_errors()
     if identity_errors:
         raise XArmError("robot identity check failed: " + "; ".join(identity_errors))
@@ -135,6 +173,12 @@ def _run_policy(
             max_yaw_step_rad=config.safety.max_yaw_step_rad,
             max_initial_down_tilt_rad=config.safety.max_initial_down_tilt_rad,
         )
+    )
+    contact_supervisor = ContactRecoverySupervisor(config.contact_recovery)
+    observation_rng = np.random.default_rng(config.observation_noise.seed)
+    socket_noise_std = np.asarray(
+        config.observation_noise.socket_position_step_std_m,
+        dtype=np.float64,
     )
     initial_state = client.read_state(read_gripper=False)
     initial_fingertip = compose_pose_wxyz(
@@ -163,28 +207,35 @@ def _run_policy(
                 raise XArmError(
                     f"processed torque stop threshold exceeded: {torque_norm:.3f} Nm"
                 )
+            socket_noise = observation_rng.normal(0.0, socket_noise_std)
             observation = builder.build(
                 api_pose_base=state.api_pose_base,
                 timestamp_s=state.timestamp_s,
                 processed_wrench=wrench_sample.processed,
                 previous_applied_action=postprocessor.previous_applied_action,
+                socket_position_noise_m=socket_noise,
             )
-            if torch is None:
-                raw_action = module(observation.observation)
-            else:
-                with torch.inference_mode():
-                    raw_action = (
-                        module(torch.from_numpy(observation.observation).unsqueeze(0))
-                        .squeeze(0)
-                        .cpu()
-                        .numpy()
-                    )
-            action = postprocessor.process(
-                raw_action, observation.fingertip_pose_base
+            raw_action = _policy_action(module, observation.observation, torch)
+            action = postprocessor.process(raw_action, observation.fingertip_pose_base)
+            desired_translation = (
+                action.target_pose_base[:3] - observation.fingertip_pose_base[:3]
             )
-            relative_target = (
-                action.target_pose_base[:3]
-                - np.asarray(config.calibration.socket_position_base_m)
+            contact = contact_supervisor.step(
+                desired_translation,
+                wrench_sample.processed,
+            )
+            if contact.emergency_reason is not None:
+                raise XArmError(contact.emergency_reason)
+            guarded_target = action.target_pose_base.copy()
+            guarded_target[:3] = (
+                observation.fingertip_pose_base[:3] + contact.translation_m
+            )
+            guarded_effective_action = action.effective_action.copy()
+            guarded_effective_action[:3] = contact.translation_m / np.asarray(
+                INSERTION_DEPLOYMENT_CONTRACT.position_step_m
+            )
+            relative_target = guarded_target[:3] - np.asarray(
+                config.calibration.socket_position_base_m
             )
             policy_bound = np.asarray(
                 INSERTION_DEPLOYMENT_CONTRACT.policy_workspace_half_extent_m
@@ -195,7 +246,7 @@ def _run_policy(
                 )
             if mode == "execute":
                 client.command_fingertip_pose(
-                    action.target_pose_base,
+                    guarded_target,
                     current_api_pose=state.api_pose_base,
                 )
             row = {
@@ -205,12 +256,16 @@ def _run_policy(
                 **_state_dict(state),
                 "observation": observation.observation.tolist(),
                 "processed_wrench": wrench_sample.processed.tolist(),
+                "socket_position_noise_m": socket_noise.tolist(),
                 "raw_action": action.raw_action.tolist(),
                 "filtered_action": action.filtered_action.tolist(),
                 "effective_action": action.effective_action.tolist(),
-                "target_fingertip_pose_base": action.target_pose_base.tolist(),
+                "guarded_effective_action": guarded_effective_action.tolist(),
+                "policy_target_fingertip_pose_base": action.target_pose_base.tolist(),
+                "target_fingertip_pose_base": guarded_target.tolist(),
                 "translation_was_limited": action.translation_was_limited,
                 "yaw_was_limited": action.yaw_was_limited,
+                "contact_recovery": _contact_dict(contact),
             }
             _append_jsonl(output, row)
             if step % 25 == 0:
@@ -226,6 +281,10 @@ def _run_policy(
                             ),
                             "raw_action": action.raw_action.tolist(),
                             "effective_action": action.effective_action.tolist(),
+                            "guarded_effective_action": (
+                                guarded_effective_action.tolist()
+                            ),
+                            "contact_recovery": _contact_dict(contact),
                         },
                         sort_keys=True,
                     )
@@ -268,16 +327,11 @@ def main() -> None:
             raise ValueError("execute mode requires --enable-motion")
         if args.acknowledge_policy_contact != "INSERTJOCO_CONTACT":
             raise ValueError(
-                "execute mode requires "
-                "--acknowledge-policy-contact INSERTJOCO_CONTACT"
+                "execute mode requires --acknowledge-policy-contact INSERTJOCO_CONTACT"
             )
         if args.config_sha256 != config.sha256:
-            raise ValueError(
-                f"execute mode requires --config-sha256 {config.sha256}"
-            )
-    output = (
-        None if args.output is None else Path(args.output).expanduser().resolve()
-    )
+            raise ValueError(f"execute mode requires --config-sha256 {config.sha256}")
+    output = None if args.output is None else Path(args.output).expanduser().resolve()
     client = XArmClient(config)
     try:
         if mode == "read_only":

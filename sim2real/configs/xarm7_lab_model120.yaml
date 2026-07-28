@@ -16,18 +16,33 @@ robot:
 
 calibration:
   # A is the xArm configured API/TCP frame (already including the 237 mm TCP
-  # offset). T is the simulated panda_fingertip_centered policy frame.
+  # offset). The user confirmed that A is the gripper-end/pinch point used by
+  # the policy, and the down-facing axes were commissioned on 2026-07-28.
   policy_from_api:
     position_m: [0.0, 0.0, 0.0]
     quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
-    verified: false
+    verified: true
   socket:
-    position_base_m: [0.5, 0.0, 0.2]
-    verified: false
+    # Policy-observation socket proxy derived from the manually taught
+    # peg-tip-at-entry pose. The physical peg was ruler-estimated at 50-60 mm;
+    # this proxy preserves the trained 60 mm pinch-to-tip geometry, so it is
+    # about 5 mm below the estimated physical entry plane for the 55 mm
+    # midpoint. The resulting initial pinch-to-proxy distance is 81 mm while
+    # the real peg tip is about 21 mm above the entry.
+    position_base_m: [0.507764152, 0.010041032, 0.025741294]
+    verified: true
+
+# Exact actor-side observation noise used by model_120 training. Fingertip,
+# orientation, velocity, previous-action, and wrench observation noise were
+# disabled; only the observed socket position used 4 mm step noise per axis.
+observation_noise:
+  socket_position_step_std_m: [0.004, 0.004, 0.004]
+  seed: 0
 
 wrench:
-  # The HOME sign checks are informative but not yet a complete frame
-  # calibration, so execution remains fail-closed.
+  # Reuses the six-direction paired sign calibration performed with this same
+  # xArm/G2/F-T tool chain in the down-facing pose. MuJoCo attachment, pinch,
+  # and configured API/TCP axes are aligned for this deployment.
   rotation_sensor_to_policy:
     - [1.0, 0.0, 0.0]
     - [0.0, 1.0, 0.0]
@@ -39,12 +54,36 @@ wrench:
   tare_samples: 100
   hard_force_norm_n: 35.0
   hard_torque_norm_nm: 4.0
-  frame_verified: false
+  frame_verified: true
+
+contact_recovery:
+  # Offline-designed unilateral contact supervisor. It is intentionally not
+  # motion-ready until the axial force magnitude, release hysteresis, and
+  # unload direction are recommissioned with the complete G2/peg tool chain.
+  enabled: true
+  verified: false
+  insertion_direction_policy: [0.0, 0.0, -1.0]
+  # Provisional values for replay only. The 12 N entry point intervenes before
+  # the existing 20 N processed-force emergency stop observed in the failed
+  # contact run. Online commissioning must confirm every value.
+  contact_force_enter_n: 12.0
+  unload_until_force_n: 8.0
+  contact_force_release_n: 4.0
+  unload_step_m: 0.0001
+  enter_confirm_steps: 1
+  release_confirm_steps: 5
+  minimum_recovery_steps: 15
+  maximum_recovery_steps: 100
+  lateral_force_stop_n: 12.0
 
 safety:
   workspace_lower_m: [0.10, -0.40, 0.00]
   workspace_upper_m: [0.70, 0.40, 0.80]
-  max_translation_step_m: [0.0005, 0.0005, 0.00035]
+  # A successful model_120 MJLab rollout measured about 0.35/0.23 mm p95
+  # actual X/Y motion and 0.50 mm mean Z motion per 20 ms step. These caps
+  # match that realized closed-loop motion rather than the much larger
+  # 10/10/7 mm controller target increments.
+  max_translation_step_m: [0.00035, 0.00025, 0.0005]
   max_yaw_step_rad: 0.0035
   max_initial_down_tilt_rad: 0.035
   command_speed_mm_s: 20.0

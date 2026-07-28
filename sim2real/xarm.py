@@ -63,7 +63,9 @@ class XArmClient:
             try:
                 from xarm.wrapper import XArmAPI
             except ImportError as exc:
-                raise RuntimeError("xarm-python-sdk is required on the lab computer") from exc
+                raise RuntimeError(
+                    "xarm-python-sdk is required on the lab computer"
+                ) from exc
             api_factory = XArmAPI
         self.config = config
         self.arm = api_factory(
@@ -117,9 +119,7 @@ class XArmClient:
         gripper = None
         if read_gripper:
             gripper = float(
-                _payload(
-                    self.arm.get_gripper_g2_position(), "get_gripper_g2_position"
-                )
+                _payload(self.arm.get_gripper_g2_position(), "get_gripper_g2_position")
             )
         pose = np.concatenate(
             (
@@ -156,7 +156,7 @@ class XArmClient:
         _status(self.arm.set_mode(1), "set_mode(1)")
         _status(self.arm.set_state(0), "set_state(0)")
         time.sleep(0.10)
-        if int(self.arm.mode) != 1 or int(self.arm.state) not in (0, 1):
+        if int(self.arm.mode) != 1 or int(self.arm.state) not in (0, 1, 2):
             self.stop()
             raise XArmError(
                 "Cartesian servo startup was not confirmed: "
@@ -179,10 +179,14 @@ class XArmClient:
         lower = np.asarray(self.config.safety.workspace_lower_m)
         upper = np.asarray(self.config.safety.workspace_upper_m)
         if np.any(target_api[:3] < lower) or np.any(target_api[:3] > upper):
-            raise XArmError("target API/TCP position is outside the deployment workspace")
+            raise XArmError(
+                "target API/TCP position is outside the deployment workspace"
+            )
         current = finite_vector(current_api_pose, 7, "current_api_pose")
         step = np.abs(target_api[:3] - current[:3])
-        if np.any(step > np.asarray(self.config.safety.max_translation_step_m) + 1.0e-6):
+        if np.any(
+            step > np.asarray(self.config.safety.max_translation_step_m) + 1.0e-6
+        ):
             raise XArmError("target translation exceeds the per-command hardware limit")
         rpy = quat_wxyz_to_euler_xyz(target_api[3:])
         sdk_target = np.concatenate((target_api[:3] * 1.0e3, rpy))
