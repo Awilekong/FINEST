@@ -12,12 +12,11 @@ ViTacFormer 代码作为第三方依赖保留，本目录负责数据转换、�
 - `data.py`：构造历史状态、未来力和动作块训练样本。
 - `model.py`：适配 InsertJoco 输入输出维度的 ViTacFormer 模型。
 - `configs/process_data.yaml`：默认数据转换配置。
-- `configs/train_circle_2mm_500ep.yaml`：Circle 2 mm、500 条数据训练配置。
+- `configs/train_circle_2mm_100ep_collision_v2.yaml`：Circle 2 mm、100 条数据训练配置。
 - `process_data.sh`：一键数据转换入口。
 - `train.sh`：一键训练入口。
 - `deploy_policy.py`：独立 WebSocket 策略服务。
 - `eval.sh`：一键启动策略服务并进行 InsertJoco 闭环评测。
-- `CIRCLE_2MM_PILOT.md`：Circle 2 mm 两轮实验的完整记录。
 
 RL expert 数据采集和通用仿真评测仍由 `benchmark/` 负责。策略适配代码
 不会修改原始 benchmark episode，也不会修改上游 ViTacFormer 源码。
@@ -77,48 +76,50 @@ InsertJoco 控制频率为 50 Hz。默认关节历史覆盖约 0.5 秒，wrench 
 覆盖约 0.68 秒。这些定义冻结在 `VITACFORMER_CONTRACT_V1` 中；若要
 改变，需要建立新的数据契约版本。
 
-## Circle 2 mm 数据
+## 100 条 Demonstrations 数据
 
-当前端到端实验使用生成的 Circle 2 mm 资产和对应 RL expert：
+当前正式结果统一使用 100 条成功 demonstrations，按完整 episode 做
+90/10 训练集与验证集划分，split seed 为 42。主要包含两组实验：
 
-```text
-RL expert:
-  checkpoints/experts/regular_2mm/circle/
-原始数据:
-  data/expert_raw/regular_circle_2mm_expert_v1/
-转换后数据:
-  data/vitacformer/processed/regular_circle_2mm_v1/
-```
+1. generated Circle 2 mm 与 official Round 对照；
+2. Circle 2 mm 在 0/2/4 mm episode noise 下的 Force 与无 Force 对照。
 
-当前数据统计：
+Round/Circle 数据：
 
-| 项目 | 数值 |
-| --- | ---: |
-| 成功 episode | 500 |
-| 失败采集 attempt | 11 |
-| 对齐后的控制 step | 78,387 |
-| 训练 episode | 450 |
-| 验证 episode | 50 |
-| 训练样本 | 70,967 |
-| 验证样本 | 7,420 |
+| 资产 | 原始数据目录 | 成功 demo | 失败尝试 |
+| --- | --- | ---: | ---: |
+| generated Circle 2 mm（collision v2） | `data/expert_raw/regular_circle_2mm_expert_100ep_collision_v2` | 100 | 3 |
+| official Round | `data/expert_raw/original_round_2mm_expert_100ep_v2` | 100 | 4 |
 
-最初的 100 条数据实验仍保留在旧训练输出中；原始数据和转换数据路径已
-通过 resume 和原子替换升级为 500 条版本。
+Circle collision v2 数据是在补齐 socket fixture collision 和
+`peg_table_penetration` invalid 后重新采集的。
+
+Episode-noise 数据均使用同一个 Circle RL expert，step noise 固定为 0：
+
+| Episode noise | 原始数据目录 | 成功 demo | 失败尝试 | 平均轨迹长度 |
+| ---: | --- | ---: | ---: | ---: |
+| 0 mm | `data/expert_raw/circle_2mm_100ep_epnoise0mm_step0` | 100 | 1 | 160.1 |
+| 2 mm | `data/expert_raw/circle_2mm_100ep_epnoise2mm_step0` | 100 | 26 | 214.7 |
+| 4 mm | `data/expert_raw/circle_2mm_100ep_epnoise4mm_step0` | 100 | 125 | 232.2 |
+
+2/4 mm 表示 socket position bias 在每个坐标轴上的高斯标准差。偏差在
+reset 时采样一次，并在整个 episode 内保持不变；它只改变 expert 的观测，
+不会移动真实 socket。
 
 ## 数据采集与转换
 
-续采或重新采集 Circle 2 mm expert 数据：
+采集 Circle 2 mm collision v2 数据：
 
 ```bash
 bash collect_data.sh \
-  --config task_config/benchmark/collect_regular_circle_2mm.yaml
+  --config task_config/benchmark/collect_regular_circle_2mm_100ep_collision_v2.yaml
 ```
 
 转换为 ViTacFormer HDF5：
 
 ```bash
 bash policy/ViTacFormer/process_data.sh \
-  --config policy/ViTacFormer/configs/process_circle_2mm.yaml
+  --config policy/ViTacFormer/configs/process_circle_2mm_100ep_collision_v2.yaml
 ```
 
 也可以合并多个资产或多个 expert 数据集：
@@ -146,7 +147,7 @@ bash policy/ViTacFormer/process_data.sh \
 
 ```bash
 GPU_ID=0 bash policy/ViTacFormer/train.sh \
-  --config policy/ViTacFormer/configs/train_circle_2mm_500ep.yaml
+  --config policy/ViTacFormer/configs/train_circle_2mm_100ep_collision_v2.yaml
 ```
 
 当前正式配置：
@@ -178,7 +179,7 @@ GPU_ID=0 bash policy/ViTacFormer/train.sh \
 
 ```bash
 GPU_ID=0 bash policy/ViTacFormer/train.sh \
-  --config policy/ViTacFormer/configs/train_circle_2mm_500ep.yaml \
+  --config policy/ViTacFormer/configs/train_circle_2mm_100ep_collision_v2.yaml \
   --output-dir /tmp/vitacformer_circle_train_smoke \
   --max-optimizer-steps 2 \
   --micro-batch-size 2 \
@@ -186,7 +187,7 @@ GPU_ID=0 bash policy/ViTacFormer/train.sh \
   --no-pretrained-backbone
 ```
 
-## 训练集与验证集结果
+## 100 条数据：Round 与 Circle
 
 Force模式的总损失定义为：
 
@@ -194,40 +195,58 @@ Force模式的总损失定义为：
 loss = action_l1 + tactile_l1 + 10 × kl
 ```
 
-训练日志中的指标来自当前 mini-batch，不是整个训练集的平均值；验证
-指标是固定验证集前 20 个 batch 的平均值。因此训练和验证数值可以用来
-观察收敛与泛化差距，但不能把某一个训练 batch 当成完整训练集成绩。
+两组模型均训练 50,000 optimizer steps，使用相同的 90/10 episode split
+和训练超参数。先从离线验证较好的 checkpoint 中做闭环 selection，再固定
+checkpoint 做 20ep 和 100ep 正式评测。
 
-500 条数据实验的关键指标：
+| 资产 | 选中 checkpoint | Validation action L1 | 20ep | 100ep |
+| --- | ---: | ---: | ---: | ---: |
+| generated Circle 2 mm | 35k | 0.4102 | 6/20（30%） | **17/100（17%）** |
+| official Round | 50k | 0.3233 | 3/20（15%） | **14/100（14%）** |
 
-| 时刻 | 数据 | loss | action L1 | tactile L1 | KL |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 34k | 验证集最佳 | 0.7799 | 0.4200 | 0.3148 | 0.0045 |
-| 40k | 训练 mini-batch | 0.6621 | 0.2948 | 0.2858 | 0.0082 |
-| 40k | 验证集 | 0.8310 | 0.4427 | 0.3063 | 0.0082 |
-| 50k | 训练 mini-batch | 0.4472 | 0.1702 | 0.2219 | 0.0055 |
-| 50k | 验证集 | 0.8696 | 0.5152 | 0.3312 | 0.0023 |
+Circle 使用 seeds `260000-260099`，Round 使用
+`270000-270099`。两者的任务、expert checkpoint 和 seed 区间并不完全
+相同，因此 17% 与 14% 只能作为当前两套端到端配置的结果，不能只归因于
+孔形或 clearance。
 
-说明：
+100ep 失败终局：
 
-- 34k 是所有 1k validation 记录中的最佳点，但当时没有保存 checkpoint；
-- checkpoint 每 5k 保存一次，可用 checkpoint 中 40k 的验证结果最好；
-- 15k、40k、50k 在小规模闭环选择中均为 3/3 成功；
-- 最终选择 40k，而不是只根据最后一步训练 loss 选择 50k；
-- 50k 的训练 loss 继续下降、验证 loss 却回升，已经出现一定过拟合趋势。
+| 资产 | 超时 | 桌面穿透 | peg qacc |
+| --- | ---: | ---: | ---: |
+| generated Circle 2 mm | 51 | 30 | 2 |
+| official Round | 70 | 16 | 0 |
 
-100 条与 500 条数据的对比：
+完整的 ACT/ViTacFormer 对照、置信区间和资源统计见
+`docs/reports/circle_vs_official_round_100ep_act_vitacformer_20260726.md`。
 
-| 数据规模 | 选中 checkpoint | 正式闭环成功率 | invalid |
-| ---: | ---: | ---: | ---: |
-| 100 episodes | 5k | 2/20（10%） | 1/20 |
-| 500 episodes | 40k | 17/20（85%） | 1/20 |
+## 100 条数据：Force 与无 Force
 
-两组闭环评测使用相同的 seed 210000–210019。模型、环境和动作执行方式
-均未改变，因此主要提升来自示范数据覆盖增加。
+Force 和无 Force 模型复用完全相同的 raw/processed demonstrations 和
+90/10 split，只改变模型模态：
 
-详细训练和 checkpoint selection 记录见
-`CIRCLE_2MM_PILOT.md`。
+- Force：输入 front/wrist RGB、7 维 joint position 和 6 维 wrist wrench，
+  同时训练 future-force prediction；
+- 无 Force：使用上游 `use_tactile=False` 路径，只输入 RGB 和 joint
+  position，不创建 force projection/prediction head。
+
+六组模型均训练 50k optimizer steps，并在相同 clean seeds
+`320000-320099` 上做 100ep 闭环评测。测试环境的 episode noise 和 step
+noise 均为 0。
+
+| Demo episode noise | Force checkpoint | Force成功率 | 无Force checkpoint | 无Force成功率 | Force差值 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 mm | 45k | 19/100（19%） | 15k | 21/100（21%） | -2 pp |
+| 2 mm | 5k | 20/100（20%） | 45k | 24/100（24%） | -4 pp |
+| 4 mm | 30k | **30/100（30%）** | 10k | 17/100（17%） | **+13 pp** |
+
+4 mm 条件下，Force 相对无 Force 提升 13 个百分点，配对 McNemar
+`p=0.0410`；0/2 mm 下 Force 没有带来提升。这说明 Force 的收益依赖
+demonstrations 是否包含足够的接触和纠偏行为，而不是加入 Force 就一定
+更好。4 mm expert 尝试成功率只有 44.4%，且数据管线只保留成功轨迹，
+因此还存在成功样本选择偏差。
+
+完整训练、checkpoint selection、失败类型和配对统计见
+`docs/reports/vitacformer_circle_episode_noise_force_20260726.md`。
 
 ## 闭环评测
 
@@ -235,8 +254,8 @@ loss = action_l1 + tactile_l1 + 10 × kl
 
 ```bash
 GPU_ID=0 EGL_DEVICE_ID=0 bash policy/ViTacFormer/eval.sh \
-  --checkpoint outputs/vitacformer/circle_2mm_500ep_v2/selected.pt \
-  --episodes 20
+  --checkpoint outputs/vitacformer/circle_2mm_100ep_collision_v2/selected.pt \
+  --episodes 100
 ```
 
 评测器会启动策略服务、加载 checkpoint、reset InsertJoco 环境，将每个
@@ -291,12 +310,13 @@ RL expert
   -> InsertJoco 闭环动作执行与评测
 ```
 
-Circle 2 mm、500 条数据的当前结果是 17/20（85%）稳定成功。选中的
-checkpoint 为 step 40,000，路径是：
+当前 README 记录的正式结果全部基于 100 条 demonstrations：
 
-```text
-outputs/vitacformer/circle_2mm_500ep_v2/selected.pt
-```
+- generated Circle 2 mm：ViTacFormer 为 17/100；
+- official Round：ViTacFormer 为 14/100；
+- Circle episode-noise Force/无 Force 对照中，0/2 mm 的 Force 没有收益，
+  4 mm 的 Force 从 17/100 提升到 30/100。
 
-`latest.pt` 仍指向 step 50,000，不能把 final checkpoint 默认视为最佳
-checkpoint。
+所有正式模型都经过 checkpoint selection，不能默认把 final checkpoint
+当成最佳 checkpoint。模型、数据和评测产物保存在本地 `outputs/` 与
+`data/`，不会提交到 Git。
