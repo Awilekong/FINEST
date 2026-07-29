@@ -218,6 +218,26 @@ def test_contact_recovery_unloads_high_axial_force_without_inward_request() -> N
     )
 
 
+def test_contact_recovery_limits_free_inward_approach_without_changing_xy() -> None:
+    supervisor = ContactRecoverySupervisor(
+        ContactRecoveryConfig(
+            enabled=True,
+            verified=True,
+            max_inward_step_m=0.0001,
+        )
+    )
+    decision = supervisor.step(
+        [0.0002, -0.00015, -0.0005],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    )
+    assert decision.mode is ContactMode.FREE
+    assert decision.requested_inward_step_m == pytest.approx(0.0005)
+    np.testing.assert_allclose(
+        decision.translation_m,
+        [0.0002, -0.00015, -0.0001],
+    )
+
+
 def test_contact_recovery_uses_hysteresis_before_resuming_insertion() -> None:
     supervisor = ContactRecoverySupervisor(
         ContactRecoveryConfig(
@@ -313,7 +333,9 @@ def test_lab_config_contains_commissioned_motion_profile() -> None:
     assert config.safety.max_translation_step_m == (0.00035, 0.00025, 0.0005)
     assert config.contact_recovery.enabled
     assert not config.contact_recovery.verified
-    assert config.contact_recovery.contact_force_enter_n == 12.0
+    assert config.contact_recovery.contact_force_enter_n == 6.0
+    assert config.contact_recovery.max_inward_step_m == 0.0001
+    assert config.contact_recovery.unload_step_m == 0.0005
     assert not config.native_admittance.enabled
     assert config.native_admittance.reference_frame == "tool"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)

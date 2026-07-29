@@ -23,6 +23,7 @@ class ContactRecoveryConfig:
     contact_force_enter_n: float = 12.0
     unload_until_force_n: float = 8.0
     contact_force_release_n: float = 4.0
+    max_inward_step_m: float = 0.0005
     unload_step_m: float = 0.0001
     enter_confirm_steps: int = 1
     release_confirm_steps: int = 5
@@ -56,8 +57,12 @@ class ContactRecoveryConfig:
             raise ValueError(
                 "contact force thresholds must satisfy release < unload < enter"
             )
-        if not np.isfinite(self.unload_step_m) or self.unload_step_m <= 0.0:
-            raise ValueError("unload_step_m must be positive and finite")
+        for name, value in (
+            ("max_inward_step_m", self.max_inward_step_m),
+            ("unload_step_m", self.unload_step_m),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be positive and finite")
         step_values = (
             self.enter_confirm_steps,
             self.release_confirm_steps,
@@ -119,6 +124,10 @@ class ContactRecoverySupervisor:
         lateral_force = wrench[:3] - signed_axial_force * direction
         lateral_force_norm = float(np.linalg.norm(lateral_force))
         requested_inward = max(float(np.dot(desired, direction)), 0.0)
+        if self.config.enabled and requested_inward > self.config.max_inward_step_m:
+            desired -= (
+                requested_inward - self.config.max_inward_step_m
+            ) * direction
         entered = False
         exited = False
         unloading = False

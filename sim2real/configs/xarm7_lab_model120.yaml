@@ -63,13 +63,14 @@ contact_recovery:
   enabled: true
   verified: false
   insertion_direction_policy: [0.0, 0.0, -1.0]
-  # Provisional values for replay only. The 12 N entry point intervenes before
-  # the existing 20 N processed-force emergency stop observed in the failed
-  # contact run. Online commissioning must confirm every value.
-  contact_force_enter_n: 12.0
-  unload_until_force_n: 8.0
-  contact_force_release_n: 4.0
-  unload_step_m: 0.0001
+  # Two hardware trials showed that a 0.5 mm inward servo step can cross the
+  # 20 N hard stop before a soft-force sample is available. Limit approach to
+  # 0.1 mm/tick, but retain a 0.5 mm outward unload step after contact.
+  contact_force_enter_n: 6.0
+  unload_until_force_n: 4.0
+  contact_force_release_n: 2.0
+  max_inward_step_m: 0.0001
+  unload_step_m: 0.0005
   enter_confirm_steps: 1
   release_confirm_steps: 5
   minimum_recovery_steps: 15

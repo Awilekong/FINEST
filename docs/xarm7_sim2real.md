@@ -66,11 +66,13 @@ The laboratory profile intentionally disables the xArm native F/T admittance
 application. Execute mode uses the previously commissioned mode-1 Cartesian
 servo path. The directional contact supervisor is the only soft-contact layer:
 
-- axial force at or above 12 N enters recovery even if the current policy tick
+- free inward motion is limited to 0.1 mm per 20 ms tick, while XY/yaw retain
+  their existing hardware caps;
+- axial force at or above 6 N enters recovery even if the current policy tick
   requests only XY/yaw correction;
 - recovery removes every inward Z component and preserves XY/yaw;
-- above 8 N it commands a bounded 0.1 mm outward Z step per 20 ms tick;
-- insertion can resume only after force is at or below 4 N for five confirmed
+- above 4 N it commands a bounded 0.5 mm outward Z step per 20 ms tick;
+- insertion can resume only after force is at or below 2 N for five confirmed
   ticks and the 15-tick minimum recovery interval has elapsed;
 - recovery exceeding 100 ticks, lateral force above 12 N, total processed force
   above 20 N, or the existing raw limits still causes a hard stop.
@@ -178,7 +180,7 @@ verifying the directional recovery thresholds, commission all of the following:
 - no-contact per-episode tare at the fixed downward start pose.
 
 The checked-in profile keeps `contact_recovery.verified: false`, so execute mode
-remains fail-closed until the 12/8/4 N thresholds and positive-Z unload direction
+remains fail-closed until the 6/4/2 N thresholds and positive-Z unload direction
 are confirmed online. Native-admittance commissioning is outside the selected
 path. Software tare affects the actor observation only and cannot replace the
 sensor and tool-chain checks above.

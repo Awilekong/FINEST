@@ -231,6 +231,9 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
             contact_force_release_n=float(
                 contact_recovery_node.get("contact_force_release_n", 4.0)
             ),
+            max_inward_step_m=float(
+                contact_recovery_node.get("max_inward_step_m", 0.0005)
+            ),
             unload_step_m=float(contact_recovery_node.get("unload_step_m", 0.0001)),
             enter_confirm_steps=int(
                 contact_recovery_node.get("enter_confirm_steps", 1)
@@ -346,6 +349,10 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
                 "emergency stop"
             )
         max_step = max(config.safety.max_translation_step_m)
+        if config.contact_recovery.max_inward_step_m > max_step:
+            raise ValueError(
+                "contact-recovery inward step exceeds the hardware translation cap"
+            )
         if config.contact_recovery.unload_step_m > max_step:
             raise ValueError(
                 "contact-recovery unload step exceeds the hardware translation cap"
