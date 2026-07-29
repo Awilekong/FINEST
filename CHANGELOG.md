@@ -25,6 +25,9 @@
 
 ### 变更
 
+- xArm 7 实验室部署默认关闭原生 F/T 导纳，恢复使用 mode 1 笛卡尔伺服与方向性
+  接触恢复；轴向压力达到软阈值时，即使策略当拍没有继续下压，也会进入恢复并以
+  有界正 Z 步长卸载，同时保留 XY/yaw 修正和既有硬急停。
 - 全局重生成 Type-C RL/benchmark 资产：标称 handle 加长至 16 mm（导出 24 mm），
   grasp 点距 tip 调整为 15 mm，handle visual/collision 横截面统一为 1.25×；
   socket 保留 tongue 与 10 块 profile wall，并新增 4 块矩形 fixture collision。

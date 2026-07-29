@@ -77,11 +77,10 @@ contact_recovery:
   lateral_force_stop_n: 12.0
 
 native_admittance:
-  # Native xArm F/T admittance overlay. Only tool-Z is compliant so the policy
-  # retains X/Y/yaw position authority and roll/pitch remain stiff. The values
-  # below mirror the vendor example only as an offline starting point; none are
-  # authorized for hardware until every verification gate is true.
-  enabled: true
+  # Optional xArm F/T admittance backend retained for future experiments, but
+  # intentionally disabled. The active deployment uses mode-1 Cartesian servo
+  # commands plus the directional Z-axis contact-recovery supervisor above.
+  enabled: false
   reference_frame: tool
   compliant_axes: [0, 0, 1, 0, 0, 0]
   mass: [0.06, 0.06, 0.06, 0.0006, 0.0006, 0.0006]

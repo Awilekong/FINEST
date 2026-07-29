@@ -193,6 +193,31 @@ def test_contact_recovery_blocks_only_inward_axis_and_unloads() -> None:
     )
 
 
+def test_contact_recovery_unloads_high_axial_force_without_inward_request() -> None:
+    supervisor = ContactRecoverySupervisor(
+        ContactRecoveryConfig(
+            enabled=True,
+            verified=True,
+            contact_force_enter_n=12.0,
+            unload_until_force_n=8.0,
+            contact_force_release_n=4.0,
+            unload_step_m=0.0001,
+            lateral_force_stop_n=12.0,
+        )
+    )
+    decision = supervisor.step(
+        [0.0002, -0.00015, 0.0],
+        [0.2, -0.3, -12.5, 0.0, 0.0, 0.0],
+    )
+    assert decision.entered_recovery
+    assert not decision.inward_motion_blocked
+    assert decision.unloading
+    np.testing.assert_allclose(
+        decision.translation_m,
+        [0.0002, -0.00015, 0.0001],
+    )
+
+
 def test_contact_recovery_uses_hysteresis_before_resuming_insertion() -> None:
     supervisor = ContactRecoverySupervisor(
         ContactRecoveryConfig(
@@ -289,7 +314,7 @@ def test_lab_config_contains_commissioned_motion_profile() -> None:
     assert config.contact_recovery.enabled
     assert not config.contact_recovery.verified
     assert config.contact_recovery.contact_force_enter_n == 12.0
-    assert config.native_admittance.enabled
+    assert not config.native_admittance.enabled
     assert config.native_admittance.reference_frame == "tool"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     np.testing.assert_allclose(
@@ -298,11 +323,6 @@ def test_lab_config_contains_commissioned_motion_profile() -> None:
     )
     assert config.motion_readiness_errors() == [
         "directional contact-recovery thresholds are not physically verified",
-        "xArm controller F/T load compensation is not verified",
-        "xArm controller F/T zero/offset is not verified",
-        "native admittance compliant axis/sign is not verified",
-        "native admittance M/K/B parameters are not verified",
-        "mode-0 policy position-command path is not verified",
     ]
 
 
@@ -322,6 +342,7 @@ def _admittance_ready_config():
         contact_recovery=replace(config.contact_recovery, verified=True),
         native_admittance=replace(
             config.native_admittance,
+            enabled=True,
             controller_load_verified=True,
             controller_zero_verified=True,
             compliant_axis_verified=True,

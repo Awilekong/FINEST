@@ -60,35 +60,25 @@ python -m script.sim2real.replay_contact_recovery \
   --output logs/sim2real/execute_contact_replayed.jsonl
 ```
 
-## Native tool-Z admittance
+## Selected controller backend
 
-The execute backend now implements a hybrid position/admittance controller with
-the xArm controller's native F/T application:
+The laboratory profile intentionally disables the xArm native F/T admittance
+application. Execute mode uses the previously commissioned mode-1 Cartesian
+servo path. The directional contact supervisor is the only soft-contact layer:
 
-- tool-frame Z is the only compliant axis;
-- base-frame X/Y and yaw continue to follow policy position targets;
-- roll/pitch and the other translational axes remain non-compliant;
-- the controller runs in mode 0 and receives non-blocking `set_position`
-  targets, matching the command style used by the vendor admittance example;
-- if the controller already has the configured number of buffered commands,
-  the runtime skips that tick instead of adding another target; a larger,
-  unexpected backlog is an error;
-- shutdown first returns the F/T application to normal mode, optionally
-  disables the F/T sensor application, and then requests controller state 4.
+- axial force at or above 12 N enters recovery even if the current policy tick
+  requests only XY/yaw correction;
+- recovery removes every inward Z component and preserves XY/yaw;
+- above 8 N it commands a bounded 0.1 mm outward Z step per 20 ms tick;
+- insertion can resume only after force is at or below 4 N for five confirmed
+  ticks and the 15-tick minimum recovery interval has elapsed;
+- recovery exceeding 100 ticks, lateral force above 12 N, total processed force
+  above 20 N, or the existing raw limits still causes a hard stop.
 
-The existing directional contact supervisor remains active above this native
-controller. It blocks further inward policy motion and requests a small unload
-step after excessive axial contact, while the native controller supplies the
-fast local yielding behavior. Total force/torque and lateral force still use
-hard stops.
-
-The checked-in profile selects this backend but intentionally cannot execute:
-load compensation, controller zero, compliant-axis sign, M/K/B values, and the
-mode-0 command-buffer/latency path each have an independent `verified: false`
-gate. The runner never calls controller auto-zero; zeroing under load would
-hide contact bias. Each gate must be commissioned and recorded with the final
-G2/F-T/peg assembly before it is changed to true. Shadow and replay modes do
-not initialize admittance or make robot mutations.
+The optional native-admittance implementation remains in the repository for
+future experiments, but the checked-in profile has
+`native_admittance.enabled: false`. This path therefore does not select an F/T
+application mode or configure M/K/B parameters during motion preparation.
 
 ## Artifact provenance
 
@@ -128,11 +118,10 @@ Shadow inference uses `--mode shadow --duration-s 10`. It never prepares
 motion. Execute mode additionally requires all three of `--enable-motion`, the
 exact config SHA256, and
 `--acknowledge-policy-contact INSERTJOCO_CONTACT`. The runtime then uses xArm
-mode 0 with native tool-Z admittance and non-blocking `set_position`, stops on
-loop deadline or force/torque limit, disables the native F/T application, and
-requests controller state 4 on exit. Every log row records the selected
-controller backend and whether a position command was sent or skipped because
-the controller buffer was full.
+mode 1 with `set_servo_cartesian`, stops on loop deadline or force/torque limit,
+and requests controller state 4 on exit. Every log row records the selected
+controller backend, raw policy target, guarded target, and contact-recovery
+decision.
 
 ## Laboratory HOME motion
 
@@ -178,8 +167,7 @@ The laboratory profile was commissioned on 2026-07-28:
   tare remains enabled.
 
 This sign check is not a force-control-grade system calibration. Before
-verifying directional thresholds or enabling the controller's native
-admittance/force-control applications, commission all of the following:
+verifying the directional recovery thresholds, commission all of the following:
 
 - controller-side load and centre-of-mass compensation for the complete
   F/T/G2/peg tool chain;
@@ -189,12 +177,11 @@ admittance/force-control applications, commission all of the following:
   torque shift caused by the sensor-to-TCP lever arm;
 - no-contact per-episode tare at the fixed downward start pose.
 
-The policy runner now contains a native mode-0 admittance backend, but the
-checked-in verification gates keep it fail-closed while the robot is offline.
-Online commissioning must first validate no-contact mode-0 position commands,
-controller queue/latency behavior, tool-Z compliance direction, and conservative
-M/K/B values. Software tare affects the actor observation only and cannot
-calibrate the controller's internal force loop.
+The checked-in profile keeps `contact_recovery.verified: false`, so execute mode
+remains fail-closed until the 12/8/4 N thresholds and positive-Z unload direction
+are confirmed online. Native-admittance commissioning is outside the selected
+path. Software tare affects the actor observation only and cannot replace the
+sensor and tool-chain checks above.
 
 The initial fingertip down-axis must also be within 0.035 rad (2.0 degrees) of
 base `-Z`. The first laboratory shadow attempt correctly stopped before policy

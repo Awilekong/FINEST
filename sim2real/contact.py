@@ -134,10 +134,7 @@ class ContactRecoverySupervisor:
             )
 
         if self.config.enabled and self.mode is ContactMode.FREE:
-            if (
-                requested_inward > 0.0
-                and compressive_force >= self.config.contact_force_enter_n
-            ):
+            if compressive_force >= self.config.contact_force_enter_n:
                 self.enter_count += 1
             else:
                 self.enter_count = 0
