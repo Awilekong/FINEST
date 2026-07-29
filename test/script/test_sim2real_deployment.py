@@ -29,7 +29,13 @@ from sim2real.transforms import (
 from sim2real.wrench import WrenchProcessor, WrenchProcessorConfig
 from sim2real.xarm import XArmClient, XArmError
 from script.sim2real.home_xarm import execute_home, home_preflight
+from script.sim2real.commission_xarm_admittance import (
+    admittance_preflight,
+    execute_admittance_hold,
+    select_candidate,
+)
 from script.sim2real.replay_contact_recovery import replay
+from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
 from script.sim2real.run_xarm_policy import _warmup_policy
 from script.sim2real.teach_xarm import (
     enter_teach_mode,
@@ -385,9 +391,12 @@ class _FakeArm:
         self.warn_code = 0
         self.cmd_num = 0
         self.ft_sensor_mode = 0
-        self.ft_sensor_enabled = 0
+        self.ft_sensor_enabled = 1
         self.mutations: list[str] = []
         self.last_position: tuple[tuple[object, ...], dict[str, object]] | None = None
+        self.last_servo_cartesian: (
+            tuple[tuple[object, ...], dict[str, object]] | None
+        ) = None
 
     def get_robot_sn(self):
         return 0, "XS130505P66E05"
@@ -438,13 +447,20 @@ class _FakeArm:
     def get_ft_sensor_mode(self):
         return 0, self.ft_sensor_mode
 
+    def get_ft_sensor_config(self):
+        return 0, [self.ft_sensor_mode, self.ft_sensor_enabled, 0, 8, 1000]
+
+    def get_ft_sensor_error(self):
+        return 0, 0
+
     def set_position(self, *args, **kwargs):
         self.mutations.append("set_position")
         self.last_position = (args, kwargs)
         return 0
 
-    def set_servo_cartesian(self, *_args, **_kwargs):
+    def set_servo_cartesian(self, *args, **kwargs):
         self.mutations.append("set_servo_cartesian")
+        self.last_servo_cartesian = (args, kwargs)
         return 0
 
     def move_gohome(self, **_kwargs):
@@ -471,6 +487,49 @@ class _WrongFTModeFakeArm(_FakeArm):
         return 0, 0
 
 
+class _AdmittanceResetFakeArm(_FakeArm):
+    """Model the controller reset observed when F/T application mode starts."""
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        super().__init__(*_args, **_kwargs)
+        self.rearmed_after_admittance = False
+
+    def motion_enable(self, **kwargs):
+        result = super().motion_enable(**kwargs)
+        if self.ft_sensor_mode == 1:
+            self.rearmed_after_admittance = True
+        return result
+
+    def set_ft_sensor_mode(self, mode):
+        result = super().set_ft_sensor_mode(mode)
+        if mode == 1:
+            self.state = 5
+            self.rearmed_after_admittance = False
+        return result
+
+    def set_state(self, state):
+        result = super().set_state(state)
+        if state == 0 and self.ft_sensor_mode == 1 and not self.rearmed_after_admittance:
+            self.state = 5
+        return result
+
+
+class _RetreatFakeArm(_FakeArm):
+    def __init__(self, *_args, **_kwargs) -> None:
+        super().__init__(*_args, **_kwargs)
+        self.state = 4
+        self.pose = [500.0, 0.0, 100.0, np.pi, 0.0, 0.0]
+
+    def get_position(self, **_kwargs):
+        return 0, self.pose.copy()
+
+    def set_position(self, *args, **kwargs):
+        result = super().set_position(*args, **kwargs)
+        self.pose = list(args[:6])
+        self.cmd_num = 0
+        return result
+
+
 def test_xarm_client_read_is_non_mutating_until_explicit_motion_prepare() -> None:
     config = _motion_ready_config()
     arm = _FakeArm()
@@ -493,30 +552,139 @@ def test_motion_prepare_accepts_mode_one_sleeping_idle_state() -> None:
     assert arm.state == 2
 
 
-def test_native_admittance_prepare_uses_mode_zero_and_never_auto_zeros() -> None:
+def test_native_admittance_prepare_uses_lab_mode_one_and_never_auto_zeros() -> None:
     config = _admittance_ready_config()
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
     client.prepare_motion()
     assert client.motion_prepared
     assert client.admittance_prepared
-    assert arm.mode == 0
+    assert arm.mode == 1
     assert arm.ft_sensor_mode == 1
     assert arm.ft_sensor_enabled == 1
     assert arm.mutations == [
         "motion_enable",
         "set_mode",
         "set_state",
-        "set_ft_sensor_admittance_parameters",
+        "set_mode",
         "set_ft_sensor_admittance_parameters",
         "set_ft_sensor_enable",
         "set_ft_sensor_mode",
+        "motion_enable",
+        "set_mode",
         "set_state",
     ]
     assert "set_ft_sensor_zero" not in arm.mutations
 
 
-def test_native_admittance_uses_nonblocking_position_and_limits_buffer() -> None:
+def test_native_admittance_rearms_controller_after_ft_mode_reset() -> None:
+    config = _admittance_ready_config()
+    arm = _AdmittanceResetFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    assert client.motion_prepared
+    assert client.admittance_prepared
+    assert arm.rearmed_after_admittance
+    assert arm.mode == 1
+    assert arm.state == 0
+    assert arm.mutations[-3:] == ["motion_enable", "set_mode", "set_state"]
+
+
+def test_ft_sampling_recovery_only_enables_sensor_sampling() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    arm.state = 4
+    arm.ft_sensor_enabled = 0
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    before = client.read_ft_sensor_status()
+    assert not before.started
+    assert arm.mutations == []
+    after = client.enable_ft_sampling()
+    assert after.started
+    assert after.app_mode == 0
+    assert after.error_code == 0
+    assert arm.mutations == ["set_ft_sensor_enable"]
+    assert "set_ft_sensor_zero" not in arm.mutations
+    assert "motion_enable" not in arm.mutations
+    assert "set_mode" not in arm.mutations
+    assert "set_state" not in arm.mutations
+
+
+def test_ft_sampling_recovery_is_non_mutating_when_already_started() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _FakeArm()
+    arm.state = 4
+    arm.ft_sensor_enabled = 1
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    status = client.enable_ft_sampling()
+    assert status.started
+    assert arm.mutations == []
+
+
+def test_upward_retreat_uses_only_mode_zero_bounded_position_steps() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = retreat_preflight(client)
+    assert report["valid"]
+    assert arm.mutations == []
+    result = execute_retreat(client, report, distance_mm=1.0, step_mm=0.5)
+    assert result["executed"]
+    assert result["actual_retreat_mm"] == pytest.approx(1.0)
+    assert arm.pose[2] == pytest.approx(101.0)
+    assert arm.state == 4
+    assert arm.ft_sensor_enabled == 1
+    assert arm.mutations == [
+        "motion_enable",
+        "set_mode",
+        "set_state",
+        "set_position",
+        "set_position",
+        "set_state",
+    ]
+
+
+def test_static_admittance_commissioning_streams_only_current_servo_target() -> None:
+    config = _admittance_ready_config()
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    assert report["valid"]
+    result = execute_admittance_hold(
+        client,
+        report,
+        duration_s=0.05,
+        max_drift_mm=1.0,
+    )
+    assert result["executed"]
+    assert result["sample_count"] >= 1
+    assert "set_position" not in arm.mutations
+    assert arm.mutations.count("set_servo_cartesian") >= 2
+    assert result["commands_sent"] >= 2
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+
+
+def test_admittance_commissioning_candidate_overrides_are_not_production_mutations() -> (
+    None
+):
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    known = select_candidate(config, "lab-known")
+    base_z = select_candidate(config, "base-z")
+    assert config.native_admittance.reference_frame == "tool"
+    assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+    assert known.native_admittance.reference_frame == "base"
+    assert known.native_admittance.compliant_axes == (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
+    assert known.native_admittance.stiffness[:3] == (2000.0, 2000.0, 1600.0)
+    assert base_z.native_admittance.reference_frame == "base"
+    assert (
+        base_z.native_admittance.compliant_axes
+        == config.native_admittance.compliant_axes
+    )
+
+
+def test_native_admittance_uses_servo_cartesian_and_limits_buffer() -> None:
     config = _admittance_ready_config()
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
@@ -531,9 +699,8 @@ def test_native_admittance_uses_nonblocking_position_and_limits_buffer() -> None
         current_api_pose=state.api_pose_base,
         command_buffer_count=0,
     )
-    assert arm.last_position is not None
-    _, kwargs = arm.last_position
-    assert kwargs["wait"] is False
+    assert arm.last_servo_cartesian is not None
+    _, kwargs = arm.last_servo_cartesian
     assert kwargs["is_radian"] is True
     mutation_count = len(arm.mutations)
     assert not client.command_fingertip_pose(

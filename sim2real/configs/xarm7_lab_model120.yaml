@@ -91,9 +91,9 @@ native_admittance:
   controller_zero_verified: false
   compliant_axis_verified: false
   parameters_verified: false
-  # The vendor example uses mode 0 position commands, while the old policy
-  # backend used mode 1 servo Cartesian commands. This gate requires an online
-  # no-contact command-buffer/latency commissioning before execution.
+  # This laboratory's existing xArm controller combines native admittance with
+  # mode 1 servo Cartesian commands. This gate requires an online no-contact
+  # command-buffer/latency commissioning before policy execution.
   command_mode_verified: false
   max_command_buffer_count: 1
   disable_sensor_on_stop: true

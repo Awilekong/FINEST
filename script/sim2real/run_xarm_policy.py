@@ -154,6 +154,12 @@ def _run_policy(
     identity_errors = client.identity_errors()
     if identity_errors:
         raise XArmError("robot identity check failed: " + "; ".join(identity_errors))
+    ft_status = client.read_ft_sensor_status()
+    if not ft_status.started or ft_status.error_code != 0:
+        raise XArmError(
+            "policy runtime requires valid F/T sampling: "
+            f"started={ft_status.started}, error={ft_status.error_code}"
+        )
 
     wrench = WrenchProcessor(config.wrench)
     period = 1.0 / INSERTION_DEPLOYMENT_CONTRACT.control_rate_hz
@@ -190,7 +196,7 @@ def _run_policy(
         client.prepare_motion()
 
     controller_backend = (
-        "native_admittance_mode0"
+        "native_admittance_mode1_servo"
         if config.native_admittance.enabled
         else "servo_cartesian_mode1"
     )

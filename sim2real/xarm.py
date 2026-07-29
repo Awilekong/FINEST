@@ -51,6 +51,16 @@ class XArmState:
     command_buffer_count: int
 
 
+@dataclass(frozen=True)
+class FTSensorStatus:
+    app_mode: int
+    started: bool
+    sensor_type: int
+    sensor_id: int
+    frequency_hz: int
+    error_code: int
+
+
 class XArmClient:
     """Own one SDK connection; mutation is unavailable until explicitly prepared."""
 
@@ -144,10 +154,78 @@ class XArmClient:
             command_buffer_count=int(getattr(self.arm, "cmd_num", -1)),
         )
 
+    def read_ft_sensor_status(self) -> FTSensorStatus:
+        config = _payload(self.arm.get_ft_sensor_config(), "get_ft_sensor_config")
+        if not isinstance(config, (tuple, list)) or len(config) < 5:
+            raise XArmError(f"xArm F/T config is invalid: {config!r}")
+        app_mode = int(_payload(self.arm.get_ft_sensor_mode(), "get_ft_sensor_mode"))
+        config_mode = int(config[0])
+        if app_mode != config_mode:
+            raise XArmError(
+                "xArm F/T application mode is inconsistent: "
+                f"mode={app_mode}, config_mode={config_mode}"
+            )
+        return FTSensorStatus(
+            app_mode=app_mode,
+            started=bool(config[1]),
+            sensor_type=int(config[2]),
+            sensor_id=int(config[3]),
+            frequency_hz=int(config[4]),
+            error_code=int(
+                _payload(self.arm.get_ft_sensor_error(), "get_ft_sensor_error")
+            ),
+        )
+
+    def enable_ft_sampling(self) -> FTSensorStatus:
+        errors = self.identity_errors()
+        state = self.read_state(read_gripper=False)
+        if state.controller_state not in (2, 4, 5):
+            errors.append(
+                "F/T sampling recovery requires stationary controller state 2, 4, or 5"
+            )
+        if state.error_code != 0 or state.warning_code != 0:
+            errors.append(
+                f"controller error/warning is {state.error_code}/{state.warning_code}"
+            )
+        if state.command_buffer_count != 0:
+            errors.append("controller command buffer is not empty")
+        before = self.read_ft_sensor_status()
+        if before.error_code != 0:
+            errors.append(f"F/T sensor error is {before.error_code}")
+        if before.app_mode != 0:
+            errors.append(
+                f"F/T sampling recovery requires normal application mode 0, got {before.app_mode}"
+            )
+        if errors:
+            raise XArmError("F/T sampling preflight failed: " + "; ".join(errors))
+        if before.started:
+            return before
+        _status(self.arm.set_ft_sensor_enable(1), "set_ft_sensor_enable(1)")
+        time.sleep(0.20)
+        after = self.read_ft_sensor_status()
+        if not after.started or after.error_code != 0 or after.app_mode != 0:
+            with suppress(Exception):
+                _status(self.arm.set_ft_sensor_enable(0), "set_ft_sensor_enable(0)")
+            raise XArmError(
+                "F/T sampling startup was not confirmed: "
+                f"started={after.started}, app_mode={after.app_mode}, "
+                f"error={after.error_code}"
+            )
+        return after
+
     def prepare_motion(self) -> None:
         readiness = self.config.motion_readiness_errors()
         readiness.extend(self.identity_errors())
         state = self.read_state(read_gripper=False)
+        try:
+            ft_status = self.read_ft_sensor_status()
+        except Exception as exc:
+            readiness.append(str(exc))
+        else:
+            if not ft_status.started:
+                readiness.append("F/T sensor sampling is not started")
+            if ft_status.error_code != 0:
+                readiness.append(f"F/T sensor error is {ft_status.error_code}")
         if state.error_code != 0 or state.warning_code != 0:
             readiness.append(
                 f"controller error/warning is {state.error_code}/{state.warning_code}"
@@ -182,41 +260,86 @@ class XArmClient:
     def _prepare_native_admittance(self) -> None:
         config = self.config.native_admittance
         _status(self.arm.motion_enable(enable=True), "motion_enable")
-        _status(self.arm.set_mode(0), "set_mode(0)")
-        _status(self.arm.set_state(0), "set_state(0)")
-        time.sleep(0.10)
+        _status(self.arm.set_mode(0), "set_mode(0) precondition")
+        _status(self.arm.set_state(0), "set_state(0) precondition")
+        self._wait_report_ready(expected_mode=0, phase="position-mode precondition")
+        _status(self.arm.set_mode(1), "set_mode(1)")
         _status(
             self.arm.set_ft_sensor_admittance_parameters(
-                list(config.mass),
-                list(config.stiffness),
-                list(config.damping),
+                coord=config.reference_frame_code,
+                c_axis=[int(value) for value in config.compliant_axes],
+                M=list(config.mass),
+                K=list(config.stiffness),
+                B=list(config.damping),
             ),
-            "set_ft_sensor_admittance_parameters(M, K, B)",
-        )
-        _status(
-            self.arm.set_ft_sensor_admittance_parameters(
-                config.reference_frame_code,
-                [int(value) for value in config.compliant_axes],
-            ),
-            "set_ft_sensor_admittance_parameters(frame, axes)",
+            "set_ft_sensor_admittance_parameters(frame, axes, M, K, B)",
         )
         _status(self.arm.set_ft_sensor_enable(1), "set_ft_sensor_enable(1)")
         time.sleep(0.20)
         _status(self.arm.set_ft_sensor_mode(1), "set_ft_sensor_mode(1)")
+        # Enabling the controller's F/T application mode can reset xArm into
+        # state 5 even when the preceding motion-enable call succeeded.  The
+        # laboratory controller must therefore be armed again *after* the
+        # admittance transition before it will accept Cartesian servo targets.
+        _status(
+            self.arm.motion_enable(enable=True),
+            "motion_enable after admittance",
+        )
+        _status(self.arm.set_mode(1), "set_mode(1) after admittance")
         _status(self.arm.set_state(0), "set_state(0) after admittance")
-        time.sleep(0.10)
+        controller_state = self._wait_report_ready(
+            expected_mode=1,
+            phase="native admittance",
+        )
         ft_mode = int(_payload(self.arm.get_ft_sensor_mode(), "get_ft_sensor_mode"))
+        try:
+            ft_status = self.read_ft_sensor_status()
+        except Exception as exc:
+            raise XArmError(
+                f"native admittance startup was not confirmed: {exc}"
+            ) from exc
         if (
-            int(self.arm.mode) != 0
-            or int(self.arm.state) not in (0, 1, 2)
+            int(self.arm.mode) != 1
+            or controller_state not in (0, 1, 2)
             or ft_mode != 1
+            or not ft_status.started
+            or ft_status.error_code != 0
         ):
             raise XArmError(
                 "native admittance startup was not confirmed: "
-                f"mode={self.arm.mode}, state={self.arm.state}, ft_mode={ft_mode}"
+                f"mode={self.arm.mode}, state={controller_state}, ft_mode={ft_mode}, "
+                f"ft_started={ft_status.started}, ft_error={ft_status.error_code}"
             )
         self.admittance_prepared = True
         self.motion_prepared = True
+
+    def _wait_report_ready(
+        self,
+        *,
+        expected_mode: int,
+        phase: str,
+        timeout_s: float = 1.50,
+    ) -> int:
+        deadline = time.monotonic() + timeout_s
+        queried_state = int(self.arm.state)
+        report_state = int(self.arm.state)
+        while time.monotonic() < deadline:
+            queried_state = int(_payload(self.arm.get_state(), "get_state"))
+            report_state = int(self.arm.state)
+            if (
+                queried_state in (0, 1, 2)
+                and report_state in (0, 1, 2)
+                and int(self.arm.mode) == expected_mode
+            ):
+                return report_state
+            if int(self.arm.error_code) != 0 or int(self.arm.warn_code) != 0:
+                break
+            time.sleep(0.05)
+        raise XArmError(
+            f"{phase} did not become ready: mode={self.arm.mode}, "
+            f"report_state={report_state}, queried_state={queried_state}, "
+            f"error={self.arm.error_code}, warning={self.arm.warn_code}"
+        )
 
     def _cleanup_failed_prepare(self) -> None:
         self.motion_prepared = False
@@ -266,7 +389,7 @@ class XArmClient:
         rpy = quat_wxyz_to_euler_xyz(target_api[3:])
         sdk_target = np.concatenate((target_api[:3] * 1.0e3, rpy))
         if self.config.native_admittance.enabled:
-            if not self.admittance_prepared or int(self.arm.mode) != 0:
+            if not self.admittance_prepared or int(self.arm.mode) != 1:
                 raise XArmError("native admittance mode is not prepared")
             if command_buffer_count < 0:
                 raise XArmError("controller command-buffer count is unavailable")
@@ -278,14 +401,13 @@ class XArmClient:
             if command_buffer_count == maximum:
                 return False
             _status(
-                self.arm.set_position(
-                    *sdk_target.tolist(),
+                self.arm.set_servo_cartesian(
+                    sdk_target.tolist(),
                     speed=self.config.safety.command_speed_mm_s,
                     mvacc=self.config.safety.command_acc_mm_s2,
-                    wait=False,
                     is_radian=True,
                 ),
-                "set_position",
+                "set_servo_cartesian(native admittance)",
             )
             return True
         if int(self.arm.mode) != 1:
@@ -328,4 +450,4 @@ class XArmClient:
             raise XArmError("xArm stop cleanup failed: " + "; ".join(failures))
 
 
-__all__ = ["XArmClient", "XArmError", "XArmState"]
+__all__ = ["FTSensorStatus", "XArmClient", "XArmError", "XArmState"]
