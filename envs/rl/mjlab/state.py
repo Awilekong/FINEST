@@ -17,7 +17,10 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs.rl.mjlab.deployment_guard import DeploymentActionGuard
+from envs.rl.mjlab.deployment_guard import (
+    DeploymentActionGuard,
+    StagedDeploymentActionGuard,
+)
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
@@ -84,7 +87,9 @@ class SingleArmInsertState:
         self.gpu_model = env.sim.model
         # Optional evaluation-only clamp mirroring the xArm deployment guard;
         # installed externally by the eval entry point, never during training.
-        self.deployment_guard: DeploymentActionGuard | None = None
+        self.deployment_guard: (
+            DeploymentActionGuard | StagedDeploymentActionGuard | None
+        ) = None
 
         self._resolve_indices()
         self._cache_model_defaults()
@@ -430,6 +435,9 @@ class SingleArmInsertState:
         grasp_to_tip = float(
             torch.linalg.vector_norm(self.peg_tip_local - self.peg_grasp_local)
         )
+        # Deployment-faithful staging estimator input: the real runner infers
+        # the peg tip from the measured TCP and the configured tool extension.
+        self.grasp_to_tip_m = grasp_to_tip
         self.initial_hand_pos = torch.tensor(
             CONTRACT.hand_initial_position, device=self.device, dtype=torch.float32
         )
@@ -905,7 +913,16 @@ class SingleArmInsertState:
         if self.deployment_guard is not None:
             # Replicate the real-robot runner: the executed delta is clamped
             # after the EMA, while observations keep the unguarded action.
-            delta_pos, yaw_delta = self.deployment_guard.clamp(delta_pos, yaw_delta)
+            # Staged guards key on the estimated peg-tip clearance above the
+            # socket entry plane, computed like the deployment estimator.
+            tip_clearance = (
+                current_pos[:, 2]
+                - self.grasp_to_tip_m
+                - self.fixed_pos_obs_frame[:, 2]
+            )
+            delta_pos, yaw_delta = self.deployment_guard.clamp(
+                delta_pos, yaw_delta, tip_clearance_m=tip_clearance
+            )
         target_pos = current_pos + delta_pos
         observed_socket = self.fixed_pos_obs_frame + self.fixed_pos_obs_noise
         delta = torch.maximum(

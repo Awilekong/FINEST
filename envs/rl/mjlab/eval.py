@@ -29,6 +29,8 @@ from envs.rl.mjlab.config import (
 from envs.rl.mjlab.deployment_guard import (
     DeploymentActionGuard,
     DeploymentGuardLimits,
+    StagedDeploymentActionGuard,
+    StagedGuardLimits,
 )
 from envs.rl.mjlab.env import (
     REWARD_COMPONENT_KEYS,
@@ -205,7 +207,7 @@ def evaluate_checkpoint(
     max_steps: int,
     seed: int,
     device: str,
-    deployment_guard: DeploymentGuardLimits | None = None,
+    deployment_guard: DeploymentGuardLimits | StagedGuardLimits | None = None,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
@@ -228,10 +230,16 @@ def evaluate_checkpoint(
         seed=int(seed),
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
-    if deployment_guard is not None:
+    if isinstance(deployment_guard, StagedGuardLimits):
+        environment.forcebench_state.deployment_guard = StagedDeploymentActionGuard(
+            deployment_guard, torch_device
+        )
+    elif isinstance(deployment_guard, DeploymentGuardLimits):
         environment.forcebench_state.deployment_guard = DeploymentActionGuard(
             deployment_guard, torch_device
         )
+    elif deployment_guard is not None:
+        raise TypeError("unsupported deployment guard configuration")
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
     policy = MjlabInferencePolicy(
         env=env,
@@ -547,13 +555,71 @@ def _parser() -> argparse.ArgumentParser:
         default=0.0035,
         help="Per-step yaw cap in radians.",
     )
+    parser.add_argument(
+        "--staged-guard",
+        action="store_true",
+        help=(
+            "Use the distance-staged deployment guard: free-space caps while "
+            "the peg tip is above the near-zone clearance, contact-safe caps "
+            "near the socket entry, and a dedicated inward cap once engaged. "
+            "Near-zone caps reuse the --guard-* values."
+        ),
+    )
+    parser.add_argument(
+        "--far-xy-step-mm",
+        type=float,
+        default=2.0,
+        help="Far-zone symmetric per-step X/Y translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--far-outward-step-mm",
+        type=float,
+        default=2.0,
+        help="Far-zone per-step +Z translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--far-inward-step-mm",
+        type=float,
+        default=1.0,
+        help="Far-zone per-step -Z (descent) translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--far-yaw-step-rad",
+        type=float,
+        default=0.0175,
+        help="Far-zone per-step yaw cap in radians.",
+    )
+    parser.add_argument(
+        "--near-zone-start-tip-mm",
+        type=float,
+        default=5.0,
+        help=(
+            "Peg-tip clearance above the socket entry plane, in millimeters, "
+            "below which the contact-safe near-zone caps apply."
+        ),
+    )
+    parser.add_argument(
+        "--engaged-inward-step-mm",
+        type=float,
+        default=0.1,
+        help=(
+            "Per-step -Z cap in millimeters once the peg tip is below the "
+            "socket entry plane."
+        ),
+    )
     return parser
 
 
-def _guard_from_args(args: argparse.Namespace) -> DeploymentGuardLimits | None:
-    if not args.deployment_guard:
+def _guard_from_args(
+    args: argparse.Namespace,
+) -> DeploymentGuardLimits | StagedGuardLimits | None:
+    if args.deployment_guard and args.staged_guard:
+        raise ValueError(
+            "--deployment-guard and --staged-guard are mutually exclusive"
+        )
+    if not args.deployment_guard and not args.staged_guard:
         return None
-    return DeploymentGuardLimits(
+    near = DeploymentGuardLimits(
         max_translation_step_m=(
             args.guard_xy_step_mm / 1000.0,
             args.guard_xy_step_mm / 1000.0,
@@ -561,6 +627,22 @@ def _guard_from_args(args: argparse.Namespace) -> DeploymentGuardLimits | None:
         ),
         max_inward_step_m=args.guard_inward_step_mm / 1000.0,
         max_yaw_step_rad=args.guard_yaw_step_rad,
+    )
+    if args.deployment_guard:
+        return near
+    return StagedGuardLimits(
+        near=near,
+        far=DeploymentGuardLimits(
+            max_translation_step_m=(
+                args.far_xy_step_mm / 1000.0,
+                args.far_xy_step_mm / 1000.0,
+                args.far_outward_step_mm / 1000.0,
+            ),
+            max_inward_step_m=args.far_inward_step_mm / 1000.0,
+            max_yaw_step_rad=args.far_yaw_step_rad,
+        ),
+        near_zone_start_tip_clearance_m=args.near_zone_start_tip_mm / 1000.0,
+        engaged_max_inward_step_m=args.engaged_inward_step_mm / 1000.0,
     )
 
 

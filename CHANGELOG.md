@@ -8,6 +8,10 @@
 
 ### 新增
 
+- MJLab 评估新增距离分级部署 guard（`--staged-guard`）：按估计的 peg 尖端相对
+  孔口平面间隙分为自由空间/接触区/入孔三区，自由空间恢复接近训练尺度的步长，
+  接触区保持已验证的接触安全限幅，入孔后使用独立向内限幅；分区估计量与真机
+  部署同构（测量 TCP 减工具延伸），参数可扫描，summary 记录完整分区配置。
 - MJLab 评估增加可选的部署 guard 限幅复现（`--deployment-guard`）：在 EMA 之后、
   目标合成之前把执行步长限到真机 XY 0.5 mm、Z 向下 0.1 mm/向上 0.35 mm、
   yaw 0.0035 rad，而观测中的 previous action 保持 guard 前的 EMA 动作，
