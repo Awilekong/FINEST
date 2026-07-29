@@ -26,6 +26,10 @@ from envs.rl.mjlab.config import (
     load_run_config,
     task_config,
 )
+from envs.rl.mjlab.deployment_guard import (
+    DeploymentActionGuard,
+    DeploymentGuardLimits,
+)
 from envs.rl.mjlab.env import (
     REWARD_COMPONENT_KEYS,
     ForceBenchManagerBasedRlEnv,
@@ -201,6 +205,7 @@ def evaluate_checkpoint(
     max_steps: int,
     seed: int,
     device: str,
+    deployment_guard: DeploymentGuardLimits | None = None,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
@@ -223,6 +228,10 @@ def evaluate_checkpoint(
         seed=int(seed),
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
+    if deployment_guard is not None:
+        environment.forcebench_state.deployment_guard = DeploymentActionGuard(
+            deployment_guard, torch_device
+        )
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
     policy = MjlabInferencePolicy(
         env=env,
@@ -431,6 +440,9 @@ def evaluate_checkpoint(
         "num_envs": vector_width,
         "seed": int(seed),
         "max_steps": int(max_steps),
+        "deployment_guard": (
+            None if deployment_guard is None else deployment_guard.summary()
+        ),
         "asset_id": params["environment"].get("asset_id"),
         "strict_connector_applicable": connector_applicable,
         "insertion_depth_m": insertion_depth_m,
@@ -491,6 +503,7 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         max_steps=TASK_EPISODE_STEPS,
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
+        deployment_guard=options.get("deployment_guard"),
     )
 
 
@@ -502,7 +515,53 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--episodes", type=int, required=True)
+    parser.add_argument(
+        "--deployment-guard",
+        action="store_true",
+        help=(
+            "Clamp the executed per-step delta to the xArm deployment guard "
+            "while observations keep the unguarded EMA action."
+        ),
+    )
+    parser.add_argument(
+        "--guard-xy-step-mm",
+        type=float,
+        default=0.5,
+        help="Symmetric per-step X/Y translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--guard-outward-step-mm",
+        type=float,
+        default=0.35,
+        help="Per-step +Z (outward) translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--guard-inward-step-mm",
+        type=float,
+        default=0.1,
+        help="Per-step -Z (inward/descent) translation cap in millimeters.",
+    )
+    parser.add_argument(
+        "--guard-yaw-step-rad",
+        type=float,
+        default=0.0035,
+        help="Per-step yaw cap in radians.",
+    )
     return parser
+
+
+def _guard_from_args(args: argparse.Namespace) -> DeploymentGuardLimits | None:
+    if not args.deployment_guard:
+        return None
+    return DeploymentGuardLimits(
+        max_translation_step_m=(
+            args.guard_xy_step_mm / 1000.0,
+            args.guard_xy_step_mm / 1000.0,
+            args.guard_outward_step_mm / 1000.0,
+        ),
+        max_inward_step_m=args.guard_inward_step_mm / 1000.0,
+        max_yaw_step_rad=args.guard_yaw_step_rad,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -516,7 +575,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "checkpoint": str(args.checkpoint),
                 "output_dir": str(args.output_dir),
             },
-            "evaluation": {"episodes": args.episodes},
+            "evaluation": {
+                "episodes": args.episodes,
+                "deployment_guard": _guard_from_args(args),
+            },
         }
     )
 

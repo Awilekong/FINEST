@@ -6,7 +6,6 @@ from typing import Any
 import mujoco
 import numpy as np
 import torch
-
 from mjlab.managers.event_manager import RecomputeLevel
 from mjlab.utils.lab_api.math import (
     axis_angle_from_quat,
@@ -18,14 +17,14 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as CONTRACT
+from envs.rl.mjlab.deployment_guard import DeploymentActionGuard
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
     quat_from_rotvec,
     rotation_error,
 )
-
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as CONTRACT
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
@@ -83,6 +82,9 @@ class SingleArmInsertState:
         self.model = env.sim.mj_model
         self.data = env.sim.data
         self.gpu_model = env.sim.model
+        # Optional evaluation-only clamp mirroring the xArm deployment guard;
+        # installed externally by the eval entry point, never during training.
+        self.deployment_guard: DeploymentActionGuard | None = None
 
         self._resolve_indices()
         self._cache_model_defaults()
@@ -898,14 +900,20 @@ class SingleArmInsertState:
             self.ema_factor * action + (1.0 - self.ema_factor) * self.actions
         )
         current_pos = self.data.site_xpos[:, self.pinch_site_id]
-        target_pos = current_pos + self.actions[:, :3] * self.pos_action_threshold
+        delta_pos = self.actions[:, :3] * self.pos_action_threshold
+        yaw_delta = self.actions[:, 5] * self.rot_action_threshold[2]
+        if self.deployment_guard is not None:
+            # Replicate the real-robot runner: the executed delta is clamped
+            # after the EMA, while observations keep the unguarded action.
+            delta_pos, yaw_delta = self.deployment_guard.clamp(delta_pos, yaw_delta)
+        target_pos = current_pos + delta_pos
         observed_socket = self.fixed_pos_obs_frame + self.fixed_pos_obs_noise
         delta = torch.maximum(
             torch.minimum(target_pos - observed_socket, self.pos_action_bounds),
             -self.pos_action_bounds,
         )
         self.target_pos[:] = observed_socket + delta
-        self.current_yaw += self.actions[:, 5] * self.rot_action_threshold[2]
+        self.current_yaw += yaw_delta
         self.target_quat[:] = down_quat(self.current_yaw)
         self.data.mocap_pos[:, self.mocap_id] = self.target_pos
         self.data.mocap_quat[:, self.mocap_id] = self.target_quat

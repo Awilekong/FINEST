@@ -8,6 +8,10 @@
 
 ### 新增
 
+- MJLab 评估增加可选的部署 guard 限幅复现（`--deployment-guard`）：在 EMA 之后、
+  目标合成之前把执行步长限到真机 XY 0.5 mm、Z 向下 0.1 mm/向上 0.35 mm、
+  yaw 0.0035 rad，而观测中的 previous action 保持 guard 前的 EMA 动作，
+  与真机 runner 的链路位置一致；训练与默认评估行为不变，summary 记录 guard 配置。
 - xArm 真机链路增加 F/T application/采样/错误状态回读，以及只恢复普通 F/T
   采样且不使能运动、不切控制模式、不自动清零的一次性工具；策略 shadow/execute
   在采样关闭或传感器报错时统一 fail closed。
