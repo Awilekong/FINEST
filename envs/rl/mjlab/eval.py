@@ -209,10 +209,15 @@ def evaluate_checkpoint(
     device: str,
     deployment_guard: DeploymentGuardLimits | StagedGuardLimits | None = None,
     honest_prev_action: bool = False,
+    max_steps_override: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
     checkpoint_step = _checkpoint_step(checkpoint, params)
+    if max_steps_override is not None:
+        if max_steps_override <= 0:
+            raise ValueError("max_steps_override must be positive")
+        max_steps = int(max_steps_override)
     output_dir.mkdir(parents=True, exist_ok=True)
     torch_device = torch.device(device)
     if torch_device.type != "cuda":
@@ -229,6 +234,7 @@ def evaluate_checkpoint(
         task_config(params),
         num_envs=vector_width,
         seed=int(seed),
+        episode_length_s=max_steps * 0.02,
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
     if isinstance(deployment_guard, StagedGuardLimits):
@@ -517,6 +523,7 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         device=EVAL_DEVICE,
         deployment_guard=options.get("deployment_guard"),
         honest_prev_action=bool(options.get("honest_prev_action", False)),
+        max_steps_override=options.get("max_steps"),
     )
 
 
@@ -621,6 +628,16 @@ def _parser() -> argparse.ArgumentParser:
             "where the observed action was actually applied."
         ),
     )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help=(
+            "Override the per-episode step budget (default keeps the "
+            "500-step training horizon). The real deployment has no 10 s "
+            "cutoff, so guarded runs may legitimately need more steps."
+        ),
+    )
     return parser
 
 
@@ -675,6 +692,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "episodes": args.episodes,
                 "deployment_guard": _guard_from_args(args),
                 "honest_prev_action": bool(args.honest_prev_action),
+                "max_steps": args.max_steps,
             },
         }
     )

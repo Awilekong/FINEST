@@ -419,6 +419,7 @@ def make_single_arm_insert_env_cfg(
     num_envs: int,
     seed: int,
     include_grasp_fixture: bool = False,
+    episode_length_s: float = 10.0,
 ) -> ManagerBasedRlEnvCfg:
     """Build the MJLab environment while preserving the CPU task contract."""
     actor_group = ObservationGroupCfg(
@@ -515,7 +516,7 @@ def make_single_arm_insert_env_cfg(
                 ccd_iterations=50,
             ),
         ),
-        episode_length_s=10.0,
+        episode_length_s=float(episode_length_s),
         is_finite_horizon=False,
         auto_reset=True,
         scale_rewards_by_dt=False,
