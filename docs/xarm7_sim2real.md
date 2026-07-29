@@ -60,6 +60,36 @@ python -m script.sim2real.replay_contact_recovery \
   --output logs/sim2real/execute_contact_replayed.jsonl
 ```
 
+## Native tool-Z admittance
+
+The execute backend now implements a hybrid position/admittance controller with
+the xArm controller's native F/T application:
+
+- tool-frame Z is the only compliant axis;
+- base-frame X/Y and yaw continue to follow policy position targets;
+- roll/pitch and the other translational axes remain non-compliant;
+- the controller runs in mode 0 and receives non-blocking `set_position`
+  targets, matching the command style used by the vendor admittance example;
+- if the controller already has the configured number of buffered commands,
+  the runtime skips that tick instead of adding another target; a larger,
+  unexpected backlog is an error;
+- shutdown first returns the F/T application to normal mode, optionally
+  disables the F/T sensor application, and then requests controller state 4.
+
+The existing directional contact supervisor remains active above this native
+controller. It blocks further inward policy motion and requests a small unload
+step after excessive axial contact, while the native controller supplies the
+fast local yielding behavior. Total force/torque and lateral force still use
+hard stops.
+
+The checked-in profile selects this backend but intentionally cannot execute:
+load compensation, controller zero, compliant-axis sign, M/K/B values, and the
+mode-0 command-buffer/latency path each have an independent `verified: false`
+gate. The runner never calls controller auto-zero; zeroing under load would
+hide contact bias. Each gate must be commissioned and recorded with the final
+G2/F-T/peg assembly before it is changed to true. Shadow and replay modes do
+not initialize admittance or make robot mutations.
+
 ## Artifact provenance
 
 - Source checkpoint iteration: 120.
@@ -98,8 +128,11 @@ Shadow inference uses `--mode shadow --duration-s 10`. It never prepares
 motion. Execute mode additionally requires all three of `--enable-motion`, the
 exact config SHA256, and
 `--acknowledge-policy-contact INSERTJOCO_CONTACT`. The runtime then uses xArm
-mode 1 with `set_servo_cartesian`, stops on loop deadline or force/torque limit,
-and requests controller state 4 on exit.
+mode 0 with native tool-Z admittance and non-blocking `set_position`, stops on
+loop deadline or force/torque limit, disables the native F/T application, and
+requests controller state 4 on exit. Every log row records the selected
+controller backend and whether a position command was sent or skipped because
+the controller buffer was full.
 
 ## Laboratory HOME motion
 
@@ -156,14 +189,12 @@ admittance/force-control applications, commission all of the following:
   torque shift caused by the sensor-to-TCP lever arm;
 - no-contact per-episode tare at the fixed downward start pose.
 
-The installed xArm SDK exposes native admittance and force-position control,
-but the policy runner deliberately does not enable either while the robot is
-offline. The vendor examples use controller mode 0 and controller-side F/T
-configuration, whereas the current policy path streams Cartesian servo targets
-in mode 1. Their command-mode interaction must be verified on the real
-controller before a native force-control path is added. Software tare affects
-the actor observation only and cannot calibrate the controller's internal
-force loop.
+The policy runner now contains a native mode-0 admittance backend, but the
+checked-in verification gates keep it fail-closed while the robot is offline.
+Online commissioning must first validate no-contact mode-0 position commands,
+controller queue/latency behavior, tool-Z compliance direction, and conservative
+M/K/B values. Software tare affects the actor observation only and cannot
+calibrate the controller's internal force loop.
 
 The initial fingertip down-axis must also be within 0.035 rad (2.0 degrees) of
 base `-Z`. The first laboratory shadow attempt correctly stopped before policy

@@ -289,12 +289,20 @@ def test_lab_config_contains_commissioned_motion_profile() -> None:
     assert config.contact_recovery.enabled
     assert not config.contact_recovery.verified
     assert config.contact_recovery.contact_force_enter_n == 12.0
+    assert config.native_admittance.enabled
+    assert config.native_admittance.reference_frame == "tool"
+    assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     np.testing.assert_allclose(
         config.calibration.socket_position_base_m,
         [0.507764152, 0.010041032, 0.025741294],
     )
     assert config.motion_readiness_errors() == [
-        "directional contact-recovery thresholds are not physically verified"
+        "directional contact-recovery thresholds are not physically verified",
+        "xArm controller F/T load compensation is not verified",
+        "xArm controller F/T zero/offset is not verified",
+        "native admittance compliant axis/sign is not verified",
+        "native admittance M/K/B parameters are not verified",
+        "mode-0 policy position-command path is not verified",
     ]
 
 
@@ -303,6 +311,23 @@ def _motion_ready_config():
     return replace(
         config,
         contact_recovery=replace(config.contact_recovery, verified=True),
+        native_admittance=replace(config.native_admittance, enabled=False),
+    )
+
+
+def _admittance_ready_config():
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    return replace(
+        config,
+        contact_recovery=replace(config.contact_recovery, verified=True),
+        native_admittance=replace(
+            config.native_admittance,
+            controller_load_verified=True,
+            controller_zero_verified=True,
+            compliant_axis_verified=True,
+            parameters_verified=True,
+            command_mode_verified=True,
+        ),
     )
 
 
@@ -316,7 +341,10 @@ class _FakeArm:
         self.error_code = 0
         self.warn_code = 0
         self.cmd_num = 0
+        self.ft_sensor_mode = 0
+        self.ft_sensor_enabled = 0
         self.mutations: list[str] = []
+        self.last_position: tuple[tuple[object, ...], dict[str, object]] | None = None
 
     def get_robot_sn(self):
         return 0, "XS130505P66E05"
@@ -350,6 +378,32 @@ class _FakeArm:
         self.state = state
         return 0
 
+    def set_ft_sensor_admittance_parameters(self, *_args, **_kwargs):
+        self.mutations.append("set_ft_sensor_admittance_parameters")
+        return 0
+
+    def set_ft_sensor_enable(self, enabled):
+        self.mutations.append("set_ft_sensor_enable")
+        self.ft_sensor_enabled = enabled
+        return 0
+
+    def set_ft_sensor_mode(self, mode):
+        self.mutations.append("set_ft_sensor_mode")
+        self.ft_sensor_mode = mode
+        return 0
+
+    def get_ft_sensor_mode(self):
+        return 0, self.ft_sensor_mode
+
+    def set_position(self, *args, **kwargs):
+        self.mutations.append("set_position")
+        self.last_position = (args, kwargs)
+        return 0
+
+    def set_servo_cartesian(self, *_args, **_kwargs):
+        self.mutations.append("set_servo_cartesian")
+        return 0
+
     def move_gohome(self, **_kwargs):
         self.mutations.append("move_gohome")
         return 0
@@ -367,6 +421,11 @@ class _SleepingServoFakeArm(_FakeArm):
         if state == 0:
             self.state = 2
         return result
+
+
+class _WrongFTModeFakeArm(_FakeArm):
+    def get_ft_sensor_mode(self):
+        return 0, 0
 
 
 def test_xarm_client_read_is_non_mutating_until_explicit_motion_prepare() -> None:
@@ -389,6 +448,100 @@ def test_motion_prepare_accepts_mode_one_sleeping_idle_state() -> None:
     assert client.motion_prepared
     assert arm.mode == 1
     assert arm.state == 2
+
+
+def test_native_admittance_prepare_uses_mode_zero_and_never_auto_zeros() -> None:
+    config = _admittance_ready_config()
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    assert client.motion_prepared
+    assert client.admittance_prepared
+    assert arm.mode == 0
+    assert arm.ft_sensor_mode == 1
+    assert arm.ft_sensor_enabled == 1
+    assert arm.mutations == [
+        "motion_enable",
+        "set_mode",
+        "set_state",
+        "set_ft_sensor_admittance_parameters",
+        "set_ft_sensor_admittance_parameters",
+        "set_ft_sensor_enable",
+        "set_ft_sensor_mode",
+        "set_state",
+    ]
+    assert "set_ft_sensor_zero" not in arm.mutations
+
+
+def test_native_admittance_uses_nonblocking_position_and_limits_buffer() -> None:
+    config = _admittance_ready_config()
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    state = client.read_state(read_gripper=False)
+    target = compose_pose_wxyz(
+        state.api_pose_base,
+        config.calibration.policy_from_api_pose,
+    )
+    client.prepare_motion()
+    assert client.command_fingertip_pose(
+        target,
+        current_api_pose=state.api_pose_base,
+        command_buffer_count=0,
+    )
+    assert arm.last_position is not None
+    _, kwargs = arm.last_position
+    assert kwargs["wait"] is False
+    assert kwargs["is_radian"] is True
+    mutation_count = len(arm.mutations)
+    assert not client.command_fingertip_pose(
+        target,
+        current_api_pose=state.api_pose_base,
+        command_buffer_count=1,
+    )
+    assert len(arm.mutations) == mutation_count
+    with pytest.raises(XArmError, match="command buffer exceeded"):
+        client.command_fingertip_pose(
+            target,
+            current_api_pose=state.api_pose_base,
+            command_buffer_count=2,
+        )
+
+
+def test_native_admittance_stop_disables_force_mode_before_controller_stop() -> None:
+    config = _admittance_ready_config()
+    arm = _FakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    arm.mutations.clear()
+    client.stop()
+    assert not client.motion_prepared
+    assert not client.admittance_prepared
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+    assert arm.mutations == [
+        "set_ft_sensor_mode",
+        "set_ft_sensor_enable",
+        "set_state",
+    ]
+
+
+def test_native_admittance_failed_startup_cleans_up_before_raising() -> None:
+    config = _admittance_ready_config()
+    arm = _WrongFTModeFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    with pytest.raises(XArmError, match="startup was not confirmed"):
+        client.prepare_motion()
+    assert not client.motion_prepared
+    assert not client.admittance_prepared
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+    assert arm.mutations[-3:] == [
+        "set_ft_sensor_mode",
+        "set_ft_sensor_enable",
+        "set_state",
+    ]
 
 
 def test_motion_prepare_blocks_uncommissioned_contact_recovery() -> None:

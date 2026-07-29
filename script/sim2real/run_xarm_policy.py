@@ -189,6 +189,12 @@ def _run_policy(
     if mode == "execute":
         client.prepare_motion()
 
+    controller_backend = (
+        "native_admittance_mode0"
+        if config.native_admittance.enabled
+        else "servo_cartesian_mode1"
+    )
+
     started_run = time.monotonic()
     next_tick = started_run
     step = 0
@@ -244,13 +250,17 @@ def _run_policy(
                 raise XArmError(
                     "policy target left the trained socket-relative workspace"
                 )
+            command_sent: bool | None = None
             if mode == "execute":
-                client.command_fingertip_pose(
+                command_sent = client.command_fingertip_pose(
                     guarded_target,
                     current_api_pose=state.api_pose_base,
+                    command_buffer_count=state.command_buffer_count,
                 )
             row = {
                 "mode": mode,
+                "controller_backend": controller_backend,
+                "command_sent": command_sent,
                 "step": step,
                 "elapsed_s": time.monotonic() - started_run,
                 **_state_dict(state),
@@ -273,6 +283,8 @@ def _run_policy(
                     json.dumps(
                         {
                             "mode": mode,
+                            "controller_backend": controller_backend,
+                            "command_sent": command_sent,
                             "step": step,
                             "force_norm_n": force_norm,
                             "torque_norm_nm": torque_norm,

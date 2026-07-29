@@ -11,6 +11,7 @@ import numpy as np
 import yaml
 
 from .action import ActionLimits
+from .admittance import NativeAdmittanceConfig
 from .contact import ContactRecoveryConfig
 from .contract import INSERTION_DEPLOYMENT_CONTRACT
 from .transforms import finite_vector, normalize_quat_wxyz
@@ -80,6 +81,7 @@ class DeploymentConfig:
     observation_noise: ObservationNoiseConfig
     wrench: WrenchProcessorConfig
     contact_recovery: ContactRecoveryConfig
+    native_admittance: NativeAdmittanceConfig
     safety: SafetyConfig
 
     def motion_readiness_errors(self) -> list[str]:
@@ -94,6 +96,7 @@ class DeploymentConfig:
             errors.append(
                 "directional contact-recovery thresholds are not physically verified"
             )
+        errors.extend(self.native_admittance.readiness_errors())
         if (
             not self.expected_artifact_sha256
             or "placeholder" in self.expected_artifact_sha256
@@ -120,6 +123,9 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
     wrench_node = _mapping(root.get("wrench"), "wrench")
     contact_recovery_node = _mapping(
         root.get("contact_recovery", {}), "contact_recovery"
+    )
+    native_admittance_node = _mapping(
+        root.get("native_admittance", {}), "native_admittance"
     )
     safety_node = _mapping(root.get("safety"), "safety")
 
@@ -242,6 +248,63 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
                 contact_recovery_node.get("lateral_force_stop_n", 12.0)
             ),
         ),
+        native_admittance=NativeAdmittanceConfig(
+            enabled=bool(native_admittance_node.get("enabled", False)),
+            reference_frame=str(native_admittance_node.get("reference_frame", "tool")),
+            compliant_axes=tuple(
+                finite_vector(
+                    native_admittance_node.get("compliant_axes", [0, 0, 1, 0, 0, 0]),
+                    6,
+                    "native_admittance.compliant_axes",
+                )
+            ),
+            mass=tuple(
+                finite_vector(
+                    native_admittance_node.get(
+                        "mass", [0.06, 0.06, 0.06, 0.0006, 0.0006, 0.0006]
+                    ),
+                    6,
+                    "native_admittance.mass",
+                )
+            ),
+            stiffness=tuple(
+                finite_vector(
+                    native_admittance_node.get(
+                        "stiffness", [300.0, 300.0, 300.0, 4.0, 4.0, 4.0]
+                    ),
+                    6,
+                    "native_admittance.stiffness",
+                )
+            ),
+            damping=tuple(
+                finite_vector(
+                    native_admittance_node.get("damping", [0.0] * 6),
+                    6,
+                    "native_admittance.damping",
+                )
+            ),
+            controller_load_verified=bool(
+                native_admittance_node.get("controller_load_verified", False)
+            ),
+            controller_zero_verified=bool(
+                native_admittance_node.get("controller_zero_verified", False)
+            ),
+            compliant_axis_verified=bool(
+                native_admittance_node.get("compliant_axis_verified", False)
+            ),
+            parameters_verified=bool(
+                native_admittance_node.get("parameters_verified", False)
+            ),
+            command_mode_verified=bool(
+                native_admittance_node.get("command_mode_verified", False)
+            ),
+            max_command_buffer_count=int(
+                native_admittance_node.get("max_command_buffer_count", 1)
+            ),
+            disable_sensor_on_stop=bool(
+                native_admittance_node.get("disable_sensor_on_stop", True)
+            ),
+        ),
         safety=SafetyConfig(
             workspace_lower_m=tuple(workspace_lower),
             workspace_upper_m=tuple(workspace_upper),
@@ -302,6 +365,7 @@ __all__ = [
     "CalibrationConfig",
     "ContactRecoveryConfig",
     "DeploymentConfig",
+    "NativeAdmittanceConfig",
     "ObservationNoiseConfig",
     "RobotConfig",
     "SafetyConfig",

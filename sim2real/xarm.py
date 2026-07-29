@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -75,9 +76,12 @@ class XArmClient:
             report_type=config.robot.report_type,
         )
         self.motion_prepared = False
+        self.admittance_prepared = False
 
     def close(self) -> None:
-        self.motion_prepared = False
+        if self.motion_prepared or self.admittance_prepared:
+            with suppress(Exception):
+                self.stop()
         self.arm.disconnect()
 
     def identity_errors(self) -> list[str]:
@@ -152,21 +156,92 @@ class XArmClient:
             readiness.append("controller command buffer is not empty")
         if readiness:
             raise XArmError("motion preflight failed: " + "; ".join(readiness))
+        self.motion_prepared = False
+        self.admittance_prepared = False
+        try:
+            if self.config.native_admittance.enabled:
+                self._prepare_native_admittance()
+            else:
+                self._prepare_servo_cartesian()
+        except Exception:
+            self._cleanup_failed_prepare()
+            raise
+
+    def _prepare_servo_cartesian(self) -> None:
         _status(self.arm.motion_enable(enable=True), "motion_enable")
         _status(self.arm.set_mode(1), "set_mode(1)")
         _status(self.arm.set_state(0), "set_state(0)")
         time.sleep(0.10)
         if int(self.arm.mode) != 1 or int(self.arm.state) not in (0, 1, 2):
-            self.stop()
             raise XArmError(
                 "Cartesian servo startup was not confirmed: "
                 f"mode={self.arm.mode}, state={self.arm.state}"
             )
         self.motion_prepared = True
 
+    def _prepare_native_admittance(self) -> None:
+        config = self.config.native_admittance
+        _status(self.arm.motion_enable(enable=True), "motion_enable")
+        _status(self.arm.set_mode(0), "set_mode(0)")
+        _status(self.arm.set_state(0), "set_state(0)")
+        time.sleep(0.10)
+        _status(
+            self.arm.set_ft_sensor_admittance_parameters(
+                list(config.mass),
+                list(config.stiffness),
+                list(config.damping),
+            ),
+            "set_ft_sensor_admittance_parameters(M, K, B)",
+        )
+        _status(
+            self.arm.set_ft_sensor_admittance_parameters(
+                config.reference_frame_code,
+                [int(value) for value in config.compliant_axes],
+            ),
+            "set_ft_sensor_admittance_parameters(frame, axes)",
+        )
+        _status(self.arm.set_ft_sensor_enable(1), "set_ft_sensor_enable(1)")
+        time.sleep(0.20)
+        _status(self.arm.set_ft_sensor_mode(1), "set_ft_sensor_mode(1)")
+        _status(self.arm.set_state(0), "set_state(0) after admittance")
+        time.sleep(0.10)
+        ft_mode = int(_payload(self.arm.get_ft_sensor_mode(), "get_ft_sensor_mode"))
+        if (
+            int(self.arm.mode) != 0
+            or int(self.arm.state) not in (0, 1, 2)
+            or ft_mode != 1
+        ):
+            raise XArmError(
+                "native admittance startup was not confirmed: "
+                f"mode={self.arm.mode}, state={self.arm.state}, ft_mode={ft_mode}"
+            )
+        self.admittance_prepared = True
+        self.motion_prepared = True
+
+    def _cleanup_failed_prepare(self) -> None:
+        self.motion_prepared = False
+        self.admittance_prepared = False
+        if not bool(getattr(self.arm, "connected", False)):
+            return
+        if self.config.native_admittance.enabled:
+            with suppress(Exception):
+                _status(self.arm.set_ft_sensor_mode(0), "set_ft_sensor_mode(0)")
+            if self.config.native_admittance.disable_sensor_on_stop:
+                with suppress(Exception):
+                    _status(
+                        self.arm.set_ft_sensor_enable(0),
+                        "set_ft_sensor_enable(0)",
+                    )
+        with suppress(Exception):
+            _status(self.arm.set_state(4), "set_state(4)")
+
     def command_fingertip_pose(
-        self, target_fingertip_pose, *, current_api_pose
-    ) -> None:
+        self,
+        target_fingertip_pose,
+        *,
+        current_api_pose,
+        command_buffer_count: int = 0,
+    ) -> bool:
         if not self.motion_prepared:
             raise XArmError("motion is not prepared")
         target_fingertip = finite_vector(
@@ -190,6 +265,31 @@ class XArmClient:
             raise XArmError("target translation exceeds the per-command hardware limit")
         rpy = quat_wxyz_to_euler_xyz(target_api[3:])
         sdk_target = np.concatenate((target_api[:3] * 1.0e3, rpy))
+        if self.config.native_admittance.enabled:
+            if not self.admittance_prepared or int(self.arm.mode) != 0:
+                raise XArmError("native admittance mode is not prepared")
+            if command_buffer_count < 0:
+                raise XArmError("controller command-buffer count is unavailable")
+            maximum = self.config.native_admittance.max_command_buffer_count
+            if command_buffer_count > maximum:
+                raise XArmError(
+                    "controller command buffer exceeded the native-admittance limit"
+                )
+            if command_buffer_count == maximum:
+                return False
+            _status(
+                self.arm.set_position(
+                    *sdk_target.tolist(),
+                    speed=self.config.safety.command_speed_mm_s,
+                    mvacc=self.config.safety.command_acc_mm_s2,
+                    wait=False,
+                    is_radian=True,
+                ),
+                "set_position",
+            )
+            return True
+        if int(self.arm.mode) != 1:
+            raise XArmError("Cartesian servo mode is not prepared")
         _status(
             self.arm.set_servo_cartesian(
                 sdk_target.tolist(),
@@ -199,11 +299,33 @@ class XArmClient:
             ),
             "set_servo_cartesian",
         )
+        return True
 
     def stop(self) -> None:
         self.motion_prepared = False
-        if bool(getattr(self.arm, "connected", False)):
+        self.admittance_prepared = False
+        if not bool(getattr(self.arm, "connected", False)):
+            return
+        failures: list[str] = []
+        if self.config.native_admittance.enabled:
+            try:
+                _status(self.arm.set_ft_sensor_mode(0), "set_ft_sensor_mode(0)")
+            except Exception as exc:
+                failures.append(str(exc))
+            if self.config.native_admittance.disable_sensor_on_stop:
+                try:
+                    _status(
+                        self.arm.set_ft_sensor_enable(0),
+                        "set_ft_sensor_enable(0)",
+                    )
+                except Exception as exc:
+                    failures.append(str(exc))
+        try:
             _status(self.arm.set_state(4), "set_state(4)")
+        except Exception as exc:
+            failures.append(str(exc))
+        if failures:
+            raise XArmError("xArm stop cleanup failed: " + "; ".join(failures))
 
 
 __all__ = ["XArmClient", "XArmError", "XArmState"]
