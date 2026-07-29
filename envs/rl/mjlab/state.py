@@ -90,6 +90,10 @@ class SingleArmInsertState:
         self.deployment_guard: (
             DeploymentActionGuard | StagedDeploymentActionGuard | None
         ) = None
+        # When true (eval-only), the actor observes the guarded executed
+        # action instead of the unguarded EMA action, matching the training
+        # semantics where the observed previous action was actually applied.
+        self.honest_prev_action = False
 
         self._resolve_indices()
         self._cache_model_defaults()
@@ -470,6 +474,8 @@ class SingleArmInsertState:
 
         self.actions = zeros(self.num_envs, _ACTION_DIM)
         self.prev_actions = zeros(self.num_envs, _ACTION_DIM)
+        self.guarded_actions = zeros(self.num_envs, _ACTION_DIM)
+        self.prev_guarded_actions = zeros(self.num_envs, _ACTION_DIM)
         self.target_pos = zeros(self.num_envs, 3)
         self.target_quat = zeros(self.num_envs, 4)
         self.target_quat[:, 0] = 1.0
@@ -816,6 +822,8 @@ class SingleArmInsertState:
 
         self.actions[env_ids] = 0.0
         self.prev_actions[env_ids] = 0.0
+        self.guarded_actions[env_ids] = 0.0
+        self.prev_guarded_actions[env_ids] = 0.0
         self.ee_linvel[env_ids] = 0.0
         self.ee_angvel[env_ids] = 0.0
         self.prev_fingertip_pos[env_ids] = self.data.site_xpos[
@@ -923,6 +931,12 @@ class SingleArmInsertState:
             delta_pos, yaw_delta = self.deployment_guard.clamp(
                 delta_pos, yaw_delta, tip_clearance_m=tip_clearance
             )
+        # Track the executed action in normalized units for the optional
+        # honest previous-action observation (equals EMA when unguarded).
+        self.prev_guarded_actions[:] = self.guarded_actions
+        self.guarded_actions[:] = self.actions
+        self.guarded_actions[:, :3] = delta_pos / self.pos_action_threshold
+        self.guarded_actions[:, 5] = yaw_delta / self.rot_action_threshold[2]
         target_pos = current_pos + delta_pos
         observed_socket = self.fixed_pos_obs_frame + self.fixed_pos_obs_noise
         delta = torch.maximum(
@@ -1160,8 +1174,11 @@ class SingleArmInsertState:
         )
         if self.cfg["wrist_wrench"]["actor_observation_enabled"]:
             fields.append(self.processed_wrist_wrench + self._noise("wrist_wrench"))
+        observed_prev = (
+            self.prev_guarded_actions if self.honest_prev_action else self.prev_actions
+        )
         fields.append(
-            (self.prev_actions + self._noise("previous_action")).clamp(-1.0, 1.0)
+            (observed_prev + self._noise("previous_action")).clamp(-1.0, 1.0)
         )
         return torch.cat(fields, dim=-1).to(dtype=torch.float32)
 

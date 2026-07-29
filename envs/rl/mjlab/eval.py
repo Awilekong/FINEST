@@ -208,6 +208,7 @@ def evaluate_checkpoint(
     seed: int,
     device: str,
     deployment_guard: DeploymentGuardLimits | StagedGuardLimits | None = None,
+    honest_prev_action: bool = False,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
@@ -240,6 +241,8 @@ def evaluate_checkpoint(
         )
     elif deployment_guard is not None:
         raise TypeError("unsupported deployment guard configuration")
+    if honest_prev_action:
+        environment.forcebench_state.honest_prev_action = True
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
     policy = MjlabInferencePolicy(
         env=env,
@@ -451,6 +454,7 @@ def evaluate_checkpoint(
         "deployment_guard": (
             None if deployment_guard is None else deployment_guard.summary()
         ),
+        "honest_prev_action": bool(honest_prev_action),
         "asset_id": params["environment"].get("asset_id"),
         "strict_connector_applicable": connector_applicable,
         "insertion_depth_m": insertion_depth_m,
@@ -512,6 +516,7 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
         deployment_guard=options.get("deployment_guard"),
+        honest_prev_action=bool(options.get("honest_prev_action", False)),
     )
 
 
@@ -607,6 +612,15 @@ def _parser() -> argparse.ArgumentParser:
             "socket entry plane."
         ),
     )
+    parser.add_argument(
+        "--honest-prev-action",
+        action="store_true",
+        help=(
+            "Observe the guarded executed action as previous action instead "
+            "of the unguarded EMA action, restoring the training semantics "
+            "where the observed action was actually applied."
+        ),
+    )
     return parser
 
 
@@ -660,6 +674,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             "evaluation": {
                 "episodes": args.episodes,
                 "deployment_guard": _guard_from_args(args),
+                "honest_prev_action": bool(args.honest_prev_action),
             },
         }
     )
