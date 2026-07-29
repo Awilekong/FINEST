@@ -24,8 +24,8 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
         for asset_id in asset_ids
         if insert_assets.load_insert_asset(asset_id).schema_version == "0.3"
     ]
-    assert len(asset_ids) == 39
-    assert len(generic_asset_ids) == 37
+    assert len(asset_ids) == 41
+    assert len(generic_asset_ids) == 39
     for asset_id in generic_asset_ids:
         asset = insert_assets.load_insert_asset(asset_id)
         assert asset.schema_version == "0.3"
@@ -180,3 +180,25 @@ def test_invalid_asset_id_cannot_escape_asset_root() -> None:
         except ValueError:
             continue
         raise AssertionError(f"unsafe asset id was accepted: {asset_id!r}")
+
+
+def test_tacinsert_shape_assets_expose_symmetry_and_concave_collision_contracts() -> None:
+    expected_symmetry = {
+        "square_clearance_0p5mm_rect_fixture_rlscale1p5_v2": 4,
+        "triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2": 3,
+        "hexagon_clearance_0p02mm_rect_fixture_rlscale1p5_v2": 6,
+        "l_shape_clearance_0p1mm_rect_fixture_rlscale1p5_v2": 1,
+    }
+    for asset_id, symmetry_order in expected_symmetry.items():
+        asset = insert_assets.load_insert_asset(asset_id)
+        assert asset.yaw_symmetry_order == symmetry_order
+        assert asset.supports_backend("mjlab")
+
+    l_shape = insert_assets.load_insert_asset(
+        "l_shape_clearance_0p1mm_rect_fixture_rlscale1p5_v2"
+    )
+    assert l_shape.metadata["peg_collision_strategy"] == "box_decomposition"
+    assert len(l_shape.peg_profile_geoms) == 2
+    model = mujoco.MjModel.from_xml_path(str(l_shape.xml_path))
+    for geom_name in l_shape.peg_profile_geoms:
+        assert model.geom(geom_name).type == mujoco.mjtGeom.mjGEOM_BOX

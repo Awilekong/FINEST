@@ -30,7 +30,7 @@ coordinate_convention:
 
 benchmark:
   asset_id_suffix: rect_fixture_rlscale1p5_v2
-  active_regular_shapes: [circle, square, triangle_upright, pentagon, octagon]
+  active_regular_shapes: [circle, square, triangle_upright, hexagon, l_shape, pentagon, octagon]
   default_regular_clearance_mm: 1.0
   supported_regular_clearance_mm: [2.0, 1.0, 0.5, 0.1, 0.05, 0.02, 0.01]
   connector_clearance_mm: 0.5
@@ -42,6 +42,7 @@ clearance:
   size_metric_by_shape:
     circle: diameter
     regular_polygon: inradius_diameter
+    simple_polygon: bounding_box_size
     connector_profile: profile_offset_distance
   levels_mm: [2.0, 1.0, 0.5, 0.1, 0.05, 0.02, 0.01]
   connector_levels_mm: [0.5]
@@ -101,6 +102,36 @@ shapes:
     peg_collision: {strategy: convex_profile_mesh}
     socket_collision: {strategy: wall_pieces, wall_piece_count: 4}
     visual_profile: regular_polygon
+
+  - id: hexagon
+    benchmark_enabled: true
+    family: regular_polygon
+    sides: 6
+    rotation_deg: 30.0
+    peg_collision: {strategy: convex_profile_mesh}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 6}
+    visual_profile: regular_polygon
+
+  - id: l_shape
+    benchmark_enabled: true
+    family: simple_polygon
+    # Centered at the area centroid: an 8 mm square with its upper-right
+    # 4 mm square removed before applying the repository's 1.5x scale.
+    profile_vertices_mm:
+    - [-3.333333333333, -3.333333333333]
+    - [4.666666666667, -3.333333333333]
+    - [4.666666666667, 0.666666666667]
+    - [0.666666666667, 0.666666666667]
+    - [0.666666666667, 4.666666666667]
+    - [-3.333333333333, 4.666666666667]
+    grasp_handle: {profile: circle, collision_profile: circle}
+    peg_collision:
+      strategy: box_decomposition
+      boxes:
+      - {center_mm: [0.666666666667, -1.333333333333], size_mm: [8.0, 4.0]}
+      - {center_mm: [-1.333333333333, 2.666666666667], size_mm: [4.0, 4.0]}
+    socket_collision: {strategy: wall_pieces, wall_piece_count: 6}
+    visual_profile: simple_polygon
 
   - id: triangle_upright
     benchmark_id: triangle

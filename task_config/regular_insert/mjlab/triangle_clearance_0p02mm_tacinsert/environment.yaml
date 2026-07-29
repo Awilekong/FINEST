@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+- /_shared/v1/environment@_global_
+- /_shared/v1/tasks/regular_insert@_global_
+- /_shared/v1/mjlab/environment@_global_
+- _self_
+environment:
+  asset_id: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2

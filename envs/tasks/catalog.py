@@ -120,7 +120,9 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             supported_backends=frozenset(
                 {BackendId.CPU_SB3, BackendId.MJLAB}
             ),
-            accepted_asset_families=frozenset({"circular", "regular_polygon"}),
+            accepted_asset_families=frozenset(
+                {"circular", "regular_polygon", "simple_polygon"}
+            ),
         ),
         "connector_insert": TaskSpec(
             task_id="connector_insert",

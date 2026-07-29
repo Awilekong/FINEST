@@ -67,6 +67,8 @@ _YAW_SYMMETRY_ORDER = {
     "usb_a": 1,
     "type_c": 2,
     "square": 4,
+    "hexagon": 6,
+    "l_shape": 1,
     "triangle_upright": 3,
     "triangle_inverted": 3,
     "pentagon": 5,

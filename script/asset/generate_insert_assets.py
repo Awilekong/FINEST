@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from benchmark.console import console  # noqa: E402
 
 SPEC_PATH = REPO_ROOT / "assets" / "spec" / "asset_spec_rlscale1p5.yaml"
-REGULAR_FAMILIES = {"circular", "regular_polygon"}
+REGULAR_FAMILIES = {"circular", "regular_polygon", "simple_polygon"}
 CONNECTOR_FAMILIES = {"connector_profile"}
 SUPPORTED_FAMILIES = REGULAR_FAMILIES | CONNECTOR_FAMILIES
 REGULAR_HANDLE_SHAPES = {"spec", "profile", "circle"}
@@ -33,6 +33,8 @@ YAW_SYMMETRY_ORDER = {
     "usb_a": 1,
     "type_c": 2,
     "square": 4,
+    "hexagon": 6,
+    "l_shape": 1,
     "triangle_upright": 3,
     "triangle_inverted": 3,
     "pentagon": 5,
@@ -78,6 +80,58 @@ def regular_polygon_vertices(apothem: float, sides: int, rotation_deg: float) ->
         ],
         dtype=np.float64,
     )
+
+
+def simple_polygon_vertices(shape: dict[str, Any], scale: float) -> np.ndarray:
+    vertices_mm = np.asarray(shape["profile_vertices_mm"], dtype=np.float64)
+    if vertices_mm.ndim != 2 or vertices_mm.shape[0] < 3 or vertices_mm.shape[1] != 2:
+        raise ValueError(
+            f"shape {shape['id']!r} profile_vertices_mm must have shape (N, 2) with N >= 3"
+        )
+    if not np.isfinite(vertices_mm).all():
+        raise ValueError(f"shape {shape['id']!r} profile_vertices_mm must be finite")
+    return ensure_ccw(vertices_mm * 0.001 * scale)
+
+
+def offset_polygon_vertices(vertices: np.ndarray, distance: float) -> np.ndarray:
+    """Offset a CCW simple polygon outward by intersecting adjacent edge lines."""
+    polygon = ensure_ccw(np.asarray(vertices, dtype=np.float64))
+    if distance < 0.0:
+        raise ValueError("polygon offset distance must be non-negative")
+    if distance == 0.0:
+        return polygon.copy()
+
+    result: list[np.ndarray] = []
+    for idx in range(len(polygon)):
+        previous = polygon[(idx - 1) % len(polygon)]
+        current = polygon[idx]
+        following = polygon[(idx + 1) % len(polygon)]
+        previous_edge = current - previous
+        next_edge = following - current
+        previous_length = float(np.linalg.norm(previous_edge))
+        next_length = float(np.linalg.norm(next_edge))
+        if previous_length <= 1.0e-12 or next_length <= 1.0e-12:
+            raise ValueError("polygon profile contains a zero-length edge")
+        previous_tangent = previous_edge / previous_length
+        next_tangent = next_edge / next_length
+        previous_outward = np.asarray(
+            [previous_tangent[1], -previous_tangent[0]], dtype=np.float64
+        )
+        next_outward = np.asarray(
+            [next_tangent[1], -next_tangent[0]], dtype=np.float64
+        )
+        previous_point = current + previous_outward * distance
+        next_point = current + next_outward * distance
+        matrix = np.column_stack((previous_tangent, -next_tangent))
+        determinant = float(np.linalg.det(matrix))
+        if abs(determinant) <= 1.0e-12:
+            raise ValueError("polygon profile contains adjacent collinear edges")
+        parameters = np.linalg.solve(matrix, next_point - previous_point)
+        result.append(previous_point + previous_tangent * parameters[0])
+    offset = ensure_ccw(np.asarray(result, dtype=np.float64))
+    if polygon_signed_area(offset) <= 0.0:
+        raise ValueError("polygon offset produced an invalid profile")
+    return offset
 
 
 def circle_vertices(radius: float, sides: int = 64) -> np.ndarray:
@@ -338,6 +392,7 @@ def profile_wall_box_specs(
         tangent_angle = math.atan2(float(tangent[1]), float(tangent[0]))
         start_extension, end_extension = edge_turn_extensions(inner_vertices, idx, wall_thickness)
         wall_len = edge_len + start_extension + end_extension
+        center_xy += tangent * ((end_extension - start_extension) / 2.0)
         center = np.asarray([center_xy[0], center_xy[1], center_z], dtype=np.float64)
         half_size = np.asarray([wall_len / 2.0, wall_thickness / 2.0, half_height], dtype=np.float64)
         specs.append((center, half_size, tangent_angle))
@@ -1244,6 +1299,18 @@ def generate_asset(
         visual_outer_vertices = regular_polygon_vertices(socket_apothem + wall_t_m, sides, rotation_deg)
         wall_count = sides
         wall_profile_vertices = bottom_vertices
+    elif shape["family"] == "simple_polygon":
+        peg_vertices = simple_polygon_vertices(shape, scale)
+        if resolved_regular_handle_shape == "circle":
+            handle_vertices = circle_vertices(peg_apothem * handle_scale)
+            handle_collision_vertices = circle_vertices(peg_apothem * handle_collision_scale)
+        else:
+            handle_vertices = peg_vertices * handle_scale
+            handle_collision_vertices = peg_vertices * handle_collision_scale
+        bottom_vertices = offset_polygon_vertices(peg_vertices, clearance_m / 2.0)
+        visual_outer_vertices = offset_polygon_vertices(bottom_vertices, wall_t_m)
+        wall_count = len(bottom_vertices)
+        wall_profile_vertices = bottom_vertices
     else:
         profile_dimensions_mm = connector_profile_dimensions_mm(shape)
         socket_inner_profile_dimensions_mm = {
@@ -1519,6 +1586,7 @@ def generate_asset(
     if connector_detail:
         peg_collision_attrs["rgba"] = "0 0 0 0"
     peg_collision_geom_names: list[str] = []
+    peg_collision_strategy = str(shape.get("peg_collision", {}).get("strategy", ""))
     if shape["family"] == "circular":
         add(
             peg_body,
@@ -1530,6 +1598,38 @@ def generate_asset(
             **peg_collision_attrs,
         )
         peg_collision_geom_names.append(primary_peg_collision_name)
+    elif peg_collision_strategy == "box_decomposition":
+        collision_boxes = shape["peg_collision"].get("boxes", [])
+        if not collision_boxes:
+            raise ValueError(
+                f"shape {shape['id']!r} box_decomposition requires at least one box"
+            )
+        for idx, box in enumerate(collision_boxes, start=1):
+            center_mm = np.asarray(box["center_mm"], dtype=np.float64)
+            size_mm = np.asarray(box["size_mm"], dtype=np.float64)
+            if center_mm.shape != (2,) or size_mm.shape != (2,) or np.any(size_mm <= 0.0):
+                raise ValueError(
+                    f"shape {shape['id']!r} collision boxes require center_mm/size_mm 2-vectors"
+                )
+            geom_name = (
+                primary_peg_collision_name
+                if idx == 1
+                else f"{asset_id}_peg_collision_{idx}"
+            )
+            center_xy = center_mm * 0.001 * scale
+            half_xy = size_mm * 0.001 * scale / 2.0
+            add(
+                peg_body,
+                "geom",
+                name=geom_name,
+                type="box",
+                pos=fmt_vec(
+                    [center_xy[0], center_xy[1], insertable_z0_m + insertable_len_m / 2.0]
+                ),
+                size=fmt_vec([half_xy[0], half_xy[1], insertable_len_m / 2.0]),
+                **peg_collision_attrs,
+            )
+            peg_collision_geom_names.append(geom_name)
     elif peg_shell_wall_specs:
         for idx, (center, half_size, tangent_angle) in enumerate(peg_shell_wall_specs, start=1):
             geom_name = primary_peg_collision_name if idx == 1 else f"{asset_id}_peg_shell_collision_{idx}"

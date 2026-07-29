@@ -71,7 +71,7 @@ def test_cpu_only_tasks_are_rejected_by_mjlab(task_id: str) -> None:
 
 def test_every_asset_resolves_through_the_single_catalog() -> None:
     asset_ids = sorted(path.parent.name for path in ASSET_ROOT.glob("*/metadata.yaml"))
-    assert len(asset_ids) == 39
+    assert len(asset_ids) == 41
     resolved = [
         resolve_task_for_asset(asset_id, BackendId.CPU_SB3)
         for asset_id in asset_ids
