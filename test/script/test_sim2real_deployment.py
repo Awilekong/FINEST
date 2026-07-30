@@ -35,6 +35,9 @@ from script.sim2real.commission_xarm_admittance import (
     execute_admittance_hold,
     select_candidate,
 )
+from script.sim2real.commission_xarm_admittance_motion import (
+    execute_admittance_z_round_trip,
+)
 from script.sim2real.replay_contact_recovery import replay
 from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
 from script.sim2real.run_xarm_policy import _warmup_policy
@@ -581,6 +584,7 @@ def test_native_admittance_prepare_uses_official_mode_zero_and_never_auto_zeros(
         "set_ft_sensor_enable",
         "set_ft_sensor_mode",
         "set_state",
+        "set_state",
     ]
     assert "set_ft_sensor_zero" not in arm.mutations
 
@@ -594,7 +598,7 @@ def test_native_admittance_final_state_starts_ft_application() -> None:
     assert client.admittance_prepared
     assert arm.mode == 0
     assert arm.state == 0
-    assert arm.mutations[-1:] == ["set_state"]
+    assert arm.mutations[-2:] == ["set_state", "set_state"]
 
 
 def test_ft_sampling_recovery_only_enables_sensor_sampling() -> None:
@@ -673,12 +677,37 @@ def test_static_admittance_commissioning_sends_no_motion_commands() -> None:
     assert arm.state == 4
 
 
+def test_admittance_z_motion_commissioning_moves_out_and_returns() -> None:
+    config = _admittance_ready_config()
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    result = execute_admittance_z_round_trip(
+        client,
+        report,
+        distance_mm=1.0,
+    )
+    assert result["executed"]
+    assert result["commands_sent"] == 2
+    assert result["post_transition_rearmed_state"] in (0, 1, 2)
+    assert result["post_transition_rearmed_ft_mode"] == 1
+    assert result["outward_motion"]["target_position_m"][2] == pytest.approx(0.101)
+    assert result["return_motion"]["target_position_m"][2] == pytest.approx(0.100)
+    assert result["maximum_round_trip_error_mm"] == pytest.approx(0.0)
+    assert arm.mutations.count("set_position") == 2
+    assert arm.pose[2] == pytest.approx(100.0)
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+
+
 def test_admittance_commissioning_candidate_overrides_are_not_production_mutations() -> (
     None
 ):
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     known = select_candidate(config, "lab-known")
     base_z = select_candidate(config, "base-z")
+    assert config.native_admittance.command_mode_verified
     assert config.native_admittance.reference_frame == "tool"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     assert known.native_admittance.reference_frame == "base"

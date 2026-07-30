@@ -91,8 +91,17 @@ candidate and confirmed controller mode 0/state 2, F/T application mode 1,
 an empty command buffer, zero motion commands, and zero measured TCP drift.
 Cleanup then returned the controller to state 4 with F/T application mode 0
 and sampling disabled. The production profile intentionally remains disabled
-until the later position-command, compliance-direction, and contact gates are
+until the later compliance-direction, parameter, and contact gates are
 commissioned independently.
+
+A second no-contact acceptance found that the first position command is
+rejected with controller code 9 while the application remains in sleeping
+state 2. Requesting state 0 only after the two-second silent transition keeps
+F/T mode 1 active and makes mode-0 `set_position(wait=False)` available. A
+base +Z 1 mm command at 2 mm/s completed in 0.71 s and returned in 0.81 s;
+round-trip error was 0.094 mm, maximum force was 3.40 N, and transverse and
+orientation drift were negligible. This verifies only the no-contact command
+path; the checked-in profile remains disabled until the other gates pass.
 
 ## Artifact provenance
 

@@ -312,6 +312,22 @@ class XArmClient:
                 f"mode={self.arm.mode}, state={controller_state}, ft_mode={ft_mode}, "
                 f"ft_started={ft_status.started}, ft_error={ft_status.error_code}"
             )
+        # The F/T application settles into sleeping state 2. Normal position
+        # commands are rejected with controller code 9 until state 0 is
+        # requested again. This re-arm must happen only after the two-second
+        # silent transition; issuing it inside that window interrupts entry.
+        _status(
+            self.arm.set_state(0),
+            "set_state(0) after stable admittance transition",
+        )
+        time.sleep(0.10)
+        controller_state = int(_payload(self.arm.get_state(), "get_state"))
+        ft_mode = int(_payload(self.arm.get_ft_sensor_mode(), "get_ft_sensor_mode"))
+        if controller_state not in (0, 1, 2) or ft_mode != 1:
+            raise XArmError(
+                "native admittance post-transition re-arm was not confirmed: "
+                f"state={controller_state}, ft_mode={ft_mode}"
+            )
         self.admittance_prepared = True
         self.motion_prepared = True
         self.admittance_confirmed_state = controller_state
