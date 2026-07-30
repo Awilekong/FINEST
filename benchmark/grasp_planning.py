@@ -12,7 +12,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from .common import canonical_hash
-from .config import resolve_grasp_planning_config
+from .config import (
+    apply_asset_grasp_planning_calibration,
+    resolve_grasp_planning_config,
+)
 
 
 class PlanningFailure(RuntimeError):
@@ -151,6 +154,11 @@ class GraspThenInsertAdapter:
     def __init__(self, env: Any, config: Mapping[str, Any]) -> None:
         self.env = env
         self.config = resolve_grasp_planning_config(dict(config))
+        asset = getattr(self.env, "_asset", None)
+        self.config = apply_asset_grasp_planning_calibration(
+            self.config,
+            None if asset is None else asset.task_parameters,
+        )
         self.target: HandoffTarget | None = None
         self._saved_runtime: dict[str, Any] = {}
         self._table_top = 0.0
@@ -532,8 +540,12 @@ class GraspThenInsertAdapter:
             self.target.hand_to_peg_position
         )
         grasp_yaw = _yaw(hand_rotation)
-        if abs(_wrap_angle(grasp_yaw - self.target.hand_yaw)) > np.deg2rad(
-            float(self.config["orientation_tolerance_deg"])
+        asset = getattr(self.env, "_asset", None)
+        yaw_is_constrained = asset is None or asset.yaw_symmetry_order > 0
+        if (
+            yaw_is_constrained
+            and abs(_wrap_angle(grasp_yaw - self.target.hand_yaw))
+            > np.deg2rad(float(self.config["orientation_tolerance_deg"]))
         ):
             raise PlanningFailure(
                 "placement_unstable",

@@ -33,7 +33,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles) == 24
+    assert baseline["profile_count"] == len(profiles) == 26
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -66,9 +66,11 @@ def test_profiles_compose_through_the_immutable_v2_recipes() -> None:
         "sb3/train.yaml",
         "rewards/charger_insert.yaml",
         "rewards/connector_insert.yaml",
+        "rewards/gear_assembly.yaml",
         "rewards/gear_insert.yaml",
         "tasks/charger_insert.yaml",
         "tasks/connector_insert.yaml",
+        "tasks/gear_assembly.yaml",
         "tasks/gear_insert.yaml",
         "tasks/regular_insert.yaml",
     }

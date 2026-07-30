@@ -20,6 +20,10 @@ _EXPORTS = {
         "ChargerInsertionEnv",
     ),
     "GearInsertionEnv": ("envs.tasks.insertion.gear", "GearInsertionEnv"),
+    "GearAssemblyEnv": (
+        "envs.tasks.insertion.gear_assembly",
+        "GearAssemblyEnv",
+    ),
 }
 
 __all__ = list(_EXPORTS)

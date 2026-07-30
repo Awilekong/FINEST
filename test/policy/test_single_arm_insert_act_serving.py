@@ -169,6 +169,7 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
         "connector_insert",
         "charger_insert",
         "gear_insert",
+        "gear_assembly",
     ],
 )
 def test_v4_adapter_advertises_the_checkpoint_task(task_id: str) -> None:

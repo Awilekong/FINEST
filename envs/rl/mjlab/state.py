@@ -845,13 +845,7 @@ class SingleArmInsertState:
         self.data.qvel[env_ids, self.peg_qvel_adr : self.peg_qvel_adr + 6] = 0.0
         self.env.sim.forward()
 
-        socket_rot = self.data.xmat[env_ids, self.socket_body_id]
-        local_top = torch.tensor(
-            [0.0, 0.0, self.socket_top_local_z], device=self.device
-        ).repeat(len(env_ids), 1)
-        fixed_tip = self.data.xpos[env_ids, self.socket_body_id] + torch.bmm(
-            socket_rot, local_top.unsqueeze(-1)
-        ).squeeze(-1)
+        fixed_tip = self.observation_reference_position(env_ids)
         self.fixed_pos_obs_frame[env_ids] = fixed_tip
         self._sample_noise(env_ids, "episode_bias_std")
         self._sample_noise(env_ids, "step_noise_std")
@@ -881,7 +875,7 @@ class SingleArmInsertState:
                 else torch.zeros(count, device=self.device)
             )
             grasp_target = (
-                self.fixed_pos_obs_frame[unresolved]
+                self.grasp_reference_position(unresolved)
                 + self.initial_hand_pos
                 + hand_noise
             )
@@ -1264,11 +1258,33 @@ class SingleArmInsertState:
         )
         return torch.cat(fields, dim=-1).to(dtype=torch.float32)
 
+    def observation_reference_position(
+        self,
+        env_ids: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if env_ids is None:
+            env_ids = self.all_env_ids
+        socket_rot = self.data.xmat[env_ids, self.socket_body_id]
+        local_top = torch.tensor(
+            [0.0, 0.0, self.socket_top_local_z],
+            device=self.device,
+        ).repeat(len(env_ids), 1)
+        return self.data.xpos[env_ids, self.socket_body_id] + torch.bmm(
+            socket_rot,
+            local_top.unsqueeze(-1),
+        ).squeeze(-1)
+
+    def critic_reference_position(self) -> torch.Tensor:
+        return self.data.xpos[:, self.socket_body_id]
+
+    def grasp_reference_position(self, env_ids: torch.Tensor) -> torch.Tensor:
+        return self.fixed_pos_obs_frame[env_ids]
+
     def critic_observation(self) -> torch.Tensor:
         self.prepare_post_step()
         fingertip_pos = self.data.site_xpos[:, self.pinch_site_id]
         fingertip_quat = quat_from_matrix(self.data.site_xmat[:, self.pinch_site_id])
-        fixed_pos = self.data.xpos[:, self.socket_body_id]
+        fixed_pos = self.critic_reference_position()
         fixed_quat = quat_from_matrix(self.data.xmat[:, self.socket_body_id])
         held_pos = self.data.xpos[:, self.peg_body_id]
         held_quat = self.data.xquat[:, self.peg_body_id]
@@ -1792,8 +1808,13 @@ class SingleArmInsertState:
         contact = self.data.contact
         geom = contact.geom
         world = contact.worldid
+        active = torch.arange(
+            contact.type.shape[0],
+            device=self.device,
+        ) < self.data.nacon[0]
         valid = (
-            (contact.type > 0)
+            active
+            & (contact.type > 0)
             & (world >= 0)
             & (world < self.num_envs)
             & (geom[:, 0] >= 0)

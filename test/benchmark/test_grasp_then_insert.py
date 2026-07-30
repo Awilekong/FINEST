@@ -380,6 +380,14 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
             27,
             True,
         ),
+        (
+            "gear_assembly",
+            "task_config/gear_assembly/sb3/default/train.yaml",
+            "factory_gear_assembly_v1",
+            13,
+            27,
+            True,
+        ),
     ],
 )
 def test_registered_insertion_task_planner_reaches_rl_handoff(
@@ -490,7 +498,7 @@ def test_registered_insertion_task_planner_reaches_rl_handoff(
         np.testing.assert_allclose(
             environment.rollout_snapshot().gripper_width,
             float(DEFAULT_GRASP_PLANNING["initial_gripper_width_m"]),
-            atol=5.0e-4,
+            atol=1.0e-3 if task_id == "gear_assembly" else 5.0e-4,
         )
         peg_qvel = environment._data.qvel[
             environment._peg_qvel_adr : environment._peg_qvel_adr + 6

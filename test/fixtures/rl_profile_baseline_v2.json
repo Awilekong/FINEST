@@ -30,6 +30,12 @@
     "connector_insert/sb3/usb_a_phase_episode_noise_5deg_action_penalty_0p30_20m/environment": "303d9fb9f051e5c118a61a7496012427950f735b7196ef86a93dcc53d774cd72",
     "connector_insert/sb3/usb_a_phase_episode_noise_5deg_action_penalty_0p30_20m/eval": "f5d311db9ef9f85d9d72f3a46e687264e6dd275976bc4cf3ea787219568b8d64",
     "connector_insert/sb3/usb_a_phase_episode_noise_5deg_action_penalty_0p30_20m/train": "9512698ed124a9b722e2f4a0e0d85b1b2a9e90b621b3cb18296f900f98123acc",
+    "gear_assembly/mjlab/default/environment": "5d8227369ddfd9123b69a48dea61ca1296935be22b9a59632634592ecd157eb0",
+    "gear_assembly/mjlab/default/eval": "f36c5d50f8f21fbd7a21d9261824df3255868fe324bb6a178cc7f8ac1cb642f5",
+    "gear_assembly/mjlab/default/train": "555175ad811fd3911c673cd0c37700a2764a81e4cd619fd6ea9b57e4c93e1df4",
+    "gear_assembly/sb3/default/environment": "f25a450addf74a7c4e0d0a59c5a0f3b926df41d5525aa51788c362045eb49635",
+    "gear_assembly/sb3/default/eval": "12388abf2900ac2c32ba934a72a8b43ef5d0b5c32ddf9122584c4e50a3206491",
+    "gear_assembly/sb3/default/train": "d6113b11b5473dcc35816af68d90c4d42b13e758722c94ed45051ab3b5b4365e",
     "gear_insert/mjlab/default/environment": "844bcd0c7ad5cbb846f2ddaecd9736dfb9dceedd2124c078e4d55e764f28c0b2",
     "gear_insert/mjlab/default/eval": "f36c5d50f8f21fbd7a21d9261824df3255868fe324bb6a178cc7f8ac1cb642f5",
     "gear_insert/mjlab/default/train": "1375b8774ef0c6c37a1a6603543ac5e548e406ffc83a87d9ce991b9ab7b937ae",
@@ -73,7 +79,7 @@
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/eval": "ca353cc2aaa7063ba356b3b1eb95933b42af3d29fc1953789b78b449544dc077",
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/train": "67d978cb85bd9571f8d3678e0d75333c569d389372ecec277f7eaba33728e616"
   },
-  "profile_count": 24,
+  "profile_count": 26,
   "schema": "insertjoco.rl_profile_baseline.v2",
   "source_version": "single_arm_insertion.v2"
 }

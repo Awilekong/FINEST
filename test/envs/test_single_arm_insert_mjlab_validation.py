@@ -38,6 +38,7 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
+from envs.rl.mjlab.state import SingleArmInsertState
 from envs.rl.mjlab.layout import (
     checkpoints_dir,
     latest_checkpoint,
@@ -70,6 +71,29 @@ def _config() -> dict:
         ROOT / "task_config/regular_insert/mjlab/default/train.yaml"
     )
     return resolved_config(source, mode="train")
+
+
+def test_state_contact_queries_ignore_inactive_capacity_slots() -> None:
+    state = object.__new__(SingleArmInsertState)
+    state.device = torch.device("cpu")
+    state.num_envs = 1
+    state.model = SimpleNamespace(ngeom=3)
+    state.data = SimpleNamespace(
+        nacon=torch.tensor([1]),
+        contact=SimpleNamespace(
+            type=torch.tensor([1, 1]),
+            worldid=torch.tensor([0, 0]),
+            geom=torch.tensor([[0, 1], [0, 2]]),
+            dist=torch.tensor([-0.001, -0.02]),
+        ),
+    )
+    first = torch.tensor([True, False, False])
+    second = torch.tensor([False, True, True])
+
+    torch.testing.assert_close(
+        state.max_penetration(first, second),
+        torch.tensor([0.001]),
+    )
 
 
 def test_terminal_training_summary_is_compact_and_task_oriented() -> None:

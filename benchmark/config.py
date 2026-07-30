@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
@@ -193,8 +194,33 @@ def resolve_grasp_planning_config(value: dict[str, Any] | None) -> dict[str, Any
     return GraspPlanningConfig.model_validate(value or {}).model_dump(mode="python")
 
 
+def apply_asset_grasp_planning_calibration(
+    config: Mapping[str, Any],
+    task_parameters: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Use an asset's safe table anchor when the global default is unchanged."""
+
+    result = dict(config)
+    calibrated = (task_parameters or {}).get("grasp_table_anchor_xy")
+    if calibrated is None:
+        return result
+    default_anchor = GraspPlanningConfig().table_anchor_xy
+    current_anchor = tuple(float(value) for value in result["table_anchor_xy"])
+    if current_anchor != tuple(default_anchor):
+        return result
+    if (
+        not isinstance(calibrated, (list, tuple))
+        or len(calibrated) != 2
+        or not all(math.isfinite(float(value)) for value in calibrated)
+    ):
+        raise ValueError("grasp_table_anchor_xy must contain two finite values")
+    result["table_anchor_xy"] = tuple(float(value) for value in calibrated)
+    return result
+
+
 __all__ = [
     "GraspPlanningConfig",
+    "apply_asset_grasp_planning_calibration",
     "load_config",
     "resolve_grasp_planning_config",
     "validate_collect",

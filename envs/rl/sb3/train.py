@@ -68,6 +68,9 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+    "reward_mesh_progress",
+    "reward_strict_descent",
+    "reward_aerial_yaw",
 )
 
 

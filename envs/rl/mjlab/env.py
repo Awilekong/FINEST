@@ -28,6 +28,7 @@ from mjlab.viewer import ViewerConfig
 
 from envs import assets as insert_assets
 from envs.rl.mjlab.state import SingleArmInsertState
+from envs.tasks import BackendId, resolve_task
 
 
 _XML_PATH = insert_assets.SINGLE_XML_PATH
@@ -44,6 +45,9 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+    "reward_mesh_progress",
+    "reward_strict_descent",
+    "reward_aerial_yaw",
 )
 INVALID_REASON_METRIC_KEYS = (
     "invalid_non_finite_state",
@@ -107,16 +111,19 @@ def _task_spec(
         # round asset includes. Once the socket is represented as a GPU-safe
         # mocap body, the qpos layout matches the round baseline again. Restore
         # the same 7 arm + 2 finger + 7 peg-pose home state required by MJLab.
-        spec.add_key(
-            name="home",
-            qpos=[
-                *insert_assets.PANDA_HOME,
-                0.04,
-                0.04,
-                *insert_assets.GENERATED_PEG_INIT_POS,
-                *insert_assets.GENERATED_PEG_INIT_QUAT,
-            ],
-        )
+        if asset.shape == "gear_assembly":
+            spec.add_key(name="home", qpos=spec.compile().qpos0.tolist())
+        else:
+            spec.add_key(
+                name="home",
+                qpos=[
+                    *insert_assets.PANDA_HOME,
+                    0.04,
+                    0.04,
+                    *insert_assets.GENERATED_PEG_INIT_POS,
+                    *insert_assets.GENERATED_PEG_INIT_QUAT,
+                ],
+            )
     # MuJoCo Warp does not implement the CPU XML's noslip pass.  Make the
     # task-contract override explicit before MJLab attaches the Entity, instead
     # of relying on its parent-option conflict policy.
@@ -128,6 +135,7 @@ def _task_spec(
 @dataclass(kw_only=True)
 class SingleArmInsertActionCfg(ActionTermCfg):
     task_config: Mapping[str, Any]
+    state_cls: type[SingleArmInsertState] = SingleArmInsertState
 
     def build(self, env: Any) -> "SingleArmInsertAction":
         return SingleArmInsertAction(self, env)
@@ -141,7 +149,7 @@ class SingleArmInsertAction(ActionTerm):
         self._forcebench_env = env
         if hasattr(env, "forcebench_state"):
             raise RuntimeError("ForceBench MJLab state was initialized more than once")
-        env.forcebench_state = SingleArmInsertState(env, cfg.task_config)
+        env.forcebench_state = cfg.state_cls(env, cfg.task_config)
         self.state: SingleArmInsertState = env.forcebench_state
         self._raw_action = torch.zeros(env.num_envs, 6, device=env.device)
 
@@ -281,7 +289,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
         # CPU/SB3 averages these values over every environment step in the
         # rollout. MetricsManager only emits episode means during reset.
         self.extras[FORCEBENCH_STEP_METRICS_KEY] = {
-            key: self.forcebench_state.reward_components[key]
+            key: self.forcebench_state.reward_components.get(
+                key,
+                torch.zeros(self.num_envs, device=self.device),
+            )
             for key in REWARD_COMPONENT_KEYS
         }
         terminal_invalid = self.extras.get("terminal_invalid_physics")
@@ -443,6 +454,25 @@ def make_single_arm_insert_env_cfg(
         enable_corruption=False,
     )
     asset_id = config["environment"].get("asset_id")
+    resolved_task = resolve_task(
+        str(config["environment"]["task_id"]),
+        asset_id,
+        BackendId.MJLAB,
+    )
+    state_cls: type[SingleArmInsertState] = SingleArmInsertState
+    nconmax = 256
+    njmax = 2048
+    impratio = 1.0
+    cone = "pyramidal"
+    if resolved_task.task_id == "gear_assembly":
+        from envs.rl.mjlab.gear_assembly import GearAssemblyState
+
+        state_cls = GearAssemblyState
+        parameters = resolved_task.asset.task_parameters
+        nconmax = int(parameters["mjlab_nconmax"])
+        njmax = int(parameters["mjlab_njmax"])
+        impratio = float(parameters["mjlab_impratio"])
+        cone = str(parameters["mjlab_cone"])
     return ManagerBasedRlEnvCfg(
         decimation=10,
         scene=SceneCfg(
@@ -469,7 +499,9 @@ def make_single_arm_insert_env_cfg(
         observations={"actor": actor_group, "critic": critic_group},
         actions={
             "cartesian_delta": SingleArmInsertActionCfg(
-                entity_name="task", task_config=config
+                entity_name="task",
+                task_config=config,
+                state_cls=state_cls,
             )
         },
         events={
@@ -512,13 +544,13 @@ def make_single_arm_insert_env_cfg(
             azimuth=135.0,
         ),
         sim=SimulationCfg(
-            nconmax=256,
-            njmax=2048,
+            nconmax=nconmax,
+            njmax=njmax,
             mujoco=MujocoCfg(
                 timestep=0.002,
                 integrator="euler",
-                impratio=1.0,
-                cone="pyramidal",
+                impratio=impratio,
+                cone=cone,
                 jacobian="auto",
                 solver="newton",
                 iterations=100,

@@ -19,6 +19,7 @@ PROFILES = [
     ("sb3", "task_config/regular_insert/sb3/default/train.yaml"),
     ("sb3", "task_config/charger_insert/sb3/default/train.yaml"),
     ("sb3", "task_config/gear_insert/sb3/default/train.yaml"),
+    ("sb3", "task_config/gear_assembly/sb3/default/train.yaml"),
     (
         "sb3",
         "task_config/regular_insert/sb3/"
@@ -35,6 +36,7 @@ PROFILES = [
         "type_c_phase_episode_noise_5deg_5m/train.yaml",
     ),
     ("mjlab", "task_config/regular_insert/mjlab/default/train.yaml"),
+    ("mjlab", "task_config/gear_assembly/mjlab/default/train.yaml"),
     (
         "mjlab",
         "task_config/connector_insert/mjlab/"

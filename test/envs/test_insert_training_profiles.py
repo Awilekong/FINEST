@@ -66,6 +66,8 @@ def test_profile_catalog_is_complete_and_each_profile_has_three_configs() -> Non
         ("charger_insert", "mjlab"): {"default"},
         ("gear_insert", "sb3"): {"default"},
         ("gear_insert", "mjlab"): {"default"},
+        ("gear_assembly", "sb3"): {"default"},
+        ("gear_assembly", "mjlab"): {"default"},
     }
     for (family, backend), profiles in expected.items():
         backend_dir = ROOT / "task_config" / family / backend
@@ -154,6 +156,25 @@ def test_specialized_mjlab_profiles_use_calibrated_assets(
     assert train["environment"]["held_peg_mass"] == held_mass
     assert train["training"]["total_timesteps"] == 5_000_000
     assert train["runtime"]["num_envs"] == 256
+    assert evaluation["evaluation"]["episodes"] == 1_024
+
+
+def test_gear_assembly_profiles_preserve_the_source_training_contract() -> None:
+    cpu_dir = _profile_dir("gear_assembly", "default")
+    cpu = _compose_cpu(cpu_dir, "train")
+    gpu_dir = _profile_dir("gear_assembly", "default", backend="mjlab")
+    gpu = _compose_mjlab(gpu_dir, "train")
+    evaluation = _compose_mjlab(gpu_dir, "eval")
+
+    assert cpu.environment.task_id == "gear_assembly"
+    assert cpu.environment.asset_id == "factory_gear_assembly_v1"
+    assert cpu.training.total_timesteps == 20_000_000
+    assert cpu.training.max_total_timesteps == 20_000_000
+    assert cpu.environment.gripper_hold_width == 0.016
+    assert gpu["environment"]["task_id"] == "gear_assembly"
+    assert gpu["environment"]["asset_id"] == "factory_gear_assembly_v1"
+    assert gpu["training"]["total_timesteps"] == 20_000_000
+    assert gpu["runtime"]["num_envs"] == 512
     assert evaluation["evaluation"]["episodes"] == 1_024
 
 

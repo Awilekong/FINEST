@@ -1,0 +1,12 @@
+# @package _global_
+environment:
+  reward:
+    tacinsert:
+      z_gate_sharpness: 20.0
+      milestone_xy_threshold_m: 0.00075
+      orientation:
+        enabled: false
+        mode: none
+      phase_gating:
+        z_gate_enabled: false
+        milestone_gate_enabled: false

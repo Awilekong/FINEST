@@ -24,7 +24,7 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
         for asset_id in asset_ids
         if insert_assets.load_insert_asset(asset_id).schema_version == "0.3"
     ]
-    assert len(asset_ids) == 39
+    assert len(asset_ids) == 40
     assert len(generic_asset_ids) == 37
     for asset_id in generic_asset_ids:
         asset = insert_assets.load_insert_asset(asset_id)
@@ -45,10 +45,11 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
 
 def test_specialized_assets_expose_task_and_backend_contracts() -> None:
     expected = {
-        "charger_z_v1": ("charger_insert", 2),
-        "native_z_involute_gear_recess_v1": ("gear_insert", 18),
+        "charger_z_v1": ("charger_insert", 2, 2.0),
+        "native_z_involute_gear_recess_v1": ("gear_insert", 18, 2.0),
+        "factory_gear_assembly_v1": ("gear_assembly", 0, None),
     }
-    for asset_id, (task_id, symmetry_order) in expected.items():
+    for asset_id, (task_id, symmetry_order, phase_tolerance) in expected.items():
         asset = insert_assets.load_insert_asset(asset_id)
         assert asset.schema_version == "0.4"
         assert asset.family == "specialized_insertion"
@@ -56,7 +57,7 @@ def test_specialized_assets_expose_task_and_backend_contracts() -> None:
         assert asset.supported_backends == ("cpu_sb3", "mjlab")
         assert asset.supported_arm_modes == ("single",)
         assert asset.yaw_symmetry_order == symmetry_order
-        assert asset.phase_tolerance_deg == 2.0
+        assert asset.phase_tolerance_deg == phase_tolerance
         assert asset.initial_pose("peg") is not None
         assert asset.initial_pose("socket") is not None
         assert asset.peg_profile_geoms

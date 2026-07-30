@@ -9,7 +9,10 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-from benchmark.config import resolve_grasp_planning_config
+from benchmark.config import (
+    apply_asset_grasp_planning_calibration,
+    resolve_grasp_planning_config,
+)
 from benchmark.grasp_planning import DemonstrationPhase
 from benchmark.grasp_planning import HandoffTarget
 from benchmark.grasp_planning import PlannedStep
@@ -655,6 +658,10 @@ class MjlabGraspThenInsertAdapter:
         self.state = env.state
         self.environment = env.environment
         self.config = resolve_grasp_planning_config(dict(config))
+        self.config = apply_asset_grasp_planning_calibration(
+            self.config,
+            self.state.task_parameters,
+        )
         self.target: HandoffTarget | None = None
         self._saved: dict[str, Any] = {}
         self._table_top = 0.0

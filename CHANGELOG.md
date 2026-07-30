@@ -8,6 +8,11 @@
 
 ### 新增
 
+- 将 `zsx-dev` 的齿轮插入啮合任务按现有平台合同迁移为 `gear_assembly`：
+  保留中齿轮、双自由转动邻轮及 264 个齿轮碰撞代理，纳入 `gear` 类并同时提供
+  CPU/SB3 与 MJLab 三文件 profile、中心轴成功判定、严格下降/啮合奖励和任务诊断。
+- 增加 `factory_gear_assembly_v1` schema 0.4 资产包与来源清单；邻轮改为底座子体，
+  因此底座随机化会刚性携带整套齿轮机构，同时保留各自铰链相位随机化。
 - 为 `charger_insert` 和 `gear_insert` 增加原生 MJLab/MuJoCo Warp GPU
   插入训练支持、5M Factory-256 三文件 profile、专用 CUDA smoke 与任务无关的
   容量探测入口；Charger 抓取容器仍保持 CPU-only。
@@ -33,6 +38,9 @@
 
 ### 变更
 
+- 齿轮装配资产为 `grasp_then_insert` 提供不与大尺寸底座重叠的桌面取件标定；
+  连续旋转对称物体允许桌面静置产生无关的绕轴相位变化。MJLab 接触诊断现在忽略
+  MuJoCo Warp 接触容量池中的未激活槽，避免高碰撞几何任务出现虚假穿透与重置失败。
 - 四类插入任务继续共享 27 维 actor 相位观测协议，但恢复各来源分支已经验证的
   状态奖励语义：Gear 使用入口局部 18 重余弦奖励且不门控 Z，Charger 不使用
   姿态奖励或中间姿态门控，Connector 使用对称 yaw squashing 与 5°/3°硬门控；

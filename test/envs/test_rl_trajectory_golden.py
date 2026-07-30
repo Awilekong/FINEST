@@ -26,6 +26,7 @@ PROFILE_PATHS = {
     ),
     "charger_insert": "charger_insert/sb3/default/train.yaml",
     "gear_insert": "gear_insert/sb3/default/train.yaml",
+    "gear_assembly": "gear_assembly/sb3/default/train.yaml",
 }
 OMITTED_INFO_KEYS = {
     "asset_id",

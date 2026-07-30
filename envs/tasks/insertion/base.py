@@ -831,6 +831,19 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         """Return diagnostics owned by a concrete insertion task."""
         return {}
 
+    def _adjust_task_reward_components(
+        self,
+        metrics: InsertionMetrics,
+        components: dict[str, float],
+    ) -> dict[str, float]:
+        """Apply task-local shaping without changing the shared reward contract."""
+        del metrics
+        return components
+
+    def _task_reward_total(self, components: dict[str, float]) -> float:
+        """Combine reported components into the scalar task reward."""
+        return float(sum(components.values()))
+
     def _benchmark_metric_fields(
         self,
         metrics: InsertionMetrics,
@@ -1042,7 +1055,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _critic_state_fields(self) -> dict[str, np.ndarray]:
         fingertip_pos = self._data.site_xpos[self.pinch_site_id].copy()
         fingertip_rot = self._quat_to_rot(self._site_quat(self.pinch_site_id))
-        fixed_pos = self._data.xpos[self._socket_body_id].copy()
+        fixed_pos = self._target_root_pos().copy()
         fixed_rot = self._body_rot(self._socket_body_id)
         held_pos = self._data.xpos[self._peg_body_id].copy()
         return {
@@ -1496,7 +1509,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             "reward_success": success_reward,
             "reward_force_limit": force_limit_reward,
         }
-        reward = float(sum(self._last_reward_components.values()))
+        self._last_reward_components = self._adjust_task_reward_components(
+            metrics,
+            self._last_reward_components,
+        )
+        reward = self._task_reward_total(self._last_reward_components)
         return reward
 
     @final
