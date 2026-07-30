@@ -6,11 +6,12 @@ import types
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 import yaml
 
 from benchmark.common import canonical_hash
-from policy.RDP.contract import ImageTransform
+from policy.RDP.contract import RDP_CONTRACT_V1, RDP_CONTRACT_V2, ImageTransform
 from policy.RDP.inference import ReactiveRDPInferenceEngine, load_dataset_contract
 from policy.RDP.reactive_runner import (
     EnsembleBuffer,
@@ -156,6 +157,7 @@ def _benchmark_observation() -> dict:
                 [1.0, 0.0, 0.0, 0.0], dtype=np.float32
             ),
             "wrist_wrench_processed": np.arange(6, dtype=np.float32),
+            "gripper_width": np.asarray([0.055], dtype=np.float32),
         },
         "images": {
             "front": np.zeros((16, 16, 3), dtype=np.uint8),
@@ -208,6 +210,7 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
         "task_id": "charger_insert",
         "task_variant": "charger_insert_v1",
         "asset_id": "charger_z_v1",
+        "asset_sha256": None,
         "environment_sha256": canonical_hash(environment),
     }
     source_meta = {
@@ -217,6 +220,8 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
     source_meta_path = source / "dataset_meta.json"
     source_meta_path.write_text(json.dumps(source_meta), encoding="utf-8")
     converted_meta = {
+        "task_mode": "insert_only",
+        "rdp_contract": RDP_CONTRACT_V1.to_metadata(),
         "expected_rdp_relative_action": True,
         "converted_control_dt": 0.02,
         "source_dataset": str(source),
@@ -225,6 +230,7 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
             "task_id": "charger_insert",
             "task_variant": "charger_insert_v1",
             "asset_id": "charger_z_v1",
+            "asset_sha256": None,
         },
     }
     (dataset / "dataset_meta.json").write_text(
@@ -235,22 +241,31 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
         yaml.safe_dump({"environment": environment}), encoding="utf-8"
     )
 
-    _, loaded_identity, loaded_environment = load_dataset_contract(
-        dataset,
-        environment_config_path=environment_path,
-    )
-    assert loaded_identity == identity
-    assert loaded_environment == environment
+    with pytest.raises(ValueError, match="asset_sha256"):
+        load_dataset_contract(
+            dataset,
+            environment_config_path=environment_path,
+        )
 
 
 class _FakeEngine:
     runner = ReactiveRunnerConfig()
+    contract = RDP_CONTRACT_V1
 
     def reset(self) -> None:
         return None
 
     def predict_step(self, _observation):
         return np.zeros(6, dtype=np.float32), {"control_step": 0}
+
+
+class _FakeGraspEngine(_FakeEngine):
+    contract = RDP_CONTRACT_V2
+
+    def predict_step(self, _observation):
+        return np.asarray([0.0] * 6 + [0.04], dtype=np.float32), {
+            "control_step": 0
+        }
 
 
 def test_rdp_protocol_forces_one_fresh_observation_per_action(
@@ -295,3 +310,69 @@ def test_rdp_protocol_forces_one_fresh_observation_per_action(
         {"task": {"task_id": "charger_insert"}}
     )
     assert prediction.actions.shape == (1, 6)
+
+
+def test_rdp_grasp_protocol_declares_and_returns_7d_actions(
+    tmp_path: Path,
+) -> None:
+    from policy.RDP.deploy_policy import RDPPolicyAdapter
+
+    environment = {
+        "task_id": "charger_insert",
+        "asset_id": "charger_z_v1",
+    }
+    adapter = RDPPolicyAdapter(
+        _FakeGraspEngine(),
+        checkpoint=tmp_path / "latest.ckpt",
+        checkpoint_epoch=50,
+        dataset_metadata={"dataset": "test"},
+        environment_identity={
+            "task_id": "charger_insert",
+            "task_variant": "charger_insert_v1",
+            "asset_id": "charger_z_v1",
+            "asset_sha256": "asset-sha256",
+            "environment_sha256": canonical_hash(environment),
+        },
+        environment_config=environment,
+    )
+
+    assert adapter.metadata["task_mode"] == "grasp_then_insert"
+    assert adapter.metadata["action_spec"]["spec_id"] == (
+        "single_arm_delta_pose_gripper_7d"
+    )
+    adapter.reset({"task_id": "charger_insert"})
+    prediction = adapter.predict(
+        {"task": {"task_id": "charger_insert"}}
+    )
+    assert prediction.actions.shape == (1, 7)
+    assert prediction.actions[0, 6] == pytest.approx(0.04)
+
+
+def test_grasp_mode_keeps_width_while_reactive_buffer_warms_up() -> None:
+    policy = _FakeReactivePolicy()
+    engine = ReactiveRDPInferenceEngine(
+        policy,
+        runner=ReactiveRunnerConfig(),
+        image_transform=ImageTransform(
+            mode="letterbox",
+            height=16,
+            width=16,
+        ),
+        nominal_gripper_width=0.04,
+        contract=RDP_CONTRACT_V2,
+        position_threshold=np.asarray([0.01, 0.01, 0.007]),
+        yaw_threshold=0.035,
+        image_mapping={
+            "external_img": "front",
+            "left_wrist_img": "wrist",
+        },
+    )
+    engine.reset()
+    engine.control_step = 1
+
+    action, diagnostics = engine.predict_step(_benchmark_observation())
+
+    assert diagnostics["buffer_empty"] is True
+    assert action.shape == (7,)
+    np.testing.assert_allclose(action[:6], 0.0)
+    np.testing.assert_allclose(action[6], 0.055)

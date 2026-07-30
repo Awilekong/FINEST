@@ -9,6 +9,10 @@ It also contains a self-contained, training-only RDP subset under
 enough for conversion, validation, AT/LDP training, policy serving, and
 InsertJoco evaluation; a separate RDP checkout is not required.
 
+RDP supports both InsertJoco demonstration modes. Select `insert_only` or
+`grasp_then_insert` during conversion; the selected contract is then carried
+through training, checkpoint validation, policy serving, and evaluation.
+
 ## Repository changes
 
 Relative to the InsertJoco `main` baseline, this integration modifies three
@@ -52,7 +56,8 @@ Convert the accepted raw demonstrations into the RDP replay-buffer contract:
 ```bash
 bash policy/RDP/process_data.sh \
   --source-dir data \
-  --output-dir data/rdp_charger_z_v1_320
+  --output-dir data/rdp_charger_z_v1_320 \
+  --task-mode insert_only
 ```
 
 One command processes the complete collection. Do not launch one conversion
@@ -175,8 +180,10 @@ The converter writes:
 └── conversion_config.yaml
 ```
 
-`action` stores the absolute next TCP state as
-`position(3) + rotation6d(6) + fixed gripper width(1)`. RDP must load it with:
+`action` always stores a 10D RDP-native target:
+`position(3) + rotation6d(6) + absolute gripper width(1)`. The gripper channel
+is the configured constant for `insert_only` and the recorded demonstration
+command for `grasp_then_insert`. RDP must load it with:
 
 ```yaml
 delta_action: false
@@ -193,7 +200,8 @@ Run from the InsertJoco repository root:
 ```bash
 bash policy/RDP/process_data.sh \
   --source-dir data \
-  --output-dir data/rdp_charger_z_v1_320
+  --output-dir data/rdp_charger_z_v1_320 \
+  --task-mode insert_only
 ```
 
 For a normal collection root containing 300 accepted demonstrations, the same
@@ -212,11 +220,10 @@ Terminal output is intentionally compact:
 
 Pass `--json` only when the complete machine-readable summary is needed.
 
-The source can be:
+The source must be a collection root with `dataset_meta.json` and can contain:
 
 - a normal collection root containing `manifest.jsonl` and `success/episode_*`;
-- a directory containing flat `episode_*` directories;
-- one individual episode directory.
+- a directory containing flat `episode_*` directories.
 
 The default conversion:
 
@@ -225,15 +232,15 @@ The default conversion:
 - builds each action from the following raw TCP state;
 - preserves 50 Hz timing;
 - converts RGB videos to 320x320 without crop or distortion;
-- fixes the unused gripper channel at 0.04 m;
+- fixes the unused gripper channel at 0.04 m for `insert_only`;
+- preserves measured gripper observations and demonstrated gripper commands
+  for `grasp_then_insert`;
 - refuses to merge different task, variant, asset, camera, or control contracts.
 
-When the collection root contains `dataset_meta.json`, the converter also
-copies and verifies `environment_identity` and the fully resolved
-`environment_config`. These fields bind later checkpoints and evaluations to
-the exact collection environment. Older converted outputs remain usable when
-their recorded source collection and its hash-verified `dataset_meta.json` are
-still available.
+The converter requires and verifies `environment_identity`, `asset_sha256`,
+and the fully resolved `environment_config`. These fields bind later
+checkpoints and evaluations to the exact collection environment. Converted
+outputs without an asset content fingerprint must be regenerated.
 
 Validate an existing output with:
 
@@ -433,15 +440,16 @@ The inference adapter preserves the upstream `RealRunner` policy path:
    select its latest decoded step.
 
 Only the hardware boundary is replaced: the absolute TCP target is converted
-to InsertJoco's 6D scaled delta action. The benchmark receives one action at a
-time, so it queries the server at every 50 Hz control step. It must use
+to InsertJoco's scaled delta action. The server returns 6D for `insert_only`
+and appends the decoded absolute gripper width for the 7D
+`grasp_then_insert` contract. During buffer warm-up it holds the observed
+gripper width. The benchmark receives one action at a time, so it queries the
+server at every 50 Hz control step. It must use
 `sequential_non_overlapping`; no evaluator-side action chunk or temporal
 ensemble is allowed. The adapter also reconstructs InsertJoco's accumulated
 commanded yaw across the episode, so the yaw delta uses the same reference as
-`step_imitation_action` even when the physical TCP lags its target. InsertJoco's
-single-arm contract has no roll, pitch, or gripper command, so those three
-hardware channels remain fixed by the task; the converted demonstrations
-likewise use a fixed gripper value.
+`step_imitation_action` even when the physical TCP lags its target. Roll and
+pitch remain unused by both task modes.
 
 The upstream 24 Hz timing is converted to the 50 Hz dataset while keeping four
 control steps per diffusion inference:

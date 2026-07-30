@@ -19,17 +19,24 @@ from benchmark.common import (
     publish_staging_output,
     repo_path,
 )
+from benchmark.contract import (
+    BENCHMARK_DATASET_CONTRACT_V1,
+    BENCHMARK_DATASET_CONTRACT_V2,
+    SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+)
 from benchmark.storage import ZarrEpisodeStore
 from policy.RDP.contract import (
     ACTION_REPRESENTATION,
     CAMERA_DATA_KEYS,
     EXPECTED_RDP_RELATIVE_ACTION,
     IDENTITY_FIELDS,
-    RDP_CONTRACT_NAME,
-    RDP_CONTRACT_VERSION,
     REQUIRED_OUTPUT_FIELDS,
     REQUIRED_SOURCE_FIELDS,
     ImageTransform,
+    RdpContract,
+    rdp_contract_for_task_mode,
+    validate_contract_metadata,
 )
 
 ProgressCallback = Callable[[int, int, dict[str, Any]], None]
@@ -129,15 +136,19 @@ def _validate_source_episode(
     episode_dir: Path,
     meta: dict[str, Any],
     replay: Any,
+    *,
+    contract: RdpContract,
 ) -> dict[str, np.ndarray]:
     if meta.get("schema_name") != "insertjoco.raw_episode":
         raise ValueError(f"Unsupported raw schema in {episode_dir}")
-    if int(meta.get("schema_version", -1)) != 1:
+    if int(meta.get("schema_version", -1)) != contract.raw_schema_version:
         raise ValueError(f"Unsupported raw schema version in {episode_dir}")
     if meta.get("capture_phase") != "pre_action":
         raise ValueError(f"RDP conversion requires pre_action capture: {episode_dir}")
-    if meta.get("action_spec_id") != "single_arm_delta_pose_6d":
+    if meta.get("action_spec_id") != contract.raw_action_spec_id:
         raise ValueError(f"Unsupported action contract in {episode_dir}")
+    if meta.get("demonstration_mode", "insert_only") != contract.task_mode:
+        raise ValueError(f"Unsupported demonstration mode in {episode_dir}")
     if not bool(meta.get("stable_success")):
         raise ValueError(f"Episode is not a stable success: {episode_dir}")
 
@@ -151,7 +162,12 @@ def _validate_source_episode(
         )
 
     data_group = replay["data"]
-    missing = [key for key in REQUIRED_SOURCE_FIELDS if key not in data_group]
+    required_fields = REQUIRED_SOURCE_FIELDS + (
+        ("demonstration_action",)
+        if contract.task_mode == "grasp_then_insert"
+        else ()
+    )
+    missing = [key for key in required_fields if key not in data_group]
     if missing:
         raise ValueError(f"Missing source fields in {episode_dir}: {missing}")
     changed_lengths = [
@@ -164,7 +180,7 @@ def _validate_source_episode(
         )
 
     arrays = {
-        key: np.asarray(data_group[key][:]) for key in REQUIRED_SOURCE_FIELDS
+        key: np.asarray(data_group[key][:]) for key in required_fields
     }
     for key in (
         "eef_pos",
@@ -184,6 +200,17 @@ def _validate_source_episode(
         raise ValueError(f"Invalid gripper_width shape in {episode_dir}")
     if arrays["wrist_wrench_processed"].shape != (steps, 6):
         raise ValueError(f"Invalid processed wrench shape in {episode_dir}")
+    if contract.task_mode == "grasp_then_insert":
+        demonstration_action = arrays["demonstration_action"]
+        if demonstration_action.shape != (steps, 7):
+            raise ValueError(f"Invalid demonstration_action shape in {episode_dir}")
+        if not np.isfinite(demonstration_action).all():
+            raise ValueError(f"Non-finite demonstration_action in {episode_dir}")
+        if np.any(
+            (demonstration_action[:, 6] < 0.0)
+            | (demonstration_action[:, 6] > 0.08)
+        ):
+            raise ValueError(f"Invalid demonstrated gripper width in {episode_dir}")
 
     frame_index = arrays["frame_index"].reshape(-1)
     if not np.array_equal(frame_index, np.arange(steps)):
@@ -266,11 +293,15 @@ def _letterbox_rgb(
     image: np.ndarray,
     transform: ImageTransform,
 ) -> np.ndarray:
-    import cv2
-
+    image = np.asarray(image)
     if transform.mode == "original":
         return np.ascontiguousarray(image)
     source_height, source_width = image.shape[:2]
+    if (source_height, source_width) == (transform.height, transform.width):
+        return np.ascontiguousarray(image)
+
+    import cv2
+
     scale = min(
         transform.width / source_width,
         transform.height / source_height,
@@ -342,11 +373,17 @@ def _convert_episode(
     image_transform: ImageTransform,
     temporal_stride: int,
     nominal_gripper_width: float,
+    contract: RdpContract,
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     import zarr
 
     replay = zarr.open_group(str(episode_dir / "replay.zarr"), mode="r")
-    arrays = _validate_source_episode(episode_dir, meta, replay)
+    arrays = _validate_source_episode(
+        episode_dir,
+        meta,
+        replay,
+        contract=contract,
+    )
     steps = int(meta["steps"])
     observation_indices, target_indices = _observation_and_target_indices(
         steps=steps,
@@ -358,12 +395,22 @@ def _convert_episode(
         arrays["eef_pos"],
         arrays["eef_quat_wxyz"],
     )
-    gripper = np.full(
-        (len(observation_indices), 1),
-        nominal_gripper_width,
-        dtype=np.float32,
-    )
-    target_gripper = np.full_like(gripper, nominal_gripper_width)
+    if contract.task_mode == "grasp_then_insert":
+        gripper = np.asarray(
+            arrays["gripper_width"][observation_indices],
+            dtype=np.float32,
+        )
+        target_gripper = np.asarray(
+            arrays["demonstration_action"][observation_indices, 6:7],
+            dtype=np.float32,
+        )
+    else:
+        gripper = np.full(
+            (len(observation_indices), 1),
+            nominal_gripper_width,
+            dtype=np.float32,
+        )
+        target_gripper = np.full_like(gripper, nominal_gripper_width)
     action = np.concatenate(
         [pose_9d[target_indices], target_gripper], axis=1
     ).astype(np.float32, copy=False)
@@ -424,8 +471,34 @@ def validate_converted_dataset(dataset_dir: Path) -> dict[str, Any]:
     import zarr
 
     dataset_dir = repo_path(dataset_dir)
+    metadata = _read_json(dataset_dir / "dataset_meta.json")
+    contract_metadata = metadata.get("rdp_contract")
+    if not isinstance(contract_metadata, dict):
+        raise TypeError("Converted RDP dataset is missing rdp_contract")
+    contract = validate_contract_metadata(contract_metadata)
+    if metadata.get("task_mode") != contract.task_mode:
+        raise ValueError("Converted RDP task_mode does not match its contract")
     replay_path = dataset_dir / "replay_buffer.zarr"
     root = zarr.open_group(str(replay_path), mode="r")
+    if dict(root.attrs.get("rdp_contract") or {}) != contract.to_metadata():
+        raise ValueError("RDP replay attrs do not match dataset contract")
+    if root.attrs.get("task_mode") != contract.task_mode:
+        raise ValueError("RDP replay attrs task_mode does not match metadata")
+    environment_identity = metadata.get("environment_identity")
+    converted_identity = metadata.get("identity")
+    if not isinstance(environment_identity, dict) or not isinstance(
+        converted_identity, dict
+    ):
+        raise TypeError("Converted RDP dataset is missing environment identity")
+    if environment_identity.get("asset_id") is not None and not str(
+        environment_identity.get("asset_sha256") or ""
+    ):
+        raise ValueError("Converted RDP dataset is missing asset_sha256")
+    for key in ("task_id", "task_variant", "asset_id", "asset_sha256"):
+        if canonical_hash(converted_identity.get(key)) != canonical_hash(
+            environment_identity.get(key)
+        ):
+            raise ValueError(f"Converted RDP environment {key} mismatch")
     if "data" not in root or "meta/episode_ends" not in root:
         raise ValueError(f"Invalid RDP replay buffer layout: {replay_path}")
     data = root["data"]
@@ -491,6 +564,8 @@ def validate_converted_dataset(dataset_dir: Path) -> dict[str, Any]:
         raise ValueError("Converted TCP rotation6d is not orthonormal")
     return {
         "dataset_dir": str(dataset_dir),
+        "task_mode": contract.task_mode,
+        "schema_version": contract.schema_version,
         "episode_count": len(episode_ends),
         "total_steps": total_steps,
         "episode_ends": episode_ends.tolist(),
@@ -510,11 +585,13 @@ def convert_dataset(
     nominal_gripper_width: float = 0.04,
     overwrite: bool = False,
     progress_callback: ProgressCallback | None = None,
+    task_mode: str = "insert_only",
 ) -> dict[str, Any]:
     """Convert successful raw episodes into one cumulative RDP Zarr dataset."""
 
     import zarr
 
+    contract = rdp_contract_for_task_mode(task_mode)
     if image_transform is None:
         image_transform = ImageTransform()
     image_transform.validate()
@@ -525,6 +602,48 @@ def convert_dataset(
 
     source_dir = repo_path(source_dir)
     output_dir = repo_path(output_dir)
+    source_dataset_meta_path = source_dir / "dataset_meta.json"
+    if not source_dataset_meta_path.is_file():
+        raise FileNotFoundError(
+            "RDP conversion requires collection-level dataset_meta.json"
+        )
+    source_dataset_meta = _read_json(source_dataset_meta_path)
+    raw_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.raw_schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
+    raw_action_spec = (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.benchmark_action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
+    if source_dataset_meta.get("benchmark_contract") != raw_contract.to_metadata():
+        raise ValueError("Raw dataset contract does not match RDP task_mode")
+    if source_dataset_meta.get("action_spec") != raw_action_spec.to_metadata():
+        raise ValueError("Raw dataset action contract does not match RDP task_mode")
+    if source_dataset_meta.get("demonstration_mode") != contract.task_mode:
+        raise ValueError("Raw dataset demonstration mode does not match RDP task_mode")
+    environment_identity = source_dataset_meta.get("environment_identity")
+    environment_config = source_dataset_meta.get("environment_config")
+    if not isinstance(environment_identity, dict) or not isinstance(
+        environment_config, dict
+    ):
+        raise ValueError(
+            "Source dataset metadata must contain environment_identity "
+            "and environment_config"
+        )
+    if environment_identity.get("asset_id") is not None and not str(
+        environment_identity.get("asset_sha256") or ""
+    ):
+        raise ValueError("Source dataset environment identity is missing asset_sha256")
+    if canonical_hash(environment_config) != str(
+        environment_identity.get("environment_sha256")
+    ):
+        raise ValueError(
+            "Source environment_config does not match "
+            "environment_identity.environment_sha256"
+        )
     episode_dirs = discover_episode_dirs(source_dir)
     staging = prepare_staging_output(output_dir, overwrite)
     identity: dict[str, Any] | None = None
@@ -543,6 +662,7 @@ def convert_dataset(
                 image_transform=image_transform,
                 temporal_stride=temporal_stride,
                 nominal_gripper_width=nominal_gripper_width,
+                contract=contract,
             )
             store.append_episode(episode_data, compressors="disk")
             records.append(
@@ -563,9 +683,23 @@ def convert_dataset(
             key: list(store.data[key].shape[1:])
             for key in ("external_img", "left_wrist_img")
         }
+        assert identity is not None
+        for key in ("task_id", "task_variant", "asset_id"):
+            if canonical_hash(identity.get(key)) != canonical_hash(
+                environment_identity.get(key)
+            ):
+                raise ValueError(
+                    f"Source environment identity {key} does not match episodes"
+                )
+        converted_identity = {
+            **identity,
+            "asset_sha256": environment_identity.get("asset_sha256"),
+        }
         root_metadata = {
-            "schema_name": RDP_CONTRACT_NAME,
-            "schema_version": RDP_CONTRACT_VERSION,
+            "schema_name": contract.schema_name,
+            "schema_version": contract.schema_version,
+            "task_mode": contract.task_mode,
+            "rdp_contract": contract.to_metadata(),
             "action_representation": ACTION_REPRESENTATION,
             "expected_rdp_relative_action": EXPECTED_RDP_RELATIVE_ACTION,
             "capture_phase": "pre_action",
@@ -577,44 +711,10 @@ def convert_dataset(
             "converted_control_dt": float(identity["control_dt"])
             * temporal_stride,
             "nominal_gripper_width": nominal_gripper_width,
-            "identity": identity,
+            "identity": converted_identity,
         }
         store.root.attrs.update(root_metadata)
 
-        source_dataset_meta_path = source_dir / "dataset_meta.json"
-        source_dataset_meta = (
-            _read_json(source_dataset_meta_path)
-            if source_dataset_meta_path.is_file()
-            else None
-        )
-        environment_identity = None
-        environment_config = None
-        if source_dataset_meta is not None:
-            environment_identity = source_dataset_meta.get(
-                "environment_identity"
-            )
-            environment_config = source_dataset_meta.get("environment_config")
-            if not isinstance(environment_identity, dict) or not isinstance(
-                environment_config, dict
-            ):
-                raise ValueError(
-                    "Source dataset metadata must contain environment_identity "
-                    "and environment_config"
-                )
-            for key in ("task_id", "task_variant", "asset_id"):
-                if canonical_hash(environment_identity.get(key)) != canonical_hash(
-                    identity.get(key)
-                ):
-                    raise ValueError(
-                        f"Source environment identity {key} does not match episodes"
-                    )
-            if canonical_hash(environment_config) != str(
-                environment_identity.get("environment_sha256")
-            ):
-                raise ValueError(
-                    "Source environment_config does not match "
-                    "environment_identity.environment_sha256"
-                )
         summary = {
             **root_metadata,
             "source_dataset": str(source_dir),
@@ -642,6 +742,7 @@ def convert_dataset(
                 "image": image_transform.to_metadata(),
                 "temporal_stride": temporal_stride,
                 "nominal_gripper_width": nominal_gripper_width,
+                "task_mode": contract.task_mode,
             },
         )
         validate_converted_dataset(staging)

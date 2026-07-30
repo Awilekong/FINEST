@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from policy.RDP.contract import ImageTransform
+from policy.RDP.contract import ImageTransform, RdpContract
 from policy.RDP.conversion import _letterbox_rgb, quaternion_wxyz_to_pose_9d
 from policy.RDP.rdp_training.reactive_diffusion_policy.common.action_utils import (
     absolute_actions_to_relative_actions,
@@ -140,6 +140,7 @@ def benchmark_observation_to_rdp(
     image_transform: ImageTransform,
     nominal_gripper_width: float,
     image_mapping: dict[str, str],
+    contract: RdpContract,
 ) -> dict[str, np.ndarray]:
     """Map raw benchmark fields to the exact arrays used by RDP training."""
 
@@ -155,6 +156,11 @@ def benchmark_observation_to_rdp(
         wrench = np.asarray(
             state["wrist_wrench_processed"], dtype=np.float32
         ).reshape(6)
+        gripper_width = (
+            np.asarray(state["gripper_width"], dtype=np.float32).reshape(1)
+            if contract.task_mode == "grasp_then_insert"
+            else np.asarray([nominal_gripper_width], dtype=np.float32)
+        )
         external = np.asarray(images[image_mapping["external_img"]])
         wrist = np.asarray(images[image_mapping["left_wrist_img"]])
     except KeyError as error:
@@ -163,15 +169,19 @@ def benchmark_observation_to_rdp(
         ) from error
     if external.dtype != np.uint8 or wrist.dtype != np.uint8:
         raise ValueError("RDP benchmark RGB images must be uint8")
+    if (
+        not np.isfinite(gripper_width).all()
+        or np.any(gripper_width < 0.0)
+        or np.any(gripper_width > 0.08)
+    ):
+        raise ValueError("RDP gripper observation must be finite and in [0.0, 0.08]")
     return {
         "external_img": _letterbox_rgb(external, image_transform),
         "left_wrist_img": _letterbox_rgb(wrist, image_transform),
         "left_robot_tcp_pose": quaternion_wxyz_to_pose_9d(
             position, quaternion
         )[0],
-        "left_robot_gripper_width": np.asarray(
-            [nominal_gripper_width], dtype=np.float32
-        ),
+        "left_robot_gripper_width": gripper_width,
         "left_robot_tcp_wrench": wrench,
     }
 

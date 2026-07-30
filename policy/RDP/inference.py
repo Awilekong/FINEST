@@ -11,7 +11,12 @@ from typing import Any
 import numpy as np
 
 from benchmark.common import canonical_hash, load_yaml
-from policy.RDP.contract import ImageTransform
+from policy.RDP.contract import (
+    RDP_CONTRACT_V1,
+    ImageTransform,
+    RdpContract,
+    validate_contract_metadata,
+)
 from policy.RDP.reactive_runner import (
     EnsembleBuffer,
     ObservationHistory,
@@ -73,6 +78,14 @@ def load_dataset_contract(
     if not metadata_path.is_file():
         raise FileNotFoundError(f"Missing RDP dataset metadata: {metadata_path}")
     converted = _read_json(metadata_path)
+    contract_metadata = converted.get("rdp_contract")
+    if not isinstance(contract_metadata, dict):
+        raise TypeError(
+            "RDP dataset is missing its versioned contract; re-convert the data"
+        )
+    contract = validate_contract_metadata(contract_metadata)
+    if converted.get("task_mode") != contract.task_mode:
+        raise ValueError("RDP dataset task_mode does not match its contract")
     if converted.get("expected_rdp_relative_action") is not True:
         raise ValueError("RDP inference requires relative_action=true")
     if not np.isclose(float(converted.get("converted_control_dt", -1)), 0.02):
@@ -92,11 +105,17 @@ def load_dataset_contract(
         )
     if canonical_hash(environment) != str(identity.get("environment_sha256")):
         raise ValueError("Training environment identity hash mismatch")
+    if identity.get("asset_id") is not None and not str(
+        identity.get("asset_sha256") or ""
+    ):
+        raise ValueError(
+            "RDP training identity is missing asset_sha256; re-convert the data"
+        )
 
     converted_identity = converted.get("identity")
     if not isinstance(converted_identity, dict):
         raise TypeError("RDP dataset is missing converted identity")
-    for key in ("task_id", "task_variant", "asset_id"):
+    for key in ("task_id", "task_variant", "asset_id", "asset_sha256"):
         if canonical_hash(converted_identity.get(key)) != canonical_hash(
             identity.get(key)
         ):
@@ -225,6 +244,7 @@ class ReactiveRDPInferenceEngine:
         runner: ReactiveRunnerConfig,
         image_transform: ImageTransform,
         nominal_gripper_width: float,
+        contract: RdpContract = RDP_CONTRACT_V1,
         position_threshold: np.ndarray,
         yaw_threshold: float,
         image_mapping: dict[str, str],
@@ -236,6 +256,7 @@ class ReactiveRDPInferenceEngine:
         self.runner = runner
         self.image_transform = image_transform
         self.nominal_gripper_width = float(nominal_gripper_width)
+        self.contract = contract
         self.position_threshold = np.asarray(
             position_threshold, dtype=np.float64
         )
@@ -359,6 +380,7 @@ class ReactiveRDPInferenceEngine:
             image_transform=self.image_transform,
             nominal_gripper_width=self.nominal_gripper_width,
             image_mapping=self.image_mapping,
+            contract=self.contract,
         )
         self.history.append(current)
         if self.commanded_yaw is None:
@@ -373,7 +395,13 @@ class ReactiveRDPInferenceEngine:
             tcp_packed = self.tcp_buffer.get_action()
             gripper_packed = self.gripper_buffer.get_action()
             if tcp_packed is None or gripper_packed is None:
-                return np.zeros(6, dtype=np.float32), {
+                action = np.zeros(
+                    self.contract.benchmark_action_dim,
+                    dtype=np.float32,
+                )
+                if self.contract.task_mode == "grasp_then_insert":
+                    action[6] = float(current["left_robot_gripper_width"][0])
+                return action, {
                     "control_step": self.control_step,
                     "latent_inference": latent_updated,
                     "buffer_empty": True,
@@ -393,6 +421,15 @@ class ReactiveRDPInferenceEngine:
                 tcp_position_clip=self.tcp_position_clip,
                 tcp_rotation_clip=self.tcp_rotation_clip,
             )
+            if self.contract.task_mode == "grasp_then_insert":
+                gripper_width = float(target[9])
+                if not np.isfinite(gripper_width) or not 0.0 <= gripper_width <= 0.08:
+                    raise ValueError(
+                        "RDP predicted gripper width must be finite and in [0.0, 0.08]"
+                    )
+                adapted = np.concatenate(
+                    (adapted, np.asarray([gripper_width], dtype=np.float32))
+                )
             self.commanded_yaw += float(adapted[5]) * self.yaw_threshold
             return adapted, {
                 "control_step": self.control_step,

@@ -4,7 +4,7 @@ set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-dexjoco}"
+PYTHON_BIN="${PYTHON_BIN:-python}"
 
 usage() {
   printf '%s\n' \
@@ -19,7 +19,7 @@ usage() {
     "  --json                      Print the full JSON report." \
     "  -h, --help                  Show this help message." \
     "" \
-    "Environment: CONDA_ENV"
+    "Environment: PYTHON_BIN"
 }
 
 PYTHON_ARGS=()
@@ -53,10 +53,9 @@ if [[ "${HAS_DATASET_DIR}" != true ]]; then
   usage >&2
   exit 2
 fi
-command -v conda >/dev/null 2>&1 || {
-  echo "conda is not available on PATH" >&2
+command -v "${PYTHON_BIN}" >/dev/null 2>&1 || {
+  echo "Python executable is not available: ${PYTHON_BIN}" >&2
   exit 1
 }
 cd "${PROJECT_ROOT}"
-PYTHONUNBUFFERED=1 conda run --no-capture-output -n "${CONDA_ENV}" \
-  python -m policy.RDP.validate_data "${PYTHON_ARGS[@]}"
+PYTHONUNBUFFERED=1 "${PYTHON_BIN}" -m policy.RDP.validate_data "${PYTHON_ARGS[@]}"

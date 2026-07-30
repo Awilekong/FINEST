@@ -11,7 +11,12 @@ from typing import Any
 import numpy as np
 
 from benchmark.common import atomic_write_json, repo_path
-from policy.RDP.contract import CAMERA_DATA_KEYS, ImageTransform
+from policy.RDP.contract import (
+    CAMERA_DATA_KEYS,
+    ImageTransform,
+    RdpContract,
+    validate_contract_metadata,
+)
 from policy.RDP.conversion import (
     _decode_selected_video,
     _letterbox_rgb,
@@ -136,6 +141,7 @@ def _check_source_episode(
     target_indices: np.ndarray,
     image_transform: ImageTransform,
     check_source_images: bool,
+    contract: RdpContract,
 ) -> dict[str, Any]:
     import zarr
 
@@ -176,6 +182,39 @@ def _check_source_episode(
         raise ValueError(
             f"Converted wrench differs from processed source: {source_episode}"
         )
+    gripper_observation_error = 0.0
+    gripper_action_error = 0.0
+    if contract.task_mode == "grasp_then_insert":
+        expected_observation_gripper = np.asarray(
+            raw["gripper_width"][source_indices],
+            dtype=np.float32,
+        )
+        expected_action_gripper = np.asarray(
+            raw["demonstration_action"][source_indices, 6],
+            dtype=np.float32,
+        )
+        gripper_observation_error = float(
+            np.max(
+                np.abs(
+                    np.asarray(
+                        data["left_robot_gripper_width"][output_slice],
+                        dtype=np.float32,
+                    )
+                    - expected_observation_gripper
+                )
+            )
+        )
+        gripper_action_error = float(
+            np.max(np.abs(output_action[:, 9] - expected_action_gripper))
+        )
+        if gripper_observation_error > 1.0e-6:
+            raise ValueError(
+                f"Converted gripper observation differs from source: {source_episode}"
+            )
+        if gripper_action_error > 1.0e-6:
+            raise ValueError(
+                f"Converted gripper action differs from source: {source_episode}"
+            )
 
     image_error: dict[str, int] = {}
     if check_source_images:
@@ -209,6 +248,8 @@ def _check_source_episode(
         "pose_max_error": pose_error,
         "action_next_state_max_error": action_error,
         "wrench_max_error": wrench_error,
+        "gripper_observation_max_error": gripper_observation_error,
+        "gripper_action_max_error": gripper_action_error,
         "sampled_image_max_error": image_error,
     }
 
@@ -278,6 +319,10 @@ def validate_dataset(
     dataset_dir = repo_path(dataset_dir)
     structural = validate_converted_dataset(dataset_dir)
     metadata = _read_json(dataset_dir / "dataset_meta.json")
+    contract_metadata = metadata.get("rdp_contract")
+    if not isinstance(contract_metadata, dict):
+        raise TypeError("RDP dataset is missing rdp_contract")
+    contract = validate_contract_metadata(contract_metadata)
     manifest = _read_json(dataset_dir / "conversion_manifest.json")
     records = manifest.get("episodes")
     if not isinstance(records, list):
@@ -296,19 +341,35 @@ def validate_dataset(
     nominal_gripper_width = float(metadata["nominal_gripper_width"])
     action = np.asarray(data["action"][:], dtype=np.float32)
     _check_action_rotation(action)
-    if not np.allclose(
-        action[:, 9], nominal_gripper_width, rtol=0.0, atol=1.0e-7
-    ):
-        raise ValueError("Action gripper channel is not the configured constant")
-    if not np.allclose(
-        data["left_robot_gripper_width"][:],
-        nominal_gripper_width,
-        rtol=0.0,
-        atol=1.0e-7,
-    ):
-        raise ValueError(
-            "Observation gripper channel is not the configured constant"
+    if contract.task_mode == "insert_only":
+        if not np.allclose(
+            action[:, 9], nominal_gripper_width, rtol=0.0, atol=1.0e-7
+        ):
+            raise ValueError("Action gripper channel is not the configured constant")
+        if not np.allclose(
+            data["left_robot_gripper_width"][:],
+            nominal_gripper_width,
+            rtol=0.0,
+            atol=1.0e-7,
+        ):
+            raise ValueError(
+                "Observation gripper channel is not the configured constant"
+            )
+    else:
+        observation_gripper = np.asarray(
+            data["left_robot_gripper_width"][:],
+            dtype=np.float32,
         )
+        if np.any(
+            ~np.isfinite(observation_gripper)
+            | (observation_gripper < 0.0)
+            | (observation_gripper > 0.08)
+        ) or np.any(
+            ~np.isfinite(action[:, 9])
+            | (action[:, 9] < 0.0)
+            | (action[:, 9] > 0.08)
+        ):
+            raise ValueError("RDP gripper channels must be finite and in [0.0, 0.08]")
 
     image_transform = _image_transform_from_metadata(
         metadata,
@@ -397,6 +458,7 @@ def validate_dataset(
                     target_indices=target_indices,
                     image_transform=image_transform,
                     check_source_images=check_source_images,
+                    contract=contract,
                 )
             )
         episode_checks.append(
@@ -452,6 +514,8 @@ def validate_dataset(
         "dataset_dir": str(dataset_dir),
         "structural": structural,
         "action_representation": metadata["action_representation"],
+        "task_mode": contract.task_mode,
+        "rdp_contract": contract.to_metadata(),
         "expected_rdp_relative_action": metadata[
             "expected_rdp_relative_action"
         ],

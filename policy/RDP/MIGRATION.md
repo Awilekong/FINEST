@@ -3,6 +3,10 @@
 Copy the complete `policy/RDP` directory. Do not copy the standalone RDP
 repository.
 
+Re-convert source demonstrations after migrating. Current RDP datasets require
+the versioned `rdp_contract`, explicit `task_mode`, and `asset_sha256`; older
+converted data without these fields is intentionally rejected.
+
 The directory contains six groups:
 
 - `process_data.*`, `conversion.py`, `contract.py`, and `configs/`: conversion;

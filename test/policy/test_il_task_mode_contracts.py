@@ -6,6 +6,7 @@ from benchmark.action_execution import RecedingHorizonActionChunkExecutor
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from envs.assets import load_insert_asset
 from policy.DP.contract import DP_CONTRACT_V2, dp_state, validate_action_chunk
+from policy.RDP.contract import RDP_CONTRACT_V2, rdp_contract_for_task_mode
 from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V2
 from policy.pi05.contract import (
     PI05_LEROBOT_CONTRACT_V2,
@@ -26,6 +27,10 @@ def test_every_grasp_then_insert_policy_contract_has_gripper_io() -> None:
     assert PI05_LEROBOT_CONTRACT_V2.training_action_target == "demonstration_action"
     assert VITACFORMER_CONTRACT_V2.action_source == "demonstration_action"
     assert DP_CONTRACT_V2.training_action_target == "demonstration_action"
+    assert RDP_CONTRACT_V2.model_action_dim == 10
+    assert RDP_CONTRACT_V2.benchmark_action_dim == 7
+    assert RDP_CONTRACT_V2.gripper_action_source == "demonstration_action[6]"
+    assert rdp_contract_for_task_mode("grasp_then_insert") is RDP_CONTRACT_V2
 
 
 def test_grasp_then_insert_state_and_action_validators_accept_7d_data() -> None:

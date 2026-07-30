@@ -24,6 +24,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument(
+        "--task-mode",
+        choices=("insert_only", "grasp_then_insert"),
+    )
+    parser.add_argument(
         "--image-mode",
         choices=("letterbox", "original"),
     )
@@ -48,6 +52,8 @@ def _resolved_config(args: argparse.Namespace) -> dict:
     output = config.setdefault("output", {})
     image = config.setdefault("image", {})
     trajectory = config.setdefault("trajectory", {})
+    if args.task_mode is not None:
+        config["task_mode"] = args.task_mode
     if args.source_dir is not None:
         source["dataset_dir"] = str(args.source_dir)
     if args.output_dir is not None:
@@ -65,7 +71,9 @@ def _resolved_config(args: argparse.Namespace) -> dict:
     return config
 
 
-def _options(config: dict) -> tuple[Path, Path, ImageTransform, int, float, bool]:
+def _options(
+    config: dict,
+) -> tuple[Path, Path, ImageTransform, int, float, bool, str]:
     source = config["source"]
     output = config["output"]
     image = config["image"]
@@ -79,6 +87,9 @@ def _options(config: dict) -> tuple[Path, Path, ImageTransform, int, float, bool
     transform.validate()
     temporal_stride = int(trajectory["temporal_stride"])
     nominal_gripper_width = float(trajectory["nominal_gripper_width"])
+    task_mode = str(config.get("task_mode", "insert_only"))
+    if task_mode not in {"insert_only", "grasp_then_insert"}:
+        raise ValueError(f"Unsupported task_mode={task_mode!r}")
     if temporal_stride <= 0:
         raise ValueError("trajectory.temporal_stride must be positive")
     return (
@@ -88,6 +99,7 @@ def _options(config: dict) -> tuple[Path, Path, ImageTransform, int, float, bool
         temporal_stride,
         nominal_gripper_width,
         bool(output.get("overwrite", False)),
+        task_mode,
     )
 
 
@@ -114,6 +126,7 @@ def _main() -> None:
         temporal_stride,
         nominal_gripper_width,
         overwrite,
+        task_mode,
     ) = _options(config)
     if args.validate_config:
         print("[RDP] configuration valid")
@@ -129,6 +142,7 @@ def _main() -> None:
         f"episodes={episode_count} "
         f"image={image_label} "
         f"stride={temporal_stride}"
+        f" task_mode={task_mode}"
     )
     progress_interval = max(1, episode_count // 10)
 
@@ -156,6 +170,7 @@ def _main() -> None:
         nominal_gripper_width=nominal_gripper_width,
         overwrite=overwrite,
         progress_callback=print_progress,
+        task_mode=task_mode,
     )
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))

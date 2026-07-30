@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from policy.RDP.contract import validate_contract_metadata
+
 REQUIRED_MODULES = (
     "accelerate",
     "av",
@@ -161,6 +163,14 @@ def _validate_metadata(dataset_dir: Path) -> None:
     if not metadata_path.is_file():
         raise ValueError(f"missing dataset metadata: {metadata_path}")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    contract_metadata = metadata.get("rdp_contract")
+    if not isinstance(contract_metadata, dict):
+        raise TypeError(
+            "training data is missing rdp_contract; re-convert the data"
+        )
+    contract = validate_contract_metadata(contract_metadata)
+    if metadata.get("task_mode") != contract.task_mode:
+        raise ValueError("training data task_mode does not match rdp_contract")
     if metadata.get("expected_rdp_relative_action") is not True:
         raise ValueError("dataset_meta.expected_rdp_relative_action must be true")
     if metadata.get("temporal_stride") != 1:
@@ -203,6 +213,18 @@ def _validate_metadata(dataset_dir: Path) -> None:
         environment_identity.get("environment_sha256")
     ):
         raise ValueError("environment config hash mismatch")
+    if environment_identity.get("asset_id") is not None and not str(
+        environment_identity.get("asset_sha256") or ""
+    ):
+        raise ValueError(
+            "training environment identity is missing asset_sha256"
+        )
+    converted_identity = metadata.get("identity")
+    if not isinstance(converted_identity, dict):
+        raise TypeError("training data is missing converted identity")
+    for key in ("task_id", "task_variant", "asset_id", "asset_sha256"):
+        if converted_identity.get(key) != environment_identity.get(key):
+            raise ValueError(f"converted/source environment {key} mismatch")
 
 
 def main() -> None:

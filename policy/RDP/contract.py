@@ -1,11 +1,11 @@
-"""Data contract used by the lightweight RDP conversion."""
+"""Versioned InsertJoco data contract for Reactive Diffusion Policy."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import Any, Mapping
 
 RDP_CONTRACT_NAME = "insertjoco.rdp_replay_buffer"
-RDP_CONTRACT_VERSION = 1
 ACTION_REPRESENTATION = "absolute_next_tcp_pose_9d_plus_gripper"
 EXPECTED_RDP_RELATIVE_ACTION = True
 
@@ -51,6 +51,69 @@ IDENTITY_FIELDS = (
 
 
 @dataclass(frozen=True)
+class RdpContract:
+    schema_name: str = RDP_CONTRACT_NAME
+    schema_version: int = 1
+    task_mode: str = "insert_only"
+    raw_schema_version: int = 1
+    raw_action_spec_id: str = "single_arm_delta_pose_6d"
+    benchmark_action_dim: int = 6
+    model_action_dim: int = 10
+    gripper_observation_source: str = "nominal_gripper_width"
+    gripper_action_source: str = "nominal_gripper_width"
+    training_action_target: str = "absolute_next_tcp_pose_plus_fixed_gripper"
+
+    def to_metadata(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+RDP_CONTRACT_V1 = RdpContract()
+RDP_CONTRACT_V2 = RdpContract(
+    schema_version=2,
+    task_mode="grasp_then_insert",
+    raw_schema_version=2,
+    raw_action_spec_id="single_arm_delta_pose_gripper_7d",
+    benchmark_action_dim=7,
+    gripper_observation_source="gripper_width",
+    gripper_action_source="demonstration_action[6]",
+    training_action_target="absolute_next_tcp_pose_plus_demonstrated_gripper",
+)
+RDP_CONTRACT_VERSION = RDP_CONTRACT_V1.schema_version
+
+_CONTRACTS = {
+    RDP_CONTRACT_V1.schema_version: RDP_CONTRACT_V1,
+    RDP_CONTRACT_V2.schema_version: RDP_CONTRACT_V2,
+}
+
+
+def rdp_contract_for_schema(schema_version: int) -> RdpContract:
+    try:
+        return _CONTRACTS[int(schema_version)]
+    except KeyError as error:
+        raise ValueError(
+            f"Unsupported RDP schema v{schema_version}; expected one of "
+            f"{sorted(_CONTRACTS)}"
+        ) from error
+
+
+def rdp_contract_for_task_mode(task_mode: str) -> RdpContract:
+    if task_mode == RDP_CONTRACT_V1.task_mode:
+        return RDP_CONTRACT_V1
+    if task_mode == RDP_CONTRACT_V2.task_mode:
+        return RDP_CONTRACT_V2
+    raise ValueError(f"Unsupported RDP task_mode={task_mode!r}")
+
+
+def validate_contract_metadata(metadata: Mapping[str, Any]) -> RdpContract:
+    contract = rdp_contract_for_schema(int(metadata.get("schema_version", 0)))
+    expected = contract.to_metadata()
+    mismatches = [key for key, value in expected.items() if metadata.get(key) != value]
+    if mismatches:
+        raise ValueError(f"RDP contract mismatch: {sorted(mismatches)}")
+    return contract
+
+
+@dataclass(frozen=True)
 class ImageTransform:
     """Aspect-ratio-preserving image transformation."""
 
@@ -67,7 +130,7 @@ class ImageTransform:
         if not 0 <= self.pad_value <= 255:
             raise ValueError("image pad_value must be in [0, 255]")
 
-    def to_metadata(self) -> dict[str, int | str | None]:
+    def to_metadata(self) -> dict[str, int | str | None | bool]:
         return {
             "mode": self.mode,
             "height": self.height if self.mode == "letterbox" else None,
@@ -76,3 +139,22 @@ class ImageTransform:
             "crop": False,
             "preserve_aspect_ratio": True,
         }
+
+
+__all__ = [
+    "ACTION_REPRESENTATION",
+    "CAMERA_DATA_KEYS",
+    "EXPECTED_RDP_RELATIVE_ACTION",
+    "IDENTITY_FIELDS",
+    "ImageTransform",
+    "RDP_CONTRACT_NAME",
+    "RDP_CONTRACT_V1",
+    "RDP_CONTRACT_V2",
+    "RDP_CONTRACT_VERSION",
+    "REQUIRED_OUTPUT_FIELDS",
+    "REQUIRED_SOURCE_FIELDS",
+    "RdpContract",
+    "rdp_contract_for_schema",
+    "rdp_contract_for_task_mode",
+    "validate_contract_metadata",
+]

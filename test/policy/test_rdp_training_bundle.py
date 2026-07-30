@@ -4,6 +4,7 @@ import importlib
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -124,6 +125,7 @@ def test_diffusers_scheduler_uses_stdlib_typing_symbols() -> None:
 
 
 def test_vendored_vae_uses_python_int_for_gru_input(monkeypatch) -> None:
+    pytest.importorskip("dill")
     monkeypatch.syspath_prepend(str(TRAINING_ROOT))
     model_module = importlib.import_module(
         "reactive_diffusion_policy.model.vae.model"
@@ -182,7 +184,7 @@ def test_vendored_vae_loads_workspace_checkpoint(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    import dill
+    dill = pytest.importorskip("dill")
     import torch
 
     monkeypatch.syspath_prepend(str(TRAINING_ROOT))

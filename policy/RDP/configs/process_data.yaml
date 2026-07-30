@@ -1,3 +1,5 @@
+task_mode: insert_only  # insert_only | grasp_then_insert
+
 source:
   dataset_dir: data
 
@@ -16,5 +18,5 @@ image:
 trajectory:
   # Keep the original 50 Hz control alignment for the first benchmark.
   temporal_stride: 1
-  # InsertJoco insertion tasks do not command the gripper during rollout.
+  # Used only by insert_only; grasp_then_insert preserves measured/commanded widths.
   nominal_gripper_width: 0.04

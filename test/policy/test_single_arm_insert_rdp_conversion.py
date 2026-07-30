@@ -4,9 +4,16 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 import zarr
 
 from benchmark.common import canonical_hash
+from benchmark.contract import (
+    BENCHMARK_DATASET_CONTRACT_V1,
+    BENCHMARK_DATASET_CONTRACT_V2,
+    SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+)
 from benchmark.storage import ZarrEpisodeStore
 from benchmark.video_writer import Mp4VideoWriter
 from policy.RDP.contract import ImageTransform
@@ -33,6 +40,7 @@ def _write_episode(
     *,
     episode_index: int,
     position_offset: float,
+    task_mode: str = "insert_only",
 ) -> None:
     steps = 8
     episode = root / f"episode_{episode_index:06d}"
@@ -57,14 +65,23 @@ def _write_episode(
         "timestamp": (np.arange(steps, dtype=np.float64) * 0.02)[:, None],
         "frame_index": np.arange(steps, dtype=np.int64)[:, None],
     }
+    if task_mode == "grasp_then_insert":
+        demonstration_action = np.zeros((steps, 7), dtype=np.float32)
+        demonstration_action[:, 6] = np.linspace(0.06, 0.01, steps)
+        arrays["demonstration_action"] = demonstration_action
     store = ZarrEpisodeStore.create_empty(
         storage=zarr.DirectoryStore(str(episode / "replay.zarr"))
     )
     store.append_episode(arrays, compressors="disk")
     meta = {
         "schema_name": "insertjoco.raw_episode",
-        "schema_version": 1,
-        "action_spec_id": "single_arm_delta_pose_6d",
+        "schema_version": 1 if task_mode == "insert_only" else 2,
+        "demonstration_mode": task_mode,
+        "action_spec_id": (
+            "single_arm_delta_pose_6d"
+            if task_mode == "insert_only"
+            else "single_arm_delta_pose_gripper_7d"
+        ),
         "attempt_index": episode_index + 1,
         "seed": 1000 + episode_index,
         "steps": steps,
@@ -93,6 +110,7 @@ def _write_episode(
 
 
 def test_letterbox_preserves_full_square_and_does_not_crop() -> None:
+    pytest.importorskip("cv2")
     square = np.arange(4 * 4 * 3, dtype=np.uint8).reshape(4, 4, 3)
     unchanged = _letterbox_rgb(
         square,
@@ -118,6 +136,7 @@ def test_letterbox_preserves_full_square_and_does_not_crop() -> None:
 def test_rdp_conversion_uses_next_state_without_crossing_episodes(
     tmp_path: Path,
 ) -> None:
+    pytest.importorskip("cv2")
     source = tmp_path / "source"
     source.mkdir()
     environment = {
@@ -126,10 +145,14 @@ def test_rdp_conversion_uses_next_state_without_crossing_episodes(
         "safety_profile": "tail_safe",
     }
     source_dataset_meta = {
+        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V1.to_metadata(),
+        "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+        "demonstration_mode": "insert_only",
         "environment_identity": {
             "task_id": "charger_insert",
             "task_variant": "charger_insert_v1",
             "asset_id": "charger_z_v1",
+            "asset_sha256": "asset-sha256",
             "environment_sha256": canonical_hash(environment),
         },
         "environment_config": environment,
@@ -220,3 +243,70 @@ def test_rdp_conversion_uses_next_state_without_crossing_episodes(
     )
     assert (report_dir / "validation_report.json").is_file()
     assert (report_dir / "contact_sheet.jpg").is_file()
+
+
+def test_rdp_grasp_conversion_preserves_real_gripper_state_and_command(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("cv2")
+    source = tmp_path / "source"
+    source.mkdir()
+    environment = {
+        "task_id": "charger_insert",
+        "asset_id": "charger_z_v1",
+        "safety_profile": "tail_safe",
+    }
+    source_dataset_meta = {
+        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V2.to_metadata(),
+        "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+        "demonstration_mode": "grasp_then_insert",
+        "environment_identity": {
+            "task_id": "charger_insert",
+            "task_variant": "charger_insert_v1",
+            "asset_id": "charger_z_v1",
+            "asset_sha256": "asset-sha256",
+            "environment_sha256": canonical_hash(environment),
+        },
+        "environment_config": environment,
+    }
+    (source / "dataset_meta.json").write_text(
+        json.dumps(source_dataset_meta),
+        encoding="utf-8",
+    )
+    _write_episode(
+        source,
+        episode_index=0,
+        position_offset=0.0,
+        task_mode="grasp_then_insert",
+    )
+    output = tmp_path / "converted"
+
+    summary = convert_dataset(
+        source,
+        output,
+        image_transform=ImageTransform(
+            mode="letterbox",
+            height=16,
+            width=16,
+        ),
+        task_mode="grasp_then_insert",
+    )
+
+    assert summary["task_mode"] == "grasp_then_insert"
+    assert summary["rdp_contract"]["schema_version"] == 2
+    root = zarr.open_group(str(output / "replay_buffer.zarr"), mode="r")
+    np.testing.assert_allclose(
+        root["data/left_robot_gripper_width"][:].reshape(-1),
+        np.linspace(0.0395, 0.0405, 8, dtype=np.float32)[:5],
+    )
+    np.testing.assert_allclose(
+        root["data/action"][:, 9],
+        np.linspace(0.06, 0.01, 8, dtype=np.float32)[:5],
+    )
+    report = validate_dataset(
+        output,
+        source_dir=source,
+        report_dir=tmp_path / "validation",
+    )
+    assert report["task_mode"] == "grasp_then_insert"
+    assert report["source_checks"][0]["gripper_action_max_error"] == 0.0

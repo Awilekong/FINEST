@@ -54,12 +54,13 @@ def _wait_for_server(
 
 
 def evaluate(args: argparse.Namespace) -> dict:
-    _, identity, _ = load_dataset_contract(
+    dataset_metadata, identity, _ = load_dataset_contract(
         args.dataset_dir,
         source_dataset_meta=args.source_dataset_meta,
         environment_config_path=args.environment_config_path,
     )
     task_id = str(identity["task_id"])
+    task_mode = str(dataset_metadata["task_mode"])
     output_dir = args.output_dir.expanduser().resolve()
     runtime_dir = output_dir.parent / ".rdp_eval_runtime" / output_dir.name
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -131,6 +132,8 @@ def evaluate(args: argparse.Namespace) -> dict:
             str(args.port),
             "--task-id",
             task_id,
+            "--task-mode",
+            task_mode,
             "--environment-config-path",
             str(args.environment_config_path),
             "--output-dir",

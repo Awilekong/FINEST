@@ -12,6 +12,7 @@ from benchmark.common import canonical_hash
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 from benchmark.protocol import (
     POLICY_METADATA_VERSION,
@@ -29,6 +30,7 @@ from policy.RDP.inference import (
     validate_checkpoint_dataset,
 )
 from policy.RDP.reactive_runner import ReactiveRunnerConfig
+from policy.RDP.contract import RDP_CONTRACT_V1, validate_contract_metadata
 
 
 class RDPPolicyAdapter:
@@ -45,13 +47,20 @@ class RDPPolicyAdapter:
         environment_config: dict[str, Any],
     ) -> None:
         self.engine = engine
+        self.contract = getattr(engine, "contract", RDP_CONTRACT_V1)
         self.task_id = str(environment_identity["task_id"])
+        action_spec = (
+            SINGLE_ARM_DELTA_POSE_6D
+            if self.contract.benchmark_action_dim == 6
+            else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        )
         self._metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "rdp",
             "supported_task_ids": [self.task_id],
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "task_mode": self.contract.task_mode,
+            "action_spec": action_spec.to_metadata(),
             # The benchmark must query every control step. RDP owns its latent
             # and ensemble buffers internally, exactly as RealRunner does.
             "action_chunk_size": 1,
@@ -70,6 +79,7 @@ class RDPPolicyAdapter:
             "checkpoint_path": str(checkpoint.resolve()),
             "checkpoint_epoch": int(checkpoint_epoch),
             "dataset_meta_sha256": canonical_hash(dataset_metadata),
+            "model_input_contract": self.contract.to_metadata(),
             "environment_identity": environment_identity,
             "environment_config": environment_config,
             "rdp_upstream_commit": UPSTREAM_COMMIT,
@@ -108,9 +118,14 @@ class RDPPolicyAdapter:
                 f"RDP checkpoint task={self.task_id!r}, got {task_id!r}"
             )
         action, diagnostics = self.engine.predict_step(observation)
+        action_spec = (
+            SINGLE_ARM_DELTA_POSE_6D
+            if self.contract.benchmark_action_dim == 6
+            else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        )
         return PolicyPrediction(
             actions=np.asarray(action, dtype=np.float32)[None],
-            action_spec_id=SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            action_spec_id=action_spec.spec_id,
             diagnostics=diagnostics,
         )
 
@@ -123,6 +138,10 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
             environment_config_path=args.environment_config_path,
         )
     )
+    contract_metadata = dataset_metadata.get("rdp_contract")
+    if not isinstance(contract_metadata, dict):
+        raise TypeError("RDP dataset is missing rdp_contract")
+    contract = validate_contract_metadata(contract_metadata)
     policy, checkpoint_cfg, checkpoint_epoch = load_rdp_policy(
         args.checkpoint,
         device=args.device,
@@ -188,6 +207,7 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
         nominal_gripper_width=float(
             dataset_metadata["nominal_gripper_width"]
         ),
+        contract=contract,
         position_threshold=position_threshold,
         yaw_threshold=yaw_threshold,
         image_mapping={
