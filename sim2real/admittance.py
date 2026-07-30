@@ -90,7 +90,7 @@ class NativeAdmittanceConfig:
             ),
             (
                 self.command_mode_verified,
-                "mode-1 admittance servo-command path is not verified",
+                "mode-0 native-admittance position-command path is not verified",
             ),
         )
         errors.extend(message for verified, message in checks if not verified)

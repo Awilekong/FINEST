@@ -81,6 +81,18 @@ The optional native-admittance implementation remains in the repository for
 future experiments, but the checked-in profile has
 `native_admittance.enabled: false`. This path therefore does not select an F/T
 application mode or configure M/K/B parameters during motion preparation.
+The dedicated commissioning entry point follows UFACTORY's official sequence
+in controller mode 0, remains silent for the firmware's two-second asynchronous
+transition, and then verifies F/T application mode 1 and bounded drift. It does
+not send a policy, position, or mode-1 Cartesian-servo command.
+
+The no-contact laboratory acceptance on 2026-07-30 used the `base-z`
+candidate and confirmed controller mode 0/state 2, F/T application mode 1,
+an empty command buffer, zero motion commands, and zero measured TCP drift.
+Cleanup then returned the controller to state 4 with F/T application mode 0
+and sampling disabled. The production profile intentionally remains disabled
+until the later position-command, compliance-direction, and contact gates are
+commissioned independently.
 
 ## Artifact provenance
 
