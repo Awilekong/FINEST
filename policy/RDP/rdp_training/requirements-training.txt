@@ -1,0 +1,21 @@
+# Install torch and torchvision versions matching the server CUDA driver first.
+numpy==1.26.4
+scipy
+zarr>=2.12,<3
+numcodecs<0.16
+hydra-core>=1.2,<1.4
+einops
+tqdm
+dill
+wandb
+threadpoolctl
+accelerate
+diffusers>=0.20,<1.0
+numba
+loguru
+PyYAML
+pydantic>=2
+rich
+websockets>=15
+opencv-python-headless
+av

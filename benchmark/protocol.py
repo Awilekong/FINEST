@@ -137,6 +137,7 @@ class WebSocketPolicyServer:
             raise ValueError("Policy server port must be in [1, 65535]")
         validate_policy_metadata(adapter.metadata)
         self._inference_lock: asyncio.Lock | None = None
+        self._active_session_id: str | None = None
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -152,6 +153,7 @@ class WebSocketPolicyServer:
         import websockets.asyncio.server
 
         self._inference_lock = asyncio.Lock()
+        self._active_session_id = None
         async with websockets.asyncio.server.serve(
             self._handler,
             self.host,
@@ -181,12 +183,24 @@ class WebSocketPolicyServer:
                     if message_type == "ping":
                         data = {"pong": True}
                     elif message_type == "reset":
-                        active_session_id = str(request.get("session_id") or "")
-                        if not active_session_id:
+                        requested_session_id = str(
+                            request.get("session_id") or ""
+                        )
+                        if not requested_session_id:
                             raise ValueError("reset requires a non-empty session_id")
-                        data = self.adapter.reset(dict(request.get("payload") or {}))
+                        assert self._inference_lock is not None
+                        async with self._inference_lock:
+                            data = await asyncio.to_thread(
+                                self.adapter.reset,
+                                dict(request.get("payload") or {}),
+                            )
+                            self._active_session_id = requested_session_id
+                            active_session_id = requested_session_id
                     elif message_type == "infer":
-                        if request.get("session_id") != active_session_id:
+                        requested_session_id = str(
+                            request.get("session_id") or ""
+                        )
+                        if requested_session_id != active_session_id:
                             raise ValueError("infer requires the active reset session_id")
                         observation = request.get("payload", {}).get("observation")
                         if not isinstance(observation, dict):
@@ -194,6 +208,10 @@ class WebSocketPolicyServer:
                         started = time.perf_counter()
                         assert self._inference_lock is not None
                         async with self._inference_lock:
+                            if requested_session_id != self._active_session_id:
+                                raise ValueError(
+                                    "infer session was superseded by another reset"
+                                )
                             prediction = await asyncio.to_thread(self.adapter.predict, observation)
                         data = self._prediction_data(prediction)
                         data["server_inference_ms"] = (time.perf_counter() - started) * 1000.0
