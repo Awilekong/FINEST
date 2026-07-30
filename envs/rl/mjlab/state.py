@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -18,21 +17,20 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as CONTRACT
+from envs.tasks import BackendId, TaskFamily, resolve_task
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as CONTRACT
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
     quat_from_rotvec,
     rotation_error,
 )
+from envs.rl.mjlab.task_geometry import ChargerTaskGeometry, GearTaskGeometry
 
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
 _RESET_REGRASP_MAX_RETRIES = 5
-CONNECTOR_STRICT_YAW_TOLERANCE_RAD = float(
-    np.deg2rad(insert_assets.CONNECTOR_STRICT_YAW_TOLERANCE_DEG)
-)
 CONNECTOR_STRICT_PENETRATION_THRESHOLD_M = (
     insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
 )
@@ -74,12 +72,18 @@ class SingleArmInsertState:
         self.num_envs = env.num_envs
         self.config = _plain(config)
         self.cfg = self.config["environment"]
-        self.asset_id = self.cfg.get("asset_id")
-        self.asset = (
-            insert_assets.load_insert_asset(self.asset_id) if self.asset_id else None
+        self.resolved_task = resolve_task(
+            str(self.cfg["task_id"]),
+            self.cfg.get("asset_id"),
+            BackendId.MJLAB,
         )
+        self.asset_id = self.resolved_task.asset_id
+        self.asset = self.resolved_task.asset
+        self.task_family = self.resolved_task.spec.family
         self.asset_metadata = self.asset.metadata if self.asset else None
         self.asset_names = self.asset.names if self.asset else {}
+        self.task_parameters = self.asset.task_parameters if self.asset else {}
+        self.rl_calibration = self.asset.rl_calibration if self.asset else {}
         self.model = env.sim.mj_model
         self.data = env.sim.data
         self.gpu_model = env.sim.model
@@ -167,6 +171,60 @@ class SingleArmInsertState:
             if socket_entry_site_name
             else None
         )
+        self.task_geometry: GearTaskGeometry | ChargerTaskGeometry | None = None
+        if self.task_family is TaskFamily.GEAR:
+            if self.socket_entry_site_id is None:
+                raise RuntimeError("Gear task requires names.socket_entry_site")
+            self.task_geometry = GearTaskGeometry(
+                data=self.data,
+                peg_body_id=-1,
+                socket_body_id=-1,
+                front_site_id=self.peg_tip_site_id,
+                entry_site_id=self.socket_entry_site_id,
+                bottom_site_id=self.socket_site_id,
+                parameters=self.task_parameters,
+                insertion_depth_m=0.0,
+            )
+        elif self.task_family is TaskFamily.CHARGER:
+            if self.socket_entry_site_id is None:
+                raise RuntimeError("Charger task requires names.socket_entry_site")
+            self.task_geometry = ChargerTaskGeometry(
+                data=self.data,
+                left_tip_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["charger_left_tip_site"],
+                ),
+                right_tip_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["charger_right_tip_site"],
+                ),
+                face_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["charger_face_site"],
+                ),
+                left_entry_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["socket_left_entry_site"],
+                ),
+                right_entry_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["socket_right_entry_site"],
+                ),
+                left_target_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["socket_left_target_site"],
+                ),
+                right_target_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["socket_right_target_site"],
+                ),
+                face_target_site_id=self._id(
+                    mujoco.mjtObj.mjOBJ_SITE,
+                    self.asset_names["socket_face_target_site"],
+                ),
+                socket_entry_site_id=self.socket_entry_site_id,
+                parameters=self.task_parameters,
+            )
         target_body = self._id(mujoco.mjtObj.mjOBJ_BODY, "target")
         self.mocap_id = int(self.model.body_mocapid[target_body])
 
@@ -178,6 +236,17 @@ class SingleArmInsertState:
             mujoco.mjtObj.mjOBJ_BODY,
             self.asset_names.get("socket_body", insert_assets.DEFAULT_SOCKET_BODY),
         )
+        if isinstance(self.task_geometry, GearTaskGeometry):
+            self.task_geometry = GearTaskGeometry(
+                data=self.data,
+                peg_body_id=self.peg_body_id,
+                socket_body_id=self.socket_body_id,
+                front_site_id=self.task_geometry.front_site_id,
+                entry_site_id=self.task_geometry.entry_site_id,
+                bottom_site_id=self.task_geometry.bottom_site_id,
+                parameters=self.task_geometry.parameters,
+                insertion_depth_m=self.task_geometry.insertion_depth_m,
+            )
         self.table_body_id = self._id(mujoco.mjtObj.mjOBJ_BODY, "table")
         self.socket_mocap_id = int(self.model.body_mocapid[self.socket_body_id])
         self.table_mocap_id = int(self.model.body_mocapid[self.table_body_id])
@@ -338,6 +407,17 @@ class SingleArmInsertState:
             self.socket_site_id,
             legacy_depth_m=CONTRACT.socket_height,
         )
+        if isinstance(self.task_geometry, GearTaskGeometry):
+            self.task_geometry = GearTaskGeometry(
+                data=self.task_geometry.data,
+                peg_body_id=self.task_geometry.peg_body_id,
+                socket_body_id=self.task_geometry.socket_body_id,
+                front_site_id=self.task_geometry.front_site_id,
+                entry_site_id=self.task_geometry.entry_site_id,
+                bottom_site_id=self.task_geometry.bottom_site_id,
+                parameters=self.task_geometry.parameters,
+                insertion_depth_m=self.insertion_depth_m,
+            )
         self.arm_joint_lower = tensor(
             self.model.jnt_range[self.arm_joint_ids.cpu().numpy(), 0]
         )
@@ -428,10 +508,17 @@ class SingleArmInsertState:
         grasp_to_tip = float(
             torch.linalg.vector_norm(self.peg_tip_local - self.peg_grasp_local)
         )
+        calibrated_hand_offset = self.rl_calibration.get("hand_initial_offset")
         self.initial_hand_pos = torch.tensor(
-            CONTRACT.hand_initial_position, device=self.device, dtype=torch.float32
+            (
+                CONTRACT.hand_initial_position
+                if calibrated_hand_offset is None
+                else calibrated_hand_offset
+            ),
+            device=self.device,
+            dtype=torch.float32,
         )
-        if self.asset_id:
+        if self.asset_id and calibrated_hand_offset is None:
             self.initial_hand_pos[2] = grasp_to_tip + (
                 float(CONTRACT.hand_initial_position[2])
                 - float(CONTRACT.peg_grasp_to_tip)
@@ -443,15 +530,28 @@ class SingleArmInsertState:
             default_width_m=CONTRACT.peg_diameter,
         )
         explicit_grip_width = (self.asset_metadata or {}).get("peg_grip_width_m")
-        pregrasp_width = peg_grip_width * 1.25
-        if explicit_grip_width is None:
-            pregrasp_width = max(float(CONTRACT.gripper_pregrasp_width), pregrasp_width)
+        calibrated_pregrasp = self.rl_calibration.get("pregrasp_width_m")
+        if calibrated_pregrasp is not None:
+            pregrasp_width = float(calibrated_pregrasp)
+        else:
+            pregrasp_width = peg_grip_width * 1.25
+            if explicit_grip_width is None:
+                pregrasp_width = max(
+                    float(CONTRACT.gripper_pregrasp_width), pregrasp_width
+                )
         self.pregrasp_width = float(
             np.clip(
                 pregrasp_width,
                 0.0,
                 CONTRACT.gripper_home_width,
             )
+        )
+        self.hand_yaw_offset = float(
+            self.rl_calibration.get("hand_yaw_offset_rad", 0.0)
+        )
+        self.held_gravcomp = float(self.rl_calibration.get("held_gravcomp", 1.0))
+        self.gripper_settle_time = float(
+            self.rl_calibration.get("settle_time_s", 0.25)
         )
 
     def _allocate_buffers(self) -> None:
@@ -476,6 +576,8 @@ class SingleArmInsertState:
         self.processed_wrist_wrench = zeros(self.num_envs, 6)
         self.last_arm_tau = zeros(self.num_envs, 7)
         self.delta_h = zeros(self.num_envs)
+        self.previous_root_xy = zeros(self.num_envs)
+        self.previous_root_z = zeros(self.num_envs)
         self.ik_solved = torch.zeros(
             self.num_envs, device=self.device, dtype=torch.bool
         )
@@ -559,7 +661,9 @@ class SingleArmInsertState:
 
         self.gpu_model.body_mass[env_ids, self.peg_body_id] = self.held_peg_mass
         self.gpu_model.body_inertia[env_ids, self.peg_body_id] = self.held_peg_inertia
-        self.gpu_model.body_gravcomp[env_ids, self.peg_body_id] = 1.0
+        self.gpu_model.body_gravcomp[
+            env_ids, self.peg_body_id
+        ] = self.held_gravcomp
         self.gpu_model.body_mass[env_ids, self.socket_body_id] = self.socket_mass_xml
         self.gpu_model.body_inertia[env_ids, self.socket_body_id] = (
             self.socket_inertia_xml
@@ -618,7 +722,7 @@ class SingleArmInsertState:
 
     def _settle_grasp(self) -> None:
         """Settle every rank-local world using synchronized simulation steps."""
-        settle_steps = max(1, int(0.25 / self.env.physics_dt))
+        settle_steps = max(1, int(self.gripper_settle_time / self.env.physics_dt))
         for _ in range(settle_steps):
             self.apply_control(reset_controller=True)
             self.env.sim.step()
@@ -755,12 +859,18 @@ class SingleArmInsertState:
             count = len(unresolved)
             if hand_cfg["enabled"] and attempt < 19:
                 hand_noise = self._uniform(
-                    hand_cfg["low"], hand_cfg["high"], (count, 3)
+                    hand_cfg["low"],
+                    hand_cfg["high"],
+                    (count, 3),
                 )
             else:
                 hand_noise = torch.zeros(count, 3, device=self.device)
             yaw_noise = (
-                self._uniform(float(yaw_cfg["low"]), float(yaw_cfg["high"]), (count,))
+                self._uniform(
+                    float(yaw_cfg["low"]),
+                    float(yaw_cfg["high"]),
+                    (count,),
+                )
                 if yaw_cfg["enabled"]
                 else torch.zeros(count, device=self.device)
             )
@@ -769,7 +879,9 @@ class SingleArmInsertState:
                 + self.initial_hand_pos
                 + hand_noise
             )
-            target_yaw = self.socket_yaw[unresolved] + yaw_noise
+            target_yaw = (
+                self.socket_yaw[unresolved] + self.hand_yaw_offset + yaw_noise
+            )
             target_quat = down_quat(target_yaw)
             self.current_yaw[unresolved] = target_yaw
             self._ik(unresolved, grasp_target, target_quat, iterations=250)
@@ -820,6 +932,9 @@ class SingleArmInsertState:
         else:
             self.wrist_wrench_tare[env_ids] = 0.0
         self.processed_wrist_wrench[env_ids] = 0.0
+        root_xy, root_z = self.root_to_socket_metrics()
+        self.previous_root_xy[env_ids] = root_xy[env_ids]
+        self.previous_root_z[env_ids] = root_z[env_ids]
         self.invalid_reason_code[env_ids] = 0
         self._prepared_step = -1
         self._invalid_physics_step = -1
@@ -873,7 +988,11 @@ class SingleArmInsertState:
             if held_cfg["enabled"]
             else torch.zeros(len(env_ids), 3, device=self.device)
         )
-        yaw = self.current_yaw[env_ids]
+        # ``current_yaw`` is the hand command.  Some assets (the charger) are
+        # grasped with a calibrated hand-to-object yaw offset, so the free
+        # object's authored yaw must remove that offset just as the CPU reset
+        # contract does.
+        yaw = self.current_yaw[env_ids] - self.hand_yaw_offset
         zeros = torch.zeros_like(yaw)
         peg_quat = torch.stack(
             (torch.cos(yaw / 2), zeros, zeros, torch.sin(yaw / 2)), dim=-1
@@ -1089,7 +1208,9 @@ class SingleArmInsertState:
         for name, size in CONTRACT.observation_noise_dims.items():
             field_cfg = noise_cfg.get(name, {})
             if globally_enabled and field_cfg.get("enabled", False):
-                std = torch.tensor(field_cfg.get(key, [0.0] * size), device=self.device)
+                std = torch.tensor(
+                    field_cfg.get(key, [0.0] * size), device=self.device
+                )
                 target[name][env_ids] = (
                     torch.randn(len(env_ids), size, device=self.device) * std
                 )
@@ -1123,10 +1244,7 @@ class SingleArmInsertState:
         )
         orientation_noise = self._noise("fingertip_orientation")
         fingertip_quat = quat_mul(quat_from_rotvec(orientation_noise), fingertip_quat)
-        fields = [position, fingertip_quat]
-        if self.cfg["tacinsert_observation"]["relative_quaternion_enabled"]:
-            fixed_quat = quat_from_matrix(self.data.xmat[:, self.socket_body_id])
-            fields.append(quat_mul(quat_inv(fingertip_quat), fixed_quat))
+        fields = [position, fingertip_quat, self.phase_observation()]
         fields.extend(
             (
                 self.ee_linvel + self._noise("linear_velocity"),
@@ -1184,19 +1302,23 @@ class SingleArmInsertState:
         return torch.cat([fields[name] for name in order], dim=-1).to(torch.float32)
 
     def root_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.task_geometry is not None:
+            return self.task_geometry.root_to_socket_metrics()
         delta = (
             self.data.xpos[:, self.peg_body_id] - self.data.xpos[:, self.socket_body_id]
         )
         return torch.linalg.vector_norm(delta[:, :2], dim=-1), delta[:, 2]
 
     def tip_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.task_geometry is not None:
+            return self.task_geometry.tip_to_socket_metrics()
         delta = (
             self.data.site_xpos[:, self.peg_tip_site_id]
             - self.data.site_xpos[:, self.socket_site_id]
         )
         return torch.linalg.vector_norm(delta[:, :2], dim=-1), delta[:, 2]
 
-    def success(
+    def geometry_success(
         self, fraction: float | None = None, xy_threshold: float | None = None
     ) -> torch.Tensor:
         reward_cfg = self.cfg["reward"]["tacinsert"]
@@ -1212,40 +1334,91 @@ class SingleArmInsertState:
                 if reward_cfg["enabled"]
                 else float(CONTRACT.success_xy_threshold)
             )
+        if self.task_geometry is not None:
+            return self.task_geometry.success(
+                fraction=float(fraction),
+                xy_threshold=float(xy_threshold),
+                success_fraction=float(reward_cfg["success_fraction"]),
+                peg_tilt_deg=self.peg_tilt_deg(),
+            )
         xy, z = self.root_to_socket_metrics()
         return (xy < xy_threshold) & (z < self.insertion_depth_m * fraction)
+
+    def success(
+        self, fraction: float | None = None, xy_threshold: float | None = None
+    ) -> torch.Tensor:
+        return self.geometry_success(fraction, xy_threshold) & self.phase_success()
 
     @property
     def connector_diagnostics_applicable(self) -> bool:
         return bool(self.asset and self.asset.connector_diagnostics_applicable)
 
     def connector_yaw_error_rad(self) -> torch.Tensor:
-        if not self.connector_diagnostics_applicable:
+        return self.symmetry_yaw_error_rad(source="peg")
+
+    def symmetry_yaw_error_rad(self, *, source: str = "peg") -> torch.Tensor:
+        order = self.asset.yaw_symmetry_order if self.asset else 0
+        if order == 0:
             return torch.zeros(self.num_envs, device=self.device)
-        peg_rotation = self.data.xmat[:, self.peg_body_id]
+        if source == "peg":
+            source_rotation = self.data.xmat[:, self.peg_body_id]
+        elif source == "fingertip":
+            source_rotation = self.data.site_xmat[:, self.pinch_site_id]
+        else:
+            raise ValueError(f"Unknown phase source: {source!r}")
         socket_rotation = self.data.xmat[:, self.socket_body_id]
-        relative = socket_rotation.transpose(-1, -2) @ peg_rotation
+        relative = socket_rotation.transpose(-1, -2) @ source_rotation
         yaw = torch.atan2(relative[:, 1, 0], relative[:, 0, 0])
-        period = 2.0 * np.pi / self.asset.yaw_symmetry_order
+        period = 2.0 * np.pi / order
         return torch.abs(torch.remainder(yaw + period / 2.0, period) - period / 2.0)
+
+    def signed_symmetry_yaw_error_rad(self, *, source: str = "peg") -> torch.Tensor:
+        order = self.asset.yaw_symmetry_order if self.asset else 0
+        if order == 0:
+            return torch.zeros(self.num_envs, device=self.device)
+        if source == "peg":
+            source_rotation = self.data.xmat[:, self.peg_body_id]
+        elif source == "fingertip":
+            source_rotation = self.data.site_xmat[:, self.pinch_site_id]
+        else:
+            raise ValueError(f"Unknown phase source: {source!r}")
+        socket_rotation = self.data.xmat[:, self.socket_body_id]
+        relative = socket_rotation.transpose(-1, -2) @ source_rotation
+        yaw = torch.atan2(relative[:, 1, 0], relative[:, 0, 0])
+        period = 2.0 * np.pi / order
+        return torch.remainder(yaw + period / 2.0, period) - period / 2.0
+
+    def phase_observation(self) -> torch.Tensor:
+        order = self.asset.yaw_symmetry_order if self.asset else 0
+        source = str(self.cfg["phase_observation"]["phase_source"])
+        phase = float(order) * (
+            self.signed_symmetry_yaw_error_rad(source=source)
+            + self._noise("relative_yaw")[:, 0]
+        )
+        return torch.stack((torch.sin(phase), torch.cos(phase)), dim=-1)
+
+    def phase_success(self) -> torch.Tensor:
+        order = self.asset.yaw_symmetry_order if self.asset else 0
+        if order == 0:
+            return torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+        tolerance = float(np.deg2rad(self.asset.phase_tolerance_deg))
+        return self.symmetry_yaw_error_rad(source="peg") <= tolerance
 
     def peg_socket_penetration_m(self) -> torch.Tensor:
         return self.max_penetration(self._peg_geom_mask, self._socket_geom_mask)
 
-    def strict_connector_success(self) -> torch.Tensor:
-        legacy = self.success()
-        if not self.connector_diagnostics_applicable:
-            return torch.zeros_like(legacy)
-        return (
-            legacy
-            & (self.connector_yaw_error_rad() <= CONNECTOR_STRICT_YAW_TOLERANCE_RAD)
-            & (
+    def strict_success(self) -> torch.Tensor:
+        success = self.success()
+        if self.connector_diagnostics_applicable:
+            success &= (
                 self.peg_socket_penetration_m()
                 <= CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
             )
-        )
+        return success
 
     def keypoint_distance(self) -> torch.Tensor:
+        if self.task_geometry is not None:
+            return self.task_geometry.keypoint_distance()
         offsets = (
             torch.linspace(0.0, 1.0, CONTRACT.num_keypoints, device=self.device) - 0.5
         ) * CONTRACT.keypoint_scale
@@ -1264,6 +1437,31 @@ class SingleArmInsertState:
             local.reshape(-1, 3),
         ).reshape(self.num_envs, -1, 3)
         return torch.linalg.vector_norm(peg_points - socket_points, dim=-1).mean(dim=-1)
+
+    def task_diagnostics(self) -> dict[str, torch.Tensor]:
+        if self.task_geometry is None:
+            return {}
+        return self.task_geometry.diagnostics()
+
+    def entry_remaining_z_m(self) -> float:
+        if isinstance(self.task_geometry, ChargerTaskGeometry):
+            return float(self.task_parameters["success_depth_m"])
+        return float(self.insertion_depth_m)
+
+    @staticmethod
+    def _staged_z_progress(
+        z_disp: torch.Tensor,
+        previous_z_disp: torch.Tensor,
+        entry_remaining_z: float,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        entry = float(entry_remaining_z)
+        approach_error = (z_disp - entry).clamp_min(0.0)
+        previous_approach_error = (previous_z_disp - entry).clamp_min(0.0)
+        entry_progress = previous_approach_error - approach_error
+        insertion_depth = (entry - z_disp).clamp(0.0, entry)
+        previous_insertion_depth = (entry - previous_z_disp).clamp(0.0, entry)
+        insertion_progress = insertion_depth - previous_insertion_depth
+        return entry_progress, insertion_depth, insertion_progress
 
     @staticmethod
     def _squash(x: torch.Tensor, a: float, b: float, *, clip: bool) -> torch.Tensor:
@@ -1287,19 +1485,229 @@ class SingleArmInsertState:
                     CONTRACT.keypoint_coef_fine,
                 )
             )
-            reward += self.success(float(CONTRACT.engage_height_fraction)).float()
+            reward += self.geometry_success(
+                float(CONTRACT.engage_height_fraction)
+            ).float()
             reward += self.success().float()
             self.reward_components = {"reward_legacy": reward}
             return reward
         xy_dist, z_disp = self.root_to_socket_metrics()
+        xy_progress = self.previous_root_xy - xy_dist
+        previous_z_disp = self.previous_root_z.clone()
+        z_progress = self.previous_root_z - z_disp
+        self.previous_root_xy[:] = xy_dist
+        self.previous_root_z[:] = z_disp
         xy_reward = float(reward_cfg["xy_dist_scale"]) * self._squash(
             xy_dist, *reward_cfg["xy_dist_coef"], clip=False
         )
+        fine_xy_coef = reward_cfg.get("xy_fine_dist_coef")
+        if fine_xy_coef is not None:
+            fine_xy_reward = self._squash(
+                xy_dist, *fine_xy_coef, clip=False
+            )
+            fine_xy_activation_depths = reward_cfg.get(
+                "xy_fine_activation_depths"
+            )
+            if fine_xy_activation_depths is not None:
+                activation_width = float(
+                    reward_cfg["xy_fine_activation_width_depths"]
+                )
+                fine_xy_reward *= torch.sigmoid(
+                    (
+                        float(fine_xy_activation_depths)
+                        * self.insertion_depth_m
+                        - z_disp.abs()
+                    )
+                    / (activation_width * self.insertion_depth_m)
+                )
+            xy_reward += float(
+                reward_cfg.get("xy_fine_dist_scale", 0.0)
+            ) * fine_xy_reward
+        xy_reward += (
+            float(reward_cfg.get("xy_progress_scale", 0.0)) * xy_progress
+        )
+        xy_gate = torch.exp(-float(reward_cfg["z_gate_sharpness"]) * xy_dist)
         z_reward = (
             float(reward_cfg["z_dist_scale"])
             * self._squash(z_disp.abs(), *reward_cfg["z_dist_coef"], clip=False)
-            * torch.exp(-float(reward_cfg["z_gate_sharpness"]) * xy_dist)
+            * xy_gate
         )
+        phase_cfg = reward_cfg["phase_gating"]
+        strict_phase_gate = self.phase_success().float()
+        symmetry_order = self.asset.yaw_symmetry_order if self.asset else 0
+        phase_error = self.symmetry_yaw_error_rad(source="peg")
+        if symmetry_order:
+            normalized_phase = float(symmetry_order) * (
+                self.signed_symmetry_yaw_error_rad(source="peg")
+            )
+            coarse_phase_gate = (
+                0.5 * (torch.cos(normalized_phase) + 1.0)
+            ).clamp(0.0, 1.0)
+            phase_tolerance_deg = (
+                self.asset.phase_tolerance_deg if self.asset else None
+            )
+            if phase_tolerance_deg is not None:
+                tolerance_rad = torch.deg2rad(
+                    torch.tensor(
+                        float(phase_tolerance_deg),
+                        device=self.device,
+                        dtype=normalized_phase.dtype,
+                    )
+                )
+                symmetry_error = (
+                    torch.abs(wrap_to_pi(normalized_phase))
+                    / float(symmetry_order)
+                )
+                fine_phase_gate = (
+                    1.0 / (1.0 + (symmetry_error / tolerance_rad).square())
+                ).pow(float(phase_cfg["z_gate_periodic_sharpness"]))
+            else:
+                fine_phase_gate = coarse_phase_gate
+            fine_weight: float | torch.Tensor = float(
+                phase_cfg.get("z_gate_fine_weight", 0.2)
+            )
+            fine_activation_depths = phase_cfg.get(
+                "z_gate_fine_activation_depths"
+            )
+            if fine_activation_depths is not None:
+                activation_width = float(
+                    phase_cfg["z_gate_fine_activation_width_depths"]
+                )
+                activation = torch.sigmoid(
+                    (
+                        float(fine_activation_depths) * self.insertion_depth_m
+                        - z_disp.abs()
+                    )
+                    / (activation_width * self.insertion_depth_m)
+                )
+                fine_weight = fine_weight * activation
+            periodic_phase_gate = (
+                (1.0 - fine_weight) * coarse_phase_gate
+                + fine_weight * fine_phase_gate
+            )
+        else:
+            periodic_phase_gate = torch.ones(
+                self.num_envs, device=self.device
+            )
+        phase_gate_mode = str(phase_cfg.get("mode", "periodic_smooth"))
+        if phase_gate_mode == "periodic_smooth":
+            z_phase_gate = periodic_phase_gate
+            milestone_phase_gate = strict_phase_gate
+        elif phase_gate_mode == "threshold":
+            z_phase_gate = (
+                phase_error
+                <= np.deg2rad(float(phase_cfg["z_gate_threshold_deg"]))
+            ).float()
+            milestone_phase_gate = (
+                phase_error
+                <= np.deg2rad(
+                    float(phase_cfg["milestone_threshold_deg"])
+                )
+            ).float()
+        else:
+            raise ValueError(
+                f"Unknown phase_gating.mode={phase_gate_mode!r}"
+            )
+        if phase_cfg["z_gate_enabled"]:
+            z_reward *= z_phase_gate
+        phase_gate = (
+            z_phase_gate
+            if phase_cfg["z_gate_enabled"]
+            else torch.ones_like(z_phase_gate)
+        )
+        if reward_cfg.get("staged_z_progress_enabled", False):
+            (
+                entry_progress,
+                insertion_depth,
+                insertion_progress,
+            ) = self._staged_z_progress(
+                z_disp,
+                previous_z_disp,
+                self.entry_remaining_z_m(),
+            )
+            z_reward = (
+                float(reward_cfg["entry_progress_scale"]) * entry_progress
+                + float(reward_cfg["insertion_depth_scale"]) * insertion_depth
+                + float(reward_cfg["insertion_progress_scale"])
+                * insertion_progress
+            ) * xy_gate * phase_gate
+        z_linear_scale = float(reward_cfg.get("z_linear_dist_scale", 0.0))
+        if (
+            z_linear_scale > 0.0
+            and not reward_cfg.get("staged_z_progress_enabled", False)
+        ):
+            z_linear_reward = z_linear_scale * (
+                1.0
+                - z_disp.abs()
+                / (
+                    float(reward_cfg["z_linear_dist_max_depths"])
+                    * self.insertion_depth_m
+                )
+            ).clamp(0.0, 1.0)
+            z_reward += z_linear_reward * xy_gate * phase_gate
+        if not reward_cfg.get("staged_z_progress_enabled", False):
+            z_reward += (
+                float(reward_cfg.get("z_progress_scale", 0.0))
+                * z_progress
+                * xy_gate
+                * phase_gate
+            )
+        orientation_cfg = reward_cfg["orientation"]
+        orientation_reward = torch.zeros(
+            self.num_envs, device=self.device
+        )
+        if orientation_cfg["enabled"]:
+            orientation_mode = str(orientation_cfg["mode"])
+            if orientation_mode == "gear_local_phase":
+                if not isinstance(self.task_geometry, GearTaskGeometry):
+                    raise ValueError(
+                        "gear_local_phase orientation reward requires "
+                        "GearTaskGeometry"
+                    )
+                front_xy, front_z = (
+                    self.task_geometry.front_to_entry_metrics()
+                )
+                axial_gate = (
+                    (
+                        float(orientation_cfg["axial_gate_start_m"])
+                        - front_z
+                    )
+                    / (
+                        float(orientation_cfg["axial_gate_start_m"])
+                        + float(
+                            orientation_cfg["axial_gate_full_depth_m"]
+                        )
+                    )
+                ).clamp(0.0, 1.0)
+                local_xy_gate = torch.exp(
+                    -float(orientation_cfg["xy_gate_sharpness"])
+                    * front_xy
+                )
+                phase_alignment = 0.5 * (
+                    1.0
+                    + torch.cos(
+                        float(symmetry_order)
+                        * self.signed_symmetry_yaw_error_rad(source="peg")
+                    )
+                )
+                orientation_reward = (
+                    float(orientation_cfg["scale"])
+                    * local_xy_gate
+                    * axial_gate
+                    * phase_alignment
+                )
+            elif orientation_mode == "squashed_phase_error":
+                orientation_reward = float(
+                    orientation_cfg["scale"]
+                ) * self._squash(
+                    phase_error,
+                    *orientation_cfg["dist_coef"],
+                    clip=False,
+                )
+            else:
+                raise ValueError(
+                    f"Unknown orientation reward mode={orientation_mode!r}"
+                )
         action_reward = -float(
             reward_cfg["action_penalty_scale"]
         ) * torch.linalg.vector_norm(self.actions, dim=-1)
@@ -1309,16 +1717,26 @@ class SingleArmInsertState:
         threshold = float(reward_cfg["milestone_xy_threshold_m"])
         engage_half = (
             float(reward_cfg["engage_half_scale"])
-            * self.success(float(reward_cfg["engage_half_fraction"]), threshold).float()
+            * self.geometry_success(
+                float(reward_cfg["engage_half_fraction"]), threshold
+            ).float()
         )
         engage = (
             float(reward_cfg["engage_scale"])
-            * self.success(float(reward_cfg["engage_fraction"]), threshold).float()
+            * self.geometry_success(
+                float(reward_cfg["engage_fraction"]), threshold
+            ).float()
         )
         success = (
             float(reward_cfg["success_scale"])
-            * self.success(float(reward_cfg["success_fraction"]), threshold).float()
+            * self.geometry_success(
+                float(reward_cfg["success_fraction"]), threshold
+            ).float()
         )
+        if phase_cfg["milestone_gate_enabled"]:
+            engage_half *= milestone_phase_gate
+            engage *= milestone_phase_gate
+            success *= milestone_phase_gate
         force_cfg = reward_cfg["force_limit"]
         if force_cfg["enabled"]:
             force_excess = (
@@ -1333,6 +1751,7 @@ class SingleArmInsertState:
         self.reward_components = {
             "reward_xy": xy_reward,
             "reward_z": z_reward,
+            "reward_orientation": orientation_reward,
             "reward_action": action_reward,
             "reward_action_gradient": gradient_reward,
             "reward_engage_half": engage_half,

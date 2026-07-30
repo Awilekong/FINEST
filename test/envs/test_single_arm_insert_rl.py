@@ -78,8 +78,8 @@ def _configured_env(seed=0, mutate=None, asymmetric=False):
         observation_noise_config=OmegaConf.to_container(
             cfg.observation_noise, resolve=True
         ),
-        tacinsert_observation_config=OmegaConf.to_container(
-            cfg.tacinsert_observation, resolve=True
+        phase_observation_config=OmegaConf.to_container(
+            cfg.phase_observation, resolve=True
         ),
         wrist_wrench_config=OmegaConf.to_container(cfg.wrist_wrench, resolve=True),
         reward_config=OmegaConf.to_container(cfg.reward, resolve=True),
@@ -346,14 +346,14 @@ def test_state_based_rl_env_can_step_without_renderer():
         assert base._viewer is None
 
         obs, _ = env.reset(seed=21)
-        assert obs.shape == (19,)
+        assert obs.shape == (21,)
         assert np.isfinite(obs).all()
         assert base._viewer is None
 
         obs, reward, terminated, truncated, _ = env.step(
             np.zeros(env.action_space.shape, dtype=np.float32)
         )
-        assert obs.shape == (19,)
+        assert obs.shape == (21,)
         assert np.isfinite(obs).all()
         assert np.isfinite(reward)
         assert terminated is False
@@ -378,11 +378,11 @@ def test_controller_modes_step_and_report_torque_limits():
         )
         try:
             obs, _ = env.reset(seed=29)
-            assert obs.shape == (19,)
+            assert obs.shape == (21,)
             action = np.zeros(env.action_space.shape, dtype=np.float32)
             for _ in range(10):
                 obs, reward, terminated, truncated, info = env.step(action)
-                assert obs.shape == (19,)
+                assert obs.shape == (21,)
                 assert np.isfinite(obs).all()
                 assert np.isfinite(reward)
                 assert info["controller_mode"] == controller_mode
@@ -559,7 +559,7 @@ def test_reset_starts_with_peg_held_above_socket():
     env = _make_env(seed=7)
     try:
         obs, info = env.reset(seed=7)
-        assert obs.shape == (19,)
+        assert obs.shape == (21,)
         assert np.isfinite(obs).all()
         assert info["succeed"] is False
         assert _peg_gravcomp(env) == 1.0
@@ -580,7 +580,7 @@ def test_zero_action_rollout_remains_finite_and_keeps_peg_in_hand():
         action = np.zeros(env.action_space.shape, dtype=np.float32)
         for _ in range(20):
             obs, reward, terminated, truncated, info = env.step(action)
-            assert obs.shape == (19,)
+            assert obs.shape == (21,)
             assert np.isfinite(obs).all()
             assert np.isfinite(reward)
             assert _peg_external_force_norm(env) == 0.0
@@ -616,7 +616,7 @@ def test_scripted_insert_does_not_eject_physical_grasp():
             obs, reward, terminated, truncated, info = env.step(
                 _scripted_insert_action(env, rel_z)
             )
-            assert obs.shape == (19,)
+            assert obs.shape == (21,)
             assert np.isfinite(obs).all()
             assert np.isfinite(reward)
             max_pinch_to_grasp = max(max_pinch_to_grasp, _pinch_to_grasp(env))
@@ -789,9 +789,7 @@ def test_policy_observation_slices_follow_optional_fields():
         slices = base.policy_observation_slices
         assert slices["fingertip_position"] == slice(0, 3)
         assert slices["fingertip_orientation"] == slice(3, 7)
-        assert ("relative_orientation" in slices) is bool(
-            base._tacinsert_observation_config["relative_quaternion_enabled"]
-        )
+        assert slices["relative_yaw_phase"] == slice(7, 9)
         assert slices["wrist_wrench"].stop - slices["wrist_wrench"].start == 6
         assert slices["previous_action"].stop == base.observation_space.shape[0]
     finally:
@@ -864,40 +862,42 @@ def test_yaml_defaults_add_tared_wrist_wrench_to_actor_observation():
         env.close()
 
 
-def test_tacinsert_relative_quaternion_is_inserted_after_absolute_quaternion():
-    def enable_relative_quaternion(cfg):
-        cfg.tacinsert_observation.relative_quaternion_enabled = True
-
-    env = _configured_env(seed=72, mutate=enable_relative_quaternion)
+def test_symmetry_phase_is_inserted_after_absolute_quaternion():
+    env = _configured_env(seed=72)
     try:
         obs, _ = env.reset(seed=72)
         base = _base(env)
-        fingertip_rot = base._quat_to_rot(base._site_quat(base.pinch_site_id))
-        fixed_rot = base._body_rot(base._socket_body_id)
-        expected = base._rot_to_quat(fingertip_rot.inv() * fixed_rot)
-        assert np.allclose(obs[7:11], expected, atol=1.0e-6)
-        assert np.allclose(obs[11:14], base._ee_linvel)
-        assert np.allclose(obs[14:17], base._ee_angvel)
+        expected = base._symmetry_phase_features(
+            source=base._phase_observation_source,
+            yaw_noise_rad=base._observation_noise_value("relative_yaw")[0],
+        )
+        assert np.allclose(obs[7:9], expected, atol=1.0e-6)
+        assert np.allclose(obs[9:12], base._ee_linvel)
+        assert np.allclose(obs[12:15], base._ee_angvel)
     finally:
         env.close()
 
 
-def test_orientation_noise_updates_absolute_and_relative_actor_quaternions():
-    def enable_relative_quaternion(cfg):
-        cfg.tacinsert_observation.relative_quaternion_enabled = True
-
-    env = _configured_env(seed=74, mutate=enable_relative_quaternion)
+def test_relative_yaw_noise_updates_phase_without_changing_absolute_quaternion():
+    env = _configured_env(seed=74)
     try:
         env.reset(seed=74)
         base = _base(env)
-        base._observation_episode_bias["fingertip_orientation"][:] = [0.0, 0.0, 0.2]
+        base._observation_episode_bias["fingertip_orientation"][:] = 0.0
         base._observation_step_noise["fingertip_orientation"][:] = 0.0
-        obs = base._compute_policy_observation()
-        noisy_fingertip_rot = base._quat_to_rot(obs[3:7])
-        expected_relative = base._rot_to_quat(
-            noisy_fingertip_rot.inv() * base._body_rot(base._socket_body_id)
+        base._observation_episode_bias["relative_yaw"][:] = [0.2]
+        base._observation_step_noise["relative_yaw"][:] = 0.0
+        clean = base._clean_observation()
+        noisy = base._compute_policy_observation()
+        assert np.allclose(noisy[3:7], clean[3:7], atol=1.0e-6)
+        assert np.allclose(
+            noisy[7:9],
+            base._symmetry_phase_features(
+                source=base._phase_observation_source,
+                yaw_noise_rad=0.2,
+            ),
+            atol=1.0e-6,
         )
-        assert np.allclose(obs[7:11], expected_relative, atol=1.0e-6)
     finally:
         env.close()
 
@@ -924,9 +924,8 @@ def test_asymmetric_observation_has_deployable_policy_and_clean_critic_state():
         env.close()
 
 
-def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_reward():
+def test_disabling_wrench_and_tacinsert_reward_keeps_required_2d_phase():
     def disable(cfg):
-        cfg.tacinsert_observation.relative_quaternion_enabled = False
         cfg.wrist_wrench.actor_observation_enabled = False
         cfg.wrist_wrench.critic_state_enabled = False
         cfg.reward.tacinsert.enabled = False
@@ -948,21 +947,23 @@ def test_disabling_all_tacinsert_features_restores_legacy_19d_observation_and_re
             base._success_mask_for_threshold(assembly_env._RL_ENGAGE_HEIGHT_FRACTION)
         )
         expected += float(base._compute_success_metrics())
-        assert obs.shape == (19,)
+        assert obs.shape == (21,)
+        assert base.policy_observation_slices["relative_yaw_phase"] == slice(7, 9)
         assert np.isclose(base._compute_reward(), expected)
     finally:
         env.close()
 
 
-def test_disabling_only_relative_quaternion_restores_previous_25d_actor_observation():
-    def disable_relative_quaternion(cfg):
-        cfg.tacinsert_observation.relative_quaternion_enabled = False
+def test_fingertip_phase_source_preserves_unified_actor_dimension():
+    def use_fingertip_phase(cfg):
+        cfg.phase_observation.phase_source = "fingertip"
 
-    env = _configured_env(seed=80, mutate=disable_relative_quaternion)
+    env = _configured_env(seed=80, mutate=use_fingertip_phase)
     try:
         obs, _ = env.reset(seed=80)
-        assert obs.shape == (25,)
-        assert env.observation_space.shape == (25,)
+        assert obs.shape == (27,)
+        assert env.observation_space.shape == (27,)
+        assert _base(env)._phase_observation_source == "fingertip"
     finally:
         env.close()
 
@@ -1049,7 +1050,7 @@ def test_usb_yaw_error_preserves_wrapped_direction(yaw_deg, expected_signed_erro
         env.close()
 
 
-def test_yaw_alignment_reward_is_local_and_default_off():
+def test_reward_has_no_continuous_orientation_shaping_component():
     env = _make_env(
         seed=85,
         asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
@@ -1058,17 +1059,15 @@ def test_yaw_alignment_reward_is_local_and_default_off():
     try:
         env.reset(seed=85)
         base = _base(env)
-        assert base._yaw_alignment_reward(0.0) == 0.0
-        config = base._reward_config["tacinsert"]["yaw_alignment"]
-        config["enabled"] = True
-        base._symmetry_aware_yaw_error_rad = lambda: 0.0
-        assert np.isclose(base._yaw_alignment_reward(0.0), 0.5)
-        assert base._yaw_alignment_reward(0.02) < 0.001
+        base._reward_config["tacinsert"]["enabled"] = True
+        base._compute_reward()
+        assert "reward_yaw_alignment" not in base._last_reward_components
+        assert "reward_phase" not in base._last_reward_components
     finally:
         env.close()
 
 
-def test_tacinsert_t1_uses_squashing_yaw_reward_and_orientation_gates():
+def test_periodic_phase_gate_smoothly_suppresses_z_and_strictly_gates_milestones():
     env = _make_env(
         seed=86,
         asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
@@ -1078,18 +1077,8 @@ def test_tacinsert_t1_uses_squashing_yaw_reward_and_orientation_gates():
         env.reset(seed=86)
         base = _base(env)
         base._reward_config["tacinsert"]["enabled"] = True
-        yaw_cfg = base._reward_config["tacinsert"]["yaw_alignment"]
-        yaw_cfg.update(
-            {
-                "enabled": True,
-                "mode": "tacinsert_squashing",
-                "scale": 2.0,
-                "coef": [50.0, 2.0],
-                "z_gate_enabled": True,
-                "z_gate_threshold_deg": 5.0,
-                "milestone_gate_enabled": True,
-                "milestone_threshold_deg": 3.0,
-            }
+        base._reward_config["tacinsert"]["phase_gating"].update(
+            {"z_gate_enabled": True, "milestone_gate_enabled": True}
         )
         socket_pos = base._data.xpos[base._socket_body_id].copy()
         socket_quat = R.identity().as_quat(scalar_first=True)
@@ -1105,16 +1094,27 @@ def test_tacinsert_t1_uses_squashing_yaw_reward_and_orientation_gates():
             mujoco.mj_forward(base._model, base._data)
 
         set_peg_yaw(0.0)
-        expected_yaw = 2.0 / (1.0 + 2.0 + 1.0)
-        assert np.isclose(base._yaw_alignment_reward(0.02), expected_yaw)
         base._compute_reward()
-        assert base._last_reward_components["reward_z"] > 0.0
+        aligned_z_reward = base._last_reward_components["reward_z"]
+        assert aligned_z_reward > 0.0
         assert base._last_reward_components["reward_success"] == 1.0
         assert base._compute_success_metrics() is True
 
-        set_peg_yaw(6.0)
+        tolerance_deg = float(base._asset.phase_tolerance_deg)
+        set_peg_yaw(tolerance_deg)
         base._compute_reward()
-        assert base._last_reward_components["reward_z"] == 0.0
+        tolerance_phase = np.deg2rad(
+            float(base._asset.yaw_symmetry_order) * tolerance_deg
+        )
+        coarse_gate = 0.5 * (np.cos(tolerance_phase) + 1.0)
+        assert base._last_reward_components["reward_z"] == pytest.approx(
+            aligned_z_reward * (0.8 * coarse_gate + 0.2 * 0.5),
+            rel=1.0e-5,
+        )
+
+        set_peg_yaw(tolerance_deg + 0.1)
+        base._compute_reward()
+        assert 0.0 < base._last_reward_components["reward_z"] < aligned_z_reward
         assert base._last_reward_components["reward_engage_half"] == 0.0
         assert base._last_reward_components["reward_engage"] == 0.0
         assert base._last_reward_components["reward_success"] == 0.0
@@ -1133,6 +1133,34 @@ def test_tacinsert_squashing_does_not_clip_distance_to_legacy_unit_interval():
             base._tacinsert_squashing_fn(2.0, 1.0, 2.0),
             base._squashing_fn(2.0, 1.0, 2.0),
         )
+    finally:
+        env.close()
+
+
+def test_tacinsert_xy_progress_reward_tracks_motion_toward_socket():
+    env = _configured_env(seed=871)
+    try:
+        env.reset(seed=871)
+        base = _base(env)
+        metrics = base.compute_task_metrics()
+        reward_cfg = base._reward_config["tacinsert"]
+        reward_cfg["xy_progress_scale"] = 1000.0
+        base._previous_root_xy = metrics.root_xy + 0.001
+        base._previous_root_z = metrics.root_z
+        expected_absolute = float(
+            reward_cfg["xy_dist_scale"]
+            * base._tacinsert_squashing_fn(
+                metrics.root_xy,
+                *reward_cfg["xy_dist_coef"],
+            )
+        )
+
+        base._compute_reward()
+
+        assert base._last_reward_components["reward_xy"] == pytest.approx(
+            expected_absolute + 1.0
+        )
+        assert base._previous_root_xy == pytest.approx(metrics.root_xy)
     finally:
         env.close()
 
@@ -1179,13 +1207,13 @@ def test_tacinsert_reward_components_sum_to_total_and_are_reported():
         assert set(components) == {
             "reward_xy",
             "reward_z",
+            "reward_orientation",
             "reward_action",
             "reward_action_gradient",
             "reward_engage_half",
             "reward_engage",
             "reward_success",
             "reward_force_limit",
-            "reward_yaw_alignment",
         }
         assert np.isclose(reward, sum(components.values()))
         info = base._compute_info(True, reward)
@@ -1217,9 +1245,11 @@ def test_generated_v2_asset_uses_original_root_success_definition():
         info = base._compute_info(True, base._compute_reward())
         assert info["succeed"] is True
         assert info["is_success"] is True
-        assert info["root_success"] is True
+        assert info["position_success"] is True
+        assert info["task_geometry_success"] is True
+        assert info["phase_success"] is True
+        assert info["strict_success"] is True
         assert info["connector_diagnostics_applicable"] is False
-        assert info["strict_connector_success"] is False
     finally:
         env.close()
 
@@ -1318,7 +1348,7 @@ def test_connector_v2_loads_shell_and_socket_tongue_collision():
             env.close()
 
 
-def test_connector_info_distinguishes_root_and_strict_success() -> None:
+def test_connector_info_reports_unified_strict_success() -> None:
     env = _make_env(
         seed=95,
         asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
@@ -1329,9 +1359,11 @@ def test_connector_info_distinguishes_root_and_strict_success() -> None:
         base = _base(env)
         base._set_peg_to_success_pose()
         info = base._compute_info(True, base._compute_reward())
-        assert info["root_success"] is True
+        assert info["position_success"] is True
+        assert info["task_geometry_success"] is True
+        assert info["phase_success"] is True
         assert info["connector_diagnostics_applicable"] is True
-        assert info["strict_connector_success"] is True
+        assert info["strict_success"] is True
         assert info["yaw_error_deg"] == pytest.approx(0.0)
         assert info["peg_socket_max_penetration"] <= 0.001
     finally:

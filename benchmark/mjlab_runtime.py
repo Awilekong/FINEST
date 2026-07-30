@@ -15,7 +15,7 @@ from benchmark.grasp_planning import HandoffTarget
 from benchmark.grasp_planning import PlannedStep
 from benchmark.grasp_planning import PlanningFailure
 from benchmark.grasp_planning import lift_transfer_waypoints
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 from envs.tasks.insertion.cpu_contract import SingleArmInsertRolloutSnapshot
 
 
@@ -59,9 +59,8 @@ def _policy_observation_slices(state: Any) -> dict[str, tuple[int, int]]:
     fields: list[tuple[str, int]] = [
         ("fingertip_position", 3),
         ("fingertip_orientation", 4),
+        ("relative_yaw_phase", 2),
     ]
-    if bool(state.cfg["tacinsert_observation"]["relative_quaternion_enabled"]):
-        fields.append(("relative_orientation", 4))
     fields.extend((("linear_velocity", 3), ("angular_velocity", 3)))
     if bool(state.cfg["wrist_wrench"]["actor_observation_enabled"]):
         fields.append(("wrist_wrench", 6))
@@ -97,7 +96,7 @@ class MjlabBenchmarkEnvironment:
             "render_fps": max(1, round(1.0 / float(environment.step_dt)))
         }
         self.action_space = gym.spaces.Box(
-            -1.0, 1.0, shape=(INSERTION_CONTRACT_V1.action_dim,), dtype=np.float32
+            -1.0, 1.0, shape=(INSERTION_CONTRACT_V2.action_dim,), dtype=np.float32
         )
         actor_dim = int(self.state.actor_observation().shape[-1])
         critic_dim = int(self.state.critic_observation().shape[-1])
@@ -151,7 +150,7 @@ class MjlabBenchmarkEnvironment:
             raise ValueError("IL action contains NaN or Inf")
         if value.shape == (7,):
             width = float(value[6])
-            if not 0.0 <= width <= INSERTION_CONTRACT_V1.gripper_home_width:
+            if not 0.0 <= width <= INSERTION_CONTRACT_V2.gripper_home_width:
                 raise ValueError("IL gripper width must be in [0.0, 0.08]")
             self.state.gripper_hold_width = width
             value = value[:6]
@@ -177,15 +176,34 @@ class MjlabBenchmarkEnvironment:
         terminated: Any,
         truncated: Any,
     ) -> dict[str, Any]:
+        import torch
+
         success = bool(self.state.success()[0].item())
+        strict_success = bool(self.state.strict_success()[0].item())
+        task_geometry_success = bool(self.state.geometry_success()[0].item())
+        phase_success = bool(self.state.phase_success()[0].item())
+        if self.state.connector_diagnostics_applicable:
+            from envs.rl.mjlab.state import (
+                CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
+            )
+
+            task_geometry_success = bool(
+                task_geometry_success
+                and self.state.peg_socket_penetration_m()[0].item()
+                <= CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
+            )
         invalid = bool(self.state.invalid_physics()[0].item())
         root_xy, root_z = self.state.root_to_socket_metrics()
         tip_xy, tip_z = self.state.tip_to_socket_metrics()
-        return {
+        info = {
             "task_id": str(self.state.cfg["task_id"]),
             "asset_id": self.state.asset_id,
             "is_success": success,
             "succeed": success,
+            "position_success": bool(self.state.geometry_success()[0].item()),
+            "task_geometry_success": task_geometry_success,
+            "phase_success": phase_success,
+            "strict_success": strict_success,
             "invalid_physics": invalid,
             "TimeLimit.truncated": bool(truncated[0].item()),
             "terminated": bool(terminated[0].item()),
@@ -194,6 +212,113 @@ class MjlabBenchmarkEnvironment:
             "tip_to_socket_xy": float(tip_xy[0].item()),
             "tip_to_socket_z": float(tip_z[0].item()),
             "peg_tilt_deg": float(self.state.peg_tilt_deg()[0].item()),
+            "yaw_error_deg": float(
+                np.rad2deg(self.state.symmetry_yaw_error_rad()[0].item())
+            ),
+            "wrist_force_norm": float(
+                self.state.processed_wrist_wrench[0, :3].norm().item()
+            ),
+            "wrist_torque_norm": float(
+                self.state.processed_wrist_wrench[0, 3:].norm().item()
+            ),
+        }
+        info.update(
+            {
+                key: (
+                    bool(value[0].item())
+                    if value.dtype == torch.bool
+                    else float(value[0].item())
+                )
+                for key, value in self.state.task_diagnostics().items()
+            }
+        )
+        info["benchmark_metrics"] = self._benchmark_metrics(
+            task_geometry_success=task_geometry_success,
+            phase_success=phase_success,
+        )
+        return info
+
+    def _benchmark_metrics(
+        self,
+        *,
+        task_geometry_success: bool,
+        phase_success: bool,
+    ) -> dict[str, Any]:
+        state = self.state
+        index = 0
+        root_xy, root_z = state.root_to_socket_metrics()
+        alignment_error = float(root_xy[index].item())
+        remaining_depth = float(root_z[index].item())
+        insertion_depth = max(float(state.insertion_depth_m), 1.0e-12)
+        progress = float(
+            np.clip(1.0 - remaining_depth / insertion_depth, 0.0, 1.0)
+        )
+        reward_cfg = state.cfg["reward"]["tacinsert"]
+        xy_threshold = (
+            float(reward_cfg["milestone_xy_threshold_m"])
+            if bool(reward_cfg["enabled"])
+            else float(INSERTION_CONTRACT_V2.success_xy_threshold)
+        )
+        success_fraction = (
+            float(reward_cfg["success_fraction"])
+            if bool(reward_cfg["enabled"])
+            else float(INSERTION_CONTRACT_V2.success_height_fraction)
+        )
+        xy_aligned = alignment_error < xy_threshold
+        depth_reached = remaining_depth < insertion_depth * success_fraction
+        task_id = str(state.cfg["task_id"])
+        diagnostics = state.task_diagnostics()
+        if task_id == "charger_insert":
+            parameters = state.task_parameters
+            left_depth = float(diagnostics["left_depth_m"][index].item())
+            right_depth = float(diagnostics["right_depth_m"][index].item())
+            min_depth = min(left_depth, right_depth)
+            alignment_error = float(
+                diagnostics["max_tip_xy_error_m"][index].item()
+            )
+            target_depth = float(parameters["success_depth_m"])
+            remaining_depth = target_depth - min_depth
+            progress = float(
+                np.clip(
+                    min_depth / max(target_depth, 1.0e-12),
+                    0.0,
+                    1.0,
+                )
+            )
+            xy_aligned = alignment_error <= float(parameters["success_xy_m"])
+            depth_reached = min_depth >= target_depth
+        elif task_id == "gear_insert":
+            parameters = state.task_parameters
+            xy_aligned = alignment_error < xy_threshold
+            depth_reached = bool(
+                -float(parameters["bottom_overtravel_m"])
+                <= remaining_depth
+                < float(parameters["success_bottom_error_m"])
+            )
+        yaw_error_deg = (
+            None
+            if state.asset is None or state.asset.yaw_symmetry_order == 0
+            else float(
+                np.rad2deg(state.symmetry_yaw_error_rad()[index].item())
+            )
+        )
+        return {
+            "wrist_force_n": float(
+                state.processed_wrist_wrench[index, :3].norm().item()
+            ),
+            "wrist_torque_nm": float(
+                state.processed_wrist_wrench[index, 3:].norm().item()
+            ),
+            "alignment_error_m": alignment_error,
+            "remaining_depth_m": remaining_depth,
+            "insertion_progress_fraction": progress,
+            "yaw_error_deg": yaw_error_deg,
+            "conditions": {
+                "xy_aligned": bool(xy_aligned),
+                "depth_reached": bool(depth_reached),
+                "phase_aligned": bool(phase_success),
+                "task_geometry_valid": bool(task_geometry_success),
+            },
         }
 
     def raw_observation(self) -> dict[str, np.ndarray]:
@@ -241,7 +366,7 @@ class MjlabBenchmarkEnvironment:
             control_dt=self.control_dt,
             render_fps=max(1, round(1.0 / self.control_dt)),
             policy_observation_slices=_policy_observation_slices(state),
-            effective_action_indices=INSERTION_CONTRACT_V1.effective_action_indices,
+            effective_action_indices=INSERTION_CONTRACT_V2.effective_action_indices,
             action_ema_factor=float(state.ema_factor),
             action_ema_enabled=True,
             applied_action=_to_numpy(state.actions[index]).astype(

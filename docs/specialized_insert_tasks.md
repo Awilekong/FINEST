@@ -6,12 +6,13 @@ Charger 和 Gear 是四类 RL 任务中的两个专用类别。它们与 Regular
 
 | `task_id` | 默认资产 | actor 观测 | 后端 |
 | --- | --- | --- | --- |
-| `charger_insert` | `charger_z_v1` | 基础 25 维 + 二重相位 2 维 | CPU/SB3 |
-| `gear_insert` | `native_z_involute_gear_recess_v1` | 基础 25 维 + 18 重相位 2 维 | CPU/SB3 |
+| `charger_insert` | `charger_z_v1` | 基础 25 维 + 二重相位 2 维 | CPU/SB3、GPU/MJLab |
+| `gear_insert` | `native_z_involute_gear_recess_v1` | 基础 25 维 + 18 重相位 2 维 | CPU/SB3、GPU/MJLab |
 
 任务和资产必须经 `envs.tasks.resolve_task()` 配对。Charger 只接受 charger
-几何，Gear 只接受 gear 几何；两者在解析 MJLab profile 时直接报错，不会退化为
-Regular 近似任务。
+几何，Gear 只接受 gear 几何；CPU 和 MJLab 都走相同 catalog 校验，不会退化为
+Regular 近似任务。Charger 的抓取容器仍只支持 CPU；这里的 GPU profile 是已经
+抓持物体后的插入训练，不包含抓取容器。
 
 ## 继承与职责
 
@@ -46,42 +47,64 @@ Charger 的相位特征为
 - 倾角不超过 5°。
 
 Charger 保留原 TacInsert 连续奖励，不额外加入相位 shaping；接触、法向力、
-穿透、双插片深度和匹配方式只作为诊断与成功判定字段。
+穿透、双插片深度和匹配方式只作为诊断与成功判定字段。Z 状态奖励和中间
+里程碑均不做相位门控，最终成功仍执行上述 2°严格相位检查。
 
 ## Gear 语义
 
 Gear 的相位特征为
 `[sin(18*delta_yaw), cos(18*delta_yaw)]`，因此每 20° 周期等价。原 actor
-排列保持为基础 19 维、previous action 6 维、相位 2 维。
+现与其他任务统一为 27 维：位置 3、绝对四元数 4、相位 2、线/角速度各 3、
+wrench 6、previous action 6。
 
-Gear 保留原 `reward_yaw_alignment`：
+Gear 恢复 lmy-dev 的入口局部相位状态奖励：
 
 ```text
-0.2 * XY gate * axial gate * (1 + cos(18*delta_yaw)) / 2
+0.2 * exp(-100 * front_entry_xy)
+    * clip((0.002 - front_entry_z) / 0.006, 0, 1)
+    * 0.5 * (1 + cos(18 * delta_yaw))
 ```
 
-`reward_phase` 是同值日志别名，不参加第二次求和。成功仍要求齿轮前端到底面
+它不使用姿态进度差分，也不门控基础 Z 状态奖励。成功仍要求齿轮前端到底面
 XY 误差小于 2.5 mm、轴向误差位于 `[-0.3, 1.5)` mm，并且 18 重周期相位
-误差小于 2°。reset 后保存的相对 hand/gear yaw 用于诊断夹持漂移。
+误差不超过 2°；相位不合格时不给里程碑奖励。reset 后保存的相对
+hand/gear yaw 用于诊断夹持漂移。
 
 ## 配置与命令
 
 ```text
 task_config/charger_insert/sb3/default/
+task_config/charger_insert/mjlab/default/
 task_config/gear_insert/sb3/default/
+task_config/gear_insert/mjlab/default/
 ```
 
 每个 profile 只有 `environment.yaml`、`train.yaml`、`eval.yaml` 三个文件，
-通过 `_shared/v1` 组合公共配方。
+通过 `_shared/v2` 组合公共配方。
 
 ```bash
 python -m script.rl.train \
   --config task_config/charger_insert/sb3/default/train.yaml --resolve
 python -m script.rl.train \
   --config task_config/gear_insert/sb3/default/train.yaml
+python -m script.rl.train \
+  --config task_config/charger_insert/mjlab/default/train.yaml --resolve
+python -m script.rl.train \
+  --config task_config/gear_insert/mjlab/default/train.yaml
 python -m script.rl.eval \
   --config task_config/gear_insert/sb3/default/eval.yaml \
   'run.dir=/absolute/path/to/current/run'
+```
+
+两个 MJLab profile 复用已经验证的 Factory-256 PPO 配方：256 个并行环境、
+128-step recurrent rollout、512-transition 有效 minibatch、4 epochs、
+`1e-4` 初始学习率、`0.008` KL 自适应、零 entropy；正式 profile 预算为 5M。
+如果更换 GPU 型号，先运行任务自身的容量探测，不把吞吐最优环境数自动当成新的
+收敛配方：
+
+```bash
+python -m script.diagnose.benchmark_single_arm_insert_mjlab \
+  --config task_config/gear_insert/mjlab/default/train.yaml
 ```
 
 旧任务 ID、旧 profile 路径和旧 checkpoint 不受支持。
@@ -91,9 +114,15 @@ python -m script.rl.eval \
 ```bash
 MUJOCO_GL=egl pytest -q \
   test/envs/test_specialized_insert_tasks.py \
+  test/envs/test_mjlab_specialized_task_geometry.py \
+  test/envs/test_single_arm_insert_mjlab_connectors.py \
   test/envs/test_task_catalog.py \
   test/envs/test_insert_assets.py
+
+python -m script.smoke.smoke_single_arm_insert_mjlab_specialized \
+  --num-envs 4 --steps 10
 ```
 
 测试覆盖双插片正常/交换匹配、深度差、倾角、穿透边界、18 齿周期、相位成功
-边界、相对 yaw 漂移、奖励别名、资产误配和 MJLab 拒绝路径。
+边界、相对 yaw 漂移、奖励别名、资产误配、CPU/GPU 标定一致性、专用 MJCF
+编译、GPU reset/step 有限性和严格成功姿态。

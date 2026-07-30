@@ -12,15 +12,12 @@ from mjlab.rl import (
 from mjlab.tasks.registry import list_tasks, register_mjlab_task
 
 from envs.rl.mjlab.config import (
-    DESIRED_KL,
-    ENTROPY_COEF,
-    LEARNING_RATE,
     TASK_ID,
-    VALUE_LOSS_COEF,
     WANDB_PROJECT,
     WANDB_TAGS,
     derive_training_plan,
     task_config,
+    training_recipe,
     wandb_product_config,
 )
 from envs.rl.mjlab.env import make_single_arm_insert_env_cfg
@@ -47,6 +44,7 @@ def make_runner_cfg(
     plan = derive_training_plan(config, world_size=world_size)
     if max_iterations is None:
         max_iterations = plan.max_iterations
+    recipe = training_recipe(config)
     logging = config["logging"]
     resume_checkpoint = config["run"].get("resume_checkpoint")
     if str(logging["mode"]) == "disabled":
@@ -94,12 +92,12 @@ def make_runner_cfg(
         upload_model=False,
         actor=ForceBenchModelCfg(
             class_name="envs.rl.mjlab.model:LayerNormRNNModel",
-            hidden_dims=(512, 128, 64),
+            hidden_dims=recipe.hidden_dims,
             activation="elu",
             obs_normalization=False,
             rnn_type="lstm",
-            rnn_hidden_dim=1_024,
-            rnn_num_layers=2,
+            rnn_hidden_dim=recipe.rnn_hidden_dim,
+            rnn_num_layers=recipe.rnn_num_layers,
             layer_norm_enabled=True,
             output_init_gain=0.01,
             distribution_cfg={
@@ -110,28 +108,28 @@ def make_runner_cfg(
         ),
         critic=ForceBenchModelCfg(
             class_name="envs.rl.mjlab.model:LayerNormRNNModel",
-            hidden_dims=(512, 128, 64),
+            hidden_dims=recipe.hidden_dims,
             activation="elu",
             obs_normalization=False,
             rnn_type="lstm",
-            rnn_hidden_dim=1_024,
-            rnn_num_layers=2,
+            rnn_hidden_dim=recipe.rnn_hidden_dim,
+            rnn_num_layers=recipe.rnn_num_layers,
             layer_norm_enabled=True,
             output_init_gain=1.0,
         ),
         algorithm=RslRlPpoAlgorithmCfg(
             class_name="envs.rl.mjlab.algorithm:ForceBenchPPO",
-            value_loss_coef=VALUE_LOSS_COEF,
+            value_loss_coef=recipe.value_loss_coef,
             use_clipped_value_loss=True,
             clip_param=0.2,
-            entropy_coef=ENTROPY_COEF,
+            entropy_coef=recipe.entropy_coef,
             num_learning_epochs=plan.num_learning_epochs,
             num_mini_batches=plan.num_mini_batches,
-            learning_rate=LEARNING_RATE,
+            learning_rate=recipe.learning_rate,
             schedule="adaptive",
             gamma=0.995,
             lam=0.95,
-            desired_kl=DESIRED_KL,
+            desired_kl=recipe.desired_kl,
             max_grad_norm=1.0,
             normalize_advantage_per_mini_batch=False,
             optimizer="adam",

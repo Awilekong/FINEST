@@ -221,16 +221,21 @@ GPU。
 独立入口：
 
 ```bash
-python envs/rl/mjlab/eval.py \
-  run.dir=/absolute/path/to/run
+python -m envs.rl.mjlab.eval \
+  --run-dir /absolute/path/to/run \
+  --checkpoint /absolute/path/to/run/checkpoints/model_152.pt \
+  --output-dir /absolute/path/to/run/gpu_eval/manual \
+  --episodes 1024
 
-python script/visualize/render_single_arm_insert_mjlab.py \
-  run.dir=/absolute/path/to/run
+python -m script.visualize.render_single_arm_insert_mjlab \
+  --run-dir /absolute/path/to/run \
+  --checkpoint /absolute/path/to/run/checkpoints/model_152.pt \
+  --output-dir /absolute/path/to/run/gpu_videos/manual \
+  --cameras front wrist
 ```
 
-独立评估默认 1,024 episodes，可用 `evaluation.episodes=<N>` 修改。评估和渲染优先选择
-`best_model.pt`，不存在时选择最新 `model_<iteration>.pt`；两者共享 `run.checkpoint` 和
-`run.output_dir`，不在 eval/video 下重复路径字段。
+独立评估的 episode 数由 `--episodes` 指定；评估和渲染均显式选择 checkpoint 与输出目录，
+避免 Hydra 搜索路径或隐式最新 checkpoint 改变制品身份。
 
 ## Factory 同步 reset 与 recipe 验证（2026-07-17）
 

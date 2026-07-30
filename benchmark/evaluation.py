@@ -27,6 +27,11 @@ from .config import resolve_grasp_planning_config
 from .contract import action_spec_for_task
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import benchmark_observation
+from .evaluation_metrics import EVALUATION_METRICS_SCHEMA
+from .evaluation_metrics import EpisodeMetricAccumulator
+from .evaluation_metrics import INSERTION_TASK_IDS
+from .evaluation_metrics import summarize_evaluation_metrics
+from .evaluation_metrics import write_metric_distributions
 from .protocol import WebSocketPolicyClient
 from .protocol import action_spec_from_metadata
 from .video_artifacts import EpisodeVideoRecorder
@@ -75,7 +80,12 @@ def _append_jsonl(path: Path, value: dict[str, Any]) -> None:
         os.fsync(stream.fileno())
 
 
-def _load_completed(path: Path, seed_start: int) -> list[dict[str, Any]]:
+def _load_completed(
+    path: Path,
+    seed_start: int,
+    *,
+    expected_metrics_schema: str | None = None,
+) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     episodes = [
@@ -89,6 +99,14 @@ def _load_completed(path: Path, seed_start: int) -> list[dict[str, Any]]:
             or int(episode["seed"]) != seed_start + index
         ):
             raise ValueError("Evaluation resume output is not contiguous")
+        if (
+            expected_metrics_schema is not None
+            and episode.get("metrics_schema_version") != expected_metrics_schema
+        ):
+            raise ValueError(
+                "Evaluation resume output uses a missing or incompatible "
+                "insertion-metrics schema"
+            )
     return episodes
 
 
@@ -135,6 +153,27 @@ def _unwrap_env(env: Any) -> Any:
             break
         env = child
     return env
+
+
+def _control_dt_s(env: Any) -> float:
+    control_dt = getattr(env, "control_dt", None)
+    if control_dt is not None:
+        value = float(control_dt)
+    else:
+        snapshot = env.rollout_snapshot() if hasattr(env, "rollout_snapshot") else None
+        snapshot_dt = getattr(snapshot, "control_dt", None)
+        if snapshot_dt is not None:
+            value = float(snapshot_dt)
+        else:
+            render_fps = float(getattr(env, "metadata", {}).get("render_fps", 0.0))
+            if render_fps <= 0.0:
+                raise RuntimeError(
+                    "Insertion evaluation requires an environment control_dt"
+                )
+            value = 1.0 / render_fps
+    if not math.isfinite(value) or value <= 0.0:
+        raise RuntimeError(f"Invalid environment control_dt={value!r}")
+    return value
 
 
 def _resolve_environment(
@@ -330,6 +369,7 @@ def evaluate_policy(
         policy_spec = action_spec_from_metadata(metadata)
         task_mode, grasp_planning = _resolve_task_setup(config)
         grasp_then_insert = task_mode == "grasp_then_insert"
+        insertion_metrics_enabled = task_id in INSERTION_TASK_IDS
         grasp_fixture = _grasp_fixture_provenance(
             environment,
             enabled=grasp_then_insert,
@@ -391,7 +431,19 @@ def evaluate_policy(
         else:
             atomic_write_yaml(output / "resolved_config.yaml", config)
             atomic_write_json(output / "server_metadata.json", metadata)
-        completed = _load_completed(episode_path, seed_start) if resume else []
+        completed = (
+            _load_completed(
+                episode_path,
+                seed_start,
+                expected_metrics_schema=(
+                    EVALUATION_METRICS_SCHEMA
+                    if insertion_metrics_enabled
+                    else None
+                ),
+            )
+            if resume
+            else []
+        )
         requested = int(evaluation["episodes"])
         if len(completed) > requested:
             raise ValueError("Resume output has more episodes than requested")
@@ -452,6 +504,14 @@ def evaluate_policy(
                 seed=seed,
             )
             success = StableSuccessCounter(int(evaluation["stable_success_steps"]))
+            metric_accumulator = (
+                EpisodeMetricAccumulator(
+                    control_dt_s=_control_dt_s(eval_env),
+                    task_mode=task_mode,
+                )
+                if insertion_metrics_enabled
+                else None
+            )
             total_reward = 0.0
             invalid_physics = False
             termination_reason = "max_steps"
@@ -465,6 +525,7 @@ def evaluate_policy(
                 )
                 episode_horizon = int(evaluation["max_steps"]) + planning_horizon
                 for step in range(episode_horizon):
+                    insertion_sample = insertion_active
                     raw_observation = benchmark_observation(eval_env, observation)
                     video_recorder.write(raw_observation["images"])
                     execution_step = action_executor.next_action(
@@ -514,6 +575,30 @@ def evaluate_policy(
                     invalid_physics = invalid_physics or bool(
                         info.get("invalid_physics", False)
                     )
+                    if (
+                        metric_accumulator is not None
+                        and "benchmark_metrics" not in info
+                    ):
+                        metric_provider = getattr(
+                            eval_env,
+                            "benchmark_metrics",
+                            None,
+                        )
+                        if not callable(metric_provider):
+                            raise RuntimeError(
+                                "Insertion evaluation environment does not "
+                                "provide benchmark_metrics"
+                            )
+                        info = dict(info)
+                        info["benchmark_metrics"] = metric_provider()
+                    step_metrics = (
+                        metric_accumulator.update(
+                            info,
+                            insertion_sample=insertion_sample,
+                        )
+                        if metric_accumulator is not None
+                        else None
+                    )
                     _append_jsonl(
                         step_path,
                         {
@@ -540,6 +625,11 @@ def evaluate_policy(
                             ),
                             "action_execution": execution_step.diagnostics,
                             "diagnostics": info,
+                            **(
+                                {"benchmark_metrics": step_metrics}
+                                if step_metrics is not None
+                                else {}
+                            ),
                         },
                     )
                     if success.stable_success_step is not None and bool(
@@ -599,6 +689,21 @@ def evaluate_policy(
                 },
                 "episode_wall_time_s": time.time() - episode_started,
             }
+            if metric_accumulator is not None:
+                episode_result.update(
+                    metric_accumulator.finalize(
+                        steps_completed=steps_completed,
+                        first_success_step=success.first_success_step,
+                        stable_success_step=success.stable_success_step,
+                        invalid_physics=invalid_physics,
+                        grasp_success=(
+                            grasp_success if grasp_then_insert else None
+                        ),
+                        handoff_success=(
+                            insertion_active if grasp_then_insert else None
+                        ),
+                    )
+                )
             _append_jsonl(episode_path, episode_result)
             completed.append(episode_result)
             write_video_manifest(output, completed)
@@ -657,6 +762,16 @@ def evaluate_policy(
                 else None
             ),
         }
+        if insertion_metrics_enabled:
+            distribution_path = output / "metric_distributions.png"
+            summary["evaluation_metrics"] = summarize_evaluation_metrics(completed)
+            write_metric_distributions(
+                distribution_path,
+                completed,
+                policy_name=str(metadata["policy_name"]),
+                task_id=task_id,
+            )
+            summary["metric_distribution_plot"] = distribution_path.name
         atomic_write_json(output / "summary.json", summary)
         emit_event(event_callback, "evaluation_completed", output=output, **summary)
         return summary

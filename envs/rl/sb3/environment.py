@@ -87,7 +87,7 @@ def make_single_arm_environment(
         held_peg_mass=environment.get("held_peg_mass"),
         randomization_config=environment["randomization"],
         observation_noise_config=environment["observation_noise"],
-        tacinsert_observation_config=environment["tacinsert_observation"],
+        phase_observation_config=environment["phase_observation"],
         wrist_wrench_config=environment["wrist_wrench"],
         reward_config=environment["reward"],
         asymmetric_enabled=bool(asymmetric.get("enabled", False)),

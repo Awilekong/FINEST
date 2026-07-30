@@ -92,7 +92,7 @@ def _make_env(
         held_peg_mass=environment_config.get("held_peg_mass"),
         randomization_config=environment_config.get("randomization"),
         observation_noise_config=environment_config.get("observation_noise"),
-        tacinsert_observation_config=environment_config.get("tacinsert_observation"),
+        phase_observation_config=environment_config.get("phase_observation"),
         wrist_wrench_config=environment_config.get("wrist_wrench"),
         reward_config=environment_config.get("reward"),
     )

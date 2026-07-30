@@ -1,0 +1,189 @@
+# @package _global_
+environment:
+  cameras:
+  - front
+  controller_mode: mujoco_opspace
+  controller_preset: current
+  gripper_hold_width: 0.0
+  gripper_stiffness: 7500.0
+  gripper_damping: 250.0
+  gripper_force_limit: 40.0
+  physics_profile: soft_contact
+  safety_profile: tail_safe
+  held_peg_mass: 0.064125
+  wrist_wrench:
+    actor_observation_enabled: true
+    critic_state_enabled: true
+    tare_enabled: true
+    ema_alpha: 0.25
+  phase_observation:
+    phase_source: peg
+  reward:
+    tacinsert:
+      enabled: true
+      xy_dist_coef:
+      - 50.0
+      - 2.0
+      xy_dist_scale: 2.0
+      z_dist_coef:
+      - 20.0
+      - 4.0
+      z_dist_scale: 2.5
+      z_gate_sharpness: 100.0
+      action_penalty_scale: 0.3
+      action_gradient_penalty_scale: 0.6
+      engage_half_fraction: 0.55
+      engage_fraction: 0.9
+      success_fraction: 0.04
+      milestone_xy_threshold_m: 0.0025
+      engage_half_scale: 1.0
+      engage_scale: 1.0
+      success_scale: 1.0
+      force_limit:
+        enabled: true
+        threshold_n: 30.0
+        excess_squared_scale: 0.01
+      phase_gating:
+        z_gate_enabled: true
+        milestone_gate_enabled: true
+  randomization:
+    reset:
+      table_height:
+        enabled: true
+        low: 0.0
+        high: 0.05
+      socket_position:
+        enabled: true
+        low:
+        - -0.05
+        - -0.05
+        - 0.0
+        high:
+        - 0.05
+        - 0.05
+        - 0.0
+      socket_yaw:
+        enabled: true
+        low: 0.0
+        high: 6.283185307179586
+      hand_position:
+        enabled: true
+        low:
+        - -0.02
+        - -0.02
+        - -0.01
+        high:
+        - 0.02
+        - 0.02
+        - 0.01
+      hand_yaw:
+        enabled: true
+        low: -0.785
+        high: 0.785
+      held_peg_position:
+        enabled: true
+        low:
+        - -0.003
+        - 0.0
+        - -0.003
+        high:
+        - 0.003
+        - 0.0
+        - 0.003
+    visual:
+      enabled: false
+    dynamics:
+      enabled: false
+      mass_scale_range:
+      - 0.75
+      - 1.25
+  observation_noise:
+    enabled: true
+    socket_position:
+      enabled: true
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.004
+      - 0.004
+      - 0.004
+    fingertip_position:
+      enabled: false
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    fingertip_orientation:
+      enabled: false
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    relative_yaw:
+      enabled: true
+      episode_bias_std:
+      - 0.08726646259971647
+      step_noise_std:
+      - 0.0
+    linear_velocity:
+      enabled: false
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    angular_velocity:
+      enabled: false
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    previous_action:
+      enabled: false
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+    wrist_wrench:
+      enabled: true
+      episode_bias_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0

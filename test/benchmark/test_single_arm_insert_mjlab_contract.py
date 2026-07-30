@@ -50,7 +50,7 @@ def test_mjlab_reset_and_step_contract(gpu_env) -> None:
 
     observations, _ = gpu_env.reset()
     state = gpu_env.forcebench_state
-    assert observations["actor"].shape == (8, 25)
+    assert observations["actor"].shape == (8, 27)
     assert observations["critic"].shape == (8, 71)
     assert all(torch.isfinite(value).all() for value in observations.values())
     assert bool(torch.all(state.ik_solved))
@@ -95,6 +95,44 @@ def test_mjlab_imitation_action_bypasses_rl_clipping_and_ema(gpu_env) -> None:
 
     torch.testing.assert_close(state.prev_actions, before)
     torch.testing.assert_close(state.actions, action)
+
+
+def test_mjlab_benchmark_info_exposes_canonical_evaluation_metrics(gpu_env) -> None:
+    import torch
+
+    from benchmark.mjlab_runtime import MjlabBenchmarkEnvironment
+
+    gpu_env.reset()
+    benchmark_env = MjlabBenchmarkEnvironment(gpu_env, camera_keys=())
+    terminated = torch.zeros(
+        gpu_env.num_envs,
+        device=gpu_env.device,
+        dtype=torch.bool,
+    )
+    info = benchmark_env._info(
+        {},
+        terminated=terminated,
+        truncated=terminated,
+    )
+
+    metrics = info["benchmark_metrics"]
+    assert set(metrics) == {
+        "wrist_force_n",
+        "wrist_torque_nm",
+        "alignment_error_m",
+        "remaining_depth_m",
+        "insertion_progress_fraction",
+        "yaw_error_deg",
+        "conditions",
+    }
+    assert metrics["wrist_force_n"] >= 0.0
+    assert metrics["wrist_torque_nm"] >= 0.0
+    assert set(metrics["conditions"]) == {
+        "xy_aligned",
+        "depth_reached",
+        "phase_aligned",
+        "task_geometry_valid",
+    }
 
 
 def test_randomized_mocap_props_keep_gpu_collision_geometry_in_sync(gpu_env) -> None:
@@ -179,8 +217,9 @@ def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     assert not bool(torch.any(terminated))
     assert extras["terminal_env_ids"].tolist() == list(range(8))
     assert extras["terminal_success"].shape == (8,)
-    assert extras["terminal_strict_connector_success"].shape == (8,)
+    assert extras["terminal_strict_success"].shape == (8,)
     assert extras["terminal_connector_yaw_error_rad"].shape == (8,)
+    assert extras["terminal_phase_error_rad"].shape == (8,)
     assert extras["terminal_peg_socket_penetration_m"].shape == (8,)
     assert extras["terminal_root_to_socket_xy_m"].shape == (8,)
     assert extras["terminal_root_to_socket_z_m"].shape == (8,)
@@ -263,7 +302,7 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     from scipy.spatial.transform import Rotation as R
 
     from envs.controllers.opspace import opspace
-    from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as cpu_spec
+    from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as cpu_spec
 
     state = gpu_env.forcebench_state
     model = mujoco.MjModel.from_xml_path("assets/mujoco/arena_insertjoco_single.xml")

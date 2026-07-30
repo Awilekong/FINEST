@@ -283,6 +283,7 @@ def _validate_environment(cfg: DictConfig) -> None:
         "socket_position": 3,
         "fingertip_position": 3,
         "fingertip_orientation": 3,
+        "relative_yaw": 1,
         "linear_velocity": 3,
         "angular_velocity": 3,
         "previous_action": 6,
@@ -295,25 +296,67 @@ def _validate_environment(cfg: DictConfig) -> None:
     if not 0.0 < float(cfg.wrist_wrench.ema_alpha) <= 1.0:
         raise ValueError("wrist_wrench.ema_alpha must be in (0, 1]")
     reward = cfg.reward.tacinsert
-    for name in ("xy_dist_coef", "z_dist_coef"):
-        values = reward[name]
+    for name in ("xy_dist_coef", "z_dist_coef", "orientation.dist_coef"):
+        if "." in name:
+            section, field = name.split(".", maxsplit=1)
+            values = reward[section][field]
+        else:
+            values = reward[name]
         if len(values) != 2 or any(float(value) <= 0.0 for value in values):
             raise ValueError(
                 f"reward.tacinsert.{name} must contain two positive values"
             )
     non_negative_reward_fields = (
         "xy_dist_scale",
+        "xy_progress_scale",
         "z_dist_scale",
         "z_gate_sharpness",
+        "z_progress_scale",
         "action_penalty_scale",
         "action_gradient_penalty_scale",
         "milestone_xy_threshold_m",
         "engage_half_scale",
         "engage_scale",
         "success_scale",
+        "orientation.scale",
+        "orientation.xy_gate_sharpness",
+        "orientation.axial_gate_start_m",
+        "orientation.axial_gate_full_depth_m",
+        "phase_gating.z_gate_threshold_deg",
+        "phase_gating.milestone_threshold_deg",
     )
-    if any(float(reward[name]) < 0.0 for name in non_negative_reward_fields):
+    def reward_value(path: str) -> float:
+        value = reward
+        for part in path.split("."):
+            value = value[part]
+        return float(value)
+
+    if any(reward_value(name) < 0.0 for name in non_negative_reward_fields):
         raise ValueError("reward.tacinsert scales and thresholds must be non-negative")
+    if str(reward.orientation.mode) not in {
+        "none",
+        "gear_local_phase",
+        "squashed_phase_error",
+    }:
+        raise ValueError(
+            "reward.tacinsert.orientation.mode must be none, "
+            "gear_local_phase, or squashed_phase_error"
+        )
+    if bool(reward.orientation.enabled) == (
+        str(reward.orientation.mode) == "none"
+    ):
+        raise ValueError(
+            "reward.tacinsert.orientation.enabled and mode are inconsistent"
+        )
+    if str(reward.phase_gating.mode) not in {"periodic_smooth", "threshold"}:
+        raise ValueError(
+            "reward.tacinsert.phase_gating.mode must be periodic_smooth or threshold"
+        )
+    if float(reward.phase_gating.z_gate_periodic_sharpness) < 0.0:
+        raise ValueError(
+            "reward.tacinsert.phase_gating.z_gate_periodic_sharpness "
+            "must be non-negative"
+        )
     for name in ("engage_half_fraction", "engage_fraction", "success_fraction"):
         if not 0.0 <= float(reward[name]) <= 1.0:
             raise ValueError(f"reward.tacinsert.{name} must be in [0, 1]")
@@ -325,37 +368,9 @@ def _validate_environment(cfg: DictConfig) -> None:
         raise ValueError(
             "reward.tacinsert.force_limit.excess_squared_scale must be non-negative"
         )
-    if float(reward.yaw_alignment.scale) < 0.0:
-        raise ValueError("reward.tacinsert.yaw_alignment.scale must be non-negative")
-    yaw_modes = {
-        "gaussian_local",
-        "tacinsert_squashing",
-        "periodic_cosine_axial_gate",
-    }
-    if str(reward.yaw_alignment.mode) not in yaw_modes:
+    if str(cfg.phase_observation.phase_source) not in {"peg", "fingertip"}:
         raise ValueError(
-            "reward.tacinsert.yaw_alignment.mode must be gaussian_local, "
-            "tacinsert_squashing, or periodic_cosine_axial_gate"
-        )
-    for name in ("sigma_deg", "xy_gate_sigma_m"):
-        if float(reward.yaw_alignment[name]) <= 0.0:
-            raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
-    yaw_coef = reward.yaw_alignment.coef
-    if len(yaw_coef) != 2 or any(float(value) <= 0.0 for value in yaw_coef):
-        raise ValueError(
-            "reward.tacinsert.yaw_alignment.coef must contain two positive values"
-        )
-    for name in ("z_gate_threshold_deg", "milestone_threshold_deg"):
-        if float(reward.yaw_alignment[name]) <= 0.0:
-            raise ValueError(f"reward.tacinsert.yaw_alignment.{name} must be positive")
-    for name in ("axial_gate_start_m", "axial_gate_full_depth_m"):
-        if float(reward.yaw_alignment[name]) < 0.0:
-            raise ValueError(
-                f"reward.tacinsert.yaw_alignment.{name} must be non-negative"
-            )
-    if float(reward.yaw_alignment.axial_gate_full_depth_m) == 0.0:
-        raise ValueError(
-            "reward.tacinsert.yaw_alignment.axial_gate_full_depth_m must be positive"
+            "phase_observation.phase_source must be 'peg' or 'fingertip'"
         )
     mass_range = cfg.randomization.dynamics.mass_scale_range
     if len(mass_range) != 2 or mass_range[0] <= 0 or mass_range[0] > mass_range[1]:

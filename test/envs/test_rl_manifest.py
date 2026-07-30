@@ -31,7 +31,7 @@ def _profile(relative: str):
 
 def test_manifest_records_resolved_task_backend_and_contract() -> None:
     config = _profile(
-        "connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml"
+        "connector_insert/sb3/usb_a_phase_episode_noise_5deg_5m/train.yaml"
     )
     manifest = build_run_manifest(config, backend=BackendId.CPU_SB3)
 
@@ -44,7 +44,7 @@ def test_manifest_records_resolved_task_backend_and_contract() -> None:
     }
     assert manifest["backend"] == "cpu_sb3"
     assert manifest["action_contract"]["shape"] == [6]
-    assert manifest["observation_contract"]["contract_id"] == "single_arm_insertion.v1"
+    assert manifest["observation_contract"]["contract_id"] == "single_arm_insertion.v2"
     assert len(manifest["config_fingerprint"]) == 64
     assert set(manifest["code"]) == {"commit", "dirty"}
 
@@ -64,7 +64,7 @@ def test_manifest_is_required_for_resume_and_rejects_contract_mismatch(
 ) -> None:
     regular = _profile("regular_insert/sb3/default/train.yaml")
     connector = _profile(
-        "connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml"
+        "connector_insert/sb3/usb_a_phase_episode_noise_5deg_5m/train.yaml"
     )
 
     with pytest.raises(RuntimeError, match=RUN_MANIFEST_NAME):

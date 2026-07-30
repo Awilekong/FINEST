@@ -214,12 +214,30 @@ class _FakeEnvironment:
         self.applied_action = np.asarray(action, dtype=np.float32).copy()
         self.executed.append(self.applied_action.copy())
         self.env_step += 1
+        progress = self.env_step / 10.0
         return (
             np.asarray([self.env_step], dtype=np.float32),
             float(self.env_step),
             False,
             self.env_step >= 5,
-            {"is_success": False, "invalid_physics": False},
+            {
+                "is_success": False,
+                "invalid_physics": False,
+                "benchmark_metrics": {
+                    "wrist_force_n": float(self.env_step),
+                    "wrist_torque_nm": float(self.env_step) / 10.0,
+                    "alignment_error_m": 0.01 / self.env_step,
+                    "remaining_depth_m": 0.01 * (1.0 - progress),
+                    "insertion_progress_fraction": progress,
+                    "yaw_error_deg": 5.0,
+                    "conditions": {
+                        "xy_aligned": False,
+                        "depth_reached": False,
+                        "phase_aligned": True,
+                        "task_geometry_valid": False,
+                    },
+                },
+            },
         )
 
     def close(self):
@@ -351,6 +369,26 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
         .splitlines()
     ]
     assert episodes[0]["discarded_chunk_actions"] == 1
+    assert episodes[0]["max_wrist_force_n"] == pytest.approx(5.0)
+    assert episodes[0]["max_wrist_torque_nm"] == pytest.approx(0.5)
+    assert episodes[0]["execution_time_s"] == pytest.approx(0.25)
+    assert episodes[0]["execution_time_censored"] is True
+    assert episodes[0]["failure_boundary"] == {
+        "alignment_error_at_deepest_m": pytest.approx(0.002),
+        "max_insertion_progress_fraction": pytest.approx(0.5),
+        "remaining_depth_at_deepest_m": pytest.approx(0.005),
+        "yaw_error_at_deepest_deg": pytest.approx(5.0),
+    }
+    assert episodes[0]["failure_labels"] == [
+        "xy_not_aligned",
+        "depth_not_reached",
+    ]
+    assert summary["evaluation_metrics"]["max_wrist_force_n"]["all"] == {
+        "count": 1,
+        "mean": pytest.approx(5.0),
+        "max": pytest.approx(5.0),
+    }
+    assert (tmp_path / "evaluation" / "metric_distributions.png").is_file()
 
 
 def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(

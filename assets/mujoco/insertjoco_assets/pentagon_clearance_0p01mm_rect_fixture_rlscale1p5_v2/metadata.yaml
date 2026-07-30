@@ -3,6 +3,7 @@ asset_id: pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2
 shape: pentagon
 family: regular_polygon
 yaw_symmetry_order: 5
+phase_tolerance_deg: 0.05919378725249615
 mujoco_memory: null
 clearance_mm: 0.01
 sim_scale: 1.5

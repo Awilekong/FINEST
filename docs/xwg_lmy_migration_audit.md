@@ -47,18 +47,17 @@ regular-shape 与 USB-A CPU 根包含多个实验谱系，必须显式给出 `tr
 
 ## 审计中发现并修复的问题
 
-### lmy-dev 契约漂移
+### lmy-dev 契约漂移（历史 V1 记录）
 
-1. gear 的 27 维 actor 观测曾被重排为 `base + phase + previous_action`，与来源的
-   `base[0:19] + previous_action[19:25] + phase[25:27]` 不兼容。现已恢复来源顺序；charger 保留
-   来源的 `base[0:19] + phase[19:21] + previous_action[21:27]`。
+1. 这些来源观测顺序已由 `single_arm_insertion.v2` 取代。Regular、Connector、
+   Charger、Gear 现在都使用固定的 27 维顺序，旧 checkpoint 明确不兼容。
 2. charger/gear 的 `eval_video.evaluations_per_training` 曾从来源的 30 改为 5，现恢复为 30。
 3. gear 的 `task_variant` 恢复为 `gear_insertion_source_aligned`。
-4. gear 来源日志字段 `reward_phase` 在统一 reward 实现中曾只剩 `reward_yaw_alignment`。现同时暴露
-   两个名称，但兼容别名在标量奖励求和后加入，不会重复计奖。
+4. V2 删除 `reward_phase` 与 `reward_yaw_alignment` 连续 shaping，只保留基于
+   资产严格相位容差的 Z/里程碑门控和成功判定。
 
-固定 seed 的 50 个零动作 step 与来源分支标量奖励一致：charger 为
-`0.494486434538437`，gear 为 `0.5037660353232413`。
+V2 固定 seed 的 50 个零动作 step golden 为：charger
+`0.4273882054540706`，gear `0.4226025484269944`。
 
 ### Type-C MJLab reset 不稳定
 

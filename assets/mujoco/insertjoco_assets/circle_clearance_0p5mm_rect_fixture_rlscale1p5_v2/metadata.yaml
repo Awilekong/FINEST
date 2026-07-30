@@ -3,6 +3,7 @@ asset_id: circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2
 shape: circle
 family: circular
 yaw_symmetry_order: 0
+phase_tolerance_deg: null
 mujoco_memory: null
 clearance_mm: 0.5
 sim_scale: 1.5

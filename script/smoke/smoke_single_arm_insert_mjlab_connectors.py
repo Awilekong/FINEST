@@ -76,7 +76,9 @@ def gpu_smoke(
     device: str,
 ) -> dict[str, Any]:
     _, source = compose_profile(
-        ROOT / "task_config/connector_insert/mjlab/usb_a_mjlab_5m/train.yaml",
+        ROOT
+        / "task_config/connector_insert/mjlab/"
+        "usb_a_phase_episode_noise_5deg_5m/train.yaml",
         overrides=[
             f"environment.asset_id={asset_id}",
             f"runtime.num_envs={num_envs}",

@@ -26,21 +26,24 @@ PROFILES = [
     ),
     (
         "sb3",
-        "task_config/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml",
+        "task_config/connector_insert/sb3/"
+        "usb_a_phase_episode_noise_5deg_5m/train.yaml",
     ),
     (
         "sb3",
         "task_config/connector_insert/sb3/"
-        "type_c_reward_v1_yaw_only_step_noise_5m/train.yaml",
+        "type_c_phase_episode_noise_5deg_5m/train.yaml",
     ),
     ("mjlab", "task_config/regular_insert/mjlab/default/train.yaml"),
     (
         "mjlab",
-        "task_config/connector_insert/mjlab/usb_a_mjlab_5m/train.yaml",
+        "task_config/connector_insert/mjlab/"
+        "usb_a_phase_episode_noise_5deg_5m/train.yaml",
     ),
     (
         "mjlab",
-        "task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml",
+        "task_config/connector_insert/mjlab/"
+        "type_c_phase_episode_noise_5deg_5m/train.yaml",
     ),
 ]
 
@@ -73,7 +76,10 @@ def test_backend_launchers_accept_every_task_profile(
 
 
 def test_backend_launcher_rejects_a_profile_for_the_other_backend() -> None:
-    config = "task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml"
+    config = (
+        "task_config/connector_insert/mjlab/"
+        "type_c_phase_episode_noise_5deg_5m/train.yaml"
+    )
     result = _run("sb3", config, "--dry-run")
     assert result.returncode == 2
     assert "task_config/<task>/sb3/<profile>/train.yaml" in result.stderr

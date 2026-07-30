@@ -4,9 +4,10 @@ shape: gear
 family: specialized_insertion
 task_variant: gear_insertion_v1
 source_manifest: source_manifest.json
-supported_backends: [cpu_sb3]
+supported_backends: [cpu_sb3, mjlab]
 supported_arm_modes: [single]
 yaw_symmetry_order: 18
+phase_tolerance_deg: 2.0
 mujoco_memory: 64M
 socket_fixed_body: true
 rl_insertion_depth_m: 0.0105
@@ -28,7 +29,6 @@ task_parameters:
   success_xy_m: 0.0025
   success_bottom_error_m: 0.0015
   bottom_overtravel_m: 0.0003
-  success_phase_deg: 2.0
   keypoint_scale_m: 0.053
 xml_path: assets/mujoco/insertjoco_assets/native_z_involute_gear_recess_v1/native_z_involute_gear_recess_v1.xml
 names:

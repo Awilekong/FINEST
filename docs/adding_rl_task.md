@@ -29,7 +29,7 @@
 4. 在 `envs/tasks/catalog.py` 增加唯一 `TaskSpec`，声明 family、variant、
    environment class、资产范围和 backend 支持。
 5. 在 `task_config/_shared/v2/` 新增一个共享配方版本，再建立新任务三件套。
-   已发布的 `_shared/v1` 不原地修改。
+   已发布的 `_shared/v2` 不原地修改。
 6. benchmark、诊断和训练入口只调用 catalog API；不得复制 action spec 或
    task/asset 映射。
 

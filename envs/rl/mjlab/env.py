@@ -37,6 +37,7 @@ FORCEBENCH_DIAGNOSTIC_METRICS_KEY = "forcebench_diagnostic_metrics"
 REWARD_COMPONENT_KEYS = (
     "reward_xy",
     "reward_z",
+    "reward_orientation",
     "reward_action",
     "reward_action_gradient",
     "reward_engage_half",
@@ -260,8 +261,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_env_ids",
             "terminal_observation",
             "terminal_success",
-            "terminal_strict_connector_success",
+            "terminal_strict_success",
+            "terminal_phase_error_rad",
             "terminal_connector_yaw_error_rad",
+            "terminal_task_diagnostics",
             "terminal_peg_socket_penetration_m",
             "terminal_root_to_socket_xy_m",
             "terminal_root_to_socket_z_m",
@@ -377,12 +380,17 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             self.extras["terminal_success"] = (
                 self.forcebench_state.success()[env_ids].clone()
             )
-            self.extras["terminal_strict_connector_success"] = (
-                self.forcebench_state.strict_connector_success()[env_ids].clone()
+            self.extras["terminal_strict_success"] = (
+                self.forcebench_state.strict_success()[env_ids].clone()
             )
             root_xy, root_z = self.forcebench_state.root_to_socket_metrics()
             tip_xy, tip_z = self.forcebench_state.tip_to_socket_metrics()
             terminal_metrics = {
+                "terminal_phase_error_rad": (
+                    self.forcebench_state.symmetry_yaw_error_rad()
+                ),
+                # Retained as a compatibility alias for existing connector
+                # evaluation artifacts.
                 "terminal_connector_yaw_error_rad": (
                     self.forcebench_state.connector_yaw_error_rad()
                 ),
@@ -404,6 +412,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                     for key, value in terminal_metrics.items()
                 }
             )
+            self.extras["terminal_task_diagnostics"] = {
+                key: value[env_ids].clone()
+                for key, value in self.forcebench_state.task_diagnostics().items()
+            }
             self.extras["terminal_invalid_physics"] = (
                 self.forcebench_state.invalid_physics()[env_ids].clone()
             )

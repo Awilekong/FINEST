@@ -349,19 +349,19 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         (
             "connector_insert",
             "task_config/connector_insert/sb3/"
-            "usb_a_reward_v1_yaw_only_step_noise_5m/train.yaml",
+            "usb_a_phase_episode_noise_5deg_5m/train.yaml",
             "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             3,
-            25,
+            27,
             True,
         ),
         (
             "connector_insert",
             "task_config/connector_insert/sb3/"
-            "type_c_reward_v1_yaw_only_step_noise_5m/train.yaml",
+            "type_c_phase_episode_noise_5deg_5m/train.yaml",
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             5,
-            25,
+            27,
             True,
         ),
         (

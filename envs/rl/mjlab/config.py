@@ -6,6 +6,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from pydantic import (
@@ -20,11 +21,12 @@ import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from envs.rl.common.manifest import RUN_MANIFEST_NAME, validate_run_manifest
+from envs.rl.common.schema import RewardConfig
 from envs.tasks import BackendId, resolve_task
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V2.contract_id}.mjlab"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
@@ -120,8 +122,31 @@ class _SocketPositionNoise(_ConfigModel):
         return self
 
 
+class _ScalarNoise(_ConfigModel):
+    episode_bias_std: float
+    step_noise_std: float
+
+    @model_validator(mode="after")
+    def _non_negative_values(self) -> "_ScalarNoise":
+        values = (self.episode_bias_std, self.step_noise_std)
+        if not all(math.isfinite(item) and item >= 0.0 for item in values):
+            raise ValueError("std values must be finite and non-negative")
+        return self
+
+
 class _ObservationNoise(_ConfigModel):
     socket_position_m: _SocketPositionNoise
+    relative_yaw_rad: _ScalarNoise
+
+
+class _PhaseObservation(_ConfigModel):
+    phase_source: str = "peg"
+
+    @model_validator(mode="after")
+    def _valid_source(self) -> "_PhaseObservation":
+        if self.phase_source not in {"peg", "fingertip"}:
+            raise ValueError("phase_source must be 'peg' or 'fingertip'")
+        return self
 
 
 class _EnvironmentInput(_ConfigModel):
@@ -129,6 +154,8 @@ class _EnvironmentInput(_ConfigModel):
     asset_id: str | None = None
     reset_randomization: _ResetRandomization
     observation_noise: _ObservationNoise
+    phase_observation: _PhaseObservation
+    reward: RewardConfig = Field(default_factory=RewardConfig)
 
 
 class _Experiment(_ConfigModel):
@@ -137,12 +164,19 @@ class _Experiment(_ConfigModel):
 
 class _TrainRun(_ConfigModel):
     log_root: str = Field(min_length=1)
-    resume_checkpoint: str | None
+    resume_checkpoint: str | None = None
+    warm_start_checkpoint: str | None = None
 
     @model_validator(mode="after")
     def _non_empty_checkpoint(self) -> "_TrainRun":
-        if self.resume_checkpoint is not None and not self.resume_checkpoint.strip():
-            raise ValueError("resume_checkpoint must be null or a non-empty path")
+        for name in ("resume_checkpoint", "warm_start_checkpoint"):
+            value = getattr(self, name)
+            if value is not None and not value.strip():
+                raise ValueError(f"{name} must be null or a non-empty path")
+        if self.resume_checkpoint is not None and self.warm_start_checkpoint is not None:
+            raise ValueError(
+                "resume_checkpoint and warm_start_checkpoint are mutually exclusive"
+            )
         return self
 
 
@@ -171,6 +205,16 @@ class _Runtime(_ConfigModel):
 
 class _Training(_ConfigModel):
     total_timesteps: int = Field(gt=0)
+    recipe: str = "factory_v1"
+
+    @model_validator(mode="after")
+    def _known_recipe(self) -> "_Training":
+        if self.recipe not in PPO_RECIPES:
+            expected = ", ".join(PPO_RECIPES)
+            raise ValueError(
+                f"training.recipe must be one of: {expected}"
+            )
+        return self
 
 
 class _EvaluationSchedule(_ConfigModel):
@@ -262,6 +306,655 @@ class TrainingPlan:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class PpoRecipe:
+    name: str
+    learning_rate: float
+    desired_kl: float
+    entropy_coef: float
+    value_loss_coef: float = VALUE_LOSS_COEF
+    action_penalty_scale: float = 0.3
+    action_gradient_penalty_scale: float = 0.6
+    xy_dist_coef: tuple[float, float] = (50.0, 2.0)
+    xy_dist_scale: float = 2.0
+    xy_fine_dist_coef: tuple[float, float] | None = None
+    xy_fine_dist_scale: float = 0.0
+    xy_fine_activation_depths: float | None = None
+    xy_fine_activation_width_depths: float = 0.25
+    xy_progress_scale: float = 0.0
+    z_dist_coef: tuple[float, float] = (20.0, 4.0)
+    z_dist_scale: float = 2.5
+    z_linear_dist_scale: float = 0.0
+    z_linear_dist_max_depths: float = 8.0
+    z_progress_scale: float = 0.0
+    staged_z_progress_enabled: bool = False
+    entry_progress_scale: float = 0.0
+    insertion_depth_scale: float = 0.0
+    insertion_progress_scale: float = 0.0
+    z_gate_sharpness: float = 100.0
+    z_gate_periodic_sharpness: float = 1.0
+    z_gate_fine_weight: float = 0.2
+    z_gate_fine_activation_depths: float | None = None
+    z_gate_fine_activation_width_depths: float = 0.25
+    engage_half_scale: float = 1.0
+    engage_scale: float = 1.0
+    success_scale: float = 1.0
+    hidden_dims: tuple[int, ...] = (512, 128, 64)
+    rnn_hidden_dim: int = 1_024
+    rnn_num_layers: int = 2
+
+
+PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
+    {
+        "factory_v1": PpoRecipe(
+            name="factory_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=0.0,
+        ),
+        "factory_explore_v1": PpoRecipe(
+            name="factory_explore_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+        ),
+        "factory_fast_v1": PpoRecipe(
+            name="factory_fast_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=1.0e-3,
+        ),
+        "factory_fast_explore_v1": PpoRecipe(
+            name="factory_fast_explore_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+        ),
+        "factory_contact_explore_v1": PpoRecipe(
+            name="factory_contact_explore_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.15,
+            action_gradient_penalty_scale=0.3,
+        ),
+        "factory_contact_explore_light_v1": PpoRecipe(
+            name="factory_contact_explore_light_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+        ),
+        "factory_contact_z_v1": PpoRecipe(
+            name="factory_contact_z_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.15,
+            action_gradient_penalty_scale=0.3,
+            z_dist_coef=(200.0, 4.0),
+        ),
+        "factory_contact_z_light_v1": PpoRecipe(
+            name="factory_contact_z_light_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            z_dist_coef=(200.0, 4.0),
+        ),
+        "factory_force_insert_v1": PpoRecipe(
+            name="factory_force_insert_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=500.0,
+            z_gate_periodic_sharpness=1.0,
+        ),
+        "factory_force_insert_fast_v1": PpoRecipe(
+            name="factory_force_insert_fast_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=500.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_stable_v1": PpoRecipe(
+            name="factory_force_insert_stable_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_stable_xy_v1": PpoRecipe(
+            name="factory_force_insert_stable_xy_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            xy_dist_coef=(500.0, 2.0),
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_stable_xy_tight_v1": PpoRecipe(
+            name="factory_force_insert_stable_xy_tight_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            xy_dist_coef=(1_000.0, 2.0),
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_xy_progress_v1": PpoRecipe(
+            name="factory_force_insert_xy_progress_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            xy_dist_coef=(200.0, 2.0),
+            xy_progress_scale=1_000.0,
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_calibrated_gate_v1": PpoRecipe(
+            name="factory_force_insert_calibrated_gate_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            xy_dist_coef=(500.0, 2.0),
+            z_dist_coef=(200.0, 4.0),
+            z_progress_scale=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_dense_z_v1": PpoRecipe(
+            name="factory_force_insert_dense_z_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-3,
+            action_penalty_scale=0.05,
+            action_gradient_penalty_scale=0.1,
+            xy_dist_coef=(500.0, 2.0),
+            z_dist_coef=(50.0, 4.0),
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_phase_search_v1": PpoRecipe(
+            name="factory_force_insert_phase_search_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(500.0, 2.0),
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=2_000.0,
+            z_gate_periodic_sharpness=1.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_phase_search_explore_v1": PpoRecipe(
+            name="factory_force_insert_phase_search_explore_v1",
+            learning_rate=1.0e-4,
+            desired_kl=8.0e-3,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(500.0, 2.0),
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=25.0,
+            z_progress_scale=2_000.0,
+            z_gate_periodic_sharpness=1.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_multiscale_v1": PpoRecipe(
+            name="factory_force_insert_multiscale_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=2_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=0.8,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_multiscale_precision_v1": PpoRecipe(
+            name="factory_force_insert_multiscale_precision_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=8.0,
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=2_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_contact_gate_v1": PpoRecipe(
+            name="factory_force_insert_contact_gate_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_contact_gate_early_v1": PpoRecipe(
+            name="factory_force_insert_contact_gate_early_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            z_dist_coef=(200.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.75,
+            z_gate_fine_activation_width_depths=0.25,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_staged_dense_z50_v1": PpoRecipe(
+            name="factory_force_insert_staged_dense_z50_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_staged_dense_z20_v1": PpoRecipe(
+            name="factory_force_insert_staged_dense_z20_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(20.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_staged_linear_z10_v1": PpoRecipe(
+            name="factory_force_insert_staged_linear_z10_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=2.5,
+            z_linear_dist_scale=10.0,
+            z_linear_dist_max_depths=8.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_staged_linear_z25_v1": PpoRecipe(
+            name="factory_force_insert_staged_linear_z25_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(4_000.0, 2.0),
+            xy_fine_dist_scale=4.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=2.5,
+            z_linear_dist_scale=25.0,
+            z_linear_dist_max_depths=8.0,
+            z_progress_scale=5_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_contact_precision_gate500_v1": PpoRecipe(
+            name="factory_force_insert_contact_precision_gate500_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(8_000.0, 2.0),
+            xy_fine_dist_scale=12.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_sharpness=500.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_contact_precision_gate1k_v1": PpoRecipe(
+            name="factory_force_insert_contact_precision_gate1k_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(8_000.0, 2.0),
+            xy_fine_dist_scale=12.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_sharpness=1_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_contact_precision_gate2k_v1": PpoRecipe(
+            name="factory_force_insert_contact_precision_gate2k_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(8_000.0, 2.0),
+            xy_fine_dist_scale=12.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_sharpness=2_000.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=1.0,
+            z_gate_fine_activation_depths=1.25,
+            z_gate_fine_activation_width_depths=0.15,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_tactile_contact_gate250_v1": PpoRecipe(
+            name="factory_force_insert_tactile_contact_gate250_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(8_000.0, 2.0),
+            xy_fine_dist_scale=12.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_sharpness=250.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=0.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_tactile_contact_gate500_v1": PpoRecipe(
+            name="factory_force_insert_tactile_contact_gate500_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.01,
+            action_gradient_penalty_scale=0.02,
+            xy_dist_coef=(50.0, 2.0),
+            xy_fine_dist_coef=(8_000.0, 2.0),
+            xy_fine_dist_scale=12.0,
+            xy_fine_activation_depths=2.0,
+            xy_fine_activation_width_depths=0.25,
+            z_dist_coef=(50.0, 4.0),
+            z_dist_scale=10.0,
+            z_progress_scale=5_000.0,
+            z_gate_sharpness=500.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=0.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_tactile_progress_v1": PpoRecipe(
+            name="factory_force_insert_tactile_progress_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=3.0e-3,
+            action_penalty_scale=0.005,
+            action_gradient_penalty_scale=0.01,
+            xy_dist_coef=(200.0, 2.0),
+            xy_dist_scale=0.0,
+            xy_progress_scale=5_000.0,
+            z_dist_scale=0.0,
+            z_progress_scale=0.0,
+            staged_z_progress_enabled=True,
+            entry_progress_scale=5_000.0,
+            insertion_depth_scale=1_000.0,
+            insertion_progress_scale=5_000.0,
+            z_gate_sharpness=250.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=0.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+        "factory_force_insert_tactile_progress_explore_v1": PpoRecipe(
+            name="factory_force_insert_tactile_progress_explore_v1",
+            learning_rate=2.0e-4,
+            desired_kl=1.2e-2,
+            entropy_coef=1.0e-2,
+            action_penalty_scale=0.005,
+            action_gradient_penalty_scale=0.01,
+            xy_dist_coef=(200.0, 2.0),
+            xy_dist_scale=0.0,
+            xy_progress_scale=5_000.0,
+            z_dist_scale=0.0,
+            z_progress_scale=0.0,
+            staged_z_progress_enabled=True,
+            entry_progress_scale=5_000.0,
+            insertion_depth_scale=1_000.0,
+            insertion_progress_scale=5_000.0,
+            z_gate_sharpness=250.0,
+            z_gate_periodic_sharpness=1.0,
+            z_gate_fine_weight=0.0,
+            engage_half_scale=5.0,
+            engage_scale=10.0,
+            success_scale=25.0,
+            hidden_dims=(256, 128, 64),
+            rnn_hidden_dim=512,
+            rnn_num_layers=1,
+        ),
+    }
+)
+
+
+def training_recipe(config: Mapping[str, Any]) -> PpoRecipe:
+    name = str(config.get("training", {}).get("recipe", "factory_v1"))
+    try:
+        return PPO_RECIPES[name]
+    except KeyError as error:
+        expected = ", ".join(PPO_RECIPES)
+        raise ValueError(
+            f"Unknown MJLab training recipe {name!r}; expected: {expected}"
+        ) from error
+
+
 def derive_training_plan(
     config: Mapping[str, Any],
     *,
@@ -322,7 +1015,7 @@ def derive_training_plan(
     )
 
 
-CRITIC_STATE_ORDER = INSERTION_CONTRACT_V1.critic_state_order
+CRITIC_STATE_ORDER = INSERTION_CONTRACT_V2.critic_state_order
 
 POLICY_CONTRACT: dict[str, Any] = {
     "activation": "elu",
@@ -362,15 +1055,17 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
         "tare_enabled": True,
         "ema_alpha": 0.25,
     },
-    "tacinsert_observation": {"relative_quaternion_enabled": False},
+    "phase_observation": {"phase_source": "peg"},
     "reward": {
         "tacinsert": {
             "enabled": True,
             "xy_dist_coef": [50.0, 2.0],
             "xy_dist_scale": 2.0,
+            "xy_progress_scale": 0.0,
             "z_dist_coef": [20.0, 4.0],
             "z_dist_scale": 2.5,
             "z_gate_sharpness": 100.0,
+            "z_progress_scale": 0.0,
             "action_penalty_scale": 0.3,
             "action_gradient_penalty_scale": 0.6,
             "engage_half_fraction": 0.55,
@@ -384,6 +1079,23 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
                 "enabled": True,
                 "threshold_n": 30.0,
                 "excess_squared_scale": 0.01,
+            },
+            "orientation": {
+                "enabled": False,
+                "mode": "none",
+                "scale": 0.0,
+                "dist_coef": [50.0, 2.0],
+                "xy_gate_sharpness": 100.0,
+                "axial_gate_start_m": 0.002,
+                "axial_gate_full_depth_m": 0.004,
+            },
+            "phase_gating": {
+                "mode": "periodic_smooth",
+                "z_gate_enabled": True,
+                "z_gate_periodic_sharpness": 1.0,
+                "z_gate_threshold_deg": 5.0,
+                "milestone_gate_enabled": True,
+                "milestone_threshold_deg": 3.0,
             },
         }
     },
@@ -399,7 +1111,8 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
         "enabled": True,
         **{
             name: {
-                "enabled": name in {"socket_position", "wrist_wrench"},
+                "enabled": name
+                in {"socket_position", "relative_yaw", "wrist_wrench"},
                 "episode_bias_std": [0.0] * size,
                 "step_noise_std": [0.0] * size,
             }
@@ -407,6 +1120,7 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
                 "socket_position": 3,
                 "fingertip_position": 3,
                 "fingertip_orientation": 3,
+                "relative_yaw": 1,
                 "linear_velocity": 3,
                 "angular_velocity": 3,
                 "previous_action": 6,
@@ -440,6 +1154,50 @@ def resolved_config(
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
     environment = copy.deepcopy(dict(config["environment"]))
+    recipe = training_recipe(config)
+    reward = environment["reward"]["tacinsert"]
+    reward["action_penalty_scale"] = recipe.action_penalty_scale
+    reward["action_gradient_penalty_scale"] = recipe.action_gradient_penalty_scale
+    reward["xy_dist_coef"] = list(recipe.xy_dist_coef)
+    reward["xy_dist_scale"] = recipe.xy_dist_scale
+    if recipe.xy_fine_dist_coef is not None and recipe.xy_fine_dist_scale > 0.0:
+        reward["xy_fine_dist_coef"] = list(recipe.xy_fine_dist_coef)
+        reward["xy_fine_dist_scale"] = recipe.xy_fine_dist_scale
+        if recipe.xy_fine_activation_depths is not None:
+            reward["xy_fine_activation_depths"] = (
+                recipe.xy_fine_activation_depths
+            )
+            reward["xy_fine_activation_width_depths"] = (
+                recipe.xy_fine_activation_width_depths
+            )
+    reward["xy_progress_scale"] = recipe.xy_progress_scale
+    reward["z_dist_coef"] = list(recipe.z_dist_coef)
+    reward["z_dist_scale"] = recipe.z_dist_scale
+    if recipe.z_linear_dist_scale > 0.0:
+        reward["z_linear_dist_scale"] = recipe.z_linear_dist_scale
+        reward["z_linear_dist_max_depths"] = recipe.z_linear_dist_max_depths
+    reward["z_progress_scale"] = recipe.z_progress_scale
+    if recipe.staged_z_progress_enabled:
+        reward["staged_z_progress_enabled"] = True
+        reward["entry_progress_scale"] = recipe.entry_progress_scale
+        reward["insertion_depth_scale"] = recipe.insertion_depth_scale
+        reward["insertion_progress_scale"] = recipe.insertion_progress_scale
+    reward["z_gate_sharpness"] = recipe.z_gate_sharpness
+    reward["engage_half_scale"] = recipe.engage_half_scale
+    reward["engage_scale"] = recipe.engage_scale
+    reward["success_scale"] = recipe.success_scale
+    reward["phase_gating"]["z_gate_periodic_sharpness"] = (
+        recipe.z_gate_periodic_sharpness
+    )
+    if recipe.z_gate_fine_weight != 0.2:
+        reward["phase_gating"]["z_gate_fine_weight"] = recipe.z_gate_fine_weight
+    if recipe.z_gate_fine_activation_depths is not None:
+        reward["phase_gating"]["z_gate_fine_activation_depths"] = (
+            recipe.z_gate_fine_activation_depths
+        )
+        reward["phase_gating"]["z_gate_fine_activation_width_depths"] = (
+            recipe.z_gate_fine_activation_width_depths
+        )
     return {
         "contract_version": TASK_CONTRACT_VERSION,
         "environment": environment,
@@ -453,7 +1211,10 @@ def _fingerprint_contract(
     plan = derive_training_plan(config, world_size=world_size)
     return {
         "task": task_config(config),
-        "agent": task_calibrated_agent_contract(plan),
+        "agent": task_calibrated_agent_contract(
+            plan,
+            recipe=training_recipe(config),
+        ),
         # Keep topology in the fingerprint because it changes the recurrent
         # minibatch layout even though total environments are user-configurable.
         "num_envs_per_gpu": plan.num_envs_per_gpu,
@@ -470,8 +1231,35 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
     return _contract_fingerprint(_fingerprint_contract(config, world_size=world_size))
 
 
+def warm_start_fingerprint(
+    config: Mapping[str, Any], *, world_size: int
+) -> str:
+    """Fingerprint state that must match when transferring a trained policy."""
+    plan = derive_training_plan(config, world_size=world_size)
+    task = task_config(config)
+    task["environment"].pop("reward")
+    agent = task_calibrated_agent_contract(
+        plan,
+        recipe=training_recipe(config),
+    )
+    compatible_agent = {
+        key: agent[key]
+        for key in ("actor", "critic", "normalization")
+    }
+    return _contract_fingerprint(
+        {
+            "task": task,
+            "agent": compatible_agent,
+            "num_envs_per_gpu": plan.num_envs_per_gpu,
+            "world_size": int(world_size),
+        }
+    )
+
+
 def task_calibrated_agent_contract(
     plan: TrainingPlan | None = None,
+    *,
+    recipe: PpoRecipe | None = None,
 ) -> dict[str, Any]:
     if plan is None:
         plan = derive_training_plan(
@@ -481,28 +1269,30 @@ def task_calibrated_agent_contract(
             },
             world_size=DEFAULT_WORLD_SIZE,
         )
+    if recipe is None:
+        recipe = PPO_RECIPES["factory_v1"]
     return {
-        "recipe_version": TRAINING_RECIPE_VERSION,
+        "recipe_version": recipe.name,
         "num_steps_per_env": plan.num_steps_per_env,
         "max_iterations": plan.max_iterations,
         "actor": {
-            "hidden_dims": [512, 128, 64],
+            "hidden_dims": list(recipe.hidden_dims),
             "activation": "elu",
             "obs_normalization": False,
             "rnn_type": "lstm",
-            "rnn_hidden_dim": 1_024,
-            "rnn_num_layers": 2,
+            "rnn_hidden_dim": recipe.rnn_hidden_dim,
+            "rnn_num_layers": recipe.rnn_num_layers,
             "layer_norm_enabled": True,
             "output_init_gain": 0.01,
             "distribution": {"init_std": 1.0, "std_type": "log"},
         },
         "critic": {
-            "hidden_dims": [512, 128, 64],
+            "hidden_dims": list(recipe.hidden_dims),
             "activation": "elu",
             "obs_normalization": False,
             "rnn_type": "lstm",
-            "rnn_hidden_dim": 1_024,
-            "rnn_num_layers": 2,
+            "rnn_hidden_dim": recipe.rnn_hidden_dim,
+            "rnn_num_layers": recipe.rnn_num_layers,
             "layer_norm_enabled": True,
         },
         "algorithm": {
@@ -510,14 +1300,14 @@ def task_calibrated_agent_contract(
             "class_name": "envs.rl.mjlab.algorithm:ForceBenchPPO",
             "num_learning_epochs": plan.num_learning_epochs,
             "num_mini_batches": plan.num_mini_batches,
-            "learning_rate": LEARNING_RATE,
+            "learning_rate": recipe.learning_rate,
             "schedule": "adaptive",
             "gamma": 0.995,
             "lam": 0.95,
-            "entropy_coef": ENTROPY_COEF,
-            "desired_kl": DESIRED_KL,
+            "entropy_coef": recipe.entropy_coef,
+            "desired_kl": recipe.desired_kl,
             "max_grad_norm": 1.0,
-            "value_loss_coef": VALUE_LOSS_COEF,
+            "value_loss_coef": recipe.value_loss_coef,
             "use_clipped_value_loss": True,
             "clip_param": 0.2,
             "normalize_advantage_per_mini_batch": False,
@@ -538,11 +1328,13 @@ def wandb_product_config(
     plan: TrainingPlan,
 ) -> dict[str, Any]:
     """Build the CPU-shaped, user-facing W&B configuration for a GPU run."""
-    agent = task_calibrated_agent_contract(plan)
+    recipe = training_recipe(config)
+    agent = task_calibrated_agent_contract(plan, recipe=recipe)
     algorithm = agent["algorithm"]
     policy = copy.deepcopy(POLICY_CONTRACT)
     policy.update({"log_std_init": 0.0, "use_sde": False})
     resume_checkpoint = config["run"].get("resume_checkpoint")
+    warm_start_checkpoint = config["run"].get("warm_start_checkpoint")
     return {
         "backend": "mjlab_gpu",
         "logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
@@ -551,9 +1343,10 @@ def wandb_product_config(
             "dir": "",
             "resume": resume_checkpoint is not None,
             "resume_checkpoint": resume_checkpoint,
+            "warm_start_checkpoint": warm_start_checkpoint,
         },
         "training": {
-            "recipe_version": TRAINING_RECIPE_VERSION,
+            "recipe_version": recipe.name,
             "total_timesteps": plan.target_timesteps,
             "max_total_timesteps": plan.target_timesteps,
             "scheduled_timesteps": plan.scheduled_timesteps,
@@ -638,13 +1431,13 @@ def load_run_config(run_dir: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"MJLab run is missing {path}")
     with path.open("r", encoding="utf-8") as stream:
         value = yaml.safe_load(stream) or {}
-    config = resolved_config(value, mode="train")
     validate_run_manifest(
         run_dir,
-        config,
+        value,
         backend=BackendId.MJLAB,
         strict_config=True,
     )
+    config = resolved_config(value, mode="train")
     return config
 
 
@@ -673,7 +1466,7 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     asset_id = parsed.asset_id
     if asset_id is not None and not asset_id.strip():
         raise ValueError("environment.asset_id must be null or a non-empty string")
-    resolve_task(task_id, asset_id, BackendId.MJLAB)
+    resolved_task = resolve_task(task_id, asset_id, BackendId.MJLAB)
     reset = parsed.reset_randomization
     table_height = reset.table_height_m.root
     socket_yaw = reset.socket_yaw_rad.root
@@ -686,12 +1479,24 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     )
 
     socket_noise = parsed.observation_noise.socket_position_m
+    relative_yaw_noise = parsed.observation_noise.relative_yaw_rad
     episode_std = socket_noise.episode_bias_std
     step_std = socket_noise.step_noise_std
 
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
     expanded["task_id"] = task_id
     expanded["asset_id"] = asset_id
+    if (
+        resolved_task.asset is not None
+        and "held_mass_kg" in resolved_task.asset.rl_calibration
+    ):
+        expanded["held_peg_mass"] = resolved_task.asset.rl_calibration[
+            "held_mass_kg"
+        ]
+    expanded["phase_observation"] = {
+        "phase_source": parsed.phase_observation.phase_source
+    }
+    expanded["reward"] = parsed.reward.model_dump(mode="python")
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,
@@ -729,6 +1534,11 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
         "episode_bias_std": episode_std,
         "step_noise_std": step_std,
     }
+    expanded["observation_noise"]["relative_yaw"] = {
+        "enabled": True,
+        "episode_bias_std": [relative_yaw_noise.episode_bias_std],
+        "step_noise_std": [relative_yaw_noise.step_noise_std],
+    }
     return expanded
 
 
@@ -748,13 +1558,20 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             )
     noise = value["observation_noise"]
     socket_noise = noise["socket_position"]
-    if not bool(noise["enabled"]) or not bool(socket_noise["enabled"]):
+    relative_yaw_noise = noise["relative_yaw"]
+    if (
+        not bool(noise["enabled"])
+        or not bool(socket_noise["enabled"])
+        or not bool(relative_yaw_noise["enabled"])
+    ):
         raise ValueError(
             "Stored socket position observation noise is outside the current contract"
         )
     return {
         "task_id": value["task_id"],
         "asset_id": value.get("asset_id"),
+        "phase_observation": value["phase_observation"],
+        "reward": value["reward"],
         "reset_randomization": {
             "table_height_m": [
                 reset["table_height"]["low"],
@@ -785,7 +1602,11 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             "socket_position_m": {
                 "episode_bias_std": socket_noise["episode_bias_std"],
                 "step_noise_std": socket_noise["step_noise_std"],
-            }
+            },
+            "relative_yaw_rad": {
+                "episode_bias_std": relative_yaw_noise["episode_bias_std"][0],
+                "step_noise_std": relative_yaw_noise["step_noise_std"][0],
+            },
         },
     }
 
@@ -796,15 +1617,27 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
         "task_id",
         "reset_randomization",
         "observation_noise",
+        "phase_observation",
     }
     keys = {str(key) for key in mapping}
-    if keys in (minimal_keys, minimal_keys | {"asset_id"}):
+    allowed_minimal_keys = (
+        minimal_keys,
+        minimal_keys | {"asset_id"},
+        minimal_keys | {"reward"},
+        minimal_keys | {"asset_id", "reward"},
+    )
+    if keys in allowed_minimal_keys:
         minimal = copy.deepcopy(dict(mapping))
         minimal.setdefault("asset_id", None)
         return _expand_environment(minimal)
     minimal = _compact_environment_from_resolved(mapping)
     expected = _expand_environment(minimal)
     resolved = copy.deepcopy(dict(mapping))
+    # `xy_progress_scale` is an additive reward term whose disabled value is
+    # exactly zero. Runs written before the field existed remain semantically
+    # identical and must stay evaluable without weakening any other contract
+    # comparison.
+    resolved["reward"]["tacinsert"].setdefault("xy_progress_scale", 0.0)
     if resolved != expected:
         raise ValueError(
             "Stored MJLab environment does not exactly match the current "

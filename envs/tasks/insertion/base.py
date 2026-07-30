@@ -31,7 +31,7 @@ from .cpu_contract import (
     _RL_CRITIC_STATE_DIMS,
     _RL_DEFAULT_OBSERVATION_NOISE,
     _RL_DEFAULT_RESET_RANDOMIZATION,
-    _RL_DEFAULT_TACINSERT_OBSERVATION,
+    _RL_DEFAULT_PHASE_OBSERVATION,
     _RL_DEFAULT_TACINSERT_REWARD,
     _RL_DEFAULT_WRIST_WRENCH,
     _RL_EFFECTIVE_ACTION_INDICES,
@@ -80,7 +80,7 @@ from .cpu_contract import (
     _RL_TAIL_SAFE_ROT_ACTION_THRESHOLD,
     _RL_WRIST_WRENCH_DIM,
 )
-from .metrics import InsertionMetrics
+from .metrics import GearMetrics, InsertionMetrics
 
 
 class _SingleArmInsertionCore(_PandaAssemblyBase):
@@ -92,7 +92,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def __init__(self, *args, **kwargs):
         randomization_config = kwargs.pop("randomization_config", None)
         observation_noise_config = kwargs.pop("observation_noise_config", None)
-        tacinsert_observation_config = kwargs.pop("tacinsert_observation_config", None)
+        phase_observation_config = kwargs.pop("phase_observation_config", None)
         wrist_wrench_config = kwargs.pop("wrist_wrench_config", None)
         reward_config = kwargs.pop("reward_config", None)
         asymmetric_enabled = bool(kwargs.pop("asymmetric_enabled", False))
@@ -127,11 +127,19 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._wrist_wrench_config = deepcopy(
             _RL_DEFAULT_WRIST_WRENCH if wrist_wrench_config is None else wrist_wrench_config
         )
-        self._tacinsert_observation_config = deepcopy(
-            _RL_DEFAULT_TACINSERT_OBSERVATION
-            if tacinsert_observation_config is None
-            else tacinsert_observation_config
+        self._phase_observation_config = deepcopy(
+            _RL_DEFAULT_PHASE_OBSERVATION
+            if phase_observation_config is None
+            else phase_observation_config
         )
+        phase_source = str(
+            self._phase_observation_config.get("phase_source", "peg")
+        )
+        if phase_source not in {"peg", "fingertip"}:
+            raise ValueError(
+                "phase_observation.phase_source must be 'peg' or 'fingertip'"
+            )
+        self._phase_observation_source = phase_source
         reward_config = {} if reward_config is None else dict(reward_config)
         self._reward_config = {
             "tacinsert": deepcopy(reward_config.get("tacinsert", _RL_DEFAULT_TACINSERT_REWARD))
@@ -344,6 +352,8 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._wrist_wrench_tare = np.zeros((_RL_WRIST_WRENCH_DIM,), dtype=np.float64)
         self._processed_wrist_wrench = np.zeros((_RL_WRIST_WRENCH_DIM,), dtype=np.float64)
         self._last_reward_components: dict[str, float] = {}
+        self._previous_root_xy = 0.0
+        self._previous_root_z = 0.0
         self._observation_episode_bias = {
             name: np.zeros((size,), dtype=np.float64) for name, size in _RL_OBSERVATION_NOISE_DIMS.items()
         }
@@ -494,18 +504,12 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         fields = [
             ("fingertip_position", 3),
             ("fingertip_orientation", 4),
+            ("relative_yaw_phase", 2),
         ]
-        if bool(self._tacinsert_observation_config.get("relative_quaternion_enabled", False)):
-            fields.append(("relative_orientation", 4))
         fields.extend((("linear_velocity", 3), ("angular_velocity", 3)))
         if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
             fields.append(("wrist_wrench", _RL_WRIST_WRENCH_DIM))
-        extra_fields = self._policy_extra_observation_dims()
-        if not self._policy_extra_observations_after_previous_action():
-            fields.extend(extra_fields)
         fields.append(("previous_action", _RL_ACTION_DIM))
-        if self._policy_extra_observations_after_previous_action():
-            fields.extend(extra_fields)
 
         slices = {}
         start = 0
@@ -513,18 +517,6 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             slices[name] = slice(start, start + size)
             start += size
         return slices
-
-    def _policy_extra_observation_dims(self) -> tuple[tuple[str, int], ...]:
-        """Declare task-specific policy fields inserted before the previous action."""
-        return ()
-
-    def _policy_extra_observation_values(self) -> tuple[np.ndarray, ...]:
-        """Return task-specific values in the order declared above."""
-        return ()
-
-    def _policy_extra_observations_after_previous_action(self) -> bool:
-        """Keep source-task observation layouts compatible when required."""
-        return False
 
     @property
     def policy_observation_slices(self) -> dict[str, slice]:
@@ -835,9 +827,87 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         """Return diagnostics owned by a concrete insertion task."""
         return {}
 
-    def _reward_component_aliases(self) -> tuple[tuple[str, str], ...]:
-        """Map diagnostic aliases to already-summed reward components."""
-        return ()
+    def _benchmark_metric_fields(
+        self,
+        metrics: InsertionMetrics,
+        *,
+        task_geometry_success: bool,
+        phase_success: bool,
+    ) -> Dict[str, Any]:
+        """Return canonical post-action metrics consumed by the IL evaluator."""
+
+        config = self._reward_config["tacinsert"]
+        xy_threshold = (
+            float(config["milestone_xy_threshold_m"])
+            if bool(config.get("enabled", False))
+            else float(_RL_SUCCESS_XY_THRESHOLD)
+        )
+        success_fraction = (
+            float(config["success_fraction"])
+            if bool(config.get("enabled", False))
+            else float(_RL_SUCCESS_HEIGHT_FRACTION)
+        )
+        insertion_depth = max(float(self._rl_socket_height), 1.0e-12)
+        yaw_error_deg = (
+            None
+            if self._asset is None or self._asset.yaw_symmetry_order == 0
+            else float(np.rad2deg(abs(metrics.signed_yaw_error_rad)))
+        )
+        return {
+            "wrist_force_n": float(
+                np.linalg.norm(self._processed_wrist_wrench[:3])
+            ),
+            "wrist_torque_nm": float(
+                np.linalg.norm(self._processed_wrist_wrench[3:])
+            ),
+            "alignment_error_m": float(metrics.root_xy),
+            "remaining_depth_m": float(metrics.root_z),
+            "insertion_progress_fraction": float(
+                np.clip(1.0 - metrics.root_z / insertion_depth, 0.0, 1.0)
+            ),
+            "yaw_error_deg": yaw_error_deg,
+            "conditions": {
+                "xy_aligned": bool(metrics.root_xy < xy_threshold),
+                "depth_reached": bool(
+                    metrics.root_z < insertion_depth * success_fraction
+                ),
+                "phase_aligned": bool(phase_success),
+                "task_geometry_valid": bool(task_geometry_success),
+            },
+        }
+
+    def benchmark_metrics(self) -> Dict[str, Any]:
+        """Return current post-action metrics without changing the RL info contract."""
+
+        metrics = self.compute_task_metrics()
+        config = self._reward_config["tacinsert"]
+        if bool(config.get("enabled", False)):
+            root_success = self._success_mask_for_threshold(
+                float(config["success_fraction"]),
+                float(config["milestone_xy_threshold_m"]),
+            )
+        else:
+            root_success = self._success_mask_for_threshold(
+                _RL_SUCCESS_HEIGHT_FRACTION
+            )
+        connector_diagnostics_applicable = bool(
+            self._asset and self._asset.connector_diagnostics_applicable
+        )
+        task_geometry_success = bool(root_success)
+        if connector_diagnostics_applicable:
+            task_geometry_success = bool(
+                root_success
+                and self._max_penetration_between_bodies(
+                    {int(self._peg_body_id)},
+                    {int(self._socket_body_id)},
+                )
+                <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
+            )
+        return self._benchmark_metric_fields(
+            metrics,
+            task_geometry_success=task_geometry_success,
+            phase_success=self._phase_success(),
+        )
 
     @final
     def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -910,6 +980,9 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._reset_wrist_wrench()
         self._last_reward_components = {}
         self._after_task_reset()
+        reset_metrics = self.compute_task_metrics()
+        self._previous_root_xy = float(reset_metrics.root_xy)
+        self._previous_root_z = float(reset_metrics.root_z)
         observation = self._compute_observation()
         if not self._use_detailed_reset_info():
             return observation, {"succeed": False}
@@ -922,20 +995,12 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         fields = [
             fingertip_pos - self._fixed_pos_obs_frame,
             fingertip_quat,
+            self._symmetry_phase_features(source=self._phase_observation_source),
         ]
-        if bool(self._tacinsert_observation_config.get("relative_quaternion_enabled", False)):
-            fingertip_rot = self._quat_to_rot(fingertip_quat)
-            fixed_rot = self._body_rot(self._socket_body_id)
-            fields.append(self._rot_to_quat(fingertip_rot.inv() * fixed_rot))
         fields.extend((self._ee_linvel, self._ee_angvel))
         if bool(self._wrist_wrench_config.get("actor_observation_enabled", False)):
             fields.append(self._processed_wrist_wrench)
-        extra_values = self._policy_extra_observation_values()
-        if not self._policy_extra_observations_after_previous_action():
-            fields.extend(extra_values)
         fields.append(self._prev_actions)
-        if self._policy_extra_observations_after_previous_action():
-            fields.extend(extra_values)
         obs = np.concatenate(fields, axis=0)
         return obs.astype(np.float32, copy=False)
 
@@ -953,12 +1018,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             clean[orientation_slice] = (
                 R.from_rotvec(orientation_noise) * self._quat_to_rot(clean[orientation_slice])
             ).as_quat(scalar_first=True)
-        if "relative_orientation" in slices:
-            noisy_fingertip_rot = self._quat_to_rot(clean[slices["fingertip_orientation"]])
-            fixed_rot = self._body_rot(self._socket_body_id)
-            clean[slices["relative_orientation"]] = self._rot_to_quat(
-                noisy_fingertip_rot.inv() * fixed_rot
-            )
+        relative_yaw_noise = float(self._observation_noise_value("relative_yaw")[0])
+        clean[slices["relative_yaw_phase"]] = self._symmetry_phase_features(
+            source=self._phase_observation_source,
+            yaw_noise_rad=relative_yaw_noise,
+        )
         clean[slices["linear_velocity"]] += self._observation_noise_value("linear_velocity")
         clean[slices["angular_velocity"]] += self._observation_noise_value("angular_velocity")
         if "wrist_wrench" in slices:
@@ -1120,18 +1184,15 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _compute_success_metrics(self) -> bool:
         config = self._reward_config["tacinsert"]
         if bool(config.get("enabled", False)):
-            position_success = self._success_mask_for_threshold(
+            geometry_success = self._success_mask_for_threshold(
                 float(config["success_fraction"]),
                 float(config["milestone_xy_threshold_m"]),
             )
-            yaw_config = config.get("yaw_alignment", {})
-            orientation_success = self._yaw_threshold_mask(
-                threshold_deg=float(yaw_config.get("milestone_threshold_deg", 3.0)),
-                enabled=bool(yaw_config.get("enabled", False))
-                and bool(yaw_config.get("milestone_gate_enabled", False)),
+        else:
+            geometry_success = self._success_mask_for_threshold(
+                _RL_SUCCESS_HEIGHT_FRACTION
             )
-            return bool(position_success and orientation_success)
-        return self._success_mask_for_threshold(_RL_SUCCESS_HEIGHT_FRACTION)
+        return bool(geometry_success and self._phase_success())
 
     @final
     def _invalid_physics_reason(
@@ -1188,74 +1249,55 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _yaw_symmetry_order(self) -> int:
         return self._asset.yaw_symmetry_order if self._asset else 0
 
-    def _symmetry_aware_signed_yaw_error_rad(self) -> float:
+    def _relative_signed_yaw_rad(self, *, source: str = "peg") -> float:
+        if source == "peg":
+            source_rot = self._body_rot(self._peg_body_id)
+        elif source == "fingertip":
+            source_rot = R.from_matrix(
+                self._data.site_xmat[self.pinch_site_id].reshape((3, 3))
+            )
+        else:
+            raise ValueError(f"Unknown relative yaw source: {source!r}")
+        relative = self._body_rot(self._socket_body_id).inv() * source_rot
+        matrix = relative.as_matrix()
+        return float(np.arctan2(matrix[1, 0], matrix[0, 0]))
+
+    def _symmetry_aware_signed_yaw_error_rad(
+        self, *, source: str = "peg"
+    ) -> float:
         symmetry_order = self._yaw_symmetry_order()
         if symmetry_order == 0:
             return 0.0
-        relative = self._body_rot(self._socket_body_id).inv() * self._body_rot(self._peg_body_id)
-        matrix = relative.as_matrix()
-        yaw = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
+        yaw = self._relative_signed_yaw_rad(source=source)
         period = 2.0 * np.pi / symmetry_order
         return float((yaw + 0.5 * period) % period - 0.5 * period)
 
     def _symmetry_aware_yaw_error_rad(self) -> float:
         return abs(self._symmetry_aware_signed_yaw_error_rad())
 
-    def _symmetry_phase_features(self) -> np.ndarray:
-        phase = self._yaw_symmetry_order() * self._symmetry_aware_signed_yaw_error_rad()
+    def _symmetry_phase_features(
+        self,
+        *,
+        source: str = "peg",
+        yaw_noise_rad: float = 0.0,
+    ) -> np.ndarray:
+        order = self._yaw_symmetry_order()
+        phase = order * (
+            self._symmetry_aware_signed_yaw_error_rad(source=source)
+            + float(yaw_noise_rad)
+        )
         return np.asarray([np.sin(phase), np.cos(phase)], dtype=np.float64)
 
-    def _yaw_alignment_axial_error(self) -> float:
-        if self.socket_entry_site_id is None:
-            return self._tip_to_socket_metrics()[1]
-        return float(
-            self._data.site_xpos[self.peg_tip_site_id, 2]
-            - self._data.site_xpos[self.socket_entry_site_id, 2]
-        )
-
-    def _yaw_alignment_reward(self, tip_xy_dist: float) -> float:
-        config = self._reward_config["tacinsert"].get("yaw_alignment", {})
-        if not bool(config.get("enabled", False)) or self._yaw_symmetry_order() == 0:
-            return 0.0
-        yaw_error = self._symmetry_aware_yaw_error_rad()
-        mode = str(config.get("mode", "gaussian_local"))
-        if mode == "tacinsert_squashing":
-            return float(config["scale"]) * self._tacinsert_squashing_fn(
-                yaw_error, *config["coef"]
-            )
-        if mode == "periodic_cosine_axial_gate":
-            phase_alignment = 0.5 * (
-                1.0
-                + np.cos(
-                    self._yaw_symmetry_order()
-                    * self._symmetry_aware_signed_yaw_error_rad()
-                )
-            )
-            xy_gate = np.exp(
-                -float(self._reward_config["tacinsert"]["z_gate_sharpness"])
-                * float(tip_xy_dist)
-            )
-            gate_start = float(config.get("axial_gate_start_m", 0.002))
-            gate_depth = float(config.get("axial_gate_full_depth_m", 0.004))
-            axial_gate = np.clip(
-                (gate_start - self._yaw_alignment_axial_error())
-                / max(gate_start + gate_depth, 1.0e-8),
-                0.0,
-                1.0,
-            )
-            return float(config["scale"]) * float(
-                xy_gate * axial_gate * phase_alignment
-            )
-        yaw_sigma = np.deg2rad(float(config["sigma_deg"]))
-        xy_sigma = float(config["xy_gate_sigma_m"])
-        yaw_gate = np.exp(-0.5 * (yaw_error / yaw_sigma) ** 2)
-        xy_gate = np.exp(-0.5 * (float(tip_xy_dist) / xy_sigma) ** 2)
-        return float(config["scale"]) * float(yaw_gate * xy_gate)
-
-    def _yaw_threshold_mask(self, *, threshold_deg: float, enabled: bool) -> bool:
-        if not enabled or self._yaw_symmetry_order() == 0:
+    def _phase_success(self) -> bool:
+        if self._yaw_symmetry_order() == 0:
             return True
-        return self._symmetry_aware_yaw_error_rad() < np.deg2rad(float(threshold_deg))
+        tolerance = self._asset.phase_tolerance_deg if self._asset else None
+        if tolerance is None:
+            return True
+        return bool(
+            self._symmetry_aware_yaw_error_rad()
+            <= np.deg2rad(float(tolerance))
+        )
 
     @final
     def _compute_reward(self) -> float:
@@ -1267,22 +1309,151 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
 
         metrics = self.compute_task_metrics()
         xy_dist, z_disp = metrics.root_xy, metrics.root_z
+        xy_progress = self._previous_root_xy - xy_dist
+        z_progress = self._previous_root_z - z_disp
+        self._previous_root_xy = xy_dist
+        self._previous_root_z = z_disp
         xy_reward = float(config["xy_dist_scale"]) * self._tacinsert_squashing_fn(
             xy_dist, *config["xy_dist_coef"]
         )
+        xy_reward += float(config.get("xy_progress_scale", 0.0)) * xy_progress
+        xy_gate = float(np.exp(-float(config["z_gate_sharpness"]) * xy_dist))
         z_reward = (
             float(config["z_dist_scale"])
             * self._tacinsert_squashing_fn(abs(z_disp), *config["z_dist_coef"])
-            * float(np.exp(-float(config["z_gate_sharpness"]) * xy_dist))
+            * xy_gate
         )
-        yaw_config = config.get("yaw_alignment", {})
-        z_reward *= float(
-            self._yaw_threshold_mask(
-                threshold_deg=float(yaw_config.get("z_gate_threshold_deg", 5.0)),
-                enabled=bool(yaw_config.get("enabled", False))
-                and bool(yaw_config.get("z_gate_enabled", False)),
+        phase_config = config.get("phase_gating", {})
+        strict_phase_gate = float(self._phase_success())
+        symmetry_order = self._asset.yaw_symmetry_order if self._asset else 0
+        phase_error = abs(float(metrics.signed_yaw_error_rad))
+        if symmetry_order:
+            normalized_phase = (
+                float(symmetry_order) * metrics.signed_yaw_error_rad
+            )
+            coarse_phase_gate = float(
+                np.clip(0.5 * (np.cos(normalized_phase) + 1.0), 0.0, 1.0)
+            )
+            phase_tolerance_deg = (
+                self._asset.phase_tolerance_deg if self._asset else None
+            )
+            if phase_tolerance_deg is not None:
+                tolerance_rad = np.deg2rad(float(phase_tolerance_deg))
+                symmetry_error = abs(
+                    (normalized_phase + np.pi) % (2.0 * np.pi) - np.pi
+                ) / float(symmetry_order)
+                fine_phase_gate = (
+                    1.0
+                    / (1.0 + (symmetry_error / tolerance_rad) ** 2)
+                ) ** float(
+                    phase_config.get("z_gate_periodic_sharpness", 1.0)
+                )
+            else:
+                fine_phase_gate = coarse_phase_gate
+            periodic_phase_gate = (
+                0.8 * coarse_phase_gate + 0.2 * fine_phase_gate
+            )
+        else:
+            periodic_phase_gate = 1.0
+        phase_gate_mode = str(
+            phase_config.get("mode", "periodic_smooth")
+        )
+        if phase_gate_mode == "periodic_smooth":
+            z_phase_gate = periodic_phase_gate
+            milestone_phase_gate = strict_phase_gate
+        elif phase_gate_mode == "threshold":
+            z_phase_gate = float(
+                phase_error
+                <= np.deg2rad(
+                    float(phase_config.get("z_gate_threshold_deg", 5.0))
+                )
+            )
+            milestone_phase_gate = float(
+                phase_error
+                <= np.deg2rad(
+                    float(
+                        phase_config.get("milestone_threshold_deg", 3.0)
+                    )
+                )
+            )
+        else:
+            raise ValueError(
+                f"Unknown phase_gating.mode={phase_gate_mode!r}"
+            )
+        if bool(phase_config.get("z_gate_enabled", True)):
+            z_reward *= z_phase_gate
+        z_reward += (
+            float(config.get("z_progress_scale", 0.0))
+            * z_progress
+            * xy_gate
+            * (
+                z_phase_gate
+                if bool(phase_config.get("z_gate_enabled", True))
+                else 1.0
             )
         )
+        orientation_config = config.get("orientation", {})
+        orientation_reward = 0.0
+        if bool(orientation_config.get("enabled", False)):
+            orientation_mode = str(orientation_config.get("mode", "none"))
+            if orientation_mode == "gear_local_phase":
+                if not isinstance(metrics, GearMetrics):
+                    raise ValueError(
+                        "gear_local_phase orientation reward requires GearMetrics"
+                    )
+                axial_gate = float(
+                    np.clip(
+                        (
+                            float(
+                                orientation_config["axial_gate_start_m"]
+                            )
+                            - metrics.front_to_entry_z
+                        )
+                        / (
+                            float(
+                                orientation_config["axial_gate_start_m"]
+                            )
+                            + float(
+                                orientation_config[
+                                    "axial_gate_full_depth_m"
+                                ]
+                            )
+                        ),
+                        0.0,
+                        1.0,
+                    )
+                )
+                local_xy_gate = float(
+                    np.exp(
+                        -float(orientation_config["xy_gate_sharpness"])
+                        * metrics.front_to_entry_xy
+                    )
+                )
+                phase_alignment = 0.5 * (
+                    1.0
+                    + np.cos(
+                        float(symmetry_order)
+                        * metrics.signed_yaw_error_rad
+                    )
+                )
+                orientation_reward = (
+                    float(orientation_config["scale"])
+                    * local_xy_gate
+                    * axial_gate
+                    * float(phase_alignment)
+                )
+            elif orientation_mode == "squashed_phase_error":
+                orientation_reward = float(
+                    float(orientation_config["scale"])
+                    * self._tacinsert_squashing_fn(
+                        phase_error,
+                        *orientation_config["dist_coef"],
+                    )
+                )
+            else:
+                raise ValueError(
+                    f"Unknown orientation reward mode={orientation_mode!r}"
+                )
         action_reward = -float(config["action_penalty_scale"]) * float(
             np.linalg.norm(self._actions)
         )
@@ -1290,41 +1461,32 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             np.linalg.norm(self._actions - self._prev_actions)
         )
         xy_threshold = float(config["milestone_xy_threshold_m"])
-        milestone_yaw_mask = float(
-            self._yaw_threshold_mask(
-                threshold_deg=float(yaw_config.get("milestone_threshold_deg", 3.0)),
-                enabled=bool(yaw_config.get("enabled", False))
-                and bool(yaw_config.get("milestone_gate_enabled", False)),
-            )
-        )
+        if not bool(phase_config.get("milestone_gate_enabled", True)):
+            milestone_phase_gate = 1.0
         engage_half_reward = float(config["engage_half_scale"]) * float(
             self._success_mask_for_threshold(float(config["engage_half_fraction"]), xy_threshold)
-        ) * milestone_yaw_mask
+        ) * milestone_phase_gate
         engage_reward = float(config["engage_scale"]) * float(
             self._success_mask_for_threshold(float(config["engage_fraction"]), xy_threshold)
-        ) * milestone_yaw_mask
+        ) * milestone_phase_gate
         success_reward = float(config["success_scale"]) * float(
             self._success_mask_for_threshold(float(config["success_fraction"]), xy_threshold)
-        ) * milestone_yaw_mask
+        ) * milestone_phase_gate
         force_limit_reward = self._force_limit_reward(
             float(np.linalg.norm(self._processed_wrist_wrench[:3]))
         )
-        yaw_alignment_reward = self._yaw_alignment_reward(metrics.tip_xy)
         self._last_reward_components = {
             "reward_xy": xy_reward,
             "reward_z": z_reward,
+            "reward_orientation": orientation_reward,
             "reward_action": action_reward,
             "reward_action_gradient": action_gradient_reward,
             "reward_engage_half": engage_half_reward,
             "reward_engage": engage_reward,
             "reward_success": success_reward,
             "reward_force_limit": force_limit_reward,
-            "reward_yaw_alignment": yaw_alignment_reward,
         }
         reward = float(sum(self._last_reward_components.values()))
-        for alias, source in self._reward_component_aliases():
-            if source in self._last_reward_components:
-                self._last_reward_components[alias] = self._last_reward_components[source]
         return reward
 
     @final
@@ -1348,19 +1510,28 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         connector_diagnostics_applicable = bool(
             self._asset and self._asset.connector_diagnostics_applicable
         )
-        strict_connector_success = bool(
+        connector_penetration_success = bool(
             root_success
             and connector_diagnostics_applicable
-            and abs(np.rad2deg(signed_yaw_error_rad))
-            <= insert_assets.CONNECTOR_STRICT_YAW_TOLERANCE_DEG
             and peg_socket_penetration
             <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
         )
+        task_geometry_success = bool(
+            root_success
+            and (
+                not connector_diagnostics_applicable
+                or connector_penetration_success
+            )
+        )
+        phase_success = self._phase_success()
+        strict_success = bool(task_geometry_success and phase_success)
         info = {
-            "succeed": bool(success),
-            "is_success": bool(success),
-            "root_success": bool(root_success),
-            "strict_connector_success": strict_connector_success,
+            "succeed": strict_success,
+            "is_success": strict_success,
+            "position_success": bool(root_success),
+            "task_geometry_success": task_geometry_success,
+            "phase_success": phase_success,
+            "strict_success": strict_success,
             "connector_diagnostics_applicable": connector_diagnostics_applicable,
             "asset_id": self.asset_id or "",
             "task_id": self.TASK_ID,

@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-- /_shared/v1/sb3/eval@_global_
+- /_shared/v2/sb3/eval@_global_
 - environment@_global_
 - _self_
 eval:

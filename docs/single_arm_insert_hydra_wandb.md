@@ -11,22 +11,22 @@ task_config/<task_id>/<backend>/<profile>/
 
 四个任务 ID 是 `regular_insert`、`connector_insert`、`charger_insert` 和
 `gear_insert`。backend 目录为 `sb3` 或 `mjlab`。每个 runnable profile
-通过 Hydra defaults 组合 `task_config/_shared/v1/`，只保留该实验真正不同的字段。
+通过 Hydra defaults 组合 `task_config/_shared/v2/`，只保留该实验真正不同的字段。
 
 ## 共享配方层级
 
 配置组合顺序为：
 
 ```text
-_shared/v1/environment.yaml
-→ _shared/v1/tasks/<task_id>.yaml
-→ _shared/v1/<backend>/{environment,train,eval}.yaml
+_shared/v2/environment.yaml
+→ _shared/v2/tasks/<task_id>.yaml
+→ _shared/v2/<backend>/{environment,train,eval}.yaml
 → <task_id>/<backend>/<profile>/{environment,train,eval}.yaml
 ```
 
-`_shared/v1` 是不可变配方。需要改变公共合同的配置应新增版本目录，而不是修改
-已有运行所依赖的版本。22 个 profile 的三件套解析结果由
-`test/fixtures/rl_profile_baseline_v1.json` 冻结。
+`_shared/v2` 是不可变配方。需要改变公共合同的配置应新增版本目录，而不是修改
+已有运行所依赖的版本。20 个 profile 的三件套解析结果由
+`test/fixtures/rl_profile_baseline_v2.json` 冻结。
 
 ## 统一入口
 
@@ -44,7 +44,7 @@ python -m script.rl.eval \
 
 ```bash
 python -m script.rl.train \
-  --config task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml \
+  --config task_config/connector_insert/mjlab/type_c_phase_episode_noise_5deg_5m/train.yaml \
   --resolve
 
 python -m script.rl.train \
@@ -110,7 +110,7 @@ wandb sync /absolute/path/to/current/run/wandb/offline-run-*
 
 ## MJLab
 
-MJLab 使用相同任务目录与 `single_arm_insertion.v1` 公共合同，但保留独立 Torch
+MJLab 使用相同任务目录与 `single_arm_insertion.v2` 公共合同，但保留独立 Torch
 向量化环境和 PPO 实现。支持矩阵只有：
 
 - Regular：当前支持的常规资产；

@@ -51,15 +51,15 @@ def test_act_action_adapter_preserves_native_six_axis_action() -> None:
     )
 
 
-def test_rollout_contract_allows_task_fields_after_previous_action() -> None:
+def test_rollout_contract_accepts_unified_phase_before_previous_action() -> None:
     validate_rollout_contract(
         {
             "control_dt": 0.02,
             "render_fps": 50,
             "policy_observation_slices": {
                 "fingertip_position": [0, 3],
-                "previous_action": [19, 25],
-                "phase_symmetry": [25, 27],
+                "relative_yaw_phase": [7, 9],
+                "previous_action": [21, 27],
             },
             "actor_observation_dim": 27,
             "action_ema_factor": 0.07,

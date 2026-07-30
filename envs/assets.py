@@ -49,7 +49,6 @@ DEFAULT_PEG_GRASP_SITE = "industreal_round_peg_8mm_rl_grasp_site"
 DEFAULT_PEG_TIP_SITE = "industreal_round_peg_8mm_insert_tip_site"
 DEFAULT_SOCKET_SITE = "industreal_tray_insert_round_peg_8mm_socket_site"
 
-CONNECTOR_STRICT_YAW_TOLERANCE_DEG = 10.0
 CONNECTOR_STRICT_PENETRATION_TOLERANCE_M = 0.001
 
 _REQUIRED_NAMES = {
@@ -279,6 +278,28 @@ class InsertAsset:
         return order
 
     @property
+    def phase_tolerance_deg(self) -> float | None:
+        value = self.metadata.get("phase_tolerance_deg")
+        if self.yaw_symmetry_order == 0:
+            if value is not None:
+                raise ValueError(
+                    "phase_tolerance_deg must be null for continuously symmetric assets"
+                )
+            return None
+        if value is None:
+            raise ValueError(
+                f"InsertJoco asset '{self.asset_id}' is missing phase_tolerance_deg"
+            )
+        tolerance = float(value)
+        maximum = 180.0 / float(self.yaw_symmetry_order)
+        if not np.isfinite(tolerance) or not 0.0 < tolerance <= maximum:
+            raise ValueError(
+                "phase_tolerance_deg must be finite and in "
+                f"(0, {maximum}] for yaw_symmetry_order={self.yaw_symmetry_order}"
+            )
+        return tolerance
+
+    @property
     def connector_diagnostics_applicable(self) -> bool:
         return self.family == "connector_profile"
 
@@ -325,6 +346,7 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
         metadata=metadata,
         names=names,
     )
+    asset.phase_tolerance_deg
     fixture = asset.grasp_fixture
     if fixture is not None:
         compatible = _string_sequence(

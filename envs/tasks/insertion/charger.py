@@ -60,12 +60,6 @@ class ChargerInsertionEnv(SingleArmInsertionEnv):
     def _charger_parameters(self) -> dict[str, Any]:
         return self._asset.task_parameters
 
-    def _policy_extra_observation_dims(self) -> tuple[tuple[str, int], ...]:
-        return (("phase_symmetry", 2),)
-
-    def _policy_extra_observation_values(self) -> tuple[np.ndarray, ...]:
-        return (self._symmetry_phase_features(),)
-
     def _use_detailed_reset_info(self) -> bool:
         return True
 
@@ -158,13 +152,11 @@ class ChargerInsertionEnv(SingleArmInsertionEnv):
         parameters = self._charger_parameters
         depths = self._tip_depths()
         xy = self._matching()["xy"]
-        phase_deg = abs(float(np.rad2deg(self._symmetry_aware_signed_yaw_error_rad())))
         return bool(
             min(depths) >= float(parameters["success_depth_m"])
             and abs(depths[0] - depths[1])
             <= float(parameters["success_depth_difference_m"])
             and max(xy) <= float(parameters["success_xy_m"])
-            and phase_deg <= float(parameters["success_phase_deg"])
             and self._peg_tilt_deg() <= float(parameters["success_tilt_deg"])
         )
 
@@ -188,7 +180,7 @@ class ChargerInsertionEnv(SingleArmInsertionEnv):
         return bool(min(depths) >= required_depth and max(xy) < float(xy_threshold))
 
     def _compute_success_metrics(self) -> bool:
-        return self._charger_success()
+        return super()._compute_success_metrics()
 
     def compute_task_metrics(self) -> ChargerMetrics:
         matching = self._matching()
@@ -210,6 +202,48 @@ class ChargerInsertionEnv(SingleArmInsertionEnv):
             swapped_pin_matching=bool(matching["swapped"]),
             face_gap=float(self._face_gap()),
         )
+
+    def _benchmark_metric_fields(
+        self,
+        metrics: ChargerMetrics,
+        *,
+        task_geometry_success: bool,
+        phase_success: bool,
+    ) -> Dict[str, Any]:
+        result = super()._benchmark_metric_fields(
+            metrics,
+            task_geometry_success=task_geometry_success,
+            phase_success=phase_success,
+        )
+        parameters = self._charger_parameters
+        target_depth = float(parameters["success_depth_m"])
+        min_depth = min(metrics.left_depth, metrics.right_depth)
+        alignment_error = max(
+            metrics.left_tip_xy_error,
+            metrics.right_tip_xy_error,
+        )
+        result.update(
+            {
+                "alignment_error_m": float(alignment_error),
+                "remaining_depth_m": float(target_depth - min_depth),
+                "insertion_progress_fraction": float(
+                    np.clip(
+                        min_depth / max(target_depth, 1.0e-12),
+                        0.0,
+                        1.0,
+                    )
+                ),
+                "conditions": {
+                    "xy_aligned": bool(
+                        alignment_error <= float(parameters["success_xy_m"])
+                    ),
+                    "depth_reached": bool(min_depth >= target_depth),
+                    "phase_aligned": bool(phase_success),
+                    "task_geometry_valid": bool(task_geometry_success),
+                },
+            }
+        )
+        return result
 
     def _both_fingers_contact_charger(self) -> bool:
         seen: set[int] = set()

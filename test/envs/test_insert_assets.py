@@ -34,8 +34,13 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
         assert float(asset.metadata["peg_grip_width_m"]) > 0.0
         assert float(asset.metadata["rl_insertion_depth_m"]) > 0.0
         assert asset.yaw_symmetry_order >= 0
-        if asset.shape != "circle":
+        if asset.shape == "circle":
+            assert asset.phase_tolerance_deg is None
+        else:
             assert asset.yaw_symmetry_order > 0
+            assert 0.0 < asset.phase_tolerance_deg <= (
+                180.0 / asset.yaw_symmetry_order
+            )
 
 
 def test_specialized_assets_expose_task_and_backend_contracts() -> None:
@@ -48,9 +53,10 @@ def test_specialized_assets_expose_task_and_backend_contracts() -> None:
         assert asset.schema_version == "0.4"
         assert asset.family == "specialized_insertion"
         assert resolve_task(task_id, asset_id, BackendId.CPU_SB3).asset == asset
-        assert asset.supported_backends == ("cpu_sb3",)
+        assert asset.supported_backends == ("cpu_sb3", "mjlab")
         assert asset.supported_arm_modes == ("single",)
         assert asset.yaw_symmetry_order == symmetry_order
+        assert asset.phase_tolerance_deg == 2.0
         assert asset.initial_pose("peg") is not None
         assert asset.initial_pose("socket") is not None
         assert asset.peg_profile_geoms

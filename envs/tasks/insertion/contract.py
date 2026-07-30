@@ -80,6 +80,7 @@ _OBSERVATION_NOISE_DIMS = MappingProxyType(
         "socket_position": 3,
         "fingertip_position": 3,
         "fingertip_orientation": 3,
+        "relative_yaw": 1,
         "linear_velocity": 3,
         "angular_velocity": 3,
         "previous_action": 6,
@@ -87,8 +88,8 @@ _OBSERVATION_NOISE_DIMS = MappingProxyType(
     }
 )
 
-INSERTION_CONTRACT_V1: Final = InsertionContract(
-    contract_id="single_arm_insertion.v1",
+INSERTION_CONTRACT_V2: Final = InsertionContract(
+    contract_id="single_arm_insertion.v2",
     action_dim=6,
     effective_action_indices=(0, 1, 2, 5),
     gripper_home_width=0.08,
@@ -145,13 +146,11 @@ INSERTION_CONTRACT_V1: Final = InsertionContract(
     policy_observation_order=(
         "fingertip_position_rel_fixed",
         "fingertip_orientation_wxyz",
-        "relative_orientation_wxyz_optional",
+        "relative_yaw_phase",
         "ee_linear_velocity",
         "ee_angular_velocity",
         "wrist_wrench_optional",
-        "task_extra_before_previous_action",
         "previous_action",
-        "task_extra_after_previous_action",
     ),
     critic_state_order=(
         "fingertip_pos",
@@ -186,4 +185,4 @@ INSERTION_CONTRACT_V1: Final = InsertionContract(
     observation_noise_dims=_OBSERVATION_NOISE_DIMS,
 )
 
-__all__ = ["INSERTION_CONTRACT_V1", "InsertionContract"]
+__all__ = ["INSERTION_CONTRACT_V2", "InsertionContract"]

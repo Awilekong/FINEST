@@ -19,11 +19,11 @@ from envs.rl.sb3.config import (
     structure_single_arm_config,
     validate_config,
 )
-from envs.rl.common.schema import TacInsertObservationConfig
+from envs.rl.common.schema import PhaseObservationConfig
 
 
-def test_structured_tacinsert_observation_defaults_to_release_contract():
-    assert TacInsertObservationConfig().relative_quaternion_enabled is False
+def test_structured_phase_observation_defaults_to_peg_source():
+    assert PhaseObservationConfig().phase_source == "peg"
 
 
 def test_train_composes_single_arm_ppo_defaults():
@@ -61,15 +61,24 @@ def test_train_composes_single_arm_ppo_defaults():
     assert cfg.environment.wrist_wrench.actor_observation_enabled is True
     assert cfg.environment.wrist_wrench.critic_state_enabled is True
     assert cfg.environment.wrist_wrench.ema_alpha == 0.25
-    assert cfg.environment.tacinsert_observation.relative_quaternion_enabled is False
+    assert cfg.environment.phase_observation.phase_source == "peg"
+    assert cfg.environment.observation_noise.relative_yaw.enabled is True
+    assert cfg.environment.observation_noise.relative_yaw.episode_bias_std == [
+        pytest.approx(0.08726646259971647)
+    ]
+    assert cfg.environment.observation_noise.relative_yaw.step_noise_std == [0.0]
     assert cfg.environment.reward.tacinsert.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.enabled is True
     assert cfg.environment.reward.tacinsert.force_limit.threshold_n == 30.0
-    assert cfg.environment.reward.tacinsert.yaw_alignment.enabled is False
-    assert cfg.environment.reward.tacinsert.yaw_alignment.scale == 0.5
-    assert cfg.environment.reward.tacinsert.yaw_alignment.axial_gate_start_m == 0.002
+    assert cfg.environment.reward.tacinsert.phase_gating.z_gate_enabled is True
     assert (
-        cfg.environment.reward.tacinsert.yaw_alignment.axial_gate_full_depth_m == 0.004
+        cfg.environment.reward.tacinsert.phase_gating.z_gate_periodic_sharpness
+        == 1.0
+    )
+    assert cfg.environment.reward.tacinsert.z_progress_scale == 0.0
+    assert cfg.environment.reward.tacinsert.xy_progress_scale == 0.0
+    assert (
+        cfg.environment.reward.tacinsert.phase_gating.milestone_gate_enabled is True
     )
     assert cfg.policy.recurrent.enabled is True
     assert cfg.policy.recurrent.hidden_size == 1024
@@ -161,6 +170,15 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         validate_config("train", cfg)
 
 
+def test_validation_rejects_wrong_relative_yaw_noise_vector_length():
+    cfg = compose_single_arm_config("train")
+    OmegaConf.set_struct(cfg, False)
+    cfg.environment.observation_noise.relative_yaw.episode_bias_std = [0.1, 0.1]
+
+    with pytest.raises(ValueError, match="relative_yaw.episode_bias_std"):
+        validate_config("train", cfg)
+
+
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
@@ -174,17 +192,7 @@ def test_validation_rejects_wrong_wrist_wrench_noise_vector_length():
         ("policy.activation", "sigmoid", "policy.activation"),
         ("environment.wrist_wrench.ema_alpha", 1.1, "ema_alpha"),
         ("environment.reward.tacinsert.force_limit.threshold_n", -1.0, "threshold_n"),
-        ("environment.reward.tacinsert.yaw_alignment.sigma_deg", 0.0, "sigma_deg"),
-        (
-            "environment.reward.tacinsert.yaw_alignment.xy_gate_sigma_m",
-            0.0,
-            "xy_gate_sigma_m",
-        ),
-        (
-            "environment.reward.tacinsert.yaw_alignment.axial_gate_full_depth_m",
-            0.0,
-            "axial_gate_full_depth_m",
-        ),
+        ("environment.phase_observation.phase_source", "socket", "phase_source"),
         ("policy.recurrent.hidden_size", 0, "hidden_size"),
         ("policy.recurrent.num_layers", 0, "num_layers"),
         ("policy.actor_layers", [], "actor_layers"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from rich.panel import Panel
@@ -41,6 +42,22 @@ def _summary(title: str, rows: list[tuple[str, Any]], *, success: bool = False) 
     console.print(title)
     for label, value in rows:
         console.print(f"{label}: {value}")
+
+
+def _format_metric_stats(
+    stats: dict[str, Any],
+    *,
+    unit: str = "",
+    scale: float = 1.0,
+) -> str:
+    count = int(stats["count"])
+    if count == 0:
+        return "n=0"
+    suffix = f" {unit}" if unit else ""
+    return (
+        f"n={count}, mean={float(stats['mean']) * scale:.3f}, "
+        f"max={float(stats['max']) * scale:.3f}{suffix}"
+    )
 
 
 class CollectionTerminal:
@@ -129,25 +146,111 @@ class EvaluationTerminal:
             video_status = (
                 f"videos={len(videos)}" if videos else "videos=skipped"
             )
+            metric_status = ""
+            if "metrics_schema_version" in payload:
+                censored = " censored" if payload["execution_time_censored"] else ""
+                metric_status = (
+                    f" | sim={float(payload['execution_time_s']):.3f}s"
+                    f"{censored} | Fmax={float(payload['max_wrist_force_n']):.3f}N"
+                    f" | Tmax={float(payload['max_wrist_torque_nm']):.3f}Nm"
+                )
             console.print(
                 f"Episode {payload['completed']:03d}/{payload['episodes']:03d} | "
                 f"seed={payload['seed']} | stable={payload['stable_success']} | "
                 f"steps={payload['steps']} | invalid={payload['invalid_physics']} | "
-                f"return={payload['return']:.4f} | {video_status}"
+                f"return={payload['return']:.4f}{metric_status} | {video_status}"
             )
+            boundary = payload.get("failure_boundary")
+            if not payload["stable_success"] and isinstance(boundary, dict):
+                yaw = boundary.get("yaw_error_at_deepest_deg")
+                yaw_text = "n/a" if yaw is None else f"{float(yaw):.2f}deg"
+                labels = ", ".join(payload.get("failure_labels") or ())
+                console.print(
+                    "  failure boundary | "
+                    f"progress={float(boundary['max_insertion_progress_fraction']):.1%} | "
+                    f"xy={float(boundary['alignment_error_at_deepest_m']) * 1e3:.3f}mm | "
+                    f"yaw={yaw_text} | labels={labels}"
+                )
+            elif (
+                not payload["stable_success"]
+                and "metrics_schema_version" in payload
+            ):
+                labels = ", ".join(payload.get("failure_labels") or ())
+                console.print(
+                    f"  failure boundary | not reached | labels={labels}"
+                )
         elif event == "evaluation_completed":
-            _summary(
-                "⭐ InsertJoco Policy Evaluation Completed",
+            rows = [
+                ("Policy", payload["policy_name"]),
+                ("Task", payload["task_id"]),
+                ("Episodes", payload["episodes"]),
+                (
+                    "Stable success",
+                    f"{payload['stable_success_count']}/{payload['episodes']}",
+                ),
+                ("Stable success rate", f"{payload['stable_success_rate']:.2%}"),
+                ("Mean return", payload["return_mean"]),
+            ]
+            metrics = payload.get("evaluation_metrics")
+            if isinstance(metrics, dict):
+                rows.extend(
+                    [
+                        (
+                            "Max wrist force",
+                            _format_metric_stats(
+                                metrics["max_wrist_force_n"]["all"],
+                                unit="N",
+                            ),
+                        ),
+                        (
+                            "Max wrist torque",
+                            _format_metric_stats(
+                                metrics["max_wrist_torque_nm"]["all"],
+                                unit="Nm",
+                            ),
+                        ),
+                        (
+                            "Successful sim time",
+                            _format_metric_stats(
+                                metrics["execution_time_s"]["stable_success"],
+                                unit="s",
+                            ),
+                        ),
+                    ]
+                )
+                boundary = metrics["failure_boundary"]
+                rows.extend(
+                    [
+                        (
+                            "Failure deepest XY",
+                            _format_metric_stats(
+                                boundary["alignment_error_at_deepest_m"],
+                                unit="mm",
+                                scale=1e3,
+                            ),
+                        ),
+                        (
+                            "Failure max progress",
+                            _format_metric_stats(
+                                boundary["max_insertion_progress_fraction"],
+                                unit="%",
+                                scale=100.0,
+                            ),
+                        ),
+                        (
+                            "Failure labels",
+                            ", ".join(
+                                f"{label}={count}"
+                                for label, count in metrics[
+                                    "failure_label_counts"
+                                ].items()
+                            )
+                            or "none",
+                        ),
+                    ]
+                )
+            rows.extend(
                 [
-                    ("Policy", payload["policy_name"]),
-                    ("Task", payload["task_id"]),
-                    ("Episodes", payload["episodes"]),
-                    (
-                        "Stable success",
-                        f"{payload['stable_success_count']}/{payload['episodes']}",
-                    ),
-                    ("Stable success rate", f"{payload['stable_success_rate']:.2%}"),
-                    ("Mean return", payload["return_mean"]),
                     (
                         "Videos",
                         f"{payload['video_file_count']} files / "
@@ -157,8 +260,25 @@ class EvaluationTerminal:
                         "Elapsed time",
                         format_duration(payload["evaluation_wall_time_s"]),
                     ),
-                    ("Output", payload["output"]),
-                ],
+                ]
+            )
+            if isinstance(metrics, dict):
+                rows.append(
+                    ("Results", Path(payload["output"]) / "summary.json")
+                )
+                if payload.get("metric_distribution_plot"):
+                    rows.append(
+                        (
+                            "Metric distributions",
+                            Path(payload["output"])
+                            / str(payload["metric_distribution_plot"]),
+                        )
+                    )
+            else:
+                rows.append(("Output", payload["output"]))
+            _summary(
+                "⭐ InsertJoco Policy Evaluation Completed",
+                rows,
                 success=True,
             )
 

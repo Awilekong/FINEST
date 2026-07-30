@@ -13,7 +13,7 @@ from typing import Any, Mapping
 from omegaconf import DictConfig, OmegaConf
 
 from envs.tasks import BackendId, resolve_task
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
 
 RUN_MANIFEST_SCHEMA = "insertjoco.rl_run.v1"
@@ -101,9 +101,9 @@ def build_run_manifest(
         "config_fingerprint": _config_fingerprint(value),
         "action_contract": resolved.spec.action_spec.to_metadata(),
         "observation_contract": {
-            "contract_id": INSERTION_CONTRACT_V1.contract_id,
-            "policy_order": list(INSERTION_CONTRACT_V1.policy_observation_order),
-            "critic_state_order": list(INSERTION_CONTRACT_V1.critic_state_order),
+            "contract_id": INSERTION_CONTRACT_V2.contract_id,
+            "policy_order": list(INSERTION_CONTRACT_V2.policy_observation_order),
+            "critic_state_order": list(INSERTION_CONTRACT_V2.critic_state_order),
         },
         "code": _git_version(),
     }

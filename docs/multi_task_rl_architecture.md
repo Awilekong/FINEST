@@ -10,7 +10,7 @@ task_config/<task>/<backend>/<profile>/{environment,train,eval}.yaml
     │
     ▼
 envs.rl.common.profile.compose_profile()
-    │  Hydra 组合 _shared/v1，并校验路径中的 task/backend
+    │  Hydra 组合 _shared/v2，并校验路径中的 task/backend
     ▼
 envs.tasks.resolve_task(task_id, asset_id, backend)
     │  检查任务类别、资产几何、arm mode 和后端支持
@@ -39,8 +39,8 @@ logs/rl/<backend>/<task>/<experiment>/<timestamp>/
 | --- | --- | --- | --- | --- |
 | Regular | `regular_insert` | 圆柱、常规多边形及 clearance 变体 | 支持 | 支持当前资产 |
 | Connector | `connector_insert` | USB-A、Type-C | 支持 | 支持 |
-| Charger | `charger_insert` | `charger_z_v1` | 支持 | 拒绝 |
-| Gear | `gear_insert` | `native_z_involute_gear_recess_v1` | 支持 | 拒绝 |
+| Charger | `charger_insert` | `charger_z_v1` | 支持 | 支持 |
+| Gear | `gear_insert` | `native_z_involute_gear_recess_v1` | 支持 | 支持 |
 
 `TaskSpec` 是冻结 dataclass，保存 task ID、variant、family、CPU 环境类、动作
 合同、支持后端、接受的资产 family/shape 和默认资产。`ResolvedTask` 是一次解析后
@@ -96,10 +96,7 @@ SingleArmInsertionEnv
 - `_after_task_reset()`：保存任务专有 reset 状态；
 - `compute_task_metrics()`：返回冻结的类型化指标；
 - `_success_mask_for_threshold()` / `_compute_success_metrics()`：任务成功边界；
-- `_policy_extra_observation_dims()` / `_policy_extra_observation_values()`：
-  增加并固定额外观测；
 - `_task_info_fields()`：额外诊断；
-- `_reward_component_aliases()`：只增加日志别名，不重复求和；
 - `_set_peg_to_success_pose()`：确定性测试姿态。
 
 共享指标使用 `InsertionMetrics`；Charger 使用 `ChargerMetrics`；Gear 使用
@@ -108,18 +105,19 @@ SingleArmInsertionEnv
 Regular 保留圆柱/多边形和 clearance 行为。Connector 共享标准插孔动力学，
 但通过资产元数据启用 USB-A/Type-C 对称 yaw、严格 connector success 和穿透
 诊断。Charger 保留双插脚匹配、左右深度差、倾角、接触与穿透语义。Gear 保留
-底面深度、18 齿周期、相对 yaw 漂移、观测顺序和 `reward_phase` 日志别名。
+底面深度、18 齿周期和相对 yaw 漂移诊断。
 
 ## CPU 与 MJLab 公共契约
 
-`envs/tasks/insertion/contract.py` 的 `INSERTION_CONTRACT_V1` 是冻结、公开、
+`envs/tasks/insertion/contract.py` 的 `INSERTION_CONTRACT_V2` 是冻结、公开、
 backend-neutral 的语义合同，包含：
 
 - 6D 动作维度、有效索引、缩放、阈值、工作区和 EMA；
 - controller preset、夹爪和 soft-contact 参数；
 - reset controller、IsaacLab-JT 和 safety 常量；
 - 成功/里程碑几何阈值；
-- actor observation 语义顺序；
+- 统一 27D actor observation 语义顺序，其中相对 yaw 使用
+  `[sin(nΔψ), cos(nΔψ)]`；
 - 71D critic-state 字段顺序；
 - reset randomization 字段与 observation-noise 维度。
 
@@ -129,22 +127,24 @@ fingerprint。两端共享“字段与数值含义”，不共享不适合的计
 
 ## 配置组织
 
-22 个 runnable profile 都保留三件套，但公共内容只存在于 `_shared/v1`：
+22 个 runnable profile 都保留三件套，但公共内容只存在于 `_shared/v2`：
 
 ```text
 task_config/
-├── _shared/v1/
+├── _shared/v2/
 │   ├── environment.yaml
 │   ├── tasks/{regular_insert,connector_insert,charger_insert,gear_insert}.yaml
 │   ├── sb3/{environment,train,eval}.yaml
 │   └── mjlab/{environment,train,eval}.yaml
 ├── regular_insert/<backend>/<profile>/
 ├── connector_insert/<backend>/<profile>/
-├── charger_insert/sb3/<profile>/
-└── gear_insert/sb3/<profile>/
+├── charger_insert/{sb3,mjlab}/<profile>/
+└── gear_insert/{sb3,mjlab}/<profile>/
 ```
 
-profile 只覆盖实验有意义的差异，例如资产、噪声、奖励开关、预算或实验名。
+profile 只覆盖实验有意义的差异，例如资产、噪声、预算或实验名。所有 profile
+默认使用 peg 相位、5° episode 相对 yaw 偏置，并启用 Z/里程碑相位门控；连续
+姿态 shaping reward 不属于 V2 契约。
 公共环境 schema 在 `envs/rl/common/schema.py`；SB3 与 MJLab 再验证各自训练
 字段。所有任务/资产合法性最终回到 `resolve_task()`，训练代码不维护额外映射。
 

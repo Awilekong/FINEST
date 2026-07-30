@@ -17,7 +17,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from benchmark.console import console
-from envs.rl.sb3.train import _resolve_held_peg_mass
 from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
@@ -180,7 +179,8 @@ def _target_grasp_pose(
     final[2] += float(final_z_offset_m)
     approach = final.copy()
     approach[2] += float(approach_clearance_m)
-    return approach, final, _body_yaw(env, env._socket_body_id)
+    desired_yaw = _body_yaw(env, env._socket_body_id) + env._hand_yaw_offset
+    return approach, final, desired_yaw
 
 
 def _action_to_grasp_target(
@@ -279,7 +279,11 @@ def _tip_feedback_forced_descend_action(
 
 
 def _make_env(args: argparse.Namespace, asset_id: str):
-    held_peg_mass, _ = _resolve_held_peg_mass(args.held_peg_mass, asset_id)
+    held_peg_mass = None
+    if str(args.held_peg_mass).lower() != "auto":
+        held_peg_mass = float(args.held_peg_mass)
+        if held_peg_mass <= 0.0:
+            raise ValueError("--held-peg-mass must be positive or 'auto'")
     return create_cpu_environment(
         resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         policy_mode=True,
@@ -294,11 +298,6 @@ def _make_env(args: argparse.Namespace, asset_id: str):
         gripper_force_limit=args.gripper_force_limit,
         physics_profile=args.physics_profile,
         safety_profile=args.safety_profile,
-        reset_profile=args.reset_profile,
-        reward_profile=args.reward_profile,
-        action_profile=args.action_profile,
-        state_profile=args.state_profile,
-        grasp_profile=args.grasp_profile,
         held_peg_mass=held_peg_mass,
         asset_id=asset_id,
     )

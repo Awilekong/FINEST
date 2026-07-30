@@ -69,6 +69,29 @@ policy/checkpoint/task/episode/seed/result/camera，episode 与 `video_manifest.
 分辨率、大小和 SHA-256。支持保存全部、仅失败、仅成功或每 N 个 episode，并可保存动作执行后的
 terminal frame。resume 会验证已提交视频并清理未提交 episode 的残留制品。
 
+单臂四类插入任务的 IL eval 采用 `insertjoco.evaluation_metrics.v1` 指标合同。稳定成功定义不变；
+安全性用完整 rollout 中 tare 校正、EMA 处理后的腕部力和力矩范数峰值衡量，不引入人为安全阈值。
+效率以仿真控制时间为主：`grasp_then_insert` 覆盖抓取、handoff 和插入全过程，
+`insert_only` 只覆盖插入；稳定成功回合在首次达到稳定成功的控制步结束计时，失败回合在实际执行
+horizon 处右删失。墙钟时间只保留为运行诊断，不能用于跨硬件策略排名。
+
+失败回合还会在 handoff 后达到的最深插入点记录 XY 对齐误差、剩余深度、最大插入进度和按资产
+旋转对称性折叠后的 yaw 误差，并用 `grasp_failed`、`handoff_failed`、`xy_not_aligned`、
+`depth_not_reached`、`phase_not_aligned`、`task_geometry_failed`、`invalid_physics` 等标签进行
+多标签归因。成功回合不聚合这些失败边界；未进入插入阶段的失败也不会伪造边界值。
+
+结果制品包括：
+
+- `steps.jsonl`：每个动作后的标准化 `benchmark_metrics` 及原始 diagnostics；
+- `episodes.jsonl`：每回合峰值力/力矩、执行时间、删失标记、失败边界和失败标签；
+- `summary.json`：全体、稳定成功和失败分组的 `count/mean/max`，以及失败标签计数；
+- `metric_distributions.png`：峰值力与仿真执行时间的双面板直方图，同图按稳定成功/失败着色；
+  时间图中的失败组明确标注为 censored。
+
+终端逐回合打印成功状态、仿真时间、峰值力/力矩；失败时追加最深插入边界与标签。最终摘要打印
+稳定成功率、核心安全/效率统计以及 `summary.json` 和分布图路径。已有
+`bimanual_assembly` eval 保持原输出合同。
+
 当前四类 RL 任务都有同一个目录提供的动作合同；ACT 可按 adapter 声明其支持的单臂任务，
 在非声明任务或双臂 benchmark 上会于 rollout 前明确拒绝。
 

@@ -8,6 +8,11 @@
 
 ### 新增
 
+- 为 `charger_insert` 和 `gear_insert` 增加原生 MJLab/MuJoCo Warp GPU
+  插入训练支持、5M Factory-256 三文件 profile、专用 CUDA smoke 与任务无关的
+  容量探测入口；Charger 抓取容器仍保持 CPU-only。
+- MJLab 增加向量化 Gear 前端/凹槽底部几何和 Charger 双插片正常/交换匹配，
+  对齐 CPU 的里程碑、严格成功、相位门控、资产抓持标定和任务诊断。
 - 为 Type-C、USB-A 和 Charger 的 `grasp_then_insert` 数采与评测场景新增
   可复现的低矮固定容器资产；容器跟随 episode 放置中心随机化一次，保持纯物理
   抓取，并记录资产版本哈希。
@@ -22,9 +27,19 @@
 - ACT 公共评测支持从桌面抓取到稳定插入的端到端状态机，并单独报告抓取与 handoff 成功率。
 - 公共 eval 增加 evaluator-owned `evaluation.task_mode`，默认使用
   grasp-then-insert，也可通过 `--task-mode insert_only` 显式选择仅插入场景。
+- 单臂 IL eval 增加精密插入 benchmark 指标：稳定成功率之外，逐回合记录经 tare 与 EMA
+  处理的腕部峰值力/力矩、仿真执行时间，并对失败回合记录最深插入点的 XY、深度进度、
+  对称性 yaw 与多标签失败原因；终端、JSONL/JSON 结果和成败分组双面板分布图同步输出。
 
 ### 变更
 
+- 四类插入任务继续共享 27 维 actor 相位观测协议，但恢复各来源分支已经验证的
+  状态奖励语义：Gear 使用入口局部 18 重余弦奖励且不门控 Z，Charger 不使用
+  姿态奖励或中间姿态门控，Connector 使用对称 yaw squashing 与 5°/3°硬门控；
+  CPU/SB3 与 GPU/MJLab 读取同一组显式奖励配置，控制器保持不变。
+- 修复 MJLab 周期评估模块被作为 `python -m` 执行时静默退出、训练随后找不到
+  `summary.json` 的问题；GPU 评估与视频改用显式 run/checkpoint/output CLI，
+  不再依赖失效的 Hydra 跨目录搜索路径。
 - 全局重生成 Type-C RL/benchmark 资产：标称 handle 加长至 16 mm（导出 24 mm），
   grasp 点距 tip 调整为 15 mm，handle visual/collision 横截面统一为 1.25×；
   socket 保留 tongue 与 10 块 profile wall，并新增 4 块矩形 fixture collision。

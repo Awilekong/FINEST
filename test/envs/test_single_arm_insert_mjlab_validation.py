@@ -173,7 +173,7 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
                 "return": 1.0,
                 "length": 10,
                 "success": True,
-                "strict_connector_success": True,
+                "strict_success": True,
                 "invalid_physics": False,
                 "completed": True,
                 "final_root_xy_m": 0.0,
@@ -188,7 +188,7 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
                 "return": 3.0,
                 "length": 20,
                 "success": False,
-                "strict_connector_success": False,
+                "strict_success": False,
                 "invalid_physics": True,
                 "completed": True,
                 "final_root_xy_m": 0.01,
@@ -204,7 +204,7 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
 
     assert summary["successes"] == 1
     assert summary["success_rate"] == 0.5
-    assert summary["strict_connector_success_rate"] == 0.5
+    assert summary["strict_success_rate"] == 0.5
     assert summary["invalid_physics_rate"] == 0.5
     assert summary["mean_episode_return"] == 2.0
 
@@ -360,7 +360,8 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     config = _config()
     baseline = config_fingerprint(config, world_size=4)
     assert baseline != config_fingerprint(config, world_size=2)
-    config["environment"]["reward"]["tacinsert"]["xy_dist_scale"] += 0.1
+    phase_gating = config["environment"]["reward"]["tacinsert"]["phase_gating"]
+    phase_gating["z_gate_enabled"] = not phase_gating["z_gate_enabled"]
     assert baseline != config_fingerprint(config, world_size=4)
 
 
@@ -421,6 +422,7 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     assert set(environment) == {
         "task_id",
         "asset_id",
+        "phase_observation",
         "reset_randomization",
         "observation_noise",
     }
@@ -437,7 +439,10 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
         "gpu_ids": [0],
         "num_envs": 256,
     }
-    assert train["training"] == {"total_timesteps": 20_000_000}
+    assert train["training"] == {
+        "total_timesteps": 20_000_000,
+        "recipe": "factory_v1",
+    }
     assert train_unresolved["run"]["log_root"] == (
         "logs/rl/mjlab/${environment.task_id}"
     )
@@ -578,7 +583,7 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     }
     assert product["backend"] == "mjlab_gpu"
     assert product["logging_contract_version"] == "synchronized_episode_v2"
-    assert product["training"]["recipe_version"] == "mjlab_factory_ppo_v1"
+    assert product["training"]["recipe_version"] == "factory_v1"
     assert product["training"]["num_envs"] == 256
     assert product["training"]["num_envs_per_gpu"] == 64
     assert product["training"]["gpu_ids"] == [0, 1, 2, 3]

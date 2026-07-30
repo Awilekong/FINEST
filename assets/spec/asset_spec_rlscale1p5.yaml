@@ -145,6 +145,7 @@ shapes:
   - id: usb_a
     benchmark_enabled: true
     family: connector_profile
+    grasp_fixture_id: usb_a_grasp_fixture_v1
     mujoco_memory: 64M
     profile_dimensions_mm: {width: 12.0, height: 4.5, corner_radius: 0.5, arc_segments: 4}
     gripper_closing_profile_dimension: height

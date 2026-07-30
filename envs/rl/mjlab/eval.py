@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import json
+import math
 import os
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -21,6 +23,7 @@ from envs.rl.mjlab.config import (
     EVAL_NUM_ENVS,
     EVAL_SEED,
     TASK_EPISODE_STEPS,
+    TRAIN_EVAL_EPISODES,
     load_run_config,
     task_config,
 )
@@ -31,7 +34,6 @@ from envs.rl.mjlab.env import (
 )
 from envs.rl.mjlab.state import (
     CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
-    CONNECTOR_STRICT_YAW_TOLERANCE_RAD,
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.layout import (
@@ -46,7 +48,7 @@ TERMINAL_DIAGNOSTIC_KEYS = {
     "root_z_m": "terminal_root_to_socket_z_m",
     "tip_xy_m": "terminal_tip_to_socket_xy_m",
     "tip_z_m": "terminal_tip_to_socket_z_m",
-    "yaw_error_rad": "terminal_connector_yaw_error_rad",
+    "yaw_error_rad": "terminal_phase_error_rad",
     "penetration_m": "terminal_peg_socket_penetration_m",
     "peg_tilt_deg": "terminal_peg_tilt_deg",
     "wrist_force_n": "terminal_wrist_force_n",
@@ -114,14 +116,14 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     completed = torch.tensor([row["completed"] for row in rows], dtype=torch.float64)
     strict_success = torch.tensor(
-        [row["strict_connector_success"] for row in rows], dtype=torch.float64
+        [row["strict_success"] for row in rows], dtype=torch.float64
     )
     return {
         "episodes": len(rows),
         "successes": int(success.sum().item()),
         "success_rate": float(success.mean().item()),
-        "strict_connector_successes": int(strict_success.sum().item()),
-        "strict_connector_success_rate": float(strict_success.mean().item()),
+        "strict_successes": int(strict_success.sum().item()),
+        "strict_success_rate": float(strict_success.mean().item()),
         "legacy_strict_false_positives": int(
             torch.count_nonzero((success > 0.0) & (strict_success == 0.0)).item()
         ),
@@ -162,6 +164,7 @@ def _failure_reason(
     final_root_xy_m: float,
     final_root_z_m: float,
     final_yaw_error_rad: float,
+    phase_tolerance_rad: float,
     max_penetration_m: float,
     invalid_physics: bool,
 ) -> str:
@@ -169,7 +172,7 @@ def _failure_reason(
         return "strict_success"
     if invalid_physics:
         return "invalid_physics"
-    if legacy_success and final_yaw_error_rad > CONNECTOR_STRICT_YAW_TOLERANCE_RAD:
+    if legacy_success and final_yaw_error_rad > phase_tolerance_rad:
         return "legacy_false_positive_yaw"
     if legacy_success and max_penetration_m > CONNECTOR_STRICT_PENETRATION_THRESHOLD_M:
         return "legacy_false_positive_penetration"
@@ -222,6 +225,12 @@ def evaluate_checkpoint(
         seed=int(seed),
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
+    phase_tolerance_deg = environment.forcebench_state.asset.phase_tolerance_deg
+    phase_tolerance_rad = (
+        math.inf
+        if phase_tolerance_deg is None
+        else math.radians(phase_tolerance_deg)
+    )
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
     policy = MjlabInferencePolicy(
         env=env,
@@ -298,7 +307,7 @@ def evaluate_checkpoint(
 
                 step_success = environment.forcebench_state.success().clone()
                 step_strict_success = (
-                    environment.forcebench_state.strict_connector_success().clone()
+                    environment.forcebench_state.strict_success().clone()
                 )
                 step_invalid = environment.forcebench_state.invalid_physics().clone()
                 root_xy, root_z = environment.forcebench_state.root_to_socket_metrics()
@@ -327,7 +336,7 @@ def evaluate_checkpoint(
                         torch_device, dtype=torch.bool
                     )
                     step_strict_success[terminal_ids] = extras[
-                        "terminal_strict_connector_success"
+                        "terminal_strict_success"
                     ].to(torch_device, dtype=torch.bool)
                     step_invalid[terminal_ids] = extras["terminal_invalid_physics"].to(
                         torch_device, dtype=torch.bool
@@ -376,7 +385,7 @@ def evaluate_checkpoint(
                     "return": float(host_return[local_index]),
                     "length": length,
                     "success": bool(host_success[local_index]),
-                    "strict_connector_success": bool(host_strict_success[local_index]),
+                    "strict_success": bool(host_strict_success[local_index]),
                     "invalid_physics": bool(host_invalid[local_index]),
                     "completed": bool(host_completed[local_index]),
                     **{
@@ -394,10 +403,11 @@ def evaluate_checkpoint(
                 }
                 row["failure_reason"] = _failure_reason(
                     legacy_success=row["success"],
-                    strict_success=row["strict_connector_success"],
+                    strict_success=row["strict_success"],
                     final_root_xy_m=row["final_root_xy_m"],
                     final_root_z_m=row["final_root_z_m"],
                     final_yaw_error_rad=row["final_yaw_error_rad"],
+                    phase_tolerance_rad=phase_tolerance_rad,
                     max_penetration_m=row["max_peg_socket_penetration_m"],
                     invalid_physics=row["invalid_physics"],
                 )
@@ -436,9 +446,7 @@ def evaluate_checkpoint(
         "engage_half_root_z_threshold_m": milestone_thresholds_m["engage_half"],
         "engage_root_z_threshold_m": milestone_thresholds_m["engage"],
         "success_root_z_threshold_m": milestone_thresholds_m["success"],
-        "strict_yaw_tolerance_deg": float(
-            torch.rad2deg(torch.tensor(CONNECTOR_STRICT_YAW_TOLERANCE_RAD)).item()
-        ),
+        "phase_tolerance_deg": phase_tolerance_deg,
         "strict_penetration_threshold_m": CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
         "elapsed_seconds": elapsed,
         "simulated_steps_per_second": (
@@ -491,3 +499,28 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
     )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Evaluate an MJLab checkpoint without Hydra composition."
+    )
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--episodes", type=int, default=TRAIN_EVAL_EPISODES)
+    args = parser.parse_args(argv)
+    evaluate_from_config(
+        {
+            "run": {
+                "dir": str(args.run_dir),
+                "checkpoint": str(args.checkpoint),
+                "output_dir": str(args.output_dir),
+            },
+            "evaluation": {"episodes": int(args.episodes)},
+        }
+    )
+
+
+if __name__ == "__main__":
+    main()

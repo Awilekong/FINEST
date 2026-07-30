@@ -212,7 +212,7 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "held_peg_mass": environment["held_peg_mass"],
         "randomization_config": environment["randomization"],
         "observation_noise_config": environment["observation_noise"],
-        "tacinsert_observation_config": environment["tacinsert_observation"],
+        "phase_observation_config": environment["phase_observation"],
         "wrist_wrench_config": environment["wrist_wrench"],
         "reward_config": environment["reward"],
     }
@@ -348,7 +348,6 @@ def _metric_row(
         "reward_engage": float(info.get("reward_engage", np.nan)),
         "reward_success": float(info.get("reward_success", np.nan)),
         "reward_force_limit": float(info.get("reward_force_limit", np.nan)),
-        "reward_yaw_alignment": float(info.get("reward_yaw_alignment", np.nan)),
     }
     for name in (
         "phase_error_deg",
@@ -434,7 +433,6 @@ def _write_metrics(output_dir: Path, rows: list[dict[str, Any]]) -> None:
         "reward_engage",
         "reward_success",
         "reward_force_limit",
-        "reward_yaw_alignment",
         "phase_error_deg",
         "phase_alignment",
         "left_depth",

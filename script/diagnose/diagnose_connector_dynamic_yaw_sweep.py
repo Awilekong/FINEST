@@ -114,7 +114,6 @@ def _environment_options(yaw_deg: float) -> tuple[dict[str, Any], dict[str, Any]
         "high": np.deg2rad(float(yaw_deg)),
     }
     environment["observation_noise"]["enabled"] = False
-    environment["reward"]["tacinsert"]["yaw_alignment"]["enabled"] = False
     return environment, policy
 
 
@@ -139,7 +138,7 @@ def _make_environment(asset_id: str, yaw_deg: float, seed: int):
         held_peg_mass=environment["held_peg_mass"],
         randomization_config=environment["randomization"],
         observation_noise_config=environment["observation_noise"],
-        tacinsert_observation_config=environment["tacinsert_observation"],
+        phase_observation_config=environment["phase_observation"],
         wrist_wrench_config=environment["wrist_wrench"],
         reward_config=environment["reward"],
         asymmetric_enabled=bool(policy["asymmetric"]["enabled"]),

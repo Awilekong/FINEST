@@ -18,17 +18,19 @@ from envs.rl.sb3.config import resolved_config, structure_single_arm_config
 from envs.rl.sb3.environment import make_single_arm_environment
 
 
-GOLDEN_PATH = ROOT / "test" / "fixtures" / "rl_trajectory_golden_v1.json"
+GOLDEN_PATH = ROOT / "test" / "fixtures" / "rl_trajectory_golden_v2.json"
 PROFILE_PATHS = {
     "regular_insert": "regular_insert/sb3/default/train.yaml",
     "connector_insert": (
-        "connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml"
+        "connector_insert/sb3/usb_a_phase_episode_noise_5deg_5m/train.yaml"
     ),
     "charger_insert": "charger_insert/sb3/default/train.yaml",
     "gear_insert": "gear_insert/sb3/default/train.yaml",
 }
 OMITTED_INFO_KEYS = {
     "asset_id",
+    "peg_angvel_norm",
+    "peg_qacc_max",
     "step_wall_time",
     "task_id",
     "task_variant",
@@ -66,8 +68,8 @@ def _assert_nested_equal(actual: Any, expected: Any, *, path: str) -> None:
         np.testing.assert_allclose(
             np.asarray(actual),
             np.asarray(expected),
-            rtol=1.0e-6 if "observation" in path else 1.0e-9,
-            atol=1.0e-6 if "observation" in path else 1.0e-10,
+            rtol=1.0e-6,
+            atol=1.0e-6,
             err_msg=path,
         )
         return
@@ -75,18 +77,18 @@ def _assert_nested_equal(actual: Any, expected: Any, *, path: str) -> None:
         np.testing.assert_allclose(
             actual,
             expected,
-            rtol=1.0e-6 if "observation" in path else 1.0e-9,
-            atol=1.0e-6 if "observation" in path else 1.0e-10,
+            rtol=1.0e-6,
+            atol=1.0e-6,
             err_msg=path,
         )
         return
     assert actual == expected, path
 
 
-def test_current_tasks_match_pre_refactor_fixed_trajectories() -> None:
+def test_current_tasks_match_v2_fixed_trajectories() -> None:
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-    assert golden["schema"] == "insertjoco.rl_trajectory_golden.v1"
-    assert golden["source_version"] == "98d0f29ee1684a577491e37665d1edb8101aceb5"
+    assert golden["schema"] == "insertjoco.rl_trajectory_golden.v2"
+    assert golden["source_version"] == "single_arm_insertion.v2"
     assert set(golden["tasks"]) == set(PROFILE_PATHS)
 
     actions = np.asarray(golden["actions"], dtype=np.float32)

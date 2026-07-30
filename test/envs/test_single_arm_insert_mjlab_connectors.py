@@ -23,6 +23,10 @@ CONNECTOR_ASSET_IDS = (
     "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
     "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
 )
+SPECIALIZED_ASSET_IDS = (
+    "native_z_involute_gear_recess_v1",
+    "charger_z_v1",
+)
 
 
 def _id(model: mujoco.MjModel, object_type: mujoco.mjtObj, name: str) -> int:
@@ -129,3 +133,33 @@ def test_gpu_connector_spec_preserves_cpu_asset_contract(asset_id: str) -> None:
         )
 
     assert gpu_model.opt.noslip_iterations == 0
+
+
+@pytest.mark.parametrize("asset_id", SPECIALIZED_ASSET_IDS)
+def test_gpu_specialized_spec_compiles_with_the_asset_contract(
+    asset_id: str,
+) -> None:
+    asset = insert_assets.load_insert_asset(asset_id)
+    names = asset.names
+    spec = _task_spec(asset_id)
+    assert len(spec.keys) == 1
+    assert len(spec.keys[0].qpos) == 16
+    model = spec.compile()
+
+    for object_type, name in (
+        (mujoco.mjtObj.mjOBJ_BODY, names["peg_body"]),
+        (mujoco.mjtObj.mjOBJ_BODY, names["socket_body"]),
+        (mujoco.mjtObj.mjOBJ_SITE, names["grasp_site"]),
+        (mujoco.mjtObj.mjOBJ_SITE, names["tip_site"]),
+        (mujoco.mjtObj.mjOBJ_SITE, names["socket_entry_site"]),
+        (mujoco.mjtObj.mjOBJ_SITE, names["socket_bottom_site"]),
+    ):
+        assert _id(model, object_type, name) >= 0
+
+    socket_body = _id(
+        model, mujoco.mjtObj.mjOBJ_BODY, names["socket_body"]
+    )
+    table_body = _id(model, mujoco.mjtObj.mjOBJ_BODY, "table")
+    assert model.body_mocapid[socket_body] >= 0
+    assert model.body_mocapid[table_body] >= 0
+    assert model.opt.noslip_iterations == 0

@@ -29,18 +29,20 @@ REGULAR_PROFILES = {
     "triangle_clearance_2mm_step_noise_4mm_20m",
 }
 CPU_CONNECTOR_PROFILES = {
-    "type_c_reward_v1_yaw_only_step_noise_5m",
-    "usb_a_reward_v1_p1_yaw_only_hidden_orientation_step_noise_5m",
-    "usb_a_reward_v1_pregrasp_p0_step_noise_20m",
-    "usb_a_reward_v1_pregrasp_p1_step_noise_5m",
-    "usb_a_reward_v1_yaw_only_step_noise_5m",
-    "usb_a_tacinsert_t1_step_noise_5m",
+    "type_c_phase_episode_noise_5deg_5m",
+    "usb_a_phase_episode_noise_5deg_5m",
+    "usb_a_phase_episode_noise_5deg_action_penalty_0p30_20m",
+    "usb_a_phase_episode_noise_5deg_action_penalty_0p15_5m",
 }
-MJLAB_CONNECTOR_PROFILES = {"type_c_mjlab_5m", "usb_a_mjlab_5m"}
+MJLAB_CONNECTOR_PROFILES = {
+    "type_c_phase_episode_noise_5deg_5m",
+    "type_c_state_reward_phase_noise_0deg_5m",
+    "usb_a_phase_episode_noise_5deg_5m",
+    "usb_a_state_reward_phase_noise_0deg_5m",
+}
 
 
-def _profile_dir(family: str, profile: str) -> Path:
-    backend = "mjlab" if profile in MJLAB_CONNECTOR_PROFILES else "sb3"
+def _profile_dir(family: str, profile: str, *, backend: str = "sb3") -> Path:
     return ROOT / "task_config" / family / backend / profile
 
 
@@ -56,24 +58,29 @@ def _compose_mjlab(profile_dir: Path, config_name: str) -> dict:
 
 def test_profile_catalog_is_complete_and_each_profile_has_three_configs() -> None:
     expected = {
-        "regular_insert": REGULAR_PROFILES | {"default"},
-        "connector_insert": CPU_CONNECTOR_PROFILES | MJLAB_CONNECTOR_PROFILES,
-        "charger_insert": {"default"},
-        "gear_insert": {"default"},
+        ("regular_insert", "sb3"): REGULAR_PROFILES | {"default"},
+        ("regular_insert", "mjlab"): {"default"},
+        ("connector_insert", "sb3"): CPU_CONNECTOR_PROFILES,
+        ("connector_insert", "mjlab"): MJLAB_CONNECTOR_PROFILES,
+        ("charger_insert", "sb3"): {"default"},
+        ("charger_insert", "mjlab"): {"default"},
+        ("gear_insert", "sb3"): {"default"},
+        ("gear_insert", "mjlab"): {"default"},
     }
-    for family, profiles in expected.items():
-        family_dir = ROOT / "task_config" / family
+    for (family, backend), profiles in expected.items():
+        backend_dir = ROOT / "task_config" / family / backend
         actual = {
             path.name
-            for backend in ("sb3", "mjlab")
-            if (family_dir / backend).is_dir()
-            for path in (family_dir / backend).iterdir()
+            for path in backend_dir.iterdir()
             if path.is_dir()
         }
         assert actual == profiles
         for profile in profiles:
             yaml_files = {
-                path.name for path in _profile_dir(family, profile).glob("*.yaml")
+                path.name
+                for path in _profile_dir(
+                    family, profile, backend=backend
+                ).glob("*.yaml")
             }
             assert yaml_files == {"environment.yaml", "eval.yaml", "train.yaml"}
 
@@ -100,7 +107,7 @@ def test_cpu_connector_profiles_compose_for_training_and_evaluation(
 def test_mjlab_connector_profiles_use_the_current_product_contract(
     profile: str,
 ) -> None:
-    profile_dir = _profile_dir("connector_insert", profile)
+    profile_dir = _profile_dir("connector_insert", profile, backend="mjlab")
     train = _compose_mjlab(profile_dir, "train")
     evaluation = _compose_mjlab(profile_dir, "eval")
 
@@ -110,6 +117,43 @@ def test_mjlab_connector_profiles_use_the_current_product_contract(
     assert train["environment"]["observation_noise"]["socket_position"][
         "step_noise_std"
     ] == [0.004, 0.004, 0.004]
+    expected_phase_noise = (
+        0.0 if "phase_noise_0deg" in profile else 0.08726646259971647
+    )
+    assert train["environment"]["observation_noise"]["relative_yaw"][
+        "episode_bias_std"
+    ] == [pytest.approx(expected_phase_noise)]
+    assert train["environment"]["phase_observation"]["phase_source"] == "peg"
+    reward = train["environment"]["reward"]["tacinsert"]
+    assert reward["orientation"]["mode"] == "squashed_phase_error"
+    assert reward["orientation"]["scale"] == 2.0
+    assert reward["phase_gating"]["mode"] == "threshold"
+    assert reward["phase_gating"]["z_gate_threshold_deg"] == 5.0
+    assert reward["phase_gating"]["milestone_threshold_deg"] == 3.0
+    assert evaluation["evaluation"]["episodes"] == 1_024
+
+
+@pytest.mark.parametrize(
+    ("task", "asset_id", "held_mass"),
+    [
+        ("charger", "charger_z_v1", 0.064125),
+        ("gear", "native_z_involute_gear_recess_v1", None),
+    ],
+)
+def test_specialized_mjlab_profiles_use_calibrated_assets(
+    task: str,
+    asset_id: str,
+    held_mass: float | None,
+) -> None:
+    profile_dir = _profile_dir(f"{task}_insert", "default", backend="mjlab")
+    train = _compose_mjlab(profile_dir, "train")
+    evaluation = _compose_mjlab(profile_dir, "eval")
+
+    assert train["environment"]["task_id"] == f"{task}_insert"
+    assert train["environment"]["asset_id"] == asset_id
+    assert train["environment"]["held_peg_mass"] == held_mass
+    assert train["training"]["total_timesteps"] == 5_000_000
+    assert train["runtime"]["num_envs"] == 256
     assert evaluation["evaluation"]["episodes"] == 1_024
 
 
@@ -127,54 +171,45 @@ def test_regular_reference_profile_preserves_xwg_training_values() -> None:
         0.004,
         0.004,
     ]
-    assert cfg.environment.reward.tacinsert.yaw_alignment.enabled is False
+    assert cfg.environment.reward.tacinsert.phase_gating.z_gate_enabled is True
 
 
-def test_connector_reward_lineages_remain_distinct() -> None:
+def test_connector_profiles_share_phase_contract_and_keep_action_ablation() -> None:
     family = "connector_insert"
     p0 = _compose_cpu(
-        _profile_dir(family, "usb_a_reward_v1_pregrasp_p0_step_noise_20m"),
-        "train",
-    )
-    p1 = _compose_cpu(
-        _profile_dir(family, "usb_a_reward_v1_pregrasp_p1_step_noise_5m"),
-        "train",
-    )
-    hidden_yaw = _compose_cpu(
         _profile_dir(
             family,
-            "usb_a_reward_v1_p1_yaw_only_hidden_orientation_step_noise_5m",
+            "usb_a_phase_episode_noise_5deg_action_penalty_0p30_20m",
         ),
         "train",
     )
-    tacinsert_t1 = _compose_cpu(
-        _profile_dir(family, "usb_a_tacinsert_t1_step_noise_5m"),
+    p1 = _compose_cpu(
+        _profile_dir(
+            family,
+            "usb_a_phase_episode_noise_5deg_action_penalty_0p15_5m",
+        ),
         "train",
     )
 
     assert p0.environment.reward.tacinsert.action_penalty_scale == 0.3
-    assert p0.environment.reward.tacinsert.yaw_alignment.enabled is False
     assert p1.environment.reward.tacinsert.action_penalty_scale == 0.15
-    assert p1.environment.reward.tacinsert.yaw_alignment.enabled is False
-    assert hidden_yaw.environment.reward.tacinsert.action_penalty_scale == 0.15
-    assert hidden_yaw.environment.reward.tacinsert.yaw_alignment.enabled is True
-    assert (
-        hidden_yaw.environment.tacinsert_observation.relative_quaternion_enabled
-        is False
-    )
-    assert (
-        tacinsert_t1.environment.tacinsert_observation.relative_quaternion_enabled
-        is True
-    )
-    assert (
-        tacinsert_t1.environment.reward.tacinsert.yaw_alignment.mode
-        == "tacinsert_squashing"
-    )
-    assert tacinsert_t1.environment.reward.tacinsert.yaw_alignment.scale == 2.0
-    assert (
-        tacinsert_t1.environment.reward.tacinsert.yaw_alignment.z_gate_enabled is True
-    )
-    assert (
-        tacinsert_t1.environment.reward.tacinsert.yaw_alignment.milestone_gate_enabled
-        is True
-    )
+    for cfg in (p0, p1):
+        assert cfg.environment.phase_observation.phase_source == "peg"
+        assert cfg.environment.observation_noise.relative_yaw.enabled is True
+        assert cfg.environment.observation_noise.relative_yaw.episode_bias_std == [
+            pytest.approx(0.08726646259971647)
+        ]
+        assert cfg.environment.reward.tacinsert.phase_gating.z_gate_enabled is True
+        assert (
+            cfg.environment.reward.tacinsert.phase_gating.mode
+            == "threshold"
+        )
+        assert (
+            cfg.environment.reward.tacinsert.orientation.mode
+            == "squashed_phase_error"
+        )
+        assert cfg.environment.reward.tacinsert.orientation.scale == 2.0
+        assert (
+            cfg.environment.reward.tacinsert.phase_gating.milestone_gate_enabled
+            is True
+        )

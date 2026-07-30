@@ -13,15 +13,15 @@ from .controllers import opspace
 from ._base_env import GymRenderingSpec, MujocoGymEnv
 from .utils.rendering import MujocoRenderer
 from ._GLOBAL_CONFIGS import ASSETS_PATH
-from .tasks.insertion.contract import INSERTION_CONTRACT_V1
+from .tasks.insertion.contract import INSERTION_CONTRACT_V2
 
 
 _HERE = Path(__file__).parent
 _BIMANUAL_XML_PATH = insert_assets.BIMANUAL_XML_PATH
 _SINGLE_XML_PATH = insert_assets.SINGLE_XML_PATH
-_PANDA_HOME = np.asarray(INSERTION_CONTRACT_V1.panda_home, dtype=np.float64)
-_GRIPPER_HOME_WIDTH = INSERTION_CONTRACT_V1.gripper_home_width
-_GRIPPER_CTRL_MAX = INSERTION_CONTRACT_V1.gripper_ctrl_max
+_PANDA_HOME = np.asarray(INSERTION_CONTRACT_V2.panda_home, dtype=np.float64)
+_GRIPPER_HOME_WIDTH = INSERTION_CONTRACT_V2.gripper_home_width
+_GRIPPER_CTRL_MAX = INSERTION_CONTRACT_V2.gripper_ctrl_max
 _DEFAULT_PEG_BODY = insert_assets.DEFAULT_PEG_BODY
 _DEFAULT_SOCKET_BODY = insert_assets.DEFAULT_SOCKET_BODY
 _DEFAULT_PEG_JOINT = insert_assets.DEFAULT_PEG_JOINT

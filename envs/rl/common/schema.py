@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
 
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
+
 
 class ConfigModel(BaseModel):
     """Mutable strict schema shared by all RL-facing configuration models."""
@@ -20,7 +23,7 @@ def _zeros6() -> list[float]:
     return [0.0] * 6
 
 
-CRITIC_STATE_FIELDS = INSERTION_CONTRACT_V1.critic_state_order
+CRITIC_STATE_FIELDS = INSERTION_CONTRACT_V2.critic_state_order
 
 
 class NoiseFieldConfig(ConfigModel):
@@ -34,6 +37,13 @@ class ObservationNoiseConfig(ConfigModel):
     socket_position: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
     fingertip_position: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
     fingertip_orientation: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
+    relative_yaw: NoiseFieldConfig = Field(
+        default_factory=lambda: NoiseFieldConfig(
+            enabled=True,
+            episode_bias_std=[0.08726646259971647],
+            step_noise_std=[0.0],
+        )
+    )
     linear_velocity: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
     angular_velocity: NoiseFieldConfig = Field(default_factory=NoiseFieldConfig)
     previous_action: NoiseFieldConfig = Field(
@@ -58,8 +68,8 @@ class WristWrenchConfig(ConfigModel):
     ema_alpha: float = 0.25
 
 
-class TacInsertObservationConfig(ConfigModel):
-    relative_quaternion_enabled: bool = False
+class PhaseObservationConfig(ConfigModel):
+    phase_source: str = "peg"
 
 
 class ForceLimitRewardConfig(ConfigModel):
@@ -68,28 +78,46 @@ class ForceLimitRewardConfig(ConfigModel):
     excess_squared_scale: float = 0.01
 
 
-class YawAlignmentRewardConfig(ConfigModel):
+class OrientationRewardConfig(ConfigModel):
     enabled: bool = False
-    mode: str = "gaussian_local"
-    scale: float = 0.5
-    sigma_deg: float = 10.0
-    xy_gate_sigma_m: float = 0.005
-    coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
-    z_gate_enabled: bool = False
-    z_gate_threshold_deg: float = 5.0
-    milestone_gate_enabled: bool = False
-    milestone_threshold_deg: float = 3.0
-    axial_gate_start_m: float = 0.002
-    axial_gate_full_depth_m: float = 0.004
+    mode: Literal[
+        "none",
+        "gear_local_phase",
+        "squashed_phase_error",
+    ] = "none"
+    scale: float = Field(default=0.0, ge=0.0)
+    dist_coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
+    xy_gate_sharpness: float = Field(default=100.0, ge=0.0)
+    axial_gate_start_m: float = Field(default=0.002, ge=0.0)
+    axial_gate_full_depth_m: float = Field(default=0.004, ge=0.0)
+
+    @model_validator(mode="after")
+    def _consistent_mode(self) -> "OrientationRewardConfig":
+        if self.enabled == (self.mode == "none"):
+            raise ValueError("enabled and mode are inconsistent")
+        if len(self.dist_coef) != 2 or any(value <= 0.0 for value in self.dist_coef):
+            raise ValueError("dist_coef must contain two positive values")
+        return self
+
+
+class PhaseGatingRewardConfig(ConfigModel):
+    mode: Literal["periodic_smooth", "threshold"] = "periodic_smooth"
+    z_gate_enabled: bool = True
+    z_gate_periodic_sharpness: float = Field(default=1.0, ge=0.0)
+    z_gate_threshold_deg: float = Field(default=5.0, ge=0.0)
+    milestone_gate_enabled: bool = True
+    milestone_threshold_deg: float = Field(default=3.0, ge=0.0)
 
 
 class TacInsertRewardConfig(ConfigModel):
     enabled: bool = True
     xy_dist_coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
     xy_dist_scale: float = 2.0
+    xy_progress_scale: float = 0.0
     z_dist_coef: list[float] = Field(default_factory=lambda: [20.0, 4.0])
     z_dist_scale: float = 2.5
     z_gate_sharpness: float = 100.0
+    z_progress_scale: float = 0.0
     action_penalty_scale: float = 0.3
     action_gradient_penalty_scale: float = 0.6
     engage_half_fraction: float = 0.55
@@ -100,8 +128,11 @@ class TacInsertRewardConfig(ConfigModel):
     engage_scale: float = 1.0
     success_scale: float = 1.0
     force_limit: ForceLimitRewardConfig = Field(default_factory=ForceLimitRewardConfig)
-    yaw_alignment: YawAlignmentRewardConfig = Field(
-        default_factory=YawAlignmentRewardConfig
+    orientation: OrientationRewardConfig = Field(
+        default_factory=OrientationRewardConfig
+    )
+    phase_gating: PhaseGatingRewardConfig = Field(
+        default_factory=PhaseGatingRewardConfig
     )
 
 
@@ -165,8 +196,8 @@ class EnvironmentConfig(ConfigModel):
         default_factory=ObservationNoiseConfig
     )
     wrist_wrench: WristWrenchConfig = Field(default_factory=WristWrenchConfig)
-    tacinsert_observation: TacInsertObservationConfig = Field(
-        default_factory=TacInsertObservationConfig
+    phase_observation: PhaseObservationConfig = Field(
+        default_factory=PhaseObservationConfig
     )
     reward: RewardConfig = Field(default_factory=RewardConfig)
 

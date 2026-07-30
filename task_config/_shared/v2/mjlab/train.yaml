@@ -1,0 +1,27 @@
+# @package _global_
+experiment:
+  name: single_arm_insert_mjlab
+run:
+  log_root: logs/rl/mjlab/${environment.task_id}
+  resume_checkpoint: null
+  warm_start_checkpoint: null
+runtime:
+  seed: 0
+  gpu_ids:
+  - 0
+  num_envs: 256
+training:
+  total_timesteps: 20000000
+  recipe: factory_v1
+evaluation:
+  enabled: true
+  evaluations_per_training: 5
+video:
+  enabled: true
+logging:
+  mode: offline
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${run.log_root}/${experiment.name}/${now:%Y%m%d_%H%M%S}

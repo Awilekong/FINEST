@@ -25,7 +25,6 @@ DEFAULT_ASSET_IDS = (
     "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
 )
 YAW_DEGREES = (0.0, 1.0, 2.0, 3.0, 5.0, 7.5, 10.0, 15.0, 30.0, 45.0, 90.0, 180.0)
-STRICT_YAW_TOLERANCE_DEG = 10.0
 STRICT_PENETRATION_THRESHOLD_M = 0.001
 
 
@@ -80,6 +79,7 @@ def diagnose_asset(
         state = environment.unwrapped
         metadata = state._asset_metadata
         shape = str(metadata["shape"])
+        phase_tolerance_deg = float(state._asset.phase_tolerance_deg)
         socket_position = state.data.xpos[state._socket_body_id].copy()
         socket_rotation = Rotation.from_matrix(
             state.data.xmat[state._socket_body_id].reshape(3, 3)
@@ -108,10 +108,16 @@ def diagnose_asset(
                 state.data.qvel[state._peg_qvel_adr : state._peg_qvel_adr + 6] = 0.0
                 mujoco.mj_forward(state.model, state.data)
                 contact_count, penetration = _pair_contact_metrics(state)
-                legacy_success = bool(state._compute_success_metrics())
+                reward_config = state._reward_config["tacinsert"]
+                geometry_success = bool(
+                    state._success_mask_for_threshold(
+                        float(reward_config["success_fraction"]),
+                        float(reward_config["milestone_xy_threshold_m"]),
+                    )
+                )
                 strict_success = bool(
-                    legacy_success
-                    and yaw_error_deg <= STRICT_YAW_TOLERANCE_DEG
+                    geometry_success
+                    and yaw_error_deg <= phase_tolerance_deg
                     and penetration <= STRICT_PENETRATION_THRESHOLD_M
                 )
                 rows.append(
@@ -125,8 +131,8 @@ def diagnose_asset(
                         "tip_z_from_bottom_m": float(root_z),
                         "peg_socket_contact_count": contact_count,
                         "max_penetration_m": penetration,
-                        "legacy_root_success": legacy_success,
-                        "strict_connector_success": strict_success,
+                        "geometry_success": geometry_success,
+                        "strict_success": strict_success,
                     }
                 )
 
@@ -142,15 +148,15 @@ def diagnose_asset(
                 "max_path_penetration_m": max(
                     float(row["max_penetration_m"]) for row in selected
                 ),
-                "final_legacy_root_success": final["legacy_root_success"],
-                "final_strict_connector_success": final["strict_connector_success"],
+                "final_geometry_success": final["geometry_success"],
+                "final_strict_success": final["strict_success"],
             }
         summary = {
             "asset_id": asset_id,
             "shape": shape,
             "entry_root_z_m": entry_root_z,
             "depth_samples": depth_samples,
-            "strict_yaw_tolerance_deg": STRICT_YAW_TOLERANCE_DEG,
+            "phase_tolerance_deg": phase_tolerance_deg,
             "strict_penetration_threshold_m": STRICT_PENETRATION_THRESHOLD_M,
             "yaw_sweep": by_yaw,
         }
@@ -165,9 +171,9 @@ def _markdown(summaries: list[dict[str, Any]]) -> str:
         "",
         "This is a kinematic collision sweep; it does not modify the assets or train a policy.",
         "",
-        f"Strict diagnostic candidate: symmetric yaw error <= {STRICT_YAW_TOLERANCE_DEG:g} deg "
-        f"and peg/socket penetration <= {STRICT_PENETRATION_THRESHOLD_M * 1000:g} mm, "
-        "in addition to the legacy root success.",
+        "Strict success uses each asset's phase tolerance and peg/socket "
+        f"penetration <= {STRICT_PENETRATION_THRESHOLD_M * 1000:g} mm, "
+        "in addition to task geometry success.",
         "",
     ]
     for summary in summaries:
@@ -177,7 +183,7 @@ def _markdown(summaries: list[dict[str, Any]]) -> str:
                 "",
                 f"Asset: `{summary['asset_id']}`",
                 "",
-                "| yaw | symmetric error | contact depth samples | max penetration | legacy final | strict final |",
+                "| yaw | symmetric error | contact depth samples | max penetration | geometry final | strict final |",
                 "| ---: | ---: | ---: | ---: | :---: | :---: |",
             ]
         )
@@ -186,8 +192,8 @@ def _markdown(summaries: list[dict[str, Any]]) -> str:
                 f"| {yaw} deg | {values['symmetric_yaw_error_deg']:.1f} deg | "
                 f"{values['contact_depth_samples']}/{summary['depth_samples']} | "
                 f"{values['max_path_penetration_m'] * 1000:.3f} mm | "
-                f"{values['final_legacy_root_success']} | "
-                f"{values['final_strict_connector_success']} |"
+                f"{values['final_geometry_success']} | "
+                f"{values['final_strict_success']} |"
             )
         lines.append("")
     return "\n".join(lines) + "\n"

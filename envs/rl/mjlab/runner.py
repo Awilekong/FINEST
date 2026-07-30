@@ -22,17 +22,16 @@ from rich.text import Text
 
 from benchmark.console import console
 from envs.rl.mjlab.config import (
-    DESIRED_KL,
     EVAL_DEVICE,
     MAX_ITERATIONS,
     TRAIN_EVAL_EPISODES,
-    TRAINING_RECIPE_VERSION,
     VIDEO_CAMERAS,
     VIDEO_DEVICE,
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
     WANDB_LOGGING_CONTRACT_VERSION,
     config_fingerprint,
+    training_recipe,
 )
 from envs.rl.mjlab.console import (
     format_evaluation_summary,
@@ -104,8 +103,24 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         resume_checkpoint = self.forcebench_config.get("run", {}).get(
             "resume_checkpoint"
         )
+        warm_start_checkpoint = self.forcebench_config.get("run", {}).get(
+            "warm_start_checkpoint"
+        )
         if self._run_dir is not None and resume_checkpoint:
             self.load(str(Path(str(resume_checkpoint)).expanduser().resolve()))
+        elif self._run_dir is not None and warm_start_checkpoint:
+            infos = super().load(
+                str(Path(str(warm_start_checkpoint)).expanduser().resolve()),
+                load_cfg={"actor": True, "critic": True, "iteration": False},
+                strict=True,
+                map_location=device,
+            )
+            if not isinstance(infos, dict) or "vecnormalize" not in infos:
+                raise ValueError(
+                    "MJLab warm-start checkpoint is missing the "
+                    "task-calibrated VecNormalize state"
+                )
+            self.env.load_normalization_state_dict(infos["vecnormalize"])
 
     def load(
         self,
@@ -435,7 +450,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     losses=losses,
                     learning_rate=float(kwargs["learning_rate"]),
                     action_std=mean_action_std,
-                    desired_kl=DESIRED_KL,
+                    desired_kl=training_recipe(
+                        self.forcebench_config
+                    ).desired_kl,
                     diagnostics=diagnostic_totals,
                     color=console.is_terminal,
                 )
@@ -487,7 +504,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         )
         metadata = {
             "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
-            "training_recipe_version": TRAINING_RECIPE_VERSION,
+            "training_recipe_version": training_recipe(
+                self.forcebench_config
+            ).name,
             "gpu_ids": list(self.forcebench_config["runtime"]["gpu_ids"]),
             "world_size": self.gpu_world_size,
             "num_envs": int(
@@ -717,11 +736,14 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             sys.executable,
             "-m",
             "envs.rl.mjlab.eval",
-            f"run.dir={self._run_dir}",
-            f"run.checkpoint={checkpoint}",
-            f"run.output_dir={output_dir}",
-            f"evaluation.episodes={TRAIN_EVAL_EPISODES}",
-            f"hydra.run.dir={output_dir / 'hydra'}",
+            "--run-dir",
+            str(self._run_dir),
+            "--checkpoint",
+            str(checkpoint),
+            "--output-dir",
+            str(output_dir),
+            "--episodes",
+            str(TRAIN_EVAL_EPISODES),
         ]
         console.print(
             f"[EVAL]    running {TRAIN_EVAL_EPISODES} GPU episodes for "
@@ -738,18 +760,22 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
     def _run_video(self, *, checkpoint: Path, iteration: int) -> None:
         assert self._run_dir is not None
         output_dir = self._run_dir / "gpu_videos" / f"iteration_{iteration:05d}"
-        cameras = ",".join(VIDEO_CAMERAS)
         command = [
             sys.executable,
             "-m",
             "script.visualize.render_single_arm_insert_mjlab",
-            f"run.dir={self._run_dir}",
-            f"run.checkpoint={checkpoint}",
-            f"run.output_dir={output_dir}",
-            f"video.cameras=[{cameras}]",
-            f"video.width={VIDEO_WIDTH}",
-            f"video.height={VIDEO_HEIGHT}",
-            f"hydra.run.dir={output_dir / 'hydra'}",
+            "--run-dir",
+            str(self._run_dir),
+            "--checkpoint",
+            str(checkpoint),
+            "--output-dir",
+            str(output_dir),
+            "--cameras",
+            *VIDEO_CAMERAS,
+            "--width",
+            str(VIDEO_WIDTH),
+            "--height",
+            str(VIDEO_HEIGHT),
         ]
         try:
             elapsed = self._run_tool(
@@ -771,7 +797,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             return
         for key in (
             "success_rate",
-            "strict_connector_success_rate",
+            "strict_success_rate",
             "mean_episode_return",
             "invalid_physics_rate",
             *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
@@ -787,7 +813,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         assert self._run_dir is not None
         metadata_path = self._run_dir / "best_gpu_eval.json"
         primary = (
-            float(summary["strict_connector_success_rate"])
+            float(summary["strict_success_rate"])
             if bool(summary.get("strict_connector_applicable", False))
             else float(summary["success_rate"])
         )
@@ -799,7 +825,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         if metadata_path.is_file():
             previous = json.loads(metadata_path.read_text(encoding="utf-8"))
             previous_primary = (
-                float(previous["strict_connector_success_rate"])
+                float(previous["strict_success_rate"])
                 if bool(previous.get("strict_connector_applicable", False))
                 else float(previous["success_rate"])
             )

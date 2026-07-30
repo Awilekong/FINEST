@@ -31,7 +31,7 @@ from envs.rl.common.manifest import (
     write_run_manifest,
 )
 from envs.tasks import BackendId, create_cpu_environment, resolve_task
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 from envs.rl.sb3.config import (
     core_training_config,
     resolved_config,
@@ -68,8 +68,6 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
-    "reward_yaw_alignment",
-    "reward_phase",
 )
 
 
@@ -80,9 +78,9 @@ def _make_single_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
-    gripper_stiffness: float = INSERTION_CONTRACT_V1.gripper_stiffness,
-    gripper_damping: float = INSERTION_CONTRACT_V1.gripper_damping,
-    gripper_force_limit: float = INSERTION_CONTRACT_V1.gripper_force_limit,
+    gripper_stiffness: float = INSERTION_CONTRACT_V2.gripper_stiffness,
+    gripper_damping: float = INSERTION_CONTRACT_V2.gripper_damping,
+    gripper_force_limit: float = INSERTION_CONTRACT_V2.gripper_force_limit,
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,
@@ -133,9 +131,9 @@ def make_vec_env(
     controller_mode: str = "mujoco_opspace",
     controller_preset: str = "current",
     gripper_hold_width: float | None = None,
-    gripper_stiffness: float = INSERTION_CONTRACT_V1.gripper_stiffness,
-    gripper_damping: float = INSERTION_CONTRACT_V1.gripper_damping,
-    gripper_force_limit: float = INSERTION_CONTRACT_V1.gripper_force_limit,
+    gripper_stiffness: float = INSERTION_CONTRACT_V2.gripper_stiffness,
+    gripper_damping: float = INSERTION_CONTRACT_V2.gripper_damping,
+    gripper_force_limit: float = INSERTION_CONTRACT_V2.gripper_force_limit,
     physics_profile: str = "current",
     safety_profile: str = "current",
     held_peg_mass: float | None = None,

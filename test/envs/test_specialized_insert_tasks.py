@@ -79,23 +79,17 @@ def test_specialized_profiles_preserve_lmy_evaluation_schedule_and_variant() -> 
         "profile",
         "environment_class",
         "asset_id",
-        "previous_action_slice",
-        "phase_slice",
     ),
     [
         (
             "charger",
             ChargerInsertionEnv,
             "charger_z_v1",
-            slice(21, 27),
-            slice(19, 21),
         ),
         (
             "gear",
             GearInsertionEnv,
             "native_z_involute_gear_recess_v1",
-            slice(19, 25),
-            slice(25, 27),
         ),
     ],
 )
@@ -103,8 +97,6 @@ def test_specialized_training_profiles_preserve_shared_rl_contract(
     profile: str,
     environment_class: type,
     asset_id: str,
-    previous_action_slice: slice,
-    phase_slice: slice,
 ) -> None:
     monitored = _profile_environment(profile)
     try:
@@ -115,22 +107,17 @@ def test_specialized_training_profiles_preserve_shared_rl_contract(
         assert environment.action_space.shape == (6,)
         assert observation["policy"].shape == (27,)
         assert observation["critic"].shape == (71,)
-        assert environment.policy_observation_slices["phase_symmetry"] == phase_slice
-        assert (
-            environment.policy_observation_slices["previous_action"]
-            == previous_action_slice
+        assert environment.policy_observation_slices["relative_yaw_phase"] == slice(
+            7, 9
+        )
+        assert environment.policy_observation_slices["previous_action"] == slice(
+            21, 27
         )
         snapshot = environment.rollout_snapshot()
         assert snapshot.task_id == environment.TASK_ID
         assert snapshot.asset_id == asset_id
-        assert snapshot.policy_observation_slices["phase_symmetry"] == (
-            phase_slice.start,
-            phase_slice.stop,
-        )
-        assert snapshot.policy_observation_slices["previous_action"] == (
-            previous_action_slice.start,
-            previous_action_slice.stop,
-        )
+        assert snapshot.policy_observation_slices["relative_yaw_phase"] == (7, 9)
+        assert snapshot.policy_observation_slices["previous_action"] == (21, 27)
         assert snapshot.joint_pos.shape == (7,)
         assert snapshot.wrist_wrench_processed.shape == (6,)
         assert info["task_id"] == environment.TASK_ID
@@ -153,12 +140,14 @@ def test_main_training_profile_still_uses_the_generic_route() -> None:
         observation, info = monitored.reset()
         environment = monitored.unwrapped
         assert type(environment) is RegularInsertionEnv
-        assert observation["policy"].shape == (25,)
+        assert observation["policy"].shape == (27,)
         assert observation["critic"].shape == (71,)
-        assert "phase_symmetry" not in environment.policy_observation_slices
+        assert environment.policy_observation_slices["relative_yaw_phase"] == slice(
+            7, 9
+        )
         snapshot = environment.rollout_snapshot()
         assert snapshot.task_id == "regular_insert"
-        assert snapshot.policy_observation_slices["previous_action"] == (19, 25)
+        assert snapshot.policy_observation_slices["previous_action"] == (21, 27)
         assert info == {"succeed": False}
     finally:
         monitored.close()
@@ -176,9 +165,12 @@ def test_charger_success_respects_two_fold_phase_and_blade_geometry() -> None:
         assert not environment._compute_success_metrics()
 
         environment._set_charger_to_test_pose()
-        reward = environment._compute_reward()
-        assert reward == pytest.approx(3.9166345672087486)
-        assert environment._last_reward_components["reward_yaw_alignment"] == 0.0
+        environment._compute_reward()
+        assert "reward_yaw_alignment" not in environment._last_reward_components
+        assert environment._last_reward_components["reward_orientation"] == 0.0
+        phase_gating = environment._reward_config["tacinsert"]["phase_gating"]
+        assert phase_gating["z_gate_enabled"] is False
+        assert phase_gating["milestone_gate_enabled"] is False
     finally:
         monitored.close()
 
@@ -196,19 +188,53 @@ def test_gear_success_and_reward_respect_eighteen_fold_phase() -> None:
             assert not environment._compute_success_metrics()
 
         environment._set_gear_to_test_pose()
-        reward = environment._compute_reward()
-        assert reward == pytest.approx(4.116666666666666)
-        assert environment._last_reward_components[
-            "reward_yaw_alignment"
-        ] == pytest.approx(0.2)
-        assert environment._last_reward_components["reward_phase"] == pytest.approx(0.2)
+        environment._compute_reward()
+        aligned_z_reward = environment._last_reward_components["reward_z"]
+        aligned_phase_reward = environment._last_reward_components[
+            "reward_orientation"
+        ]
+        metrics = environment.compute_task_metrics()
+        orientation = environment._reward_config["tacinsert"]["orientation"]
+        expected = (
+            float(orientation["scale"])
+            * np.exp(
+                -float(orientation["xy_gate_sharpness"])
+                * metrics.front_to_entry_xy
+            )
+            * np.clip(
+                (
+                    float(orientation["axial_gate_start_m"])
+                    - metrics.front_to_entry_z
+                )
+                / (
+                    float(orientation["axial_gate_start_m"])
+                    + float(orientation["axial_gate_full_depth_m"])
+                ),
+                0.0,
+                1.0,
+            )
+            * 0.5
+            * (
+                1.0
+                + np.cos(
+                    metrics.gear_teeth * metrics.signed_yaw_error_rad
+                )
+            )
+        )
+        assert aligned_phase_reward == pytest.approx(expected)
+        assert aligned_phase_reward > 0.0
 
         environment._set_gear_to_test_pose(np.deg2rad(5.0))
         environment._compute_reward()
-        assert environment._last_reward_components[
-            "reward_yaw_alignment"
-        ] == pytest.approx(0.1)
-        assert environment._last_reward_components["reward_phase"] == pytest.approx(0.1)
+        assert environment._last_reward_components["reward_z"] == pytest.approx(
+            aligned_z_reward
+        )
+        assert (
+            0.0
+            <= environment._last_reward_components["reward_orientation"]
+            < aligned_phase_reward
+        )
+        assert environment._last_reward_components["reward_success"] == 0.0
     finally:
         monitored.close()
 
@@ -220,7 +246,7 @@ def test_gear_success_and_reward_respect_eighteen_fold_phase() -> None:
         ("gear", 0.5037660353232413),
     ],
 )
-def test_specialized_zero_action_trace_matches_lmy_source(
+def test_specialized_zero_action_trace_matches_historical_state_reward(
     profile: str,
     expected_reward: float,
 ) -> None:
@@ -258,14 +284,13 @@ def test_specialized_environment_rejects_a_different_asset() -> None:
         GearInsertionEnv(asset_id="charger_z_v1", render_mode=None)
 
 
-def test_mjlab_config_rejects_cpu_only_specialized_assets() -> None:
-    config_dir = ROOT / "task_config/regular_insert/mjlab/default"
+@pytest.mark.parametrize("profile", ["charger", "gear"])
+def test_specialized_mjlab_configs_resolve(profile: str) -> None:
+    config_dir = ROOT / "task_config" / f"{profile}_insert" / "mjlab" / "default"
     _, source = compose_profile(config_dir / "train.yaml")
-    OmegaConf.set_struct(source, False)
-    source.environment.task_id = "charger_insert"
-    source.environment.asset_id = "charger_z_v1"
-    with pytest.raises(ValueError, match="does not support backend='mjlab'"):
-        resolved_mjlab_config(source, mode="train")
+    config = resolved_mjlab_config(source, mode="train")
+    assert config["environment"]["task_id"] == f"{profile}_insert"
+    assert config["training"]["total_timesteps"] == 5_000_000
 
 
 @pytest.mark.parametrize("profile", ["charger", "gear"])

@@ -4,9 +4,10 @@ shape: charger
 family: specialized_insertion
 grasp_fixture_id: charger_grasp_fixture_v1
 task_variant: charger_insertion_v1
-supported_backends: [cpu_sb3]
+supported_backends: [cpu_sb3, mjlab]
 supported_arm_modes: [single]
 yaw_symmetry_order: 2
+phase_tolerance_deg: 2.0
 mujoco_memory: null
 socket_fixed_body: true
 rl_insertion_depth_m: 0.015075
@@ -26,7 +27,6 @@ task_parameters:
   success_depth_m: 0.014
   success_depth_difference_m: 0.00075
   success_xy_m: 0.001
-  success_phase_deg: 2.0
   success_tilt_deg: 5.0
   max_target_depth_m: 0.015075
 xml_path: assets/mujoco/insertjoco_assets/charger_z_v1/charger_z_v1.xml

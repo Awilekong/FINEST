@@ -93,6 +93,57 @@ def circle_vertices(radius: float, sides: int = 64) -> np.ndarray:
     )
 
 
+def centered_phase_tolerance_deg(
+    peg_vertices: np.ndarray,
+    socket_vertices: np.ndarray,
+    symmetry_order: int,
+    *,
+    safety_factor: float = 0.9,
+) -> float | None:
+    """Return a conservative centered yaw fit tolerance for convex profiles."""
+
+    if symmetry_order == 0:
+        return None
+    if not 0.0 < safety_factor <= 1.0:
+        raise ValueError("safety_factor must be in (0, 1]")
+
+    socket = ensure_ccw(np.asarray(socket_vertices, dtype=np.float64))
+    peg = ensure_ccw(np.asarray(peg_vertices, dtype=np.float64))
+    edges = np.roll(socket, -1, axis=0) - socket
+
+    def fits(angle: float) -> bool:
+        cosine, sine = math.cos(angle), math.sin(angle)
+        rotation = np.asarray([[cosine, -sine], [sine, cosine]])
+        rotated = peg @ rotation.T
+        relative = rotated[:, None, :] - socket[None, :, :]
+        cross = (
+            edges[None, :, 0] * relative[:, :, 1]
+            - edges[None, :, 1] * relative[:, :, 0]
+        )
+        return bool(np.all(cross >= -1.0e-12))
+
+    half_period = math.pi / float(symmetry_order)
+
+    def first_non_fit(sign: float) -> float:
+        previous = 0.0
+        for angle in np.linspace(0.0, half_period, 4097)[1:]:
+            candidate = float(angle)
+            if not fits(sign * candidate):
+                low, high = previous, candidate
+                for _ in range(50):
+                    middle = 0.5 * (low + high)
+                    if fits(sign * middle):
+                        low = middle
+                    else:
+                        high = middle
+                return low
+            previous = candidate
+        return half_period
+
+    tolerance = safety_factor * min(first_non_fit(-1.0), first_non_fit(1.0))
+    return float(math.degrees(tolerance))
+
+
 def polygon_signed_area(vertices: np.ndarray) -> float:
     x = vertices[:, 0]
     y = vertices[:, 1]
@@ -1784,6 +1835,11 @@ def generate_asset(
             else {}
         ),
         "yaw_symmetry_order": YAW_SYMMETRY_ORDER.get(shape["id"], 0),
+        "phase_tolerance_deg": centered_phase_tolerance_deg(
+            peg_vertices,
+            bottom_vertices,
+            YAW_SYMMETRY_ORDER.get(shape["id"], 0),
+        ),
         "mujoco_memory": shape.get("mujoco_memory"),
         "clearance_mm": clearance_mm,
         "sim_scale": scale,

@@ -4,6 +4,7 @@ shape: type_c
 family: connector_profile
 grasp_fixture_id: type_c_grasp_fixture_v1
 yaw_symmetry_order: 2
+phase_tolerance_deg: 2.8819485804882845
 mujoco_memory: 64M
 clearance_mm: 0.5
 sim_scale: 1.5

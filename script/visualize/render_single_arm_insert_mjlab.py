@@ -1,27 +1,24 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import hydra
 import mediapy
 import torch
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
-from omegaconf import DictConfig
-
 from envs.rl.mjlab.config import (
     TASK_EPISODE_STEPS,
     VIDEO_DEVICE,
     VIDEO_EPISODES,
     VIDEO_SEED,
-    resolved_config,
     task_config,
 )
 from envs.rl.mjlab.env import (
@@ -223,13 +220,39 @@ def render_from_config(config: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-@hydra.main(
-    version_base="1.3",
-    config_path="../../task_config/regular_insert/mjlab/default",
-    config_name="eval",
-)
-def main(source: DictConfig) -> None:
-    render_from_config(resolved_config(source, mode="eval"))
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Render deterministic MJLab checkpoint videos."
+    )
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--episodes", type=int, default=VIDEO_EPISODES)
+    parser.add_argument("--max-steps", type=int, default=TASK_EPISODE_STEPS)
+    parser.add_argument(
+        "--cameras",
+        nargs="+",
+        default=["front", "wrist"],
+    )
+    parser.add_argument("--seed", type=int, default=VIDEO_SEED)
+    parser.add_argument("--device", default=VIDEO_DEVICE)
+    parser.add_argument("--width", type=int, default=320)
+    parser.add_argument("--height", type=int, default=240)
+    args = parser.parse_args(argv)
+    run_dir = args.run_dir.expanduser().resolve()
+    checkpoint = _resolve_checkpoint(run_dir, str(args.checkpoint))
+    render_checkpoint(
+        run_dir=run_dir,
+        checkpoint=checkpoint,
+        output_dir=args.output_dir.expanduser().resolve(),
+        episodes=int(args.episodes),
+        max_steps=int(args.max_steps),
+        cameras=[str(value) for value in args.cameras],
+        seed=int(args.seed),
+        device=str(args.device),
+        width=int(args.width),
+        height=int(args.height),
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+- /_shared/v2/environment@_global_
+- /_shared/v2/tasks/connector_insert@_global_
+- /_shared/v2/sb3/environment@_global_
+- /_shared/v2/rewards/connector_insert@_global_
+- _self_
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.15

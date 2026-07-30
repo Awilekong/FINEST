@@ -64,9 +64,10 @@ def test_connector_catalog_supports_usb_a_and_type_c_on_both_backends(
 
 
 @pytest.mark.parametrize("task_id", ("charger_insert", "gear_insert"))
-def test_cpu_only_tasks_are_rejected_by_mjlab(task_id: str) -> None:
-    with pytest.raises(ValueError, match="does not support backend='mjlab'"):
-        resolve_task(task_id, None, BackendId.MJLAB)
+def test_specialized_tasks_resolve_on_both_backends(task_id: str) -> None:
+    for backend in BackendId:
+        resolved = resolve_task(task_id, None, backend)
+        assert resolved.spec.family in {TaskFamily.CHARGER, TaskFamily.GEAR}
 
 
 def test_every_asset_resolves_through_the_single_catalog() -> None:

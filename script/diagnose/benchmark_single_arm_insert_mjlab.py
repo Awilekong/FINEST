@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -12,9 +13,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import hydra
-from omegaconf import DictConfig
-
+from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.benchmark import select_capacity_candidate
 from envs.rl.mjlab.config import (
     CAPACITY_CANDIDATES,
@@ -34,6 +33,7 @@ _FPS_PATTERNS = (
 def _probe(
     config: dict[str, Any],
     *,
+    config_path: Path,
     num_envs: int,
     physical_gpu: int,
     output_root: Path,
@@ -60,7 +60,9 @@ def _probe(
     command = [
         sys.executable,
         "-m",
-        "envs.rl.mjlab.train",
+        "script.rl.train",
+        "--config",
+        str(config_path),
         "runtime.gpu_ids=[0]",
         f"runtime.num_envs={num_envs}",
         "evaluation.enabled=false",
@@ -68,11 +70,7 @@ def _probe(
         "logging.mode=disabled",
         f"experiment.name={experiment_name}",
         f"run.log_root={run_root}",
-        f"hydra.run.dir={run_root / experiment_name / 'run'}",
     ]
-    asset_id = config["environment"].get("asset_id")
-    if asset_id:
-        command.append(f"environment.asset_id={asset_id}")
     environment = os.environ.copy()
     environment["CUDA_VISIBLE_DEVICES"] = str(physical_gpu)
     environment["FORCEBENCH_MAX_ITERATIONS"] = str(iterations)
@@ -113,7 +111,11 @@ def _probe(
     return measurement
 
 
-def benchmark(config: dict[str, Any]) -> dict[str, Any]:
+def benchmark(
+    config: dict[str, Any],
+    *,
+    config_path: Path,
+) -> dict[str, Any]:
     asset_id = str(config["environment"].get("asset_id") or "upstream_round")
     output_root = (
         Path(config["run"]["log_root"]).expanduser().resolve()
@@ -133,6 +135,7 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
     measurements = [
         _probe(
             config,
+            config_path=config_path,
             num_envs=int(candidate),
             physical_gpu=physical_gpu,
             output_root=output_root,
@@ -160,13 +163,32 @@ def benchmark(config: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
-@hydra.main(
-    version_base="1.3",
-    config_path="../../task_config/regular_insert/mjlab/default",
-    config_name="train",
-)
-def main(source: DictConfig) -> None:
-    benchmark(resolved_config(source, mode="train"))
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Probe MJLab PPO capacity for any GPU training profile."
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("task_config/regular_insert/mjlab/default/train.yaml"),
+    )
+    return parser
+
+
+def main() -> None:
+    args, overrides = _parser().parse_known_args()
+    config_path = args.config.expanduser().resolve()
+    profile, source = compose_profile(
+        config_path,
+        overrides=overrides,
+        expected_mode="train",
+    )
+    if profile.backend_name != "mjlab":
+        raise ValueError("Capacity probing requires an MJLab profile")
+    benchmark(
+        resolved_config(source, mode="train"),
+        config_path=config_path,
+    )
 
 
 if __name__ == "__main__":

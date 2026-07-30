@@ -36,18 +36,6 @@ class GearInsertionEnv(SingleArmInsertionEnv):
     def _gear_parameters(self) -> dict[str, Any]:
         return self._asset.task_parameters
 
-    def _policy_extra_observation_dims(self) -> tuple[tuple[str, int], ...]:
-        return (("phase_symmetry", 2),)
-
-    def _policy_extra_observation_values(self) -> tuple[np.ndarray, ...]:
-        return (self._symmetry_phase_features(),)
-
-    def _policy_extra_observations_after_previous_action(self) -> bool:
-        return True
-
-    def _reward_component_aliases(self) -> tuple[tuple[str, str], ...]:
-        return (("reward_phase", "reward_yaw_alignment"),)
-
     @staticmethod
     def _wrap_angle(angle: float) -> float:
         return float(np.arctan2(np.sin(angle), np.cos(angle)))
@@ -124,24 +112,13 @@ class GearInsertionEnv(SingleArmInsertionEnv):
         )
 
     def _compute_success_metrics(self) -> bool:
-        parameters = self._gear_parameters
-        position_success = self._success_mask_for_threshold(
-            float(self._reward_config["tacinsert"]["success_fraction"]),
-            float(parameters["success_xy_m"]),
-        )
-        phase_success = abs(
-            np.rad2deg(self._symmetry_aware_signed_yaw_error_rad())
-        ) < float(parameters["success_phase_deg"])
-        return bool(position_success and phase_success)
+        return super()._compute_success_metrics()
 
     def _tip_to_socket_metrics(self) -> tuple[float, float]:
         return self._front_to_bottom_metrics()
 
     def _root_to_socket_metrics(self) -> tuple[float, float]:
         return self._front_to_bottom_metrics()
-
-    def _yaw_alignment_axial_error(self) -> float:
-        return self._front_to_entry_metrics()[1]
 
     def compute_task_metrics(self) -> GearMetrics:
         front_entry_xy, front_entry_z = self._front_to_entry_metrics()
@@ -162,6 +139,49 @@ class GearInsertionEnv(SingleArmInsertionEnv):
             relative_yaw_drift_rad=float(self._gear_hand_relative_yaw_drift()),
             gear_teeth=int(self._gear_parameters["gear_teeth"]),
         )
+
+    def _benchmark_metric_fields(
+        self,
+        metrics: GearMetrics,
+        *,
+        task_geometry_success: bool,
+        phase_success: bool,
+    ) -> Dict[str, Any]:
+        result = super()._benchmark_metric_fields(
+            metrics,
+            task_geometry_success=task_geometry_success,
+            phase_success=phase_success,
+        )
+        config = self._reward_config["tacinsert"]
+        xy_threshold = float(config["milestone_xy_threshold_m"])
+        parameters = self._gear_parameters
+        insertion_depth = max(float(self._rl_socket_height), 1.0e-12)
+        result.update(
+            {
+                "alignment_error_m": float(metrics.front_to_bottom_xy),
+                "remaining_depth_m": float(metrics.front_to_bottom_z),
+                "insertion_progress_fraction": float(
+                    np.clip(
+                        1.0 - metrics.front_to_bottom_z / insertion_depth,
+                        0.0,
+                        1.0,
+                    )
+                ),
+                "conditions": {
+                    "xy_aligned": bool(
+                        metrics.front_to_bottom_xy < xy_threshold
+                    ),
+                    "depth_reached": bool(
+                        -float(parameters["bottom_overtravel_m"])
+                        <= metrics.front_to_bottom_z
+                        < float(parameters["success_bottom_error_m"])
+                    ),
+                    "phase_aligned": bool(phase_success),
+                    "task_geometry_valid": bool(task_geometry_success),
+                },
+            }
+        )
+        return result
 
     def _task_info_fields(self) -> Dict[str, Any]:
         parameters = self._gear_parameters

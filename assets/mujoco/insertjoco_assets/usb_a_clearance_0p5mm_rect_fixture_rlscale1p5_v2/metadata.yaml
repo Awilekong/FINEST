@@ -4,6 +4,7 @@ shape: usb_a
 family: connector_profile
 grasp_fixture_id: usb_a_grasp_fixture_v1
 yaw_symmetry_order: 1
+phase_tolerance_deg: 1.572666223110112
 mujoco_memory: 64M
 clearance_mm: 0.5
 sim_scale: 1.5

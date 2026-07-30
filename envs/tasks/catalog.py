@@ -142,7 +142,9 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             family=TaskFamily.CHARGER,
             environment_class=ChargerInsertionEnv,
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
-            supported_backends=frozenset({BackendId.CPU_SB3}),
+            supported_backends=frozenset(
+                {BackendId.CPU_SB3, BackendId.MJLAB}
+            ),
             accepted_asset_families=frozenset({"specialized_insertion"}),
             accepted_asset_shapes=frozenset({"charger"}),
             default_asset_id="charger_z_v1",
@@ -154,7 +156,9 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             family=TaskFamily.GEAR,
             environment_class=GearInsertionEnv,
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
-            supported_backends=frozenset({BackendId.CPU_SB3}),
+            supported_backends=frozenset(
+                {BackendId.CPU_SB3, BackendId.MJLAB}
+            ),
             accepted_asset_families=frozenset({"specialized_insertion"}),
             accepted_asset_shapes=frozenset({"gear"}),
             default_asset_id="native_z_involute_gear_recess_v1",

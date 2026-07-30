@@ -30,7 +30,9 @@ from envs.tasks import BackendId
 from envs.rl.mjlab.config import (
     config_fingerprint,
     derive_training_plan,
+    load_run_config,
     resolved_config,
+    warm_start_fingerprint,
 )
 from envs.rl.mjlab.layout import run_dir_from_checkpoint
 from envs.rl.mjlab.task import register_task, run_registered_training
@@ -91,6 +93,7 @@ def _launch_training(
     log_dir = _training_log_dir(log_root)
     _configure_run_logging(log_dir)
     resume_checkpoint = config["run"].get("resume_checkpoint")
+    warm_start_checkpoint = config["run"].get("warm_start_checkpoint")
     if resume_checkpoint:
         checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()
         source_run_dir = run_dir_from_checkpoint(checkpoint)
@@ -111,6 +114,20 @@ def _launch_training(
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "
                 "total environment allocation, or GPU world size"
+            )
+    elif warm_start_checkpoint:
+        checkpoint = Path(str(warm_start_checkpoint)).expanduser().resolve()
+        source_run_dir = run_dir_from_checkpoint(checkpoint)
+        source_config = load_run_config(source_run_dir)
+        source_fingerprint = warm_start_fingerprint(
+            source_config, world_size=num_gpus
+        )
+        expected = warm_start_fingerprint(config, world_size=num_gpus)
+        if source_fingerprint != expected:
+            raise ValueError(
+                "Warm-start checkpoint does not match the MJLab task, "
+                "observation/action contract, policy architecture, total "
+                "environment allocation, or GPU world size"
             )
     write_run_manifest(
         log_dir,
@@ -188,8 +205,10 @@ def train_from_config(source: DictConfig) -> None:
     args = TrainConfig.from_task(task_id)
     agent = args.agent
     resume_checkpoint = config["run"].get("resume_checkpoint")
-    if resume_checkpoint:
-        checkpoint = Path(str(resume_checkpoint)).expanduser().resolve()
+    warm_start_checkpoint = config["run"].get("warm_start_checkpoint")
+    selected_checkpoint = resume_checkpoint or warm_start_checkpoint
+    if selected_checkpoint:
+        checkpoint = Path(str(selected_checkpoint)).expanduser().resolve()
         if not checkpoint.is_file():
             raise FileNotFoundError(checkpoint)
         agent.resume = False
