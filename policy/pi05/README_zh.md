@@ -474,6 +474,35 @@ checkpoints/pi05/
 bash policy/pi05/train_8gpu.sh --resume
 ```
 
+每次启动都会在 `torchrun` 之前用单进程执行 checkpoint 完整性检查：
+
+1. 从 step 最大的目录开始检查；
+2. 新格式 checkpoint 必须具有校验通过的 `checkpoint_manifest.json` 和
+   `COMMITTED`，且 model、optimizer、metadata 等文件的大小和 SHA-256
+   必须匹配；
+3. 最新 checkpoint 不完整或损坏时，自动回退到更早的最新完整
+   checkpoint；`tmp_*` 目录不会参与选择；
+4. 选中的 step 会在启动 8 个 rank 前固定，所有 rank 恢复同一个 step；
+5. 实验目录尚无任何数字 checkpoint 时，`--resume` 从 base model 开始，
+   因而同一条命令也可用于首次启动和后续自动重试；
+6. 已存在数字 checkpoint 但没有任何一个通过完整性检查时直接报错，
+   不会静默从头训练。
+
+checkpoint 记录的是“已经完成的 optimizer step 数”以及下一批数据的
+`epoch`、`batch_offset`、`batches_per_epoch`、world size、global batch size
+和 sampler seed。恢复时会校验这些字段，并通过相同的
+`DistributedSampler(seed + epoch)` 定位到 checkpoint 后的下一批；world
+size、global batch size、数据配置、模型或优化器契约发生变化时拒绝续训。
+已有的旧格式 checkpoint 仍兼容：先做 model、optimizer 和 metadata
+结构校验，再由 `global_step` 与当前每 epoch batch 数推导游标；下一次保存后
+自动进入带 manifest 和显式数据游标的新格式。
+
+需要区分 checkpoint 级恢复与任务中断时刻：例如任务在 step 4327 中断而
+最近完整 checkpoint 是 step 4000，只能恢复 step 4000 的模型和优化器，并
+确定性重放 step 4000–4326。直接跳到 step 4327 会丢失尚未保存的 327 次参数
+更新。当前 `save_interval: 500` 因而最多重放 499 个 step；已经包含在完整
+checkpoint 中的 batch 不会重复训练。
+
 明确删除现有实验目录并从头训练：
 
 ```bash
@@ -770,3 +799,58 @@ git diff --check
 
 π0.5 基础 pipeline、环境目录重构、有-state/无-state 3,000-step 训练，以及固定
 100-seed 正式评估均已完成。当前没有未完成的环境迁移工程项。
+
+## 12. 火山引擎自定义任务入口命令
+
+以下入口均可配合火山引擎“自动重试”使用。`checkpoints/pi05` 和
+`logs/pi05` 必须位于重试后仍可访问的持久化存储中。
+
+### 12.1 8 卡训练与断点续训
+
+```bash
+cd /home/YongweiZhang/Github_Projects/InsertJoco && \
+GPU_IDS=0,1,2,3,4,5,6,7 \
+NUM_GPUS=8 \
+bash policy/pi05/train_8gpu.sh \
+  --experiment-name eight_gpu_full_finetune_no_state_30k \
+  --num-train-steps 30000 \
+  --resume
+```
+
+同一命令同时适用于首次启动和自动重试：
+
+- 实验目录没有 checkpoint 时，从 base model 开始训练；
+- 存在 checkpoint 时，从最新的完整 checkpoint 继续；
+- 最新 checkpoint 不完整时，自动回退到更早的最新完整 checkpoint；
+- 不要在自动重试入口中使用 `--overwrite`。
+
+### 12.2 单卡 step-4500 评估与断点续评
+
+```bash
+cd /home/YongweiZhang/Github_Projects/InsertJoco && \
+bash policy/pi05/eval_single_gpu.sh \
+  --gpu-id 0 \
+  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4500 \
+  --output-dir logs/pi05/evaluation_no_state_step4500
+```
+
+### 12.3 单卡 step-4000 评估与断点续评
+
+```bash
+cd /home/YongweiZhang/Github_Projects/InsertJoco && \
+bash policy/pi05/eval_single_gpu.sh \
+  --gpu-id 0 \
+  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4000 \
+  --output-dir logs/pi05/evaluation_no_state_step4000
+```
+
+`eval_single_gpu.sh` 会激活 Conda `dexjoco`，在指定 GPU 上同时运行 policy
+server 和 MuJoCo EGL evaluation client，并在退出时清理 server。脚本内部固定
+使用 `--resume`：
+
+- 输出目录不存在时，从 episode 1 开始；
+- 输出目录存在时，跳过已经完整保存的连续 episode；
+- 中断 episode 的 partial 视频会被清理，然后从该 episode 重新评估；
+- 每个 checkpoint 必须使用独立且固定的输出目录，不能在自动重试时添加时间戳；
+- `--output-dir` 使用仓库相对路径 `logs/...`，不要误写为系统根目录
+  `/logs/...`。

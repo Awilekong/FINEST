@@ -146,7 +146,15 @@ def get_model_parameters(model):
     )
 
 
-def save_checkpoint(model, optimizer, global_step, config, is_main, data_config):
+def save_checkpoint(
+    model,
+    optimizer,
+    global_step,
+    config,
+    is_main,
+    data_config,
+    data_cursor=None,
+):
     """Save a checkpoint with model state, optimizer state, and metadata."""
     if not is_main:
         return
@@ -173,6 +181,7 @@ def save_checkpoint(model, optimizer, global_step, config, is_main, data_config)
         metadata = {
             "global_step": global_step,
             "config": dataclasses.asdict(config),
+            "data_cursor": data_cursor,
             "timestamp": time.time(),
         }
         torch.save(metadata, tmp_ckpt_dir / "metadata.pt")
@@ -194,7 +203,15 @@ def save_checkpoint(model, optimizer, global_step, config, is_main, data_config)
             wandb.log({"checkpoint_step": global_step}, step=global_step)
 
 
-def load_checkpoint(model, optimizer, checkpoint_dir, device):
+def load_checkpoint(
+    model,
+    optimizer,
+    checkpoint_dir,
+    device,
+    *,
+    config=None,
+    batches_per_epoch=None,
+):
     """Load the latest checkpoint and return the global step."""
     checkpoint_steps = [
         int(d.name)
@@ -429,17 +446,8 @@ def train_loop(config: _config.TrainConfig):
         os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128,expandable_segments:True"
         logging.info("Enabled memory optimizations for 8+ GPU training")
 
-    if use_ddp:
-        model = torch.nn.parallel.DistributedDataParallel(
-            model,
-            device_ids=[device.index] if device.type == "cuda" else None,
-            find_unused_parameters=True,  # Match the upstream OpenPI PyTorch trainer
-            gradient_as_bucket_view=True,  # Enable for memory efficiency
-            static_graph=world_size >= 8,  # Enable for 8+ GPUs
-        )
-
     # Load weights from weight_loader if specified (for fine-tuning)
-    if config.pytorch_weight_path is not None:
+    if config.pytorch_weight_path is not None and not resuming:
         logging.info(f"Loading weights from: {config.pytorch_weight_path}")
 
         model_path = os.path.join(config.pytorch_weight_path, "model.safetensors")
@@ -466,8 +474,24 @@ def train_loop(config: _config.TrainConfig):
     # Load checkpoint if resuming
     global_step = 0
     if resuming:
-        global_step = load_checkpoint(model, optim, config.checkpoint_dir, device)
+        global_step = load_checkpoint(
+            model,
+            optim,
+            config.checkpoint_dir,
+            device,
+            config=config,
+            batches_per_epoch=len(loader),
+        )
         logging.info(f"Resumed training from step {global_step}")
+
+    if use_ddp:
+        model = torch.nn.parallel.DistributedDataParallel(
+            model,
+            device_ids=[device.index] if device.type == "cuda" else None,
+            find_unused_parameters=True,  # Match the upstream OpenPI PyTorch trainer
+            gradient_as_bucket_view=True,  # Enable for memory efficiency
+            static_graph=world_size >= 8,  # Enable for 8+ GPUs
+        )
 
     def lr_schedule(step: int):
         if step < warmup_steps:
@@ -605,7 +629,22 @@ def train_loop(config: _config.TrainConfig):
 
             global_step += 1
             # Save checkpoint using the new mechanism
-            save_checkpoint(model, optim, global_step, config, is_main, data_config)
+            save_checkpoint(
+                model,
+                optim,
+                global_step,
+                config,
+                is_main,
+                data_config,
+                data_cursor={
+                    "batches_per_epoch": len(loader),
+                    "next_epoch": global_step // len(loader),
+                    "next_batch_offset": global_step % len(loader),
+                    "world_size": world_size,
+                    "global_batch_size": config.batch_size,
+                    "sampler_seed": config.seed,
+                },
+            )
 
             # Update progress bar
             if pbar is not None:

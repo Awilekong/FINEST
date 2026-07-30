@@ -457,6 +457,17 @@ NUM_GPUS="<number-of-gpus>" \
 bash policy/pi05/train_8gpu.sh --resume
 ```
 
+To start or resume the 30,000-step eight-GPU run with one command:
+
+```bash
+GPU_IDS=0,1,2,3,4,5,6,7 \
+NUM_GPUS=8 \
+bash policy/pi05/train_8gpu.sh \
+  --experiment-name eight_gpu_full_finetune_no_state_30k \
+  --num-train-steps 30000 \
+  --resume
+```
+
 `--overwrite` replaces the configured experiment directory. Use a new
 `experiment.name` when comparing configurations, and never combine
 `--overwrite` with a run that must be preserved.
@@ -478,7 +489,27 @@ Evaluation deliberately uses two processes:
 - the policy server runs in the π0.5 uv environment;
 - the evaluator runs MuJoCo in the InsertJoco Conda environment.
 
-### 10.1 Start the policy server
+### 10.1 One-command evaluation
+
+Start the policy server and evaluator together on one GPU:
+
+```bash
+bash policy/pi05/eval_single_gpu.sh \
+  --gpu-id 0 \
+  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4500 \
+  --output-dir logs/pi05/evaluation_no_state_step4500
+```
+
+For the step-4000 checkpoint:
+
+```bash
+bash policy/pi05/eval_single_gpu.sh \
+  --gpu-id 0 \
+  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4000 \
+  --output-dir logs/pi05/evaluation_no_state_step4000
+```
+
+### 10.2 Start the policy server
 
 Choose a fine-tuned checkpoint and the matching raw dataset metadata:
 
@@ -496,7 +527,7 @@ The server restores the model contract and norm stats from checkpoint metadata,
 performs preprocessing and inference, denormalizes actions, and returns one
 `[10, 6]` action chunk.
 
-### 10.2 Check the connection
+### 10.3 Check the connection
 
 In a second terminal:
 
@@ -512,7 +543,7 @@ bash eval_policy.sh \
   --check-server
 ```
 
-### 10.3 Run evaluation
+### 10.4 Run evaluation
 
 ```bash
 CONDA_ENV="${CONDA_ENV}" \
@@ -530,7 +561,7 @@ Use `--episodes`, `--max-steps`, `--video-policy`, or `--no-videos` to override
 the checked-in evaluation profile. Use `--resume` only with an output directory
 whose resolved configuration is compatible.
 
-### 10.4 Receding-horizon execution
+### 10.5 Receding-horizon execution
 
 The default evaluator executes all ten actions before querying the policy
 again. To replan after the first `N` actions:

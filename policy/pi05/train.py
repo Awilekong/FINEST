@@ -15,7 +15,7 @@ from benchmark.common import repo_path
 from benchmark.console import console
 
 from .checkpoint import install_checkpoint_hooks
-from .checkpoint import latest_checkpoint_step
+from .checkpoint import select_latest_checkpoint
 from .config import Pi05TrainConfig
 from .config import load_train_config
 from .openpi_config import build_openpi_train_config
@@ -27,6 +27,7 @@ from .terminal import install_training_terminal
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_smoke.yaml"
+_RESUME_SELECTION_FILE = ".resume_selection.json"
 
 
 def _weight_bearing_model_config(model_config: dict[str, object]) -> dict[str, object]:
@@ -52,10 +53,44 @@ def _prepare_run_directory(config: Pi05TrainConfig) -> Path:
 
     checkpoint_dir = _checkpoint_directory(config)
     if config.training.resume:
-        step = latest_checkpoint_step(checkpoint_dir)
-        if step is None:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        step, failures = select_latest_checkpoint(checkpoint_dir)
+        for rejected_step, reason in failures.items():
+            console.print(
+                f"Ignoring incomplete checkpoint {rejected_step}: {reason}",
+                style="warning",
+            )
+        has_numeric_checkpoint = any(
+            child.is_dir() and child.name.isdigit()
+            for child in checkpoint_dir.iterdir()
+        )
+        if step is None and has_numeric_checkpoint:
             raise FileNotFoundError(
-                f"No complete checkpoint found for resume: {checkpoint_dir}"
+                "No valid checkpoint remains after completeness validation: "
+                f"{checkpoint_dir}"
+            )
+        selection = {
+            "mode": "resume" if step is not None else "fresh",
+            "step": step,
+        }
+        selection_path = checkpoint_dir / _RESUME_SELECTION_FILE
+        temporary_path = checkpoint_dir / (
+            f"{_RESUME_SELECTION_FILE}.tmp_{os.getpid()}"
+        )
+        temporary_path.write_text(
+            json.dumps(selection, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary_path, selection_path)
+        if step is None:
+            console.print(
+                "No committed checkpoint exists; --resume starts from the base model",
+                style="warning",
+            )
+        else:
+            console.print(
+                f"Selected complete checkpoint step {step}",
+                style="success",
             )
         return checkpoint_dir
 
@@ -70,10 +105,38 @@ def _prepare_run_directory(config: Pi05TrainConfig) -> Path:
     return checkpoint_dir
 
 
+def _prepared_resume_step(
+    config: Pi05TrainConfig,
+) -> int | None:
+    selection_path = _checkpoint_directory(config) / _RESUME_SELECTION_FILE
+    if not selection_path.is_file():
+        raise FileNotFoundError(
+            f"Prepared resume selection is missing: {selection_path}"
+        )
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    mode = selection.get("mode")
+    step = selection.get("step")
+    if mode == "fresh" and step is None:
+        return None
+    if mode == "resume" and isinstance(step, int) and step >= 0:
+        return step
+    raise ValueError(f"Invalid prepared resume selection: {selection_path}")
+
+
 def _disable_rank_local_overwrite(config: Pi05TrainConfig) -> Pi05TrainConfig:
     payload = config.model_dump()
     payload["training"]["overwrite"] = False
     return Pi05TrainConfig.model_validate(payload)
+
+
+def _configure_prepared_run(
+    config: Pi05TrainConfig,
+) -> tuple[Pi05TrainConfig, int | None]:
+    resume_step = _prepared_resume_step(config) if config.training.resume else None
+    payload = config.model_dump()
+    payload["training"]["overwrite"] = False
+    payload["training"]["resume"] = resume_step is not None
+    return Pi05TrainConfig.model_validate(payload), resume_step
 
 
 def _apply_overrides(
@@ -203,6 +266,7 @@ def main() -> None:
     args = parser.parse_args()
 
     config = _apply_overrides(load_train_config(args.config), args)
+    resume_step = None
     if args.validate_config:
         console.print("π0.5 training configuration is valid", style="success")
         return
@@ -212,7 +276,7 @@ def main() -> None:
             raise FileNotFoundError(
                 f"Prepared π0.5 run directory is missing: {checkpoint_dir}"
             )
-        config = _disable_rank_local_overwrite(config)
+        config, resume_step = _configure_prepared_run(config)
 
     world_size = int(
         os.environ.get(
@@ -237,6 +301,7 @@ def main() -> None:
         upstream_trainer,
         max_to_keep=config.training.max_to_keep,
         enabled=config.training.checkpoint_enabled,
+        resume_step=resume_step,
     )
     train_config = build_openpi_train_config(config)
     upstream_trainer.init_logging()

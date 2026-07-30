@@ -20,12 +20,16 @@ from policy.pi05.checkpoint import CheckpointPolicy  # noqa: E402
 from policy.pi05.checkpoint import ManagedCheckpointIO  # noqa: E402
 from policy.pi05.checkpoint import _gather_rng_states  # noqa: E402
 from policy.pi05.checkpoint import latest_checkpoint_step  # noqa: E402
+from policy.pi05.checkpoint import select_latest_checkpoint  # noqa: E402
+from policy.pi05.checkpoint import validate_checkpoint  # noqa: E402
 from policy.pi05.config import Pi05TrainConfig  # noqa: E402
 from policy.pi05.config import load_train_config  # noqa: E402
 from policy.pi05.train import _checkpoint_directory  # noqa: E402
 from policy.pi05.train import _apply_overrides  # noqa: E402
+from policy.pi05.train import _configure_prepared_run  # noqa: E402
 from policy.pi05.train import _disable_rank_local_overwrite  # noqa: E402
 from policy.pi05.train import _prepare_run_directory  # noqa: E402
+from openpi.training import data_loader as openpi_data_loader  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,21 @@ class _TestConfig:
     num_train_steps: int = 4
     keep_period: int | None = 3
     wandb_enabled: bool = False
+
+
+@dataclass(frozen=True)
+class _ResumeConfig:
+    checkpoint_dir: Path
+    seed: int = 42
+    batch_size: int = 8
+    save_interval: int = 1
+    num_train_steps: int = 4
+    log_interval: int = 1
+    keep_period: int | None = None
+    overwrite: bool = False
+    resume: bool = False
+    wandb_enabled: bool = False
+    contract_value: str = "stable"
 
 
 def test_distributed_rng_states_are_gathered_on_a_cpu_process_group(
@@ -109,6 +128,44 @@ def test_managed_checkpoint_is_atomic_bounded_and_restorable(tmp_path) -> None:
         torch.testing.assert_close(value, expected[key])
 
 
+def test_checkpoint_manifest_rejects_latest_corruption_and_falls_back(
+    tmp_path,
+) -> None:
+    model = torch.nn.Linear(3, 2)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=3))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _TestConfig(checkpoint_dir=tmp_path)
+
+    manager.save(model, optimizer, 1, config, True, data_config)
+    manager.save(model, optimizer, 2, config, True, data_config)
+
+    assert (tmp_path / "2/checkpoint_manifest.json").is_file()
+    assert (tmp_path / "2/COMMITTED").is_file()
+    (tmp_path / "2/optimizer.pt").write_bytes(b"incomplete")
+    (tmp_path / "3").mkdir()
+    (tmp_path / "tmp_4_interrupted").mkdir()
+
+    step, failures = select_latest_checkpoint(tmp_path)
+    assert step == 1
+    assert set(failures) == {2, 3}
+
+
+def test_legacy_checkpoint_without_commit_manifest_remains_loadable(tmp_path) -> None:
+    model = torch.nn.Linear(3, 2)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _TestConfig(checkpoint_dir=tmp_path)
+
+    manager.save(model, optimizer, 1, config, True, data_config)
+    (tmp_path / "1/checkpoint_manifest.json").unlink()
+    (tmp_path / "1/COMMITTED").unlink()
+
+    assert validate_checkpoint(tmp_path / "1")["global_step"] == 1
+    assert latest_checkpoint_step(tmp_path) == 1
+
+
 def test_managed_checkpoint_saves_exact_final_step(tmp_path) -> None:
     model = torch.nn.Linear(2, 1)
     optimizer = torch.optim.AdamW(model.parameters())
@@ -145,6 +202,138 @@ def test_managed_checkpoint_restores_random_states(tmp_path) -> None:
 
     torch.testing.assert_close(torch.rand(4), expected_torch)
     np.testing.assert_array_equal(np.random.rand(4), expected_numpy)
+
+
+def test_managed_checkpoint_validates_and_restores_next_data_cursor(tmp_path) -> None:
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    optimizer.zero_grad()
+    model(torch.ones(1, 2)).sum().backward()
+    optimizer.step()
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _ResumeConfig(checkpoint_dir=tmp_path)
+    cursor = {
+        "batches_per_epoch": 3,
+        "next_epoch": 0,
+        "next_batch_offset": 1,
+        "world_size": 1,
+        "global_batch_size": config.batch_size,
+        "sampler_seed": config.seed,
+    }
+    manager.save(
+        model,
+        optimizer,
+        1,
+        config,
+        True,
+        data_config,
+        data_cursor=cursor,
+    )
+
+    resumed = replace(config, resume=True, num_train_steps=10)
+    assert manager.load(
+        model,
+        optimizer,
+        tmp_path,
+        torch.device("cpu"),
+        config=resumed,
+        batches_per_epoch=3,
+    ) == 1
+    with pytest.raises(ValueError, match="data cursor"):
+        manager.load(
+            model,
+            optimizer,
+            tmp_path,
+            torch.device("cpu"),
+            config=resumed,
+            batches_per_epoch=4,
+        )
+
+
+def test_distributed_restore_loads_once_on_its_rank_and_barriers_each_turn(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = _TestConfig(checkpoint_dir=tmp_path)
+    manager.save(model, optimizer, 1, config, True, data_config)
+
+    metadata_path = tmp_path / "1/metadata.pt"
+    metadata = torch.load(metadata_path, map_location="cpu", weights_only=False)
+    metadata["rng_states"] = None
+    torch.save(metadata, metadata_path)
+    (tmp_path / "1/checkpoint_manifest.json").unlink()
+    (tmp_path / "1/COMMITTED").unlink()
+
+    barrier_calls = []
+    model_loads = []
+    original_load_model = torch.nn.Module.load_state_dict
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.distributed, "get_rank", lambda: 2)
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 4)
+    monkeypatch.setattr(
+        torch.distributed,
+        "barrier",
+        lambda: barrier_calls.append(True),
+    )
+
+    def track_model_load(module, state_dict, *args, **kwargs):
+        model_loads.append(True)
+        return original_load_model(module, state_dict, *args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.Module, "load_state_dict", track_model_load)
+
+    assert manager.load(
+        model,
+        optimizer,
+        tmp_path,
+        torch.device("cpu"),
+    ) == 1
+    assert len(model_loads) == 1
+    assert len(barrier_calls) == 4
+
+
+def test_eight_rank_loader_resume_matches_uninterrupted_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(openpi_data_loader.jax, "process_count", lambda: 1)
+    dataset = torch.utils.data.TensorDataset(torch.arange(2048))
+    world_size = 8
+    local_batch_size = 32
+    target_step = 19
+    batches_per_epoch = 8
+
+    def make_loader(num_batches: int, rank: int):
+        sampler = torch.utils.data.distributed.DistributedSampler(
+            dataset,
+            num_replicas=world_size,
+            rank=rank,
+            shuffle=True,
+            seed=42,
+            drop_last=True,
+        )
+        return openpi_data_loader.TorchDataLoader(
+            dataset,
+            local_batch_size=local_batch_size,
+            sampler=sampler,
+            num_batches=num_batches,
+            framework="pytorch",
+        )
+
+    for rank in range(world_size):
+        uninterrupted = list(make_loader(target_step + 1, rank))[target_step]
+        resumed_loader = make_loader(1, rank)
+        resumed_loader.set_epoch(
+            target_step // batches_per_epoch,
+            batch_offset=target_step % batches_per_epoch,
+        )
+        resumed = next(iter(resumed_loader))
+
+        torch.testing.assert_close(resumed[0], uninterrupted[0])
 
 
 def test_managed_checkpoint_can_disable_all_saves(tmp_path) -> None:
@@ -228,3 +417,51 @@ def test_run_directory_overwrite_is_prepared_once_before_ddp(tmp_path) -> None:
     rank_config = _disable_rank_local_overwrite(config)
     assert rank_config.training.overwrite is False
     assert rank_config.training.resume is False
+
+
+def test_resume_starts_fresh_only_when_no_checkpoint_candidate_exists(
+    tmp_path,
+) -> None:
+    payload = load_train_config(
+        ROOT / "policy/pi05/configs/train_smoke.yaml"
+    ).model_dump()
+    payload["training"]["checkpoint_base_dir"] = str(tmp_path)
+    payload["training"]["overwrite"] = False
+    payload["training"]["resume"] = True
+    config = Pi05TrainConfig.model_validate(payload)
+
+    checkpoint_dir = _prepare_run_directory(config)
+    rank_config, resume_step = _configure_prepared_run(config)
+
+    assert checkpoint_dir.is_dir()
+    assert resume_step is None
+    assert rank_config.training.resume is False
+
+
+def test_prepare_resume_pins_latest_valid_checkpoint_after_fallback(
+    tmp_path,
+) -> None:
+    payload = load_train_config(
+        ROOT / "policy/pi05/configs/train_smoke.yaml"
+    ).model_dump()
+    payload["training"]["checkpoint_base_dir"] = str(tmp_path)
+    payload["training"]["overwrite"] = False
+    payload["training"]["resume"] = True
+    config = Pi05TrainConfig.model_validate(payload)
+    checkpoint_dir = _checkpoint_directory(config)
+    checkpoint_dir.mkdir(parents=True)
+
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=3))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    save_config = _TestConfig(checkpoint_dir=checkpoint_dir)
+    manager.save(model, optimizer, 1, save_config, True, data_config)
+    manager.save(model, optimizer, 2, save_config, True, data_config)
+    (checkpoint_dir / "2/optimizer.pt").write_bytes(b"incomplete")
+
+    _prepare_run_directory(config)
+    rank_config, resume_step = _configure_prepared_run(config)
+
+    assert resume_step == 1
+    assert rank_config.training.resume is True
