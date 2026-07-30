@@ -347,10 +347,12 @@ def _run_policy(
                     )
                 )
             step += 1
+            # A single host scheduling stall must not turn into a controller
+            # stop. Drop the missed wall-clock slot and resume from now; the
+            # robot still receives only the newest online target and Mode 7
+            # keeps an empty command queue.
             if time.monotonic() > next_tick + period:
-                raise RuntimeError(
-                    "50 Hz control loop missed more than one complete period"
-                )
+                next_tick = time.monotonic()
             _wait_until(next_tick)
     finally:
         if mode == "execute" and stop_on_exit:

@@ -108,13 +108,16 @@ def _move_segment(
     target6 = np.concatenate(
         (target_pose[:3] * 1.0e3, quat_wxyz_to_euler_xyz(target_pose[3:]))
     )
+    current6 = np.asarray(client.arm.position, dtype=np.float64)
+    linear_distance_mm = float(np.linalg.norm(target6[:3] - current6[:3]))
+    timeout_s = max(20.0, linear_distance_mm / speed_mm_s + 5.0)
     _status(
         client.arm.set_position(
             *target6.tolist(),
             speed=speed_mm_s,
             mvacc=50.0,
             wait=True,
-            timeout=20.0,
+            timeout=timeout_s,
             is_radian=True,
         ),
         f"set_position({label})",

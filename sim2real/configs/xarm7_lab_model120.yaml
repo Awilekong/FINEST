@@ -106,12 +106,10 @@ safety:
   max_initial_down_tilt_rad: 0.035
   command_speed_mm_s: 20.0
   command_acc_mm_s2: 100.0
-  stop_force_norm_n: 20.0
+  stop_force_norm_n: 30.0
   stop_torque_norm_nm: 2.0
-  # The successful insertion-stage trace reached the physical bottom between
-  # two 50 Hz samples: processed force was still 0.14 N while the next raw
-  # sample was 20.02 N.  Stop on the fresh compensated sample before the EMA
-  # can hide that first contact/bottoming transient; 35 N/4 Nm remain the
-  # lower-level absolute hard limits in the wrench processor.
-  stop_raw_force_norm_n: 8.0
-  stop_raw_torque_norm_nm: 0.2
+  # User-authorized contact runs use 30 N/2 Nm on both fresh compensated and
+  # EMA-processed wrench. 35 N/4 Nm remain the lower-level absolute hard
+  # limits in the wrench processor.
+  stop_raw_force_norm_n: 30.0
+  stop_raw_torque_norm_nm: 2.0

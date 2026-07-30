@@ -49,7 +49,10 @@ that first target fail with controller code 9.
 The Mode-7 acceptance sent 100 targets in two seconds at 49.9985 Hz with queue
 count zero. A 0.5 mm base-Z `sin^2` trajectory reached 0.4576 mm with about
 200 ms lag and 0.0459 mm aligned RMSE. The production policy path subsequently
-sent 100/100 targets at 49.947 Hz with queue count zero.
+sent 100/100 targets at 49.947 Hz with queue count zero. A later complete
+contact run sent 303 targets in 6.10 seconds at 49.70 Hz; isolated host
+scheduling stalls now drop only the missed wall-clock slot instead of stopping
+the controller, while Mode 7 continues to receive only the newest target.
 
 The contact-stage run also established two limits that must not be hidden:
 
@@ -57,17 +60,18 @@ The contact-stage run also established two limits that must not be hidden:
   yaw anchoring restored normal translation, the robot moved about 34.6 mm in
   two seconds and reached 20.02 N at the physical insertion bottom;
 - the EMA-processed wrench was still only 0.14 N on the last logged policy
-  sample, so production now has a separate 8 N / 0.2 Nm stop on the fresh
-  compensated wrench, before the 35 N / 4 Nm absolute hard limit.
+  sample. Later user-authorized full runs raised both fresh and processed
+  gates to 30 N / 2 Nm while retaining the 35 N / 4 Nm absolute hard limit.
 
-`commission_xarm_policy_contact.py` keeps the controller armed after a staged
-policy run, immediately replaces the last target with a hold, retreats 5 mm in
-base +Z at 50 Hz, and only then disables admittance. A loaded start is allowed
-to unload, but force may not rise by more than 2 N and may never reach the raw
-hard limit. The first physical run required the independently proven mode-0,
-0.5 mm-step emergency retreat because the initial version rejected the already
-loaded 20 N sample before sending +Z; after 5 mm, fresh sampling returned to the
-normal approximately 2.9 N gravity baseline.
+`commission_xarm_policy_contact.py` stops native admittance after a policy run
+and then sends exactly one Mode-0 base-+Z 100 mm position command. The earlier
+150 mm acceptance was measured at 149.999 mm with controller queue zero and no
+error/warning; the current 100 mm run measured 99.999 mm. The retreat leaves
+the controller stopped, restores ordinary F/T sampling, and records a fresh
+wrench rather than the sample frozen when native admittance stopped.
+`position_xarm_for_policy.py` derives its blocking timeout from segment
+distance and speed so resetting from this high retreat pose does not time out
+during the long descent.
 
 The staged run left the round peg visibly inserted and unloaded. Nevertheless,
 the checked-in profile intentionally keeps `compliant_axis_verified: false`
@@ -99,6 +103,21 @@ same machine's `xarm-mimic` Python 3.10 environment because the laboratory DNS
 cannot resolve the Volcengine mirror. Torch runs on CPU with four intra-op
 threads. Measured policy inference is about 5.7 ms per step.
 
+The complete laboratory workflow is available as one command:
+
+```bash
+bash /home/haoce/insertjoco/script/sim2real/run_xarm_full_trial.sh
+```
+
+It resets to the calibrated policy start, starts the wrist D405 recorder and
+waits for its first usable stream, runs the complete 10-second policy wrapper
+(including its single-command base-+Z 100 mm retreat), then stops the recorder
+and writes `summary.json`. Each invocation creates a timestamped directory
+under `logs/sim2real/` containing the reset report, policy JSONL/stdout, wrist
+AVI/metadata, and the combined summary. The wrapper computes and supplies the
+current config SHA and fixed acknowledgements internally; it has no additional
+interactive confirmation or deployment gate.
+
 Read-only hardware preflight:
 
 ```bash
@@ -111,13 +130,14 @@ cd /home/haoce/insertjoco
 ```
 
 Shadow inference uses `--mode shadow --duration-s 10`. It never prepares
-motion. Execute mode additionally requires all three of `--enable-motion`, the
-exact config SHA256, and
-`--acknowledge-policy-contact INSERTJOCO_CONTACT`. The runtime then uses xArm
-mode 1 with `set_servo_cartesian`, stops on loop deadline or force/torque limit,
-and requests controller state 4 on exit. Every log row records the selected
-controller backend, raw policy target, guarded target, and contact-recovery
-decision.
+motion. Standard execute mode additionally requires all three of
+`--enable-motion`, the exact config SHA256, and
+`--acknowledge-policy-contact INSERTJOCO_CONTACT`. The selected laboratory
+profile uses native admittance plus Mode 7 online Cartesian position targets,
+stops on duration or force/torque limit, and requests controller state 4 on
+exit. Every log row records the selected controller backend, raw policy target,
+guarded target, and contact-recovery decision. Contact trials use the separate
+commissioning wrapper, which also performs the direct 100 mm retreat.
 
 ## Laboratory HOME motion
 
@@ -209,3 +229,14 @@ sequence must still succeed.
 RGB-D from the three known devices: robot-left D435i `242222070248`,
 robot-right D435 `138422075015`, and wrist D405 `352122274606`. Camera files go
 under ignored run logs.
+
+The following command records the known wrist D405 color stream as 640x480
+MJPG at 30 FPS and writes an adjacent `.avi.json` report:
+
+```bash
+python -m script.sim2real.record_wrist_realsense \
+  --output run.avi --duration-s 30
+```
+
+The 2026-07-30 policy run captured 900 frames in 30.44 seconds at an average
+29.57 FPS.

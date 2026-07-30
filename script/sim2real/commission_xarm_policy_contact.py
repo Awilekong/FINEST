@@ -17,6 +17,7 @@ from script.sim2real.position_xarm_for_policy import (
     _orientation_error_deg,
     policy_start_pose,
 )
+from script.sim2real.retreat_xarm_direct import execute_direct_retreat
 from script.sim2real.run_xarm_policy import _append_jsonl, _run_policy, _state_dict
 from sim2real.config import DeploymentConfig, load_deployment_config
 from sim2real.contract import INSERTION_DEPLOYMENT_CONTRACT
@@ -25,8 +26,8 @@ from sim2real.xarm import XArmClient, XArmError
 
 
 MAX_START_POSITION_ERROR_M = 0.001
-STAGED_STOP_FORCE_N = 5.0
-STAGED_STOP_TORQUE_NM = 0.2
+STAGED_STOP_FORCE_N = 30.0
+STAGED_STOP_TORQUE_NM = 2.0
 RETREAT_DISTANCE_M = 0.005
 RETREAT_TIMEOUT_S = 1.5
 RETREAT_POSITION_TOLERANCE_M = 0.0005
@@ -73,7 +74,7 @@ def contact_stage_preflight(
         )
     if force_norm_n > STAGED_STOP_FORCE_N or torque_norm_nm > STAGED_STOP_TORQUE_NM:
         problems.append(
-            "contact-stage start exceeds 5 N/0.2 Nm: "
+            "contact-stage start exceeds 30 N/2 Nm: "
             f"force={force_norm_n:.3f}, torque={torque_norm_nm:.3f}"
         )
     if state.controller_state not in (2, 4, 5):
@@ -209,13 +210,19 @@ def execute_active_admittance_retreat(
             config.calibration.policy_from_api_pose,
         )
         actual_retreat_m = float(current_fingertip[2] - initial_fingertip[2])
+        command_target = current_fingertip.copy()
+        command_target[2] = min(
+            target_fingertip[2],
+            current_fingertip[2] + config.safety.max_translation_step_m[2],
+        )
         row = {
             "mode": "active_admittance_retreat",
             "step": step,
             "elapsed_s": time.monotonic() - started,
             "command_sent": None,
             "actual_retreat_m": actual_retreat_m,
-            "target_fingertip_pose_base": target_fingertip.tolist(),
+            "target_fingertip_pose_base": command_target.tolist(),
+            "final_retreat_pose_base": target_fingertip.tolist(),
             "force_norm_n": force_norm_n,
             "torque_norm_nm": torque_norm_nm,
             **_state_dict(state),
@@ -225,7 +232,7 @@ def execute_active_admittance_retreat(
             _append_jsonl(output, row)
             break
         row["command_sent"] = client.command_fingertip_pose(
-            target_fingertip,
+            command_target,
             current_api_pose=state.api_pose_base,
             command_buffer_count=state.command_buffer_count,
         )
@@ -278,8 +285,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    if not 0.5 <= args.duration_s <= 3.0:
-        raise ValueError("--duration-s must be within [0.5, 3.0]")
+    if not 0.5 <= args.duration_s <= 10.0:
+        raise ValueError("--duration-s must be within [0.5, 10.0]")
     loaded = load_deployment_config(args.config)
     config = _contact_stage_config(loaded)
     if args.execute:
@@ -326,12 +333,12 @@ def main() -> None:
                 )
             except Exception as exc:
                 policy_error = exc
-            if client.motion_prepared and client.admittance_prepared:
+            if client.motion_prepared or client.admittance_prepared:
                 try:
-                    retreat_result = execute_active_admittance_retreat(
-                        client,
-                        config,
-                        output=output,
+                    retreat_result = execute_direct_retreat(client, config)
+                    _append_jsonl(
+                        output,
+                        {"mode": "direct_mode0_retreat_summary", **retreat_result},
                     )
                 except Exception as exc:
                     retreat_error = exc

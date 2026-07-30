@@ -56,6 +56,12 @@ from script.sim2real.commission_xarm_policy_contact import (
 )
 from script.sim2real.replay_contact_recovery import replay
 from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
+from script.sim2real.retreat_xarm_direct import execute_direct_retreat
+from script.sim2real.run_xarm_full_trial import (
+    _is_expected_policy_stop,
+    _read_policy_error,
+    _read_retreat_summary,
+)
 from script.sim2real.run_xarm_policy import _enforce_wrench_stops, _warmup_policy
 from script.sim2real.teach_xarm import (
     enter_teach_mode,
@@ -365,10 +371,11 @@ def test_policy_warmup_does_not_advance_recurrent_state() -> None:
 
 def test_policy_raw_contact_stop_precedes_wrench_ema() -> None:
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    raw_force = config.safety.stop_raw_force_norm_n + 0.1
     with pytest.raises(XArmError, match="raw force stop threshold exceeded"):
         _enforce_wrench_stops(
             config,
-            raw_wrench=np.asarray([0.0, 0.0, -20.0, 0.0, 0.0, 0.0]),
+            raw_wrench=np.asarray([0.0, 0.0, -raw_force, 0.0, 0.0, 0.0]),
             processed_wrench=np.asarray([0.0, 0.0, -0.14, 0.0, 0.0, 0.0]),
         )
 
@@ -381,8 +388,8 @@ def test_lab_config_contains_commissioned_motion_profile() -> None:
     assert config.observation_noise.seed == 0
     assert config.observation_noise.socket_position_step_std_m == (0.0, 0.0, 0.0)
     assert config.safety.max_translation_step_m == (0.010, 0.010, 0.007)
-    assert config.safety.stop_raw_force_norm_n == 8.0
-    assert config.safety.stop_raw_torque_norm_nm == 0.2
+    assert config.safety.stop_raw_force_norm_n == 30.0
+    assert config.safety.stop_raw_torque_norm_nm == 2.0
     assert not config.contact_recovery.enabled
     assert not config.contact_recovery.verified
     assert config.contact_recovery.contact_force_enter_n == 6.0
@@ -874,6 +881,58 @@ def test_upward_retreat_uses_only_mode_zero_bounded_position_steps() -> None:
         "set_position",
         "set_state",
     ]
+
+
+def test_direct_retreat_sends_one_mode_zero_100mm_command() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.motion_prepared = True
+    client.admittance_prepared = True
+    arm.mode = 7
+    arm.ft_sensor_mode = 1
+    result = execute_direct_retreat(client, config)
+    assert result["executed"]
+    assert result["actual_retreat_mm"] == pytest.approx(100.0)
+    assert result["ft_sampling_started"]
+    assert result["ft_application_mode"] == 0
+    assert arm.pose[2] == pytest.approx(200.0)
+    assert arm.mutations.count("set_position") == 1
+    assert arm.ft_sensor_enabled == 1
+    assert arm.ft_sensor_mode == 0
+    assert arm.state == 4
+
+
+def test_full_trial_recognizes_expected_stop_and_completed_retreat(
+    tmp_path: Path,
+) -> None:
+    policy_log = tmp_path / "policy.jsonl"
+    policy_log.write_text(
+        json.dumps({"mode": "execute", "step": 0})
+        + "\n"
+        + json.dumps(
+            {
+                "mode": "direct_mode0_retreat_summary",
+                "executed": True,
+                "actual_retreat_mm": 100.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    stdout_log = tmp_path / "policy.stdout.log"
+    stdout_log.write_text(
+        '{"policy_error": "raw torque stop threshold exceeded: 2.010 Nm"}\n'
+        "Traceback (most recent call last):\n",
+        encoding="utf-8",
+    )
+    retreat = _read_retreat_summary(policy_log)
+    error = _read_policy_error(stdout_log)
+    assert retreat is not None
+    assert retreat["executed"]
+    assert retreat["actual_retreat_mm"] == 100.0
+    assert error == "raw torque stop threshold exceeded: 2.010 Nm"
+    assert _is_expected_policy_stop(error)
 
 
 def test_policy_start_positioning_uses_staged_mode_zero_route() -> None:
