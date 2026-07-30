@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 experiment:
   name: vitacformer_original_round_2mm_500ep_v1
   seed: 42

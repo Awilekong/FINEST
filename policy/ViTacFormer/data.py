@@ -13,7 +13,7 @@ from torch.utils.data import Dataset
 
 from benchmark.common import repo_path
 
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import VITACFORMER_CONTRACT_V1, vitacformer_contract_for_schema
 
 
 Split = Literal["train", "validation"]
@@ -39,9 +39,13 @@ def _future_indices(
     return np.minimum(indices, length - 1), is_pad
 
 
-def _action_indices(step: int, length: int) -> tuple[np.ndarray, np.ndarray]:
+def _action_indices(
+    step: int,
+    length: int,
+    chunk_size: int = VITACFORMER_CONTRACT_V1.action_chunk_size,
+) -> tuple[np.ndarray, np.ndarray]:
     indices = step + np.arange(
-        VITACFORMER_CONTRACT_V1.action_chunk_size, dtype=np.int64
+        chunk_size, dtype=np.int64
     )
     is_pad = indices >= length
     return np.minimum(indices, length - 1), is_pad
@@ -92,8 +96,14 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
         metadata = json.loads(
             (self.directory / "dataset_meta.json").read_text(encoding="utf-8")
         )
-        if metadata.get("vitacformer_contract") != VITACFORMER_CONTRACT_V1.to_metadata():
-            raise ValueError("Dataset does not implement the ViTacFormer v1 contract")
+        contract_payload = metadata.get("vitacformer_contract")
+        if not isinstance(contract_payload, dict):
+            raise ValueError("Dataset is missing the ViTacFormer contract")
+        self.contract = vitacformer_contract_for_schema(
+            int(contract_payload.get("schema_version", 0))
+        )
+        if contract_payload != self.contract.to_metadata():
+            raise ValueError("Dataset ViTacFormer contract metadata mismatch")
         split_data = json.loads(
             (self.directory / "split.json").read_text(encoding="utf-8")
         )
@@ -130,21 +140,23 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
         length = int(record["converted_length"])
         proprio_indices = _past_indices(
             step,
-            VITACFORMER_CONTRACT_V1.proprio_history,
-            VITACFORMER_CONTRACT_V1.proprio_stride,
+            self.contract.proprio_history,
+            self.contract.proprio_stride,
         )
         tactile_indices = _past_indices(
             step,
-            VITACFORMER_CONTRACT_V1.tactile_history,
-            VITACFORMER_CONTRACT_V1.tactile_stride,
+            self.contract.tactile_history,
+            self.contract.tactile_stride,
         )
         tactile_future_indices, tactile_future_is_pad = _future_indices(
             step,
-            VITACFORMER_CONTRACT_V1.tactile_future,
-            VITACFORMER_CONTRACT_V1.tactile_future_stride,
+            self.contract.tactile_future,
+            self.contract.tactile_future_stride,
             length,
         )
-        action_indices, action_is_pad = _action_indices(step, length)
+        action_indices, action_is_pad = _action_indices(
+            step, length, self.contract.action_chunk_size
+        )
         with h5py.File(path, "r") as root:
             joint_sequence = np.asarray(
                 root["observations/joint_pos"][:], dtype=np.float32
@@ -168,7 +180,7 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
             images = torch.stack(
                 [
                     _prepare_image(root[f"observations/images/{camera}"][step])
-                    for camera in VITACFORMER_CONTRACT_V1.camera_names
+                    for camera in self.contract.camera_names
                 ]
             )
 

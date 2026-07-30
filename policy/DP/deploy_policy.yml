@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 policy:
   checkpoint: logs/single_arm_insert_dp/single_arm_insert_dp_smoke/checkpoints/last.ckpt
   metadata: null

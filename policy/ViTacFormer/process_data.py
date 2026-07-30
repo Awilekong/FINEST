@@ -69,6 +69,7 @@ def main() -> None:
         compression_level=int(config["output"]["compression_level"]),
         overwrite=bool(config["output"]["overwrite"] or args.overwrite),
         event_callback=_event,
+        task_mode=str(config["task_mode"]),
     )
 
 

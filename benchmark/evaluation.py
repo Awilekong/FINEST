@@ -244,6 +244,27 @@ def _resolve_environment(
             "Evaluation environment does not match the policy checkpoint "
             "environment identity"
         )
+    asset_id = environment.get("asset_id")
+    expected_asset_id = identity.get("asset_id")
+    if expected_asset_id != asset_id:
+        raise ValueError(
+            "Evaluation asset does not match the policy checkpoint "
+            "environment identity"
+        )
+    if asset_id is not None:
+        from envs.assets import load_insert_asset
+
+        expected_asset_sha256 = str(identity.get("asset_sha256") or "")
+        if not expected_asset_sha256:
+            raise ValueError(
+                "Policy checkpoint predates asset fingerprinting; recollect data "
+                "and retrain against the current same-id asset"
+            )
+        if load_insert_asset(str(asset_id)).sha256 != expected_asset_sha256:
+            raise ValueError(
+                "Evaluation asset contents do not match the policy checkpoint "
+                "asset fingerprint"
+            )
     advertised_environment = metadata.get("environment_config")
     if advertised_environment is not None and canonical_hash(
         advertised_environment

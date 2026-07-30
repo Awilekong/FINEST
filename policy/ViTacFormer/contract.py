@@ -58,6 +58,52 @@ class ViTacFormerContract:
 
 
 VITACFORMER_CONTRACT_V1 = ViTacFormerContract()
+VITACFORMER_CONTRACT_V2 = ViTacFormerContract(
+    schema_version=2,
+    proprio_source="joint_pos_plus_gripper_width",
+    proprio_dim=8,
+    action_source="demonstration_action",
+    action_dim=7,
+    action_order=(
+        "x",
+        "y",
+        "z",
+        "roll_unused",
+        "pitch_unused",
+        "yaw",
+        "gripper_width_m",
+    ),
+    effective_action_indices=(0, 1, 2, 5, 6),
+)
+
+_CONTRACTS = {
+    VITACFORMER_CONTRACT_V1.schema_version: VITACFORMER_CONTRACT_V1,
+    VITACFORMER_CONTRACT_V2.schema_version: VITACFORMER_CONTRACT_V2,
+}
 
 
-__all__ = ["VITACFORMER_CONTRACT_V1", "ViTacFormerContract"]
+def vitacformer_contract_for_schema(schema_version: int) -> ViTacFormerContract:
+    try:
+        return _CONTRACTS[int(schema_version)]
+    except KeyError as error:
+        raise ValueError(
+            f"Unsupported ViTacFormer schema v{schema_version}; expected one of "
+            f"{sorted(_CONTRACTS)}"
+        ) from error
+
+
+def vitacformer_contract_for_task_mode(task_mode: str) -> ViTacFormerContract:
+    if task_mode == "insert_only":
+        return VITACFORMER_CONTRACT_V1
+    if task_mode == "grasp_then_insert":
+        return VITACFORMER_CONTRACT_V2
+    raise ValueError(f"Unsupported ViTacFormer task_mode={task_mode!r}")
+
+
+__all__ = [
+    "VITACFORMER_CONTRACT_V1",
+    "VITACFORMER_CONTRACT_V2",
+    "ViTacFormerContract",
+    "vitacformer_contract_for_schema",
+    "vitacformer_contract_for_task_mode",
+]

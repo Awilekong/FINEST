@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from benchmark.common import repo_path
 
 from .config import Pi05TrainConfig
+from .contract import pi05_contract_for_task_mode
 
 if TYPE_CHECKING:
     from openpi.training.config import TrainConfig
@@ -34,6 +35,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
 
     from .openpi_adapter import InsertJocoLeRobotDataConfig
 
+    contract = pi05_contract_for_task_mode(config.task_mode)
     model = pi0_config.Pi0Config(
         pi05=config.model.pi05,
         action_dim=config.model.action_dim,
@@ -44,6 +46,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
     data = InsertJocoLeRobotDataConfig(
         repo_id=config.dataset.repo_id,
         base_config=openpi_config.DataConfig(prompt_from_task=True),
+        contract=contract,
     )
     return openpi_config.TrainConfig(
         name=config.experiment.config_name,
@@ -83,11 +86,13 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
         wandb_enabled=config.training.wandb_enabled,
         policy_metadata={
             "policy_name": "pi05",
-            "state_dim": 13,
-            "action_dim": 6,
-            "action_horizon": 10,
-            "action_execution": "sequential_non_overlapping",
+            "task_mode": config.task_mode,
+            "state_dim": contract.state_dim,
+            "action_dim": contract.action_dim,
+            "action_horizon": contract.action_horizon,
+            "action_execution": contract.action_execution,
             "flow_denoising_steps": 10,
+            "model_input_contract": contract.to_metadata(),
         },
     )
 

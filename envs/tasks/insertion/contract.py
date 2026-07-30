@@ -37,6 +37,7 @@ class InsertionContract:
     invalid_qacc_threshold: float
     invalid_finger_peg_penetration: float
     invalid_peg_socket_penetration: float
+    invalid_peg_table_penetration: float
     invalid_peg_tilt_deg: float
     invalid_pinch_to_grasp: float
     reset_position_gains: tuple[float, float, float]
@@ -113,6 +114,7 @@ INSERTION_CONTRACT_V2: Final = InsertionContract(
     invalid_qacc_threshold=5000.0,
     invalid_finger_peg_penetration=0.018,
     invalid_peg_socket_penetration=0.006,
+    invalid_peg_table_penetration=0.002,
     invalid_peg_tilt_deg=120.0,
     invalid_pinch_to_grasp=0.08,
     reset_position_gains=(300.0, 300.0, 300.0),

@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 experiment:
   name: single_arm_insert_act_v3
   seed: 0

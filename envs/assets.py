@@ -186,6 +186,24 @@ class InsertAsset:
         return str(self.metadata.get("schema_version", ""))
 
     @property
+    def sha256(self) -> str:
+        """Fingerprint every runtime file in the versioned asset package."""
+        digest = hashlib.sha256()
+        runtime_suffixes = {".xml", ".yaml", ".yml", ".stl", ".obj", ".mtl"}
+        sources = sorted(
+            path
+            for path in self.metadata_path.parent.rglob("*")
+            if path.is_file() and path.suffix.lower() in runtime_suffixes
+        )
+        for source in sources:
+            relative = source.relative_to(self.metadata_path.parent).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(source.read_bytes())
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    @property
     def supported_backends(self) -> tuple[str, ...]:
         values = self.metadata.get("supported_backends")
         return (

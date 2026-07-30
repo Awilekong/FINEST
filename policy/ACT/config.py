@@ -30,6 +30,7 @@ class _ConvertOutput(_ConfigModel):
 
 
 class _ConvertConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     source: _Source
     split: _Split
     output: _ConvertOutput
@@ -98,6 +99,7 @@ class _Wandb(_ConfigModel):
 
 
 class _TrainConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] | None = None
     experiment: _Experiment
     dataset: _Dataset
     model: _Model

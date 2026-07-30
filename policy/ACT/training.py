@@ -169,6 +169,19 @@ def train_act(
     dataset_meta = json.loads((dataset_root / "dataset_meta.json").read_text(encoding="utf-8"))
     contract = act_contract_for_schema(int(dataset_meta["schema_version"]))
     validate_contract_metadata(dataset_meta["act_contract"], contract)
+    expected_task_mode = (
+        "grasp_then_insert" if contract.schema_version == 4 else "insert_only"
+    )
+    dataset_task_mode = str(
+        dataset_meta.get(
+            "task_mode",
+            dataset_meta.get("demonstration_mode", expected_task_mode),
+        )
+    )
+    configured_task_mode = config.get("task_mode") or expected_task_mode
+    if dataset_task_mode != configured_task_mode:
+        raise ValueError("ACT training task_mode does not match the converted dataset")
+    config = {**config, "task_mode": configured_task_mode}
     validate_environment_identity(dataset_meta["environment_identity"])
     if canonical_hash(dataset_meta["environment_config"]) != dataset_meta[
         "environment_identity"

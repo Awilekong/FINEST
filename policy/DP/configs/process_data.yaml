@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 source:
   dataset_dir: data/single_arm_insert_dp/raw/single_arm_insert_dp_smoke
 

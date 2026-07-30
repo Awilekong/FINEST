@@ -14,6 +14,7 @@ from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.logging import configure_logging
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
@@ -22,7 +23,7 @@ from benchmark.protocol import WebSocketPolicyServer
 
 from .config import load_config
 from .config import validate_serve
-from .contract import DP_CONTRACT_V1
+from .contract import dp_contract_for_task_mode
 from .contract import dp_state
 from .robotwin_adapter import DpInferenceEngine
 from .robotwin_adapter import load_inference_engine
@@ -49,6 +50,7 @@ class DpPolicyAdapter:
         input_config: dict[str, Any],
     ) -> None:
         self.engine = engine
+        self.contract = engine.contract
         self.input_config = {
             "state": dict(input_config["state"]),
             "images": dict(input_config["images"]),
@@ -64,7 +66,16 @@ class DpPolicyAdapter:
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "dp",
             "supported_task_ids": self.supported_task_ids,
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "task_mode": (
+                "insert_only"
+                if self.contract.schema_version == 1
+                else "grasp_then_insert"
+            ),
+            "action_spec": (
+                SINGLE_ARM_DELTA_POSE_6D
+                if self.contract.action_dim == 6
+                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            ).to_metadata(),
             "action_chunk_size": 1,
             "model_action_chunk_size": int(engine.n_action_steps),
             "chunk_execution": "sequential_non_overlapping",
@@ -77,7 +88,7 @@ class DpPolicyAdapter:
                 "action_execution_owner": "evaluation",
                 "supported_action_execution": ["sequential_non_overlapping"],
             },
-            "model_input_contract": DP_CONTRACT_V1.to_metadata(),
+            "model_input_contract": self.contract.to_metadata(),
             "model_input_mapping": self.input_config,
         }
 
@@ -111,6 +122,13 @@ class DpPolicyAdapter:
             model_state = dp_state(
                 state[state_mapping["joint_pos"]],
                 state[state_mapping["wrist_wrench"]],
+                (
+                    state[state_mapping["gripper_width"]]
+                    if self.contract.state_dim == 14
+                    and state_mapping.get("gripper_width")
+                    else None
+                ),
+                contract=self.contract,
             )
             front = np.asarray(images[image_mapping["front"]])
         except KeyError as error:
@@ -125,7 +143,11 @@ class DpPolicyAdapter:
         action = self._pending_actions.popleft()
         return PolicyPrediction(
             actions=action[None, :],
-            action_spec_id=SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            action_spec_id=(
+                SINGLE_ARM_DELTA_POSE_6D
+                if self.contract.action_dim == 6
+                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            ).spec_id,
             diagnostics={
                 "queried_diffusion_model": queried_model,
                 "model_chunk_size": int(self.engine.n_action_steps),
@@ -159,6 +181,9 @@ def build_policy_server(config: dict[str, Any]) -> DpPolicyServer:
         device=str(config["policy"]["device"]),
         num_inference_steps=config["policy"].get("num_inference_steps"),
     )
+    selected_contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    if engine.contract != selected_contract:
+        raise ValueError("DP checkpoint task_mode does not match serve config")
     return DpPolicyServer(
         engine,
         metadata,

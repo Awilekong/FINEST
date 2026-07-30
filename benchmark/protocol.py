@@ -48,7 +48,11 @@ class _PolicyCapabilities(_MetadataModel):
     session_reset: Literal["required"]
     action_execution_owner: Literal["evaluation"]
     supported_action_execution: list[
-        Literal["sequential_non_overlapping", "temporal_ensemble"]
+        Literal[
+            "sequential_non_overlapping",
+            "receding_horizon",
+            "temporal_ensemble",
+        ]
     ] = Field(min_length=1)
 
     @model_validator(mode="after")

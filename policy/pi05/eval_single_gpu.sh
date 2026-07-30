@@ -4,7 +4,6 @@ set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-CONDA_HOOK="/home/YongweiZhang/miniconda3/etc/profile.d/conda.sh"
 CHECKPOINT_DIR="checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4500"
 OUTPUT_DIR="logs/pi05/evaluation_no_state_step4500"
 PORT=10093
@@ -57,9 +56,6 @@ done
   exit 2
 }
 SERVER_LOG="${OUTPUT_DIR%/}_server.log"
-
-source "${CONDA_HOOK}"
-conda activate dexjoco
 
 cd "${PROJECT_ROOT}"
 [[ -d "${CHECKPOINT_DIR}" ]] || {

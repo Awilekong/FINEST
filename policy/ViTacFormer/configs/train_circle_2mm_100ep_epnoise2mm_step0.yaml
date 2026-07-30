@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 experiment:
   name: vitacformer_circle_2mm_100ep_epnoise2mm_step0
   seed: 42

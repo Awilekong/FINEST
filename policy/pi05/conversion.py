@@ -24,11 +24,18 @@ from benchmark.common import (
     publish_staging_output,
     repo_path,
 )
-from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1, SINGLE_ARM_DELTA_POSE_6D
+from benchmark.contract import (
+    BENCHMARK_DATASET_CONTRACT_V1,
+    BENCHMARK_DATASET_CONTRACT_V2,
+    SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+)
 
 from .config import ConvertConfig, SuiteConvertConfig
 from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
+    Pi05LeRobotContract,
+    pi05_contract_for_task_mode,
     regular_insert_2mm_suite_metadata,
     validate_image,
     validate_state_action,
@@ -54,16 +61,32 @@ def _validate_dataset_identity(
     dataset_meta: dict[str, Any],
     *,
     expected_asset_id: str,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> None:
-    contract = PI05_LEROBOT_CONTRACT_V1
-    if dataset_meta.get("schema_name") != BENCHMARK_DATASET_CONTRACT_V1.schema_name:
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
+    action_spec = (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
+    if dataset_meta.get("schema_name") != benchmark_contract.schema_name:
         raise ValueError("Raw dataset schema_name is not insertjoco.raw_episode")
     if dataset_meta.get("benchmark_contract") != (
-        BENCHMARK_DATASET_CONTRACT_V1.to_metadata()
+        benchmark_contract.to_metadata()
     ):
-        raise ValueError("Raw dataset does not implement InsertJoco contract v1")
-    if dataset_meta.get("action_spec") != SINGLE_ARM_DELTA_POSE_6D.to_metadata():
-        raise ValueError("π0.5 conversion requires the single-arm 6D action contract")
+        raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
+    if dataset_meta.get("action_spec") != action_spec.to_metadata():
+        raise ValueError("π0.5 conversion raw action contract does not match task_mode")
+    expected_mode = (
+        "insert_only" if contract.schema_version == 1 else "grasp_then_insert"
+    )
+    actual_mode = str(dataset_meta.get("demonstration_mode", "insert_only"))
+    if actual_mode != expected_mode:
+        raise ValueError("Raw dataset demonstration_mode does not match task_mode")
     identity = dataset_meta.get("environment_identity", {})
     expected_identity = {
         "task_id": contract.task_id,
@@ -87,6 +110,7 @@ def _episode_records(
     *,
     require_complete: bool,
     max_episodes: int | None,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> list[dict[str, Any]]:
     summary = _load_json(source_dir / "collection_summary.json")
     if require_complete and not bool(summary.get("complete")):
@@ -108,7 +132,16 @@ def _episode_records(
             )
         successes = successes[:max_episodes]
 
-    contract = PI05_LEROBOT_CONTRACT_V1
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
+    action_spec = (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
     identity = dataset_meta["environment_identity"]
     stable_success_steps = int(dataset_meta["stable_success_steps"])
     records: list[dict[str, Any]] = []
@@ -121,8 +154,8 @@ def _episode_records(
             )
         meta = _load_json(source_dir / expected_path / "meta.json")
         expected_meta = {
-            "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
-            "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
+            "schema_name": benchmark_contract.schema_name,
+            "schema_version": benchmark_contract.schema_version,
             "attempt_index": int(entry["attempt_index"]),
             "seed": int(entry["seed"]),
             "stable_success": True,
@@ -133,7 +166,7 @@ def _episode_records(
             "asset_id": identity["asset_id"],
             "camera_names": list(contract.source_cameras),
             "render_fps": contract.fps,
-            "action_spec_id": SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            "action_spec_id": action_spec.spec_id,
             "action_ema_enabled": True,
         }
         mismatches = [
@@ -188,6 +221,7 @@ def _load_episode_arrays(
     *,
     length: int,
     stable_success_steps: int,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> tuple[np.ndarray, np.ndarray]:
     import zarr
 
@@ -196,16 +230,26 @@ def _load_episode_arrays(
     wrench = np.asarray(
         replay["data/wrist_wrench_processed"][:length], dtype=np.float32
     )
-    state = np.concatenate((joint, wrench), axis=1)
-    action = np.asarray(replay["data/applied_action"][:length], dtype=np.float32)
-    validate_state_action(state, action, length=length)
+    state_fields = [joint, wrench]
+    if contract.state_dim == 14:
+        state_fields.append(
+            np.asarray(replay["data/gripper_width"][:length], dtype=np.float32)
+        )
+    state = np.concatenate(state_fields, axis=1)
+    action_dataset = (
+        "applied_action"
+        if contract.training_action_target == "applied_action"
+        else "demonstration_action"
+    )
+    action = np.asarray(replay[f"data/{action_dataset}"][:length], dtype=np.float32)
+    validate_state_action(state, action, length=length, contract=contract)
 
     frame_index = np.asarray(replay["data/frame_index"][:length]).reshape(-1)
     if not np.array_equal(frame_index, np.arange(length)):
         raise ValueError(f"Non-contiguous frame indices in {episode_dir}")
     timestamps = np.asarray(replay["data/timestamp"][:length]).reshape(-1)
     expected_timestamps = np.arange(length, dtype=np.float64) * (
-        PI05_LEROBOT_CONTRACT_V1.control_dt
+        contract.control_dt
     )
     if not np.allclose(timestamps, expected_timestamps, atol=1.0e-8):
         raise ValueError(f"Unexpected timestamps in {episode_dir}")
@@ -222,10 +266,10 @@ def _write_episode(
     action: np.ndarray,
     *,
     task: str,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> dict[str, str]:
     import av
 
-    contract = PI05_LEROBOT_CONTRACT_V1
     video_paths = {
         camera: source_episode / "videos" / f"{camera}.mp4"
         for camera in contract.source_cameras
@@ -251,6 +295,7 @@ def _write_episode(
                 image = validate_image(
                     camera,
                     frame.to_ndarray(format="rgb24").astype(np.uint8, copy=False),
+                    contract=contract,
                 )
                 decoded_hashes[camera].update(np.ascontiguousarray(image).tobytes())
                 images[camera] = image
@@ -300,18 +345,21 @@ def _prepare_source(
     expected_asset_id: str,
     require_complete: bool,
     max_episodes: int | None,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> _PreparedSource:
     source_dir = repo_path(dataset_dir)
     dataset_meta = _load_json(source_dir / "dataset_meta.json")
     _validate_dataset_identity(
         dataset_meta,
         expected_asset_id=expected_asset_id,
+        contract=contract,
     )
     records = _episode_records(
         source_dir,
         dataset_meta,
         require_complete=require_complete,
         max_episodes=max_episodes,
+        contract=contract,
     )
     return _PreparedSource(
         name=name,
@@ -331,11 +379,11 @@ def _convert_prepared_sources(
     output_config: Any,
     config_payload: dict[str, Any],
     contract_metadata: dict[str, Any],
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
     event_callback: EventCallback | None,
 ) -> dict[str, Any]:
     from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
 
-    contract = PI05_LEROBOT_CONTRACT_V1
     output_dir = repo_path(output_config.dataset_dir)
     total_episodes = sum(len(source.records) for source in sources)
     staging = prepare_staging_output(output_dir, output_config.overwrite)
@@ -390,6 +438,7 @@ def _convert_prepared_sources(
                     source_episode,
                     length=length,
                     stable_success_steps=source.stable_success_steps,
+                    contract=contract,
                 )
                 image_hashes = _write_episode(
                     dataset,
@@ -397,6 +446,7 @@ def _convert_prepared_sources(
                     state,
                     action,
                     task=source.task,
+                    contract=contract,
                 )
                 global_episode_id = len(converted)
                 converted_record = {
@@ -488,7 +538,7 @@ def convert_dataset(
     *,
     event_callback: EventCallback | None = None,
 ) -> dict[str, Any]:
-    contract = PI05_LEROBOT_CONTRACT_V1
+    contract = pi05_contract_for_task_mode(config.task_mode)
     source = _prepare_source(
         name="circle",
         task=config.dataset.task,
@@ -497,6 +547,7 @@ def convert_dataset(
         expected_asset_id=contract.asset_id,
         require_complete=config.source.require_complete,
         max_episodes=config.source.max_episodes,
+        contract=contract,
     )
     return _convert_prepared_sources(
         sources=[source],
@@ -504,6 +555,7 @@ def convert_dataset(
         output_config=config.output,
         config_payload=config.model_dump(mode="json"),
         contract_metadata=contract.to_metadata(),
+        contract=contract,
         event_callback=event_callback,
     )
 
@@ -513,6 +565,7 @@ def convert_suite_dataset(
     *,
     event_callback: EventCallback | None = None,
 ) -> dict[str, Any]:
+    contract = pi05_contract_for_task_mode(config.task_mode)
     sources = [
         _prepare_source(
             name=source.name,
@@ -522,6 +575,7 @@ def convert_suite_dataset(
             expected_asset_id=source.asset_id,
             require_complete=source.require_complete,
             max_episodes=source.max_episodes,
+            contract=contract,
         )
         for task_index, source in enumerate(config.sources)
     ]
@@ -530,7 +584,8 @@ def convert_suite_dataset(
         dataset_config=config.dataset,
         output_config=config.output,
         config_payload=config.model_dump(mode="json"),
-        contract_metadata=regular_insert_2mm_suite_metadata(),
+        contract_metadata=regular_insert_2mm_suite_metadata(config.task_mode),
+        contract=contract,
         event_callback=event_callback,
     )
 

@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 experiment:
   config_name: pi05_insertjoco_regular_insert_circle_2mm
   name: two_gpu_10step_smoke
@@ -17,7 +19,7 @@ model:
   discrete_state_input: true
 
 base_checkpoint:
-  directory: /home/YongweiZhang/models/openpi/pi05_base_pytorch
+  directory: checkpoints/pi05/base/pi05_base_pytorch
 
 optimization:
   precision: bfloat16

@@ -12,7 +12,10 @@ import torch
 
 from benchmark.common import file_sha256
 
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import (
+    ViTacFormerContract,
+    vitacformer_contract_for_schema,
+)
 from .data import preprocess_rgb_image
 from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
 
@@ -32,6 +35,7 @@ class ViTacFormerInferenceEngine:
         if precision == "bf16" and device.type != "cuda":
             raise ValueError("ViTacFormer bf16 inference requires a CUDA device")
         self.model = model.eval()
+        self.contract = model.contract
         self.use_force = model.config.use_force
         self.payload = payload
         self.device = device
@@ -45,12 +49,12 @@ class ViTacFormerInferenceEngine:
             if key in {"joint_pos", "tactile_features", "action"}
         }
         expected = {
-            "joint_pos": (VITACFORMER_CONTRACT_V1.proprio_dim,),
-            "action": (VITACFORMER_CONTRACT_V1.action_dim,),
+            "joint_pos": (self.contract.proprio_dim,),
+            "action": (self.contract.action_dim,),
         }
         if self.use_force:
             expected["tactile_features"] = (
-                VITACFORMER_CONTRACT_V1.tactile_feature_dim,
+                self.contract.tactile_feature_dim,
             )
         for key, shape in expected.items():
             if key not in self.normalization:
@@ -66,7 +70,7 @@ class ViTacFormerInferenceEngine:
 
     @property
     def chunk_size(self) -> int:
-        return VITACFORMER_CONTRACT_V1.action_chunk_size
+        return self.contract.action_chunk_size
 
     @staticmethod
     def _finite(value: Any, shape: tuple[int, ...], name: str) -> np.ndarray:
@@ -86,7 +90,7 @@ class ViTacFormerInferenceEngine:
         front_rgb: np.ndarray,
         wrist_rgb: np.ndarray,
     ) -> np.ndarray:
-        contract = VITACFORMER_CONTRACT_V1
+        contract = self.contract
         proprio = self._finite(
             proprio_history,
             (contract.proprio_history, contract.proprio_dim),
@@ -150,8 +154,14 @@ def load_inference_engine(
 ) -> tuple[ViTacFormerInferenceEngine, dict[str, Any]]:
     checkpoint = checkpoint.resolve()
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    if payload.get("contract") != VITACFORMER_CONTRACT_V1.to_metadata():
-        raise ValueError("Checkpoint does not implement the ViTacFormer v1 contract")
+    contract_payload = payload.get("contract")
+    if not isinstance(contract_payload, dict):
+        raise ValueError("Checkpoint is missing the ViTacFormer contract")
+    contract: ViTacFormerContract = vitacformer_contract_for_schema(
+        int(contract_payload.get("schema_version", 0))
+    )
+    if contract_payload != contract.to_metadata():
+        raise ValueError("Checkpoint ViTacFormer contract metadata mismatch")
     required = {"dataset_metadata", "normalization", "split_sha256"}
     missing = sorted(required - payload.keys())
     if missing:
@@ -160,7 +170,10 @@ def load_inference_engine(
             + ", ".join(missing)
         )
     model_config = replace(
-        ViTacFormerModelConfig(**payload["config"]["model"]),
+        ViTacFormerModelConfig(
+            **payload["config"]["model"],
+            contract_schema_version=contract.schema_version,
+        ),
         pretrained_backbone=False,
     )
     resolved_device = torch.device(device)
@@ -192,7 +205,12 @@ def load_inference_engine(
     source = sources[environment_source_index]
     metadata = {
         "model_family": "vitacformer",
-        "schema_version": VITACFORMER_CONTRACT_V1.schema_version,
+        "schema_version": contract.schema_version,
+        "task_mode": (
+            "insert_only"
+            if contract.schema_version == 1
+            else "grasp_then_insert"
+        ),
         "checkpoint_path": str(checkpoint),
         "checkpoint_sha256": file_sha256(checkpoint),
         "checkpoint_step": int(payload["step"]),

@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 source:
   dataset_dirs:
     - data/single_arm_insert_act/raw/single_arm_insert_act_v3

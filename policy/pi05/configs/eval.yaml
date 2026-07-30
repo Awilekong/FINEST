@@ -10,6 +10,7 @@ benchmark:
   camera_keys: [front, wrist]
 
 evaluation:
+  task_mode: insert_only
   seed_start: 200000
   episodes: 100
   max_steps: 500

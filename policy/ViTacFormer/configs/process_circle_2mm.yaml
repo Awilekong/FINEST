@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 source:
   dataset_dirs:
     - data/expert_raw/regular_circle_2mm_expert_v1

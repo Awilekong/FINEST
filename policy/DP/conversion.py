@@ -18,8 +18,10 @@ from benchmark.common import prepare_staging_output
 from benchmark.common import publish_staging_output
 from benchmark.common import repo_path
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1
+from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
-from .contract import DP_CONTRACT_V1
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from .contract import DP_CONTRACT_V1, DpContract, dp_contract_for_task_mode
 
 
 def _decode_front_video(
@@ -78,15 +80,31 @@ def _success_entries(source_dir: Path) -> list[dict[str, Any]]:
     return success
 
 
-def _validate_source_metadata(dataset_meta: dict[str, Any]) -> None:
-    if int(dataset_meta.get("schema_version", -1)) != BENCHMARK_DATASET_CONTRACT_V1.schema_version:
-        raise ValueError("DP v1 currently accepts only InsertJoco raw schema v1")
-    if dataset_meta.get("benchmark_contract") != BENCHMARK_DATASET_CONTRACT_V1.to_metadata():
-        raise ValueError("Raw dataset does not implement InsertJoco v1 contract")
-    if dataset_meta.get("action_spec") != SINGLE_ARM_DELTA_POSE_6D.to_metadata():
-        raise ValueError("DP v1 requires the single-arm 6D action contract")
-    if dataset_meta.get("demonstration_mode", "insert_only") != "insert_only":
-        raise ValueError("DP v1 currently supports only insert_only demonstrations")
+def _validate_source_metadata(
+    dataset_meta: dict[str, Any],
+    contract: DpContract = DP_CONTRACT_V1,
+) -> None:
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
+    action_spec = (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
+    task_mode = (
+        "insert_only" if contract.schema_version == 1 else "grasp_then_insert"
+    )
+    if int(dataset_meta.get("schema_version", -1)) != benchmark_contract.schema_version:
+        raise ValueError("Raw dataset schema does not match DP task_mode")
+    if dataset_meta.get("benchmark_contract") != benchmark_contract.to_metadata():
+        raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
+    if dataset_meta.get("action_spec") != action_spec.to_metadata():
+        raise ValueError("Raw dataset action contract does not match DP task_mode")
+    if dataset_meta.get("demonstration_mode", "insert_only") != task_mode:
+        raise ValueError("Raw dataset demonstration_mode does not match DP task_mode")
     identity = dataset_meta.get("environment_identity")
     environment = dataset_meta.get("environment_config")
     if not isinstance(identity, dict) or not isinstance(environment, dict):
@@ -97,7 +115,14 @@ def _validate_source_metadata(dataset_meta: dict[str, Any]) -> None:
         raise ValueError("Raw dataset environment config hash mismatch")
 
 
-def _create_arrays(root: Any, *, height: int, width: int, compression_level: int) -> dict[str, Any]:
+def _create_arrays(
+    root: Any,
+    *,
+    height: int,
+    width: int,
+    compression_level: int,
+    contract: DpContract = DP_CONTRACT_V1,
+) -> dict[str, Any]:
     import numcodecs
 
     compressor = numcodecs.Blosc(
@@ -118,16 +143,16 @@ def _create_arrays(root: Any, *, height: int, width: int, compression_level: int
         ),
         "state": data.create_dataset(
             "state",
-            shape=(0, DP_CONTRACT_V1.state_dim),
-            chunks=(1024, DP_CONTRACT_V1.state_dim),
+            shape=(0, contract.state_dim),
+            chunks=(1024, contract.state_dim),
             dtype="float32",
             compressor=compressor,
             overwrite=True,
         ),
         "action": data.create_dataset(
             "action",
-            shape=(0, DP_CONTRACT_V1.action_dim),
-            chunks=(1024, DP_CONTRACT_V1.action_dim),
+            shape=(0, contract.action_dim),
+            chunks=(1024, contract.action_dim),
             dtype="float32",
             compressor=compressor,
             overwrite=True,
@@ -154,20 +179,27 @@ def convert_dataset(
     compression_level: int = 3,
     overwrite: bool = False,
     event_callback: EventCallback | None = None,
+    task_mode: str = "insert_only",
 ) -> dict[str, Any]:
     import zarr
 
+    contract = dp_contract_for_task_mode(task_mode)
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
     source_dir = repo_path(source_dir)
     output_dir = repo_path(output_dir)
     dataset_meta = json.loads((source_dir / "dataset_meta.json").read_text(encoding="utf-8"))
-    _validate_source_metadata(dataset_meta)
+    _validate_source_metadata(dataset_meta, contract)
     if (image_height, image_width) != (
-        DP_CONTRACT_V1.image_height,
-        DP_CONTRACT_V1.image_width,
+        contract.image_height,
+        contract.image_width,
     ):
         raise ValueError(
             "DP v1 image size is frozen at "
-            f"{DP_CONTRACT_V1.image_height}x{DP_CONTRACT_V1.image_width}"
+            f"{contract.image_height}x{contract.image_width}"
         )
     success_entries = _success_entries(source_dir)
     staging = prepare_staging_output(output_dir, overwrite)
@@ -189,16 +221,17 @@ def convert_dataset(
             height=image_height,
             width=image_width,
             compression_level=compression_level,
+            contract=contract,
         )
         for episode_id, entry in enumerate(success_entries):
             source_episode = source_dir / str(entry["path"])
             meta = json.loads((source_episode / "meta.json").read_text(encoding="utf-8"))
             expected = {
-                "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
+                "schema_version": benchmark_contract.schema_version,
                 "attempt_index": int(entry["attempt_index"]),
                 "seed": int(entry["seed"]),
                 "stable_success": True,
-                "capture_phase": BENCHMARK_DATASET_CONTRACT_V1.capture_phase,
+                "capture_phase": benchmark_contract.capture_phase,
                 "task_id": dataset_meta["environment_identity"]["task_id"],
             }
             mismatches = [key for key, value in expected.items() if meta.get(key) != value]
@@ -227,10 +260,24 @@ def convert_dataset(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
             state = np.concatenate((joint, wrench), axis=1)
-            action = np.asarray(replay["data/applied_action"][:length], dtype=np.float32)
-            if state.shape != (length, DP_CONTRACT_V1.state_dim):
+            if contract.state_dim == 14:
+                state = np.concatenate(
+                    (
+                        state,
+                        np.asarray(
+                            replay["data/gripper_width"][:length],
+                            dtype=np.float32,
+                        ),
+                    ),
+                    axis=1,
+                )
+            action = np.asarray(
+                replay[f"data/{contract.training_action_target}"][:length],
+                dtype=np.float32,
+            )
+            if state.shape != (length, contract.state_dim):
                 raise ValueError(f"Invalid DP state in {source_episode}: {state.shape}")
-            if action.shape != (length, DP_CONTRACT_V1.action_dim):
+            if action.shape != (length, contract.action_dim):
                 raise ValueError(f"Invalid DP action in {source_episode}: {action.shape}")
             if not np.isfinite(state).all() or not np.isfinite(action).all():
                 raise ValueError(f"Non-finite state/action in {source_episode}")
@@ -242,7 +289,7 @@ def convert_dataset(
             if length < stable_steps or not success[-stable_steps:].all():
                 raise ValueError(f"Episode does not end in stable success: {source_episode}")
             images = _decode_front_video(
-                source_episode / "videos" / f"{DP_CONTRACT_V1.camera_name}.mp4",
+                source_episode / "videos" / f"{contract.camera_name}.mp4",
                 length,
                 height=image_height,
                 width=image_width,
@@ -284,10 +331,11 @@ def convert_dataset(
             overwrite=True,
         )
         summary = {
-            "schema_version": DP_CONTRACT_V1.schema_version,
-            "schema_name": DP_CONTRACT_V1.schema_name,
+            "schema_version": contract.schema_version,
+            "schema_name": contract.schema_name,
             "policy": "dp",
-            "dp_contract": DP_CONTRACT_V1.to_metadata(),
+            "task_mode": task_mode,
+            "dp_contract": contract.to_metadata(),
             "environment_identity": dataset_meta["environment_identity"],
             "environment_config": dataset_meta["environment_config"],
             "rollout_contract": rollout_contract,
@@ -298,13 +346,13 @@ def convert_dataset(
             "vecnormalize_sha256": dataset_meta["vecnormalize_sha256"],
             "source_git_revision": dataset_meta.get("git_revision"),
             "source_git_dirty": dataset_meta.get("git_dirty"),
-            "demonstration_mode": "insert_only",
+            "demonstration_mode": task_mode,
             "episode_count": len(converted),
             "total_steps": total_steps,
             "episodes": converted,
         }
-        root.attrs["schema_name"] = DP_CONTRACT_V1.schema_name
-        root.attrs["schema_version"] = DP_CONTRACT_V1.schema_version
+        root.attrs["schema_name"] = contract.schema_name
+        root.attrs["schema_version"] = contract.schema_version
         root.attrs["task_id"] = dataset_meta["environment_identity"]["task_id"]
         atomic_write_json(staging / "dataset_meta.json", summary)
         atomic_write_yaml(
@@ -314,6 +362,7 @@ def convert_dataset(
                 "image_height": image_height,
                 "image_width": image_width,
                 "compression_level": compression_level,
+                "task_mode": task_mode,
             },
         )
         publish_staging_output(staging, output_dir, overwrite)

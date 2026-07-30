@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import vitacformer_contract_for_schema
 
 
 _DETR_ROOT = (
@@ -28,6 +28,7 @@ from models.transformer import build_transformer  # noqa: E402
 
 @dataclass(frozen=True)
 class ViTacFormerModelConfig:
+    contract_schema_version: int = 1
     use_force: bool = True
     hidden_dim: int = 256
     feedforward_dim: int = 2048
@@ -109,6 +110,9 @@ class InsertJocoViTacFormer(nn.Module):
         if config.hidden_dim % config.heads:
             raise ValueError("hidden_dim must be divisible by heads")
         self.config = config
+        self.contract = vitacformer_contract_for_schema(
+            config.contract_schema_version
+        )
         args = SimpleNamespace(
             hidden_dim=config.hidden_dim,
             dim_feedforward=config.feedforward_dim,
@@ -117,20 +121,20 @@ class InsertJocoViTacFormer(nn.Module):
             nheads=config.heads,
             dropout=config.dropout,
             pre_norm=False,
-            num_queries=VITACFORMER_CONTRACT_V1.action_chunk_size,
+            num_queries=self.contract.action_chunk_size,
             use_tactile=config.use_force,
         )
         self.backbone = _build_backbone(config)
         self.transformer = build_transformer(args)
         self.latent_encoder = build_encoder(args)
         hidden = config.hidden_dim
-        action_dim = VITACFORMER_CONTRACT_V1.action_dim
+        action_dim = self.contract.action_dim
         proprio_dim = (
-            VITACFORMER_CONTRACT_V1.proprio_history
-            * VITACFORMER_CONTRACT_V1.proprio_dim
+            self.contract.proprio_history
+            * self.contract.proprio_dim
         )
-        tactile_dim = VITACFORMER_CONTRACT_V1.tactile_feature_dim
-        tactile_flat_dim = VITACFORMER_CONTRACT_V1.tactile_history * tactile_dim
+        tactile_dim = self.contract.tactile_feature_dim
+        tactile_flat_dim = self.contract.tactile_history * tactile_dim
 
         self.image_projection = nn.Conv2d(
             self.backbone.num_channels, hidden, kernel_size=1
@@ -142,10 +146,10 @@ class InsertJocoViTacFormer(nn.Module):
         self.action_head = nn.Linear(hidden, action_dim)
         self.pad_head = nn.Linear(hidden, 1)
         self.action_queries = nn.Embedding(
-            VITACFORMER_CONTRACT_V1.action_chunk_size, hidden
+            self.contract.action_chunk_size, hidden
         )
         self.tactile_queries = (
-            nn.Embedding(VITACFORMER_CONTRACT_V1.tactile_future, hidden)
+            nn.Embedding(self.contract.tactile_future, hidden)
             if config.use_force
             else None
         )
@@ -162,7 +166,7 @@ class InsertJocoViTacFormer(nn.Module):
         self.register_buffer(
             "latent_position_table",
             _sinusoid_table(
-                VITACFORMER_CONTRACT_V1.action_chunk_size + 2, hidden
+                self.contract.action_chunk_size + 2, hidden
             ),
         )
         self.additional_positions = nn.Embedding(
@@ -205,7 +209,7 @@ class InsertJocoViTacFormer(nn.Module):
         self, images: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if images.ndim != 5 or images.shape[1] != len(
-            VITACFORMER_CONTRACT_V1.camera_names
+            self.contract.camera_names
         ):
             raise ValueError("images must have shape [B,2,3,H,W]")
         features = []

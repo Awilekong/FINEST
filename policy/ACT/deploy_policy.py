@@ -61,6 +61,11 @@ class ActPolicyAdapter:
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "act",
+            "task_mode": (
+                "grasp_then_insert"
+                if self.contract.schema_version >= 4
+                else "insert_only"
+            ),
             "supported_task_ids": self.supported_task_ids,
             "action_spec": self.action_spec.to_metadata(),
             "action_chunk_size": engine.chunk_size,

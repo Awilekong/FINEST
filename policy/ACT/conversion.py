@@ -125,6 +125,7 @@ def convert_dataset(
     *,
     train_ratio: float,
     split_seed: int,
+    task_mode: str | None = None,
     compression_level: int = 4,
     overwrite: bool = False,
     event_callback: EventCallback | None = None,
@@ -167,6 +168,16 @@ def convert_dataset(
             raise ValueError("Raw dataset action contract does not match its schema")
         raw_schema_version = raw_contract.schema_version
         capture_phase = raw_contract.capture_phase
+    expected_task_mode = (
+        "grasp_then_insert"
+        if contract.schema_version == ACT_CONTRACT_V4.schema_version
+        else "insert_only"
+    )
+    if task_mode is not None and task_mode != expected_task_mode:
+        raise ValueError(
+            f"ACT conversion task_mode={task_mode!r} does not match "
+            f"raw dataset mode {expected_task_mode!r}"
+        )
     validate_environment_identity(dataset_meta["environment_identity"])
     if canonical_hash(dataset_meta["environment_config"]) != dataset_meta[
         "environment_identity"
@@ -337,6 +348,7 @@ def convert_dataset(
             "demonstration_mode": dataset_meta.get(
                 "demonstration_mode", "insert_only"
             ),
+            "task_mode": expected_task_mode,
             "episode_count": len(converted),
             "total_steps": total_steps,
             "split_sha256": split["split_sha256"],
@@ -346,6 +358,7 @@ def convert_dataset(
             "source_dir": str(source_dir),
             "train_ratio": train_ratio,
             "split_seed": split_seed,
+            "task_mode": expected_task_mode,
             "compression_level": compression_level,
         })
         publish_staging_output(staging, output_dir, overwrite)

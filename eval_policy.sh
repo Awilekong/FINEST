@@ -31,7 +31,8 @@ usage() {
     "  --video-policy MODE  all, failures, successes, every_n, or none." \
     "  --video-every-n N    Keep every Nth episode when MODE=every_n." \
     "  --no-videos          Disable video capture." \
-    "  --action-execution S sequential_non_overlapping or temporal_ensemble." \
+    "  --action-execution S sequential_non_overlapping, receding_horizon, or temporal_ensemble." \
+    "  --execution-horizon N  Leading actions to execute before replanning." \
     "  --check-server       Wait for handshake/ping and exit." \
     "  --resume             Resume a compatible run." \
     "  -h, --help           Show this help message."
@@ -42,7 +43,7 @@ while [[ $# -gt 0 ]]; do
     --config) CONFIG_PATH="$2"; shift 2 ;;
     --backend) EVAL_BACKEND="$2"; shift 2 ;;
     --device) EVAL_DEVICE="$2"; shift 2 ;;
-    --host|--port|--task-id|--task-mode|--environment-config-path|--output-dir|--episodes|--max-steps|--video-policy|--video-every-n|--action-execution)
+    --host|--port|--task-id|--task-mode|--environment-config-path|--output-dir|--episodes|--max-steps|--video-policy|--video-every-n|--action-execution|--execution-horizon)
       PYTHON_ARGS+=("$1" "$2"); shift 2 ;;
     --resume|--no-videos|--check-server) PYTHON_ARGS+=("$1"); shift ;;
     -h|--help) usage; exit 0 ;;

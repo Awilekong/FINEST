@@ -22,13 +22,23 @@ from benchmark.common import (
 )
 from benchmark.contract import (
     BENCHMARK_DATASET_CONTRACT_V1,
+    BENCHMARK_DATASET_CONTRACT_V2,
     SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import (
+    VITACFORMER_CONTRACT_V1,
+    ViTacFormerContract,
+    vitacformer_contract_for_task_mode,
+)
 
 
-def _decode_video(path: Path, length: int) -> np.ndarray:
+def _decode_video(
+    path: Path,
+    length: int,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+) -> np.ndarray:
     import av
 
     frames: list[np.ndarray] = []
@@ -40,21 +50,34 @@ def _decode_video(path: Path, length: int) -> np.ndarray:
     if len(frames) != length:
         raise ValueError(f"{path} decoded {len(frames)} frames, expected {length}")
     value = np.stack(frames).astype(np.uint8, copy=False)
-    expected = (length, *VITACFORMER_CONTRACT_V1.stored_image_shape_hwc)
+    expected = (length, *contract.stored_image_shape_hwc)
     if value.shape != expected:
         raise ValueError(f"{path} has image shape {value.shape}, expected {expected}")
     return value
 
 
-def _validate_source_metadata(source: Path) -> dict[str, Any]:
+def _validate_source_metadata(
+    source: Path,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+) -> dict[str, Any]:
     path = source / "dataset_meta.json"
     if not path.is_file():
         raise FileNotFoundError(f"Missing raw dataset metadata: {path}")
     metadata = json.loads(path.read_text(encoding="utf-8"))
-    if metadata.get("benchmark_contract") != BENCHMARK_DATASET_CONTRACT_V1.to_metadata():
-        raise ValueError(f"{source} does not implement the InsertJoco v1 contract")
-    if metadata.get("action_spec") != SINGLE_ARM_DELTA_POSE_6D.to_metadata():
-        raise ValueError(f"{source} does not use the single-arm 6D action contract")
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
+    action_spec = (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
+    if metadata.get("benchmark_contract") != benchmark_contract.to_metadata():
+        raise ValueError(f"{source} does not implement the selected InsertJoco contract")
+    if metadata.get("action_spec") != action_spec.to_metadata():
+        raise ValueError(f"{source} action contract does not match task_mode")
     environment = metadata.get("environment_config")
     identity = metadata.get("environment_identity")
     if not isinstance(environment, dict) or not isinstance(identity, dict):
@@ -64,8 +87,17 @@ def _validate_source_metadata(source: Path) -> dict[str, Any]:
     return metadata
 
 
-def _source_records(source: Path, source_index: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    metadata = _validate_source_metadata(source)
+def _source_records(
+    source: Path,
+    source_index: int,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    metadata = _validate_source_metadata(source, contract)
+    benchmark_contract = (
+        BENCHMARK_DATASET_CONTRACT_V1
+        if contract.schema_version == 1
+        else BENCHMARK_DATASET_CONTRACT_V2
+    )
     manifest_path = source / "manifest.jsonl"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Missing raw dataset manifest: {manifest_path}")
@@ -91,8 +123,8 @@ def _source_records(source: Path, source_index: int) -> tuple[dict[str, Any], li
         episode = source / entry["path"]
         episode_meta = json.loads((episode / "meta.json").read_text(encoding="utf-8"))
         required = {
-            "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
-            "capture_phase": BENCHMARK_DATASET_CONTRACT_V1.capture_phase,
+            "schema_version": benchmark_contract.schema_version,
+            "capture_phase": benchmark_contract.capture_phase,
             "stable_success": True,
             "task_id": metadata["environment_identity"]["task_id"],
             "task_variant": metadata["environment_identity"]["task_variant"],
@@ -103,7 +135,7 @@ def _source_records(source: Path, source_index: int) -> tuple[dict[str, Any], li
         ]
         if mismatches:
             raise ValueError(f"Raw episode metadata mismatch in {episode}: {mismatches}")
-        if tuple(episode_meta["camera_names"]) != VITACFORMER_CONTRACT_V1.camera_names:
+        if tuple(episode_meta["camera_names"]) != contract.camera_names:
             raise ValueError(f"{episode} must contain front and wrist cameras")
         if not bool(episode_meta["action_ema_enabled"]):
             raise ValueError(f"{episode} was not collected with action EMA")
@@ -127,7 +159,12 @@ def _source_records(source: Path, source_index: int) -> tuple[dict[str, Any], li
     return metadata, records
 
 
-def _assign_split(records: list[dict[str, Any]], ratio: float, seed: int) -> dict[str, Any]:
+def _assign_split(
+    records: list[dict[str, Any]],
+    ratio: float,
+    seed: int,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+) -> dict[str, Any]:
     count = len(records)
     if ratio == 1.0:
         train_positions = set(range(count))
@@ -140,7 +177,7 @@ def _assign_split(records: list[dict[str, Any]], ratio: float, seed: int) -> dic
     for position, record in enumerate(records):
         record["split"] = "train" if position in train_positions else "validation"
     payload = {
-        "schema_version": VITACFORMER_CONTRACT_V1.schema_version,
+        "schema_version": contract.schema_version,
         "seed": int(seed),
         "train_ratio": float(ratio),
         "by_episode": True,
@@ -161,6 +198,7 @@ def _write_hdf5(
     images: dict[str, np.ndarray],
     record: dict[str, Any],
     compression_level: int,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
 ) -> None:
     import cv2
     import h5py
@@ -200,10 +238,10 @@ def _write_hdf5(
             encoded.attrs["encoding"] = "jpeg"
             encoded.attrs["color_order"] = "rgb"
             encoded.attrs["decoded_shape_hwc"] = frames.shape[1:]
-            encoded.attrs["quality"] = VITACFORMER_CONTRACT_V1.image_jpeg_quality
+            encoded.attrs["quality"] = contract.image_jpeg_quality
             encode_options = [
                 cv2.IMWRITE_JPEG_QUALITY,
-                VITACFORMER_CONTRACT_V1.image_jpeg_quality,
+                contract.image_jpeg_quality,
             ]
             for index, frame in enumerate(frames):
                 success, value = cv2.imencode(
@@ -220,10 +258,10 @@ def _write_hdf5(
             compression_opts=compression_level,
         )
         root.create_dataset("timestamp", data=timestamp)
-        root.attrs["schema_name"] = VITACFORMER_CONTRACT_V1.schema_name
-        root.attrs["schema_version"] = VITACFORMER_CONTRACT_V1.schema_version
-        root.attrs["capture_phase"] = VITACFORMER_CONTRACT_V1.capture_phase
-        root.attrs["action_target"] = VITACFORMER_CONTRACT_V1.action_source
+        root.attrs["schema_name"] = contract.schema_name
+        root.attrs["schema_version"] = contract.schema_version
+        root.attrs["capture_phase"] = contract.capture_phase
+        root.attrs["action_target"] = contract.action_source
         root.attrs["source_episode"] = record["source_episode"]
         root.attrs["task_id"] = record["task_id"]
         root.attrs["task_variant"] = record["task_variant"]
@@ -278,9 +316,11 @@ def convert_dataset(
     compression_level: int = 4,
     overwrite: bool = False,
     event_callback: EventCallback | None = None,
+    task_mode: str = "insert_only",
 ) -> dict[str, Any]:
     import zarr
 
+    contract = vitacformer_contract_for_task_mode(task_mode)
     sources = [repo_path(path) for path in source_dirs]
     if len(sources) != len(set(sources)):
         raise ValueError("Source dataset paths must be unique")
@@ -288,10 +328,10 @@ def convert_dataset(
     source_metadata: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
     for source_index, source in enumerate(sources):
-        metadata, source_items = _source_records(source, source_index)
+        metadata, source_items = _source_records(source, source_index, contract)
         source_metadata.append(metadata)
         records.extend(source_items)
-    split = _assign_split(records, train_ratio, split_seed)
+    split = _assign_split(records, train_ratio, split_seed, contract)
 
     staging = prepare_staging_output(output, overwrite)
     episode_dir = staging / "episodes"
@@ -317,27 +357,41 @@ def convert_dataset(
             replay = zarr.open_group(str(source_episode / "replay.zarr"), mode="r")
             length = int(record["converted_length"])
             joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
+            if contract.proprio_dim == 8:
+                joint = np.concatenate(
+                    (
+                        joint,
+                        np.asarray(
+                            replay["data/gripper_width"][:length],
+                            dtype=np.float32,
+                        ),
+                    ),
+                    axis=1,
+                )
             wrench_raw = np.asarray(
                 replay["data/wrist_wrench_raw"][:length], dtype=np.float32
             )
             wrench_processed = np.asarray(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
-            action = np.asarray(replay["data/applied_action"][:length], dtype=np.float32)
+            action = np.asarray(
+                replay[f"data/{contract.action_source}"][:length],
+                dtype=np.float32,
+            )
             timestamp = np.asarray(replay["data/timestamp"][:length], dtype=np.float64)
             frame_index = np.asarray(replay["data/frame_index"][:length]).reshape(-1)
             success = np.asarray(replay["data/success"][:length]).reshape(-1)
             expected_shapes = {
-                "joint_pos": (length, VITACFORMER_CONTRACT_V1.proprio_dim),
+                "joint_pos": (length, contract.proprio_dim),
                 "wrist_wrench_raw": (
                     length,
-                    VITACFORMER_CONTRACT_V1.tactile_raw_dim,
+                    contract.tactile_raw_dim,
                 ),
                 "wrist_wrench_processed": (
                     length,
-                    VITACFORMER_CONTRACT_V1.tactile_raw_dim,
+                    contract.tactile_raw_dim,
                 ),
-                "action": (length, VITACFORMER_CONTRACT_V1.action_dim),
+                "action": (length, contract.action_dim),
                 "timestamp": (length, 1),
             }
             actual = {
@@ -366,9 +420,11 @@ def convert_dataset(
                 raise ValueError(f"Episode does not end in stable success: {source_episode}")
             images = {
                 camera: _decode_video(
-                    source_episode / "videos" / f"{camera}.mp4", length
+                    source_episode / "videos" / f"{camera}.mp4",
+                    length,
+                    contract,
                 )
-                for camera in VITACFORMER_CONTRACT_V1.camera_names
+                for camera in contract.camera_names
             }
             target = episode_dir / f"episode_{episode_id:06d}.hdf5"
             _write_hdf5(
@@ -381,6 +437,7 @@ def convert_dataset(
                 images=images,
                 record=record,
                 compression_level=compression_level,
+                contract=contract,
             )
             converted_record = {
                 **record,
@@ -431,9 +488,10 @@ def convert_dataset(
             for index, (source, metadata) in enumerate(zip(sources, source_metadata))
         ]
         summary = {
-            "schema_name": VITACFORMER_CONTRACT_V1.schema_name,
-            "schema_version": VITACFORMER_CONTRACT_V1.schema_version,
-            "vitacformer_contract": VITACFORMER_CONTRACT_V1.to_metadata(),
+            "schema_name": contract.schema_name,
+            "schema_version": contract.schema_version,
+            "task_mode": task_mode,
+            "vitacformer_contract": contract.to_metadata(),
             "sources": source_summary,
             "episode_count": len(converted),
             "total_steps": total_steps,
@@ -447,6 +505,7 @@ def convert_dataset(
                 "train_ratio": train_ratio,
                 "split_seed": split_seed,
                 "compression_level": compression_level,
+                "task_mode": task_mode,
             },
         )
         publish_staging_output(staging, output, overwrite)

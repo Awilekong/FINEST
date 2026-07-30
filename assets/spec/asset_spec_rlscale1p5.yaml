@@ -151,11 +151,11 @@ shapes:
     gripper_closing_profile_dimension: height
     connector_lengths_mm:
       insertable_length: 14.0
-      rear_body_length: 6.0
-      grasp_site_from_tip: 17.0
+      rear_body_length: 16.0
+      grasp_site_from_tip: 22.0
     socket_wall_height_mm: 12.0
     connector_handle_profile_scale: 1.2
-    connector_handle_collision_profile_scale: 1.0
+    connector_handle_collision_profile_scale: 1.2
     connector_collision:
       peg_shell: wall_pieces
       peg_tongue: true
@@ -186,10 +186,7 @@ shapes:
       socket_tongue: true
       contact_pads: false
     peg_collision: {strategy: shell_wall_pieces}
-    socket_collision:
-      strategy: wall_pieces
-      wall_piece_count: dynamic_from_profile
-      rectangular_fixture_collision: true
+    socket_collision: {strategy: wall_pieces, wall_piece_count: dynamic_from_profile}
     visual_profile: connector_shell
 
 mujoco_export:

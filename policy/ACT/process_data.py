@@ -47,6 +47,7 @@ def main() -> None:
             Path(config["output"]["dataset_dir"]),
             train_ratio=float(config["split"]["train_ratio"]),
             split_seed=int(config["split"]["seed"]),
+            task_mode=str(config["task_mode"]),
             compression_level=int(config["output"]["compression_level"]),
             overwrite=bool(config["output"]["overwrite"] or args.overwrite),
             event_callback=terminal,

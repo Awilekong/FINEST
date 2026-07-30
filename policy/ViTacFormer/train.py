@@ -20,7 +20,7 @@ from benchmark.console import console
 from benchmark.logging import configure_logging
 
 from .config import load_config, validate_train
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import vitacformer_contract_for_task_mode
 from .data import ViTacFormerEpisodeDataset
 from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
 
@@ -119,9 +119,9 @@ def _save_checkpoint(
     temporary = path.with_suffix(".tmp")
     torch.save(
         {
-            "schema_name": VITACFORMER_CONTRACT_V1.schema_name,
-            "schema_version": VITACFORMER_CONTRACT_V1.schema_version,
-            "contract": VITACFORMER_CONTRACT_V1.to_metadata(),
+            "schema_name": model.contract.schema_name,
+            "schema_version": model.contract.schema_version,
+            "contract": model.contract.to_metadata(),
             "step": step,
             "model": model.state_dict(),
             "optimizer": optimizer.state_dict(),
@@ -137,6 +137,7 @@ def _save_checkpoint(
 
 
 def train(config: dict[str, Any]) -> dict[str, Any]:
+    contract = vitacformer_contract_for_task_mode(str(config["task_mode"]))
     seed = int(config["experiment"]["seed"])
     _seed_everything(seed)
     output = repo_path(config["experiment"]["output_dir"])
@@ -153,6 +154,8 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
     dataset_metadata = json.loads(
         (dataset_dir / "dataset_meta.json").read_text(encoding="utf-8")
     )
+    if dataset_metadata.get("vitacformer_contract") != contract.to_metadata():
+        raise ValueError("ViTacFormer training task_mode does not match dataset")
     normalization = json.loads(
         (dataset_dir / "normalization.json").read_text(encoding="utf-8")
     )
@@ -188,7 +191,10 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         persistent_workers=workers > 0,
     )
 
-    model_config = ViTacFormerModelConfig(**config["model"])
+    model_config = ViTacFormerModelConfig(
+        **config["model"],
+        contract_schema_version=contract.schema_version,
+    )
     model = InsertJocoViTacFormer(model_config).to(device)
     backbone_parameters = []
     other_parameters = []

@@ -111,7 +111,17 @@ class _EnvironmentIdentity(_MetadataModel):
     task_id: str = Field(min_length=1)
     task_variant: str = Field(min_length=1)
     asset_id: str | None
+    asset_sha256: str | None = None
     environment_sha256: str = Field(min_length=64, max_length=64)
+
+    @model_validator(mode="after")
+    def _asset_fingerprint(self) -> "_EnvironmentIdentity":
+        if self.asset_id is None:
+            if self.asset_sha256 is not None:
+                raise ValueError("asset_sha256 must be null when asset_id is null")
+        elif self.asset_sha256 is None or len(self.asset_sha256) != 64:
+            raise ValueError("asset_sha256 is required for generated assets")
+        return self
 
 
 class _RolloutContract(_MetadataModel):

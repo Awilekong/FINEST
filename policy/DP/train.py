@@ -18,7 +18,7 @@ from benchmark.logging import configure_logging
 
 from .config import load_config
 from .config import validate_train
-from .contract import DP_CONTRACT_V1
+from .contract import dp_contract_for_task_mode
 from .contract import validate_contract_metadata
 from .robotwin_adapter import VENDORED_DP_ROOT  # noqa: F401 - installs import path
 
@@ -54,11 +54,16 @@ def _compose_robotwin_config(config: dict[str, Any], dataset_meta: dict[str, Any
     loader = config["dataloader"]
     experiment = config["experiment"]
     dataset = config["dataset"]
+    contract = dp_contract_for_task_mode(str(config["task_mode"]))
 
     _set(cfg, "task.name", task_id)
     _set(cfg, "task_name", task_id)
     _set(cfg, "task.dataset.zarr_path", str(repo_path(dataset["directory"])))
     _set(cfg, "task.dataset.val_ratio", float(dataset["validation_ratio"]))
+    _set(cfg, "shape_meta.obs.agent_pos.shape", [contract.state_dim])
+    _set(cfg, "shape_meta.action.shape", [contract.action_dim])
+    _set(cfg, "task.shape_meta.obs.agent_pos.shape", [contract.state_dim])
+    _set(cfg, "task.shape_meta.action.shape", [contract.action_dim])
     _set(cfg, "horizon", int(model["horizon"]))
     _set(cfg, "n_obs_steps", int(model["n_obs_steps"]))
     _set(cfg, "n_action_steps", int(model["n_action_steps"]))
@@ -102,9 +107,12 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
     if not dataset_meta_path.is_file():
         raise FileNotFoundError(f"Converted DP metadata is missing: {dataset_meta_path}")
     dataset_meta = json.loads(dataset_meta_path.read_text(encoding="utf-8"))
-    validate_contract_metadata(dataset_meta.get("dp_contract", {}))
-    if dataset_meta.get("demonstration_mode") != "insert_only":
-        raise ValueError("DP v1 training requires insert_only data")
+    contract = validate_contract_metadata(dataset_meta.get("dp_contract", {}))
+    expected_contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    if contract != expected_contract:
+        raise ValueError("DP training task_mode does not match converted dataset")
+    if dataset_meta.get("demonstration_mode") != config["task_mode"]:
+        raise ValueError("DP training task_mode does not match demonstration_mode")
 
     output = repo_path(config["experiment"]["output_dir"])
     resume = bool(config["training"]["resume"])
@@ -150,9 +158,10 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
         latest_checkpoint.symlink_to(checkpoint.name)
 
     metadata = {
-        "schema_version": DP_CONTRACT_V1.schema_version,
+        "schema_version": contract.schema_version,
+        "task_mode": config["task_mode"],
         "policy": "dp",
-        "dp_contract": DP_CONTRACT_V1.to_metadata(),
+        "dp_contract": contract.to_metadata(),
         "checkpoint_path": str(checkpoint),
         "checkpoint_sha256": file_sha256(checkpoint),
         "checkpoint_step": int(getattr(workspace, "global_step", 0)),

@@ -159,7 +159,7 @@ def test_type_c_release_geometry_contract() -> None:
     assert float(metadata["grasp_site_from_tip_mm"]) == 15.0
     assert float(metadata["handle_profile_scale"]) == 1.25
     assert float(metadata["handle_collision_profile_scale"]) == 1.25
-    assert np.isclose(float(metadata["peg_grip_width_m"]), 0.004875)
+    assert np.isclose(float(metadata["peg_grip_width_m"]), 0.0039)
     assert len(asset.peg_profile_geoms) == 10
     assert len(asset.socket_profile_geoms) == 10
     assert len(metadata["names"]["socket_fixture_geoms"]) == 4

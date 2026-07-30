@@ -1,3 +1,5 @@
+task_mode: insert_only
+
 policy:
   checkpoint: outputs/vitacformer/circle_2mm_100ep_epnoise4mm_step0_noforce/selected.pt
   device: cuda:0

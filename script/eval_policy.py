@@ -46,8 +46,13 @@ def main() -> None:
     parser.add_argument("--no-videos", action="store_true")
     parser.add_argument(
         "--action-execution",
-        choices=("sequential_non_overlapping", "temporal_ensemble"),
+        choices=(
+            "sequential_non_overlapping",
+            "receding_horizon",
+            "temporal_ensemble",
+        ),
     )
+    parser.add_argument("--execution-horizon", type=int)
     parser.add_argument(
         "--check-server",
         action="store_true",
@@ -92,6 +97,10 @@ def main() -> None:
         config["evaluation"].setdefault("action_execution", {})[
             "strategy"
         ] = args.action_execution
+    if args.execution_horizon is not None:
+        config["evaluation"].setdefault("action_execution", {})[
+            "execution_horizon"
+        ] = args.execution_horizon
     if args.resume:
         config["evaluation"]["resume"] = True
     validate_eval(config)

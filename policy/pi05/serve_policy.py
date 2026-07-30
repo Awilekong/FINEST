@@ -17,6 +17,7 @@ from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
@@ -25,6 +26,8 @@ from benchmark.protocol import WebSocketPolicyServer
 from .config import Pi05ServeConfig
 from .config import load_serve_config
 from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import Pi05LeRobotContract
+from .contract import pi05_contract_for_task_mode
 from .contract import validate_image
 
 
@@ -37,6 +40,7 @@ class Pi05InferenceEngine(Protocol):
     chunk_size: int
     model_action_dim: int
     model_config: dict[str, Any]
+    contract: Pi05LeRobotContract
 
     def predict(
         self,
@@ -48,7 +52,18 @@ class Pi05InferenceEngine(Protocol):
     ) -> tuple[np.ndarray, dict[str, Any]]: ...
 
 
-def _load_dataset_metadata(path: Path) -> dict[str, Any]:
+def _action_spec(contract: Pi05LeRobotContract):
+    return (
+        SINGLE_ARM_DELTA_POSE_6D
+        if contract.action_dim == 6
+        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+    )
+
+
+def _load_dataset_metadata(
+    path: Path,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
+) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise TypeError(f"Dataset metadata must be a JSON mapping: {path}")
@@ -56,12 +71,12 @@ def _load_dataset_metadata(path: Path) -> dict[str, Any]:
     identity = value.get("environment_identity")
     if not isinstance(environment, dict) or not isinstance(identity, dict):
         raise ValueError("Dataset metadata must contain environment config and identity")
-    if value.get("action_spec") != SINGLE_ARM_DELTA_POSE_6D.to_metadata():
+    if value.get("action_spec") != _action_spec(contract).to_metadata():
         raise ValueError("Dataset action spec does not match π0.5 deployment")
     expected_identity = {
-        "task_id": PI05_LEROBOT_CONTRACT_V1.task_id,
-        "task_variant": PI05_LEROBOT_CONTRACT_V1.task_variant,
-        "asset_id": PI05_LEROBOT_CONTRACT_V1.asset_id,
+        "task_id": contract.task_id,
+        "task_variant": contract.task_variant,
+        "asset_id": contract.asset_id,
     }
     mismatches = {
         key: (identity.get(key), expected)
@@ -85,7 +100,7 @@ class Pi05PolicyAdapter:
         *,
         dataset_metadata_sha256: str,
     ) -> None:
-        contract = PI05_LEROBOT_CONTRACT_V1
+        contract = getattr(engine, "contract", PI05_LEROBOT_CONTRACT_V1)
         if engine.chunk_size != contract.action_horizon:
             raise ValueError("π0.5 engine action horizon does not match the contract")
         if engine.model_action_dim != 32:
@@ -98,7 +113,12 @@ class Pi05PolicyAdapter:
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "pi05",
             "supported_task_ids": [contract.task_id],
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "task_mode": (
+                "insert_only"
+                if contract.schema_version == 1
+                else "grasp_then_insert"
+            ),
+            "action_spec": _action_spec(contract).to_metadata(),
             "action_chunk_size": contract.action_horizon,
             "chunk_execution": "sequential_non_overlapping",
             "temporal_aggregation": False,
@@ -122,12 +142,16 @@ class Pi05PolicyAdapter:
             "source_dataset_meta_sha256": dataset_metadata_sha256,
             "model_input_contract": contract.to_metadata(),
             "model_input_mapping": {
-                "state": ["joint_pos", "wrist_wrench_processed"],
+                "state": list(
+                    ("joint_pos", "wrist_wrench_processed")
+                    + (("gripper_width",) if contract.state_dim == 14 else ())
+                ),
                 "images": {"front": "front", "wrist": "wrist"},
                 "prompt": contract.task,
                 "right_wrist": "zero_image_with_mask_false",
             },
         }
+        self.contract = contract
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -135,7 +159,7 @@ class Pi05PolicyAdapter:
 
     def reset(self, episode_context: dict[str, Any]) -> dict[str, Any]:
         task_id = str(episode_context.get("task_id", ""))
-        if task_id != PI05_LEROBOT_CONTRACT_V1.task_id:
+        if task_id != self.contract.task_id:
             raise ValueError(f"π0.5 does not support task_id={task_id!r}")
         seed = episode_context.get("seed")
         if not isinstance(seed, int):
@@ -160,7 +184,7 @@ class Pi05PolicyAdapter:
             or not isinstance(images, dict)
         ):
             raise ValueError("π0.5 requires benchmark task, state, and images mappings")
-        contract = PI05_LEROBOT_CONTRACT_V1
+        contract = self.contract
         if task.get("task_id") != contract.task_id:
             raise ValueError(f"π0.5 received unsupported task {task.get('task_id')!r}")
         if task.get("task_variant") != contract.task_variant:
@@ -172,10 +196,21 @@ class Pi05PolicyAdapter:
                 (
                     np.asarray(state["joint_pos"], dtype=np.float32),
                     np.asarray(state["wrist_wrench_processed"], dtype=np.float32),
+                    *(
+                        (np.atleast_1d(
+                            np.asarray(state["gripper_width"], dtype=np.float32)
+                        ),)
+                        if contract.state_dim == 14
+                        else ()
+                    ),
                 )
             )
-            front = validate_image("front", np.asarray(images["front"]))
-            wrist = validate_image("wrist", np.asarray(images["wrist"]))
+            front = validate_image(
+                "front", np.asarray(images["front"]), contract=contract
+            )
+            wrist = validate_image(
+                "wrist", np.asarray(images["wrist"]), contract=contract
+            )
         except KeyError as error:
             raise ValueError(
                 f"π0.5 benchmark observation is missing {error.args[0]!r}"
@@ -216,7 +251,7 @@ class Pi05PolicyAdapter:
         self._query_index += 1
         return PolicyPrediction(
             actions=actions,
-            action_spec_id=SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            action_spec_id=_action_spec(contract).spec_id,
             diagnostics=diagnostics,
         )
 
@@ -242,7 +277,8 @@ class Pi05PolicyServer(WebSocketPolicyServer):
 def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
     checkpoint = repo_path(config.policy.checkpoint)
     dataset_meta_path = repo_path(config.policy.dataset_meta)
-    dataset_metadata = _load_dataset_metadata(dataset_meta_path)
+    selected_contract = pi05_contract_for_task_mode(config.task_mode)
+    dataset_metadata = _load_dataset_metadata(dataset_meta_path, selected_contract)
 
     from .inference import load_inference_engine
 
@@ -252,6 +288,8 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
         flow_denoising_steps=config.policy.flow_denoising_steps,
         pytorch_compile_mode=config.policy.pytorch_compile_mode,
     )
+    if engine.contract != selected_contract:
+        raise ValueError("π0.5 checkpoint task_mode does not match serve config")
     return Pi05PolicyServer(
         engine,
         dataset_metadata,

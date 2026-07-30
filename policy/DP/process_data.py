@@ -41,6 +41,7 @@ def main() -> None:
         image_width=int(config["output"]["image_width"]),
         compression_level=int(config["output"]["compression_level"]),
         overwrite=bool(config["output"]["overwrite"] or args.overwrite),
+        task_mode=str(config["task_mode"]),
     )
     console.print(
         f"⭐ DP conversion completed: {summary['episode_count']} episodes, "

@@ -380,10 +380,12 @@ def _git_identity() -> dict[str, Any]:
 
 def _environment_identity(source_params: dict[str, Any]) -> dict[str, Any]:
     from envs.bimanual_assembly import PandaBimanualAssemblyGymEnv
+    from envs.assets import load_insert_asset
     from envs.tasks import get_task_spec
 
     environment = source_params["environment"]
     task_id = str(environment["task_id"])
+    asset_id = environment.get("asset_id")
     task_variant = (
         str(PandaBimanualAssemblyGymEnv.TASK_VARIANT)
         if task_id == "bimanual_assembly"
@@ -392,7 +394,10 @@ def _environment_identity(source_params: dict[str, Any]) -> dict[str, Any]:
     return {
         "task_id": task_id,
         "task_variant": task_variant,
-        "asset_id": environment.get("asset_id"),
+        "asset_id": asset_id,
+        "asset_sha256": (
+            None if asset_id is None else load_insert_asset(str(asset_id)).sha256
+        ),
         "environment_sha256": canonical_hash(environment),
     }
 

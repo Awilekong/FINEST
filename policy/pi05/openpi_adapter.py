@@ -12,7 +12,7 @@ from openpi import transforms
 from openpi.models import model as openpi_model
 from openpi.training import config as openpi_config
 
-from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import PI05_LEROBOT_CONTRACT_V1, Pi05LeRobotContract
 
 
 def _parse_image(image: object) -> np.ndarray:
@@ -33,9 +33,10 @@ class InsertJocoInputs(transforms.DataTransformFn):
     """Map InsertJoco fields to the three-camera OpenPI observation contract."""
 
     model_type: openpi_model.ModelType
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
 
     def __call__(self, data: dict) -> dict:
-        contract = PI05_LEROBOT_CONTRACT_V1
+        contract = self.contract
         state = np.asarray(data["observation/state"], dtype=np.float32)
         if state.shape != (contract.state_dim,):
             raise ValueError(
@@ -82,20 +83,24 @@ class InsertJocoInputs(transforms.DataTransformFn):
 class InsertJocoOutputs(transforms.DataTransformFn):
     """Remove OpenPI's padded action dimensions before environment execution."""
 
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
+
     def __call__(self, data: dict) -> dict:
         actions = np.asarray(data["actions"])
-        if actions.shape[-1] < PI05_LEROBOT_CONTRACT_V1.action_dim:
+        if actions.shape[-1] < self.contract.action_dim:
             raise ValueError(
                 f"π0.5 model returned invalid action shape {actions.shape}"
             )
         return {
-            "actions": actions[..., : PI05_LEROBOT_CONTRACT_V1.action_dim],
+            "actions": actions[..., : self.contract.action_dim],
         }
 
 
 @dataclasses.dataclass(frozen=True)
 class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
     """Build the shared training/inference transforms for the InsertJoco dataset."""
+
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
 
     @override
     def create(
@@ -117,8 +122,13 @@ class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
             ]
         )
         data_transforms = transforms.Group(
-            inputs=[InsertJocoInputs(model_type=model_config.model_type)],
-            outputs=[InsertJocoOutputs()],
+            inputs=[
+                InsertJocoInputs(
+                    model_type=model_config.model_type,
+                    contract=self.contract,
+                )
+            ],
+            outputs=[InsertJocoOutputs(contract=self.contract)],
         )
         model_transforms = openpi_config.ModelTransformFactory()(model_config)
         return dataclasses.replace(

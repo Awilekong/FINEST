@@ -11,8 +11,11 @@ from benchmark.common import load_yaml
 
 from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
+    PI05_LEROBOT_CONTRACT_V2,
+    PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
     PI05_REGULAR_INSERT_2MM_REPO_ID,
     PI05_REGULAR_INSERT_2MM_TASKS,
+    pi05_contract_for_task_mode,
 )
 
 
@@ -36,20 +39,11 @@ class DatasetConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _frozen_contract(self) -> DatasetConfig:
-        expected = PI05_LEROBOT_CONTRACT_V1
-        values = {
-            "repo_id": expected.repo_id,
-            "robot_type": expected.robot_type,
-            "fps": expected.fps,
-            "task": expected.task,
-            "action_horizon": expected.action_horizon,
-            "action_execution": expected.action_execution,
-        }
-        mismatches = [
-            name for name, value in values.items() if getattr(self, name) != value
-        ]
-        if mismatches:
-            raise ValueError(f"π0.5 frozen dataset contract mismatch: {mismatches}")
+        if self.repo_id not in {
+            PI05_LEROBOT_CONTRACT_V1.repo_id,
+            PI05_LEROBOT_CONTRACT_V2.repo_id,
+        }:
+            raise ValueError("π0.5 repo_id does not match a frozen contract")
         return self
 
 
@@ -61,9 +55,29 @@ class OutputConfig(_ConfigModel):
 
 
 class ConvertConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     source: SourceConfig
     dataset: DatasetConfig
     output: OutputConfig
+
+    @model_validator(mode="after")
+    def _task_contract(self) -> ConvertConfig:
+        contract = pi05_contract_for_task_mode(self.task_mode)
+        values = {
+            "repo_id": contract.repo_id,
+            "robot_type": contract.robot_type,
+            "fps": contract.fps,
+            "task": contract.task,
+            "action_horizon": contract.action_horizon,
+            "action_execution": contract.action_execution,
+        }
+        mismatches = [
+            key for key, expected in values.items()
+            if getattr(self.dataset, key) != expected
+        ]
+        if mismatches:
+            raise ValueError(f"π0.5 dataset contract mismatch: {mismatches}")
+        return self
 
 
 class SuiteSourceConfig(SourceConfig):
@@ -83,7 +97,6 @@ class SuiteDatasetConfig(_ConfigModel):
     def _frozen_contract(self) -> SuiteDatasetConfig:
         expected = PI05_LEROBOT_CONTRACT_V1
         values = {
-            "repo_id": PI05_REGULAR_INSERT_2MM_REPO_ID,
             "robot_type": expected.robot_type,
             "fps": expected.fps,
             "action_horizon": expected.action_horizon,
@@ -98,12 +111,20 @@ class SuiteDatasetConfig(_ConfigModel):
 
 
 class SuiteConvertConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     sources: tuple[SuiteSourceConfig, ...] = Field(min_length=1)
     dataset: SuiteDatasetConfig
     output: OutputConfig
 
     @model_validator(mode="after")
     def _frozen_sources(self) -> SuiteConvertConfig:
+        expected_repo = (
+            PI05_REGULAR_INSERT_2MM_REPO_ID
+            if self.task_mode == "insert_only"
+            else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
+        )
+        if self.dataset.repo_id != expected_repo:
+            raise ValueError("π0.5 suite repo_id does not match task_mode")
         expected = PI05_REGULAR_INSERT_2MM_TASKS
         if len(self.sources) != len(expected):
             raise ValueError(
@@ -148,7 +169,9 @@ class TrainDatasetConfig(_ConfigModel):
     def _frozen_contract(self) -> TrainDatasetConfig:
         if self.repo_id not in {
             PI05_LEROBOT_CONTRACT_V1.repo_id,
+            PI05_LEROBOT_CONTRACT_V2.repo_id,
             PI05_REGULAR_INSERT_2MM_REPO_ID,
+            PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
         }:
             raise ValueError(
                 "π0.5 training repo_id must match a frozen LeRobot contract"
@@ -166,14 +189,6 @@ class TrainModelConfig(_ConfigModel):
 
 class BaseCheckpointConfig(_ConfigModel):
     directory: str = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def _absolute_directory(self) -> BaseCheckpointConfig:
-        if not Path(self.directory).is_absolute():
-            raise ValueError(
-                "base_checkpoint.directory must be the absolute path to pi05_base"
-            )
-        return self
 
 
 class OptimizationConfig(_ConfigModel):
@@ -219,12 +234,28 @@ class TrainRuntimeConfig(_ConfigModel):
 
 
 class Pi05TrainConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     experiment: TrainExperimentConfig
     dataset: TrainDatasetConfig
     model: TrainModelConfig
     base_checkpoint: BaseCheckpointConfig
     optimization: OptimizationConfig
     training: TrainRuntimeConfig
+
+    @model_validator(mode="after")
+    def _task_contract(self) -> Pi05TrainConfig:
+        contract = pi05_contract_for_task_mode(self.task_mode)
+        allowed_repo_ids = {
+            contract.repo_id,
+            (
+                PI05_REGULAR_INSERT_2MM_REPO_ID
+                if self.task_mode == "insert_only"
+                else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
+            ),
+        }
+        if self.dataset.repo_id not in allowed_repo_ids:
+            raise ValueError("π0.5 training repo_id does not match task_mode")
+        return self
 
 
 class ServePolicyConfig(_ConfigModel):
@@ -247,6 +278,7 @@ class ServeRuntimeConfig(_ConfigModel):
 
 
 class Pi05ServeConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     policy: ServePolicyConfig
     server: ServeRuntimeConfig
 

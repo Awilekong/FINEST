@@ -71,6 +71,64 @@ class Pi05LeRobotContract:
 
 
 PI05_LEROBOT_CONTRACT_V1 = Pi05LeRobotContract()
+PI05_LEROBOT_CONTRACT_V2 = Pi05LeRobotContract(
+    schema_version=2,
+    repo_id="insertjoco/pi05_regular_insert_circle_2mm_grasp_then_insert",
+    task="grasp the circular peg and insert it into the circular socket",
+    state_dim=14,
+    state_order=(
+        "joint_pos[0]",
+        "joint_pos[1]",
+        "joint_pos[2]",
+        "joint_pos[3]",
+        "joint_pos[4]",
+        "joint_pos[5]",
+        "joint_pos[6]",
+        "wrist_force_x",
+        "wrist_force_y",
+        "wrist_force_z",
+        "wrist_torque_x",
+        "wrist_torque_y",
+        "wrist_torque_z",
+        "gripper_width",
+    ),
+    action_dim=7,
+    action_order=(
+        "x",
+        "y",
+        "z",
+        "roll_unused",
+        "pitch_unused",
+        "yaw",
+        "gripper_width_m",
+    ),
+    training_action_target="demonstration_action",
+    collection_action_processing="planning_or_rl_pose_ema_and_absolute_gripper",
+    deployment_action_processing="policy_pose_direct_and_absolute_gripper",
+)
+
+_CONTRACTS = {
+    PI05_LEROBOT_CONTRACT_V1.schema_version: PI05_LEROBOT_CONTRACT_V1,
+    PI05_LEROBOT_CONTRACT_V2.schema_version: PI05_LEROBOT_CONTRACT_V2,
+}
+
+
+def pi05_contract_for_schema(schema_version: int) -> Pi05LeRobotContract:
+    try:
+        return _CONTRACTS[int(schema_version)]
+    except KeyError as error:
+        raise ValueError(
+            f"Unsupported π0.5 schema v{schema_version}; expected one of "
+            f"{sorted(_CONTRACTS)}"
+        ) from error
+
+
+def pi05_contract_for_task_mode(task_mode: str) -> Pi05LeRobotContract:
+    if task_mode == "insert_only":
+        return PI05_LEROBOT_CONTRACT_V1
+    if task_mode == "grasp_then_insert":
+        return PI05_LEROBOT_CONTRACT_V2
+    raise ValueError(f"Unsupported π0.5 task_mode={task_mode!r}")
 
 
 @dataclass(frozen=True)
@@ -84,6 +142,9 @@ class Pi05TaskSpec:
 
 
 PI05_REGULAR_INSERT_2MM_REPO_ID = "insertjoco/pi05_regular_insert_2mm"
+PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID = (
+    "insertjoco/pi05_regular_insert_2mm_grasp_then_insert"
+)
 PI05_REGULAR_INSERT_2MM_TASKS = (
     Pi05TaskSpec(
         name="circle",
@@ -113,9 +174,15 @@ PI05_REGULAR_INSERT_2MM_TASKS = (
 )
 
 
-def regular_insert_2mm_suite_metadata() -> dict[str, Any]:
-    metadata = PI05_LEROBOT_CONTRACT_V1.to_metadata()
-    metadata["repo_id"] = PI05_REGULAR_INSERT_2MM_REPO_ID
+def regular_insert_2mm_suite_metadata(
+    task_mode: str = "insert_only",
+) -> dict[str, Any]:
+    metadata = pi05_contract_for_task_mode(task_mode).to_metadata()
+    metadata["repo_id"] = (
+        PI05_REGULAR_INSERT_2MM_REPO_ID
+        if task_mode == "insert_only"
+        else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
+    )
     metadata.pop("asset_id")
     metadata.pop("task")
     metadata["tasks"] = [
@@ -129,9 +196,10 @@ def validate_state_action(
     action: np.ndarray,
     *,
     length: int,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> None:
-    expected_state = (length, PI05_LEROBOT_CONTRACT_V1.state_dim)
-    expected_action = (length, PI05_LEROBOT_CONTRACT_V1.action_dim)
+    expected_state = (length, contract.state_dim)
+    expected_action = (length, contract.action_dim)
     if state.shape != expected_state:
         raise ValueError(
             f"π0.5 state must have shape {expected_state}, got {state.shape}"
@@ -144,9 +212,14 @@ def validate_state_action(
         raise ValueError("π0.5 state/actions contain NaN or Inf")
 
 
-def validate_image(name: str, image: np.ndarray) -> np.ndarray:
+def validate_image(
+    name: str,
+    image: np.ndarray,
+    *,
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
+) -> np.ndarray:
     value = np.asarray(image)
-    expected = PI05_LEROBOT_CONTRACT_V1.image_shape_hwc
+    expected = contract.image_shape_hwc
     if value.dtype != np.uint8 or value.shape != expected:
         raise ValueError(
             f"{name} must be RGB uint8 with shape {expected}, "
@@ -157,10 +230,14 @@ def validate_image(name: str, image: np.ndarray) -> np.ndarray:
 
 __all__ = [
     "PI05_LEROBOT_CONTRACT_V1",
+    "PI05_LEROBOT_CONTRACT_V2",
+    "PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_TASKS",
     "Pi05LeRobotContract",
     "Pi05TaskSpec",
+    "pi05_contract_for_schema",
+    "pi05_contract_for_task_mode",
     "regular_insert_2mm_suite_metadata",
     "validate_image",
     "validate_state_action",

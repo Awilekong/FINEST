@@ -18,6 +18,7 @@ connector_visual_detail_specs: null
 clearance_exported_m: 2.0e-05
 insertable_length_mm: 30.0
 handle_length_mm: 20.0
+handle_exported_length_m: 0.03
 handle_profile_scale: 1.0
 handle_collision_profile_scale: 1.0
 regular_handle_shape: circle
@@ -26,6 +27,7 @@ root_to_top_length_mm: 53.0
 peg_root_reference: socket_base_underside
 tip_site_z_mm: 3.0
 grasp_site_z_mm: 43.0
+grasp_site_from_tip_mm: 40.0
 socket_inner_profile_size_mm: 12.02
 socket_outer_style: rectangular_tray
 socket_visual_strategy: base_plate_with_rectangular_fixture_visual
@@ -37,8 +39,9 @@ socket_wall_height_mm: 25.0
 socket_bottom_contact_thickness_mm: 0.45
 socket_target_total_mass_kg: 0.06
 socket_fixed_body: true
-socket_collision_component_count: 5
-socket_collision_component_mass_kg: 0.012
+socket_collision_component_count: 9
+socket_collision_component_mass_kg: 0.006666666666666666
+socket_fixture_frame_collision_count: 4
 socket_entry_site_z_mm: 28.0
 socket_bottom_site_z_mm: 3.0
 rl_insertion_depth_m: 0.0375
@@ -71,7 +74,20 @@ names:
   - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_collision
   peg_joint: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_joint
   peg_handle_collision_geom: triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_peg_handle_collision
+  socket_profile_geoms:
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+  socket_fixture_geoms:
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top
   socket_wall_geoms:
   - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_1
   - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_2
   - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - triangle_upright_clearance_0p02mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top

@@ -90,6 +90,68 @@ class SequentialActionChunkExecutor:
         )
 
 
+class RecedingHorizonActionChunkExecutor:
+    """Execute a fixed leading horizon, then replan from a fresh observation."""
+
+    strategy = "receding_horizon"
+
+    def __init__(
+        self,
+        action_spec: ActionSpec,
+        *,
+        chunk_size: int,
+        execution_horizon: int,
+    ) -> None:
+        if execution_horizon <= 0:
+            raise ValueError("receding horizon execution_horizon must be positive")
+        if execution_horizon > chunk_size:
+            raise ValueError(
+                "receding horizon execution_horizon cannot exceed action_chunk_size"
+            )
+        self._action_spec = action_spec
+        self._chunk_size = int(chunk_size)
+        self._execution_horizon = int(execution_horizon)
+        self._buffer: deque[np.ndarray] = deque()
+
+    @property
+    def pending_action_count(self) -> int:
+        return len(self._buffer)
+
+    def next_action(
+        self,
+        observation: dict[str, Any],
+        infer: Infer,
+    ) -> ActionExecutionStep:
+        queried = not self._buffer
+        inference_ms = 0.0
+        round_trip_ms = 0.0
+        diagnostics: dict[str, Any] = {
+            "strategy": self.strategy,
+            "contributing_chunks": 1,
+            "execution_horizon": self._execution_horizon,
+            "discarded_actions": self._chunk_size - self._execution_horizon,
+        }
+        if queried:
+            actions, inference_ms, round_trip_ms, server_diagnostics = (
+                _response_values(infer(observation))
+            )
+            if len(actions) != self._chunk_size:
+                raise ValueError(
+                    "Policy action chunk length changed after the metadata handshake"
+                )
+            self._buffer.extend(actions[: self._execution_horizon])
+            diagnostics["server"] = server_diagnostics
+        action = validate_action(self._buffer.popleft(), self._action_spec)
+        return ActionExecutionStep(
+            action=action,
+            queried=queried,
+            buffered_actions_remaining=len(self._buffer),
+            server_inference_ms=inference_ms,
+            network_round_trip_ms=round_trip_ms,
+            diagnostics=diagnostics,
+        )
+
+
 @dataclass(frozen=True)
 class _PredictionChunk:
     start_step: int
@@ -214,6 +276,12 @@ def make_action_chunk_executor(
         )
     if strategy == "sequential_non_overlapping":
         return SequentialActionChunkExecutor(action_spec)
+    if strategy == "receding_horizon":
+        return RecedingHorizonActionChunkExecutor(
+            action_spec,
+            chunk_size=int(metadata["action_chunk_size"]),
+            execution_horizon=int(execution.get("execution_horizon", 1)),
+        )
     if strategy == "temporal_ensemble":
         return TemporalEnsembleActionChunkExecutor(
             action_spec,
@@ -227,6 +295,7 @@ def make_action_chunk_executor(
 __all__ = [
     "ActionChunkExecutor",
     "ActionExecutionStep",
+    "RecedingHorizonActionChunkExecutor",
     "SequentialActionChunkExecutor",
     "TemporalEnsembleActionChunkExecutor",
     "make_action_chunk_executor",

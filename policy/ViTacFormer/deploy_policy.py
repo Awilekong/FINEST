@@ -13,6 +13,7 @@ from benchmark.console import console
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 from benchmark.logging import configure_logging
 from benchmark.protocol import (
@@ -23,7 +24,7 @@ from benchmark.protocol import (
 )
 
 from .config import load_config, validate_serve
-from .contract import VITACFORMER_CONTRACT_V1
+from .contract import vitacformer_contract_for_task_mode
 from .inference import ViTacFormerInferenceEngine, load_inference_engine
 
 
@@ -43,6 +44,7 @@ class ViTacFormerPolicyAdapter:
         input_config: dict[str, Any],
     ) -> None:
         self.engine = engine
+        self.contract = engine.contract
         self.input_config = {
             "state": dict(input_config["state"]),
             "images": dict(input_config["images"]),
@@ -60,7 +62,16 @@ class ViTacFormerPolicyAdapter:
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "vitacformer",
             "supported_task_ids": self._supported_task_ids,
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+            "task_mode": (
+                "insert_only"
+                if self.contract.schema_version == 1
+                else "grasp_then_insert"
+            ),
+            "action_spec": (
+                SINGLE_ARM_DELTA_POSE_6D
+                if self.contract.action_dim == 6
+                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            ).to_metadata(),
             "action_chunk_size": engine.chunk_size,
             "chunk_execution": "sequential_non_overlapping",
             "temporal_aggregation": False,
@@ -72,10 +83,11 @@ class ViTacFormerPolicyAdapter:
                 "action_execution_owner": "evaluation",
                 "supported_action_execution": [
                     "sequential_non_overlapping",
+                    "receding_horizon",
                     "temporal_ensemble",
                 ],
             },
-            "model_input_contract": VITACFORMER_CONTRACT_V1.to_metadata(),
+            "model_input_contract": self.contract.to_metadata(),
             "use_force": engine.use_force,
             "model_input_mapping": self.input_config,
             "online_history": {
@@ -117,13 +129,27 @@ class ViTacFormerPolicyAdapter:
             proprio = np.asarray(
                 state[state_mapping["joint_pos"]], dtype=np.float32
             )
+            if self.contract.proprio_dim == 8:
+                gripper_key = state_mapping.get("gripper_width")
+                if not gripper_key:
+                    raise ValueError(
+                        "grasp_then_insert requires input.state.gripper_width"
+                    )
+                proprio = np.concatenate(
+                    (
+                        proprio,
+                        np.atleast_1d(
+                            np.asarray(state[gripper_key], dtype=np.float32)
+                        ),
+                    )
+                )
             front = np.asarray(images[image_mapping["front"]])
             wrist = np.asarray(images[image_mapping["wrist"]])
         except KeyError as error:
             raise ValueError(
                 f"ViTacFormer benchmark observation is missing {error.args[0]!r}"
             ) from error
-        contract = VITACFORMER_CONTRACT_V1
+        contract = self.contract
         if proprio.shape != (contract.proprio_dim,):
             raise ValueError(f"joint_pos has invalid shape {proprio.shape}")
         tactile = None
@@ -176,7 +202,11 @@ class ViTacFormerPolicyAdapter:
         )
         return PolicyPrediction(
             actions=actions,
-            action_spec_id=SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            action_spec_id=(
+                SINGLE_ARM_DELTA_POSE_6D
+                if contract.action_dim == 6
+                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            ).spec_id,
             diagnostics={
                 "online_step": len(self._proprio_history) - 1,
                 "proprio_history_indices": proprio_indices.tolist(),
@@ -212,6 +242,9 @@ def build_policy_server(config: dict[str, Any]) -> ViTacFormerPolicyServer:
         precision=policy["precision"],
         environment_source_index=int(policy["environment_source_index"]),
     )
+    selected_contract = vitacformer_contract_for_task_mode(str(config["task_mode"]))
+    if engine.contract != selected_contract:
+        raise ValueError("ViTacFormer checkpoint task_mode does not match serve config")
     return ViTacFormerPolicyServer(
         engine,
         metadata,
