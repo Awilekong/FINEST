@@ -1,0 +1,114 @@
+"""Compute OpenPI-compatible quantile normalization stats for InsertJoco."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import tqdm
+
+from openpi.shared import normalize
+
+from .config import load_train_config
+from .contract import PI05_LEROBOT_CONTRACT_V1
+from .openpi_config import build_openpi_train_config
+from .openpi_config import configure_dataset_root
+from .openpi_runtime import vendored_openpi_root
+from .openpi_runtime import verify_openpi_import
+
+
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_smoke.yaml"
+
+
+def _load_upstream_stats(openpi_root: Path) -> ModuleType:
+    if not (openpi_root / "scripts/compute_norm_stats.py").is_file():
+        raise FileNotFoundError(f"OpenPI norm-stats script not found: {openpi_root}")
+    sys.path.insert(0, str(openpi_root))
+    return importlib.import_module("scripts.compute_norm_stats")
+
+
+def _validate_stats(stats: dict) -> None:
+    contract = PI05_LEROBOT_CONTRACT_V1
+    expected_shapes = {
+        "state": (contract.state_dim,),
+        "actions": (contract.action_dim,),
+    }
+    for key, expected_shape in expected_shapes.items():
+        value = stats[key]
+        arrays = (value.mean, value.std, value.q01, value.q99)
+        if any(array is None for array in arrays):
+            raise ValueError(f"π0.5 {key} quantile stats are incomplete")
+        if any(np.asarray(array).shape != expected_shape for array in arrays):
+            raise ValueError(f"π0.5 {key} stats do not have shape {expected_shape}")
+        if not all(np.isfinite(np.asarray(array)).all() for array in arrays):
+            raise ValueError(f"π0.5 {key} stats contain NaN or Inf")
+        if not np.all(np.asarray(value.q99) > np.asarray(value.q01)):
+            raise ValueError(f"π0.5 {key} has degenerate q01/q99 dimensions")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--max-frames", type=int)
+    args = parser.parse_args()
+
+    config = load_train_config(args.config)
+    configure_dataset_root(config)
+    openpi_root = vendored_openpi_root()
+    verify_openpi_import()
+    upstream_stats = _load_upstream_stats(openpi_root)
+    train_config = build_openpi_train_config(config)
+    data_config = train_config.data.create(
+        train_config.assets_dirs,
+        train_config.model,
+    )
+    data_loader, num_batches = upstream_stats.create_torch_dataloader(
+        data_config,
+        train_config.model.action_horizon,
+        train_config.batch_size,
+        train_config.model,
+        train_config.num_workers,
+        args.max_frames,
+    )
+    running = {
+        "state": normalize.RunningStats(),
+        "actions": normalize.RunningStats(),
+    }
+    state_samples = 0
+    action_steps = 0
+    for batch in tqdm.tqdm(
+        data_loader,
+        total=num_batches,
+        desc="Computing π0.5 normalization stats",
+    ):
+        state = np.asarray(batch["state"])
+        actions = np.asarray(batch["actions"])
+        running["state"].update(state)
+        running["actions"].update(actions)
+        state_samples += state.shape[0]
+        action_steps += int(np.prod(actions.shape[:-1]))
+    if args.max_frames is None:
+        expected_samples = len(data_loader.torch_loader.dataset)
+        if state_samples != expected_samples:
+            raise RuntimeError(
+                "π0.5 norm stats did not cover the complete dataset: "
+                f"{state_samples} != {expected_samples}"
+            )
+    stats = {key: accumulator.get_statistics() for key, accumulator in running.items()}
+    _validate_stats(stats)
+    output = train_config.assets_dirs / config.dataset.repo_id
+    normalize.save(output, stats)
+    print(
+        "π0.5 norm stats coverage: "
+        f"state_samples={state_samples}, "
+        f"action_steps={action_steps}"
+    )
+    print(f"π0.5 normalization stats written to {output / 'norm_stats.json'}")
+
+
+if __name__ == "__main__":
+    main()

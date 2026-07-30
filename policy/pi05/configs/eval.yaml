@@ -1,0 +1,29 @@
+policy_endpoint:
+  host: 127.0.0.1
+  port: 10093
+  connect_timeout_s: 300.0
+
+benchmark:
+  task_id: regular_insert
+  environment_config: null
+  environment_config_path: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/source_params.yaml
+  camera_keys: [front, wrist]
+
+evaluation:
+  seed_start: 200000
+  episodes: 100
+  max_steps: 500
+  stable_success_steps: 30
+  stop_on_stable_success: true
+  save_videos: true
+  video_policy: all
+  video_every_n: 1
+  save_terminal_frame: true
+  video_crf: 23
+  action_execution:
+    strategy: sequential_non_overlapping  # or: receding_horizon, temporal_ensemble
+    execution_horizon: 1
+    temporal_ensemble_decay: 0.25
+    query_interval: 1
+  output_dir: logs/pi05/evaluation_no_state_step3000
+  resume: false

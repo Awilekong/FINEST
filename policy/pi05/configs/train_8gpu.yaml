@@ -1,0 +1,46 @@
+experiment:
+  config_name: pi05_insertjoco_regular_insert_circle_2mm
+  name: eight_gpu_full_finetune_no_state
+  project: insertjoco_pi05
+  seed: 42
+
+dataset:
+  root: data/pi05/lerobot
+  repo_id: insertjoco/pi05_regular_insert_circle_2mm
+  assets_base_dir: data/pi05/openpi_assets
+
+model:
+  pi05: true
+  action_dim: 32
+  action_horizon: 10
+  max_token_len: 200
+  discrete_state_input: false
+
+base_checkpoint:
+  directory: /home/YongweiZhang/models/openpi/pi05_base_pytorch
+
+optimization:
+  precision: bfloat16
+  global_batch_size: 256
+  warmup_steps: 1000
+  peak_lr: 0.00005
+  decay_steps: 100000
+  decay_lr: 0.00005
+  beta1: 0.9
+  beta2: 0.95
+  eps: 0.00000001
+  weight_decay: 0.0000000001
+  clip_gradient_norm: 1.0
+
+training:
+  num_workers: 2
+  num_train_steps: 3000
+  log_interval: 10
+  save_interval: 500
+  checkpoint_enabled: true
+  keep_period: 1000
+  max_to_keep: 3
+  checkpoint_base_dir: checkpoints/pi05
+  overwrite: false
+  resume: false
+  wandb_enabled: true

@@ -1,0 +1,11 @@
+policy:
+  checkpoint: checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state/3000
+  dataset_meta: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/dataset_meta.json
+  device: cuda:0
+  flow_denoising_steps: 10
+  pytorch_compile_mode: null
+
+server:
+  host: 127.0.0.1
+  port: 10093
+  metadata_output: null

@@ -1,0 +1,48 @@
+sources:
+  - name: circle
+    dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2
+    asset_id: circle_clearance_2mm_rect_fixture_rlscale1p5_v2
+    task: insert the circular peg into the circular socket
+    require_complete: true
+    max_episodes: null
+
+  - name: square
+    dataset_dir: data/pi05/raw/pi05_regular_insert_square_2mm_raw_v1
+    asset_id: square_clearance_2mm_rect_fixture_rlscale1p5_v2
+    task: insert the square peg into the square socket
+    require_complete: true
+    max_episodes: null
+
+  - name: triangle
+    dataset_dir: data/pi05/raw/pi05_regular_insert_triangle_2mm_raw_v1
+    asset_id: triangle_upright_clearance_2mm_rect_fixture_rlscale1p5_v2
+    task: insert the triangular peg into the triangular socket
+    require_complete: true
+    max_episodes: null
+
+  - name: pentagon
+    dataset_dir: data/pi05/raw/pi05_regular_insert_pentagon_2mm_raw_v1
+    asset_id: pentagon_clearance_2mm_rect_fixture_rlscale1p5_v2
+    task: insert the pentagonal peg into the pentagonal socket
+    require_complete: true
+    max_episodes: null
+
+  - name: octagon
+    dataset_dir: data/pi05/raw/pi05_regular_insert_octagon_2mm_raw_v1
+    asset_id: octagon_clearance_2mm_rect_fixture_rlscale1p5_v2
+    task: insert the octagonal peg into the octagonal socket
+    require_complete: true
+    max_episodes: null
+
+dataset:
+  repo_id: insertjoco/pi05_regular_insert_2mm
+  robot_type: panda
+  fps: 50
+  action_horizon: 10
+  action_execution: sequential_non_overlapping
+
+output:
+  dataset_dir: data/pi05/lerobot/insertjoco/pi05_regular_insert_2mm
+  overwrite: false
+  image_writer_processes: 5
+  image_writer_threads: 10
