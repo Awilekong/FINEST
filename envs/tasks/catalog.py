@@ -4,18 +4,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from importlib import import_module
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from envs.assets import InsertAsset, load_insert_asset
 
-from .insertion import (
-    ChargerInsertionEnv,
-    ConnectorInsertionEnv,
-    GearInsertionEnv,
-    RegularInsertionEnv,
-    SingleArmInsertionEnv,
-)
+if TYPE_CHECKING:
+    from .insertion import SingleArmInsertionEnv
 
 
 class BackendId(StrEnum):
@@ -71,13 +67,23 @@ class TaskSpec:
     task_id: str
     task_variant: str
     family: TaskFamily
-    environment_class: type[SingleArmInsertionEnv]
+    environment_ref: str
     action_spec: ActionSpec
     supported_backends: frozenset[BackendId]
     accepted_asset_families: frozenset[str]
     accepted_asset_shapes: frozenset[str] = frozenset()
     default_asset_id: str | None = None
     asset_required: bool = False
+
+    @property
+    def environment_class(self) -> type[SingleArmInsertionEnv]:
+        """Import the CPU environment class on demand.
+
+        Kept lazy so GPU backends can use this catalog without pulling in the
+        CPU MuJoCo stack (`envs.controllers.opspace` -> `dm_robotics`).
+        """
+        module_name, _, attribute = self.environment_ref.partition(":")
+        return getattr(import_module(module_name), attribute)
 
 
 @dataclass(frozen=True)
@@ -101,7 +107,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             task_id="regular_insert",
             task_variant="regular_insert_v1",
             family=TaskFamily.REGULAR,
-            environment_class=RegularInsertionEnv,
+            environment_ref="envs.tasks.insertion.regular:RegularInsertionEnv",
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
             supported_backends=frozenset(
                 {BackendId.CPU_SB3, BackendId.MJLAB}
@@ -112,7 +118,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             task_id="connector_insert",
             task_variant="connector_insert_v1",
             family=TaskFamily.CONNECTOR,
-            environment_class=ConnectorInsertionEnv,
+            environment_ref="envs.tasks.insertion.connector:ConnectorInsertionEnv",
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
             supported_backends=frozenset(
                 {BackendId.CPU_SB3, BackendId.MJLAB}
@@ -126,7 +132,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             task_id="charger_insert",
             task_variant="charger_insert_v1",
             family=TaskFamily.CHARGER,
-            environment_class=ChargerInsertionEnv,
+            environment_ref="envs.tasks.insertion.charger:ChargerInsertionEnv",
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
             supported_backends=frozenset({BackendId.CPU_SB3}),
             accepted_asset_families=frozenset({"specialized_insertion"}),
@@ -138,7 +144,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             task_id="gear_insert",
             task_variant="gear_insert_source_aligned_v1",
             family=TaskFamily.GEAR,
-            environment_class=GearInsertionEnv,
+            environment_ref="envs.tasks.insertion.gear:GearInsertionEnv",
             action_spec=SINGLE_ARM_DELTA_POSE_6D,
             supported_backends=frozenset({BackendId.CPU_SB3}),
             accepted_asset_families=frozenset({"specialized_insertion"}),
