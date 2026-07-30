@@ -66,6 +66,8 @@ class SafetyConfig:
     command_acc_mm_s2: float
     stop_force_norm_n: float
     stop_torque_norm_nm: float
+    stop_raw_force_norm_n: float
+    stop_raw_torque_norm_nm: float
 
 
 @dataclass(frozen=True)
@@ -253,6 +255,7 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
         ),
         native_admittance=NativeAdmittanceConfig(
             enabled=bool(native_admittance_node.get("enabled", False)),
+            controller_mode=int(native_admittance_node.get("controller_mode", 0)),
             reference_frame=str(native_admittance_node.get("reference_frame", "tool")),
             compliant_axes=tuple(
                 finite_vector(
@@ -318,6 +321,8 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
             command_acc_mm_s2=float(safety_node["command_acc_mm_s2"]),
             stop_force_norm_n=float(safety_node["stop_force_norm_n"]),
             stop_torque_norm_nm=float(safety_node["stop_torque_norm_nm"]),
+            stop_raw_force_norm_n=float(safety_node["stop_raw_force_norm_n"]),
+            stop_raw_torque_norm_nm=float(safety_node["stop_raw_torque_norm_nm"]),
         ),
     )
     if (
@@ -362,9 +367,15 @@ def load_deployment_config(path: str | Path) -> DeploymentConfig:
         ("command_acc_mm_s2", config.safety.command_acc_mm_s2),
         ("stop_force_norm_n", config.safety.stop_force_norm_n),
         ("stop_torque_norm_nm", config.safety.stop_torque_norm_nm),
+        ("stop_raw_force_norm_n", config.safety.stop_raw_force_norm_n),
+        ("stop_raw_torque_norm_nm", config.safety.stop_raw_torque_norm_nm),
     ):
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError(f"safety.{name} must be positive and finite")
+    if config.safety.stop_raw_force_norm_n >= config.wrench.hard_force_norm_n:
+        raise ValueError("raw force stop must be below the wrench hard limit")
+    if config.safety.stop_raw_torque_norm_nm >= config.wrench.hard_torque_norm_nm:
+        raise ValueError("raw torque stop must be below the wrench hard limit")
     return config
 
 

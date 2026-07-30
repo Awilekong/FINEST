@@ -12,6 +12,7 @@ from .transforms import finite_vector
 @dataclass(frozen=True)
 class NativeAdmittanceConfig:
     enabled: bool = False
+    controller_mode: int = 0
     reference_frame: str = "tool"
     compliant_axes: tuple[float, ...] = (0, 0, 1, 0, 0, 0)
     mass: tuple[float, ...] = (0.06, 0.06, 0.06, 0.0006, 0.0006, 0.0006)
@@ -26,6 +27,8 @@ class NativeAdmittanceConfig:
     disable_sensor_on_stop: bool = True
 
     def __post_init__(self) -> None:
+        if self.controller_mode not in (0, 7):
+            raise ValueError("native admittance controller_mode must be 0 or 7")
         if self.reference_frame not in ("base", "tool"):
             raise ValueError("native admittance reference_frame must be base or tool")
         axes = np.asarray(self.compliant_axes, dtype=np.float64)
@@ -90,7 +93,8 @@ class NativeAdmittanceConfig:
             ),
             (
                 self.command_mode_verified,
-                "mode-0 native-admittance 50 Hz command path is not verified",
+                f"mode-{self.controller_mode} native-admittance 50 Hz command "
+                "path is not verified",
             ),
         )
         errors.extend(message for verified, message in checks if not verified)

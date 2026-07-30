@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+import yaml
 from torch import nn
 
 from sim2real.action import ActionLimits, ActionPostprocessor
@@ -25,10 +26,16 @@ from sim2real.transforms import (
     euler_xyz_to_quat_wxyz,
     invert_pose_wxyz,
     quat_to_matrix_wxyz,
+    quat_wxyz_to_euler_xyz,
 )
 from sim2real.wrench import WrenchProcessor, WrenchProcessorConfig
 from sim2real.xarm import XArmClient, XArmError
 from script.sim2real.home_xarm import execute_home, home_preflight
+from script.sim2real.position_xarm_for_policy import (
+    execute_policy_start_positioning,
+    policy_start_pose,
+    policy_start_preflight,
+)
 from script.sim2real.commission_xarm_admittance import (
     admittance_preflight,
     candidate_reaction_thresholds,
@@ -42,9 +49,14 @@ from script.sim2real.commission_xarm_admittance_50hz import (
     execute_admittance_50hz_stream,
     execute_admittance_mode_compatibility,
 )
+from script.sim2real.commission_xarm_policy_contact import (
+    _contact_stage_config,
+    contact_stage_preflight,
+    execute_active_admittance_retreat,
+)
 from script.sim2real.replay_contact_recovery import replay
 from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
-from script.sim2real.run_xarm_policy import _warmup_policy
+from script.sim2real.run_xarm_policy import _enforce_wrench_stops, _warmup_policy
 from script.sim2real.teach_xarm import (
     enter_teach_mode,
     exit_teach_mode,
@@ -179,6 +191,24 @@ def test_action_postprocessor_rejects_non_downward_start() -> None:
     tilted = np.concatenate(([0.5, 0.0, 0.25], euler_xyz_to_quat_wxyz(np.pi, 0.1, 0.0)))
     with pytest.raises(RuntimeError, match="not aligned"):
         processor.reset(tilted)
+
+
+def test_action_postprocessor_anchors_repeated_yaw_to_measured_pose() -> None:
+    processor = ActionPostprocessor(
+        ActionLimits(
+            max_translation_step_m=(0.010, 0.010, 0.007),
+            max_yaw_step_rad=0.035,
+        )
+    )
+    stationary = np.concatenate(([0.5, 0.0, 0.25], down_quat_wxyz(0.0)))
+    processor.reset(stationary)
+    samples = [processor.process([0, 0, 0, 0, 0, 1], stationary) for _ in range(100)]
+    target_yaws = [
+        quat_wxyz_to_euler_xyz(sample.target_pose_base[3:])[2]
+        for sample in samples
+    ]
+    assert max(target_yaws) <= 0.035 + 1.0e-12
+    assert target_yaws[-1] == pytest.approx(0.035 * (1.0 - 0.93**100))
 
 
 def test_contact_recovery_blocks_only_inward_axis_and_unloads() -> None:
@@ -333,32 +363,42 @@ def test_policy_warmup_does_not_advance_recurrent_state() -> None:
     np.testing.assert_allclose(output.numpy(), np.ones(25))
 
 
+def test_policy_raw_contact_stop_precedes_wrench_ema() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    with pytest.raises(XArmError, match="raw force stop threshold exceeded"):
+        _enforce_wrench_stops(
+            config,
+            raw_wrench=np.asarray([0.0, 0.0, -20.0, 0.0, 0.0, 0.0]),
+            processed_wrench=np.asarray([0.0, 0.0, -0.14, 0.0, 0.0, 0.0]),
+        )
+
+
 def test_lab_config_contains_commissioned_motion_profile() -> None:
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     assert config.robot.expected_serial == "XS130505P66E05"
     assert config.torch_num_threads == 4
     assert config.wrench.ema_alpha == 0.25
     assert config.observation_noise.seed == 0
-    assert config.observation_noise.socket_position_step_std_m == (
-        0.004,
-        0.004,
-        0.004,
-    )
-    assert config.safety.max_translation_step_m == (0.00035, 0.00025, 0.0005)
-    assert config.contact_recovery.enabled
+    assert config.observation_noise.socket_position_step_std_m == (0.0, 0.0, 0.0)
+    assert config.safety.max_translation_step_m == (0.010, 0.010, 0.007)
+    assert config.safety.stop_raw_force_norm_n == 8.0
+    assert config.safety.stop_raw_torque_norm_nm == 0.2
+    assert not config.contact_recovery.enabled
     assert not config.contact_recovery.verified
     assert config.contact_recovery.contact_force_enter_n == 6.0
     assert config.contact_recovery.max_inward_step_m == 0.0001
     assert config.contact_recovery.unload_step_m == 0.0005
-    assert not config.native_admittance.enabled
-    assert config.native_admittance.reference_frame == "tool"
+    assert config.native_admittance.enabled
+    assert config.native_admittance.controller_mode == 7
+    assert config.native_admittance.reference_frame == "base"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     np.testing.assert_allclose(
         config.calibration.socket_position_base_m,
         [0.507764152, 0.010041032, 0.025741294],
     )
     assert config.motion_readiness_errors() == [
-        "directional contact-recovery thresholds are not physically verified",
+        "native admittance compliant axis/sign is not verified",
+        "native admittance M/K/B parameters are not verified",
     ]
 
 
@@ -379,12 +419,21 @@ def _admittance_ready_config():
         native_admittance=replace(
             config.native_admittance,
             enabled=True,
+            controller_mode=0,
             controller_load_verified=True,
             controller_zero_verified=True,
             compliant_axis_verified=True,
             parameters_verified=True,
             command_mode_verified=True,
         ),
+    )
+
+
+def _mode7_admittance_ready_config():
+    config = _admittance_ready_config()
+    return replace(
+        config,
+        native_admittance=replace(config.native_admittance, controller_mode=7),
     )
 
 
@@ -574,6 +623,12 @@ class _Mode7ChangeStateFakeArm(_RetreatFakeArm):
         return result
 
 
+class _LoadedMode7RetreatFakeArm(_Mode7ChangeStateFakeArm):
+    def get_ft_sensor_data(self, **_kwargs):
+        force_z = -20.0 if self.pose[2] <= 100.0 else 0.0
+        return 0, [0.0, 0.0, force_z, 0.0, 0.0, 0.0]
+
+
 def test_xarm_client_read_is_non_mutating_until_explicit_motion_prepare() -> None:
     config = _motion_ready_config()
     arm = _FakeArm()
@@ -643,6 +698,130 @@ def test_native_admittance_final_state_starts_ft_application() -> None:
     assert arm.mutations[-2:] == ["set_state", "set_state"]
 
 
+def test_native_admittance_mode7_prepare_rearms_once_and_sends_zero_target() -> None:
+    config = _mode7_admittance_ready_config()
+    arm = _Mode7ChangeStateFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    assert client.motion_prepared
+    assert client.admittance_prepared
+    assert arm.mode == 7
+    assert arm.ft_sensor_mode == 1
+    assert arm.mode7_state_zero_calls == 2
+    assert arm.mutations.count("set_mode") == 2
+    assert arm.mutations[-1] == "set_position"
+    assert arm.last_position is not None
+    _, kwargs = arm.last_position
+    assert kwargs["wait"] is False
+    assert kwargs["is_radian"] is True
+
+
+def test_native_admittance_mode7_commands_and_stop_restore_mode_zero() -> None:
+    config = _mode7_admittance_ready_config()
+    arm = _Mode7ChangeStateFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    state = client.read_state(read_gripper=False)
+    target = compose_pose_wxyz(
+        state.api_pose_base,
+        config.calibration.policy_from_api_pose,
+    )
+    client.prepare_motion()
+    assert client.command_fingertip_pose(
+        target,
+        current_api_pose=state.api_pose_base,
+        command_buffer_count=0,
+    )
+    assert arm.mode == 7
+    assert arm.mutations.count("set_position") == 2
+    arm.mutations.clear()
+    client.stop()
+    assert arm.mode == 0
+    assert arm.state == 4
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.mutations == [
+        "set_ft_sensor_mode",
+        "set_ft_sensor_enable",
+        "set_state",
+        "set_mode",
+    ]
+
+
+def test_xarm_client_rejects_accumulated_yaw_target_error() -> None:
+    config = _mode7_admittance_ready_config()
+    arm = _Mode7ChangeStateFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    state = client.read_state(read_gripper=False)
+    target = compose_pose_wxyz(
+        state.api_pose_base,
+        config.calibration.policy_from_api_pose,
+    )
+    target[3:] = down_quat_wxyz(0.1)
+    client.prepare_motion()
+    with pytest.raises(XArmError, match="target yaw exceeds"):
+        client.command_fingertip_pose(
+            target,
+            current_api_pose=state.api_pose_base,
+            command_buffer_count=0,
+        )
+    client.stop()
+
+
+def test_contact_stage_replaces_policy_target_and_retreats_before_stop() -> None:
+    config = _contact_stage_config(
+        load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    )
+    arm = _Mode7ChangeStateFakeArm()
+    target = policy_start_pose(config)
+    arm.pose = [
+        *(target[:3] * 1.0e3).tolist(),
+        np.pi,
+        0.0,
+        0.0,
+    ]
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = contact_stage_preflight(client, config)
+    assert report["valid"]
+    client.prepare_motion()
+    result = execute_active_admittance_retreat(
+        client,
+        config,
+        output=None,
+        timeout_s=0.1,
+    )
+    assert result["completed"]
+    assert result["actual_retreat_mm"] == pytest.approx(5.0)
+    assert arm.pose[2] == pytest.approx(target[2] * 1.0e3 + 5.0)
+    assert arm.mutations.count("set_position") == 3
+    assert arm.mode == 7
+    assert arm.ft_sensor_mode == 1
+    client.stop()
+    assert arm.mode == 0
+    assert arm.state == 4
+    assert arm.ft_sensor_mode == 0
+
+
+def test_contact_stage_retreat_allows_existing_load_but_requires_unloading() -> None:
+    config = _contact_stage_config(
+        load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    )
+    arm = _LoadedMode7RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    client.prepare_motion()
+    result = execute_active_admittance_retreat(
+        client,
+        config,
+        output=None,
+        timeout_s=0.1,
+    )
+    assert result["completed"]
+    assert result["initial_force_n"] == pytest.approx(20.0)
+    assert result["force_abort_n"] == pytest.approx(22.0)
+    assert result["maximum_force_n"] == pytest.approx(20.0)
+    assert result["final_state"]["wrist_wrench"][2] == pytest.approx(0.0)
+    client.stop()
+
+
 def test_ft_sampling_recovery_only_enables_sensor_sampling() -> None:
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     arm = _FakeArm()
@@ -695,6 +874,23 @@ def test_upward_retreat_uses_only_mode_zero_bounded_position_steps() -> None:
         "set_position",
         "set_state",
     ]
+
+
+def test_policy_start_positioning_uses_staged_mode_zero_route() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = policy_start_preflight(client, safe_z_mm=150.0)
+    assert report["valid"]
+    result = execute_policy_start_positioning(client, report)
+    target = policy_start_pose(config)
+    assert result["executed"]
+    assert len(result["segments"]) == 4
+    np.testing.assert_allclose(arm.pose[:3], target[:3] * 1.0e3)
+    assert arm.pose[3:] == pytest.approx([np.pi, 0.0, 0.0])
+    assert arm.mutations.count("set_position") == 4
+    assert arm.mode == 0
+    assert arm.state == 4
 
 
 def test_static_admittance_commissioning_sends_no_motion_commands() -> None:
@@ -851,10 +1047,12 @@ def test_admittance_commissioning_candidate_overrides_are_not_production_mutatio
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     known = select_candidate(config, "lab-known")
     base_z = select_candidate(config, "base-z")
-    assert not config.native_admittance.command_mode_verified
-    assert config.native_admittance.reference_frame == "tool"
+    assert config.native_admittance.command_mode_verified
+    assert config.native_admittance.controller_mode == 7
+    assert config.native_admittance.reference_frame == "base"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     assert known.native_admittance.reference_frame == "base"
+    assert known.native_admittance.controller_mode == 0
     assert known.native_admittance.enabled
     assert known.native_admittance.compliant_axes == (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
     assert known.native_admittance.stiffness[:3] == (2000.0, 2000.0, 1600.0)
@@ -972,6 +1170,15 @@ def test_native_admittance_failed_startup_cleans_up_before_raising() -> None:
 
 def test_motion_prepare_blocks_uncommissioned_contact_recovery() -> None:
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    config = replace(
+        config,
+        contact_recovery=replace(
+            config.contact_recovery,
+            enabled=True,
+            verified=False,
+        ),
+        native_admittance=replace(config.native_admittance, enabled=False),
+    )
     arm = _FakeArm()
     client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
     with pytest.raises(XArmError, match="contact-recovery thresholds"):
@@ -1061,6 +1268,16 @@ def test_execute_cli_contains_three_independent_arming_requirements() -> None:
 def test_contact_recovery_replay_uses_existing_deployment_log_shape(
     tmp_path: Path,
 ) -> None:
+    config_data = yaml.safe_load(
+        Path("sim2real/configs/xarm7_lab_model120.yaml").read_text(encoding="utf-8")
+    )
+    config_data["contact_recovery"]["enabled"] = True
+    config_data["contact_recovery"]["verified"] = True
+    replay_config = tmp_path / "replay_config.yaml"
+    replay_config.write_text(
+        yaml.safe_dump(config_data, sort_keys=False),
+        encoding="utf-8",
+    )
     source = tmp_path / "episode.jsonl"
     row = {
         "step": 8,
@@ -1078,7 +1295,7 @@ def test_contact_recovery_replay_uses_existing_deployment_log_shape(
         ],
     }
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
-    rows = replay("sim2real/configs/xarm7_lab_model120.yaml", source)
+    rows = replay(replay_config, source)
     assert len(rows) == 1
     decision = rows[0]["contact_recovery"]
     assert decision["entered_recovery"]

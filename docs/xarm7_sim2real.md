@@ -18,101 +18,63 @@ The actor is a two-layer 1024-unit LSTM followed by LayerNorm and an
 ELU MLP. The TorchScript artifact includes observation normalization from the
 checkpoint. The policy runs at 50 Hz. Raw actions are clipped to `[-1, 1]`,
 filtered with alpha `0.07`, and mapped to XYZ/yaw using
-`[10, 10, 7] mm` and `0.035 rad`. The real runtime additionally limits every
-command to `[0.35, 0.25, 0.5] mm` and `0.0035 rad`. These values were
-commissioned against a successful model-120 MJLab trace: actual 20 ms motion
-was about 0.35/0.23 mm p95 for X/Y and 0.50 mm mean for Z. They match realized
-simulated closed-loop motion rather than the 10/10/7 mm controller targets.
+`[10, 10, 7] mm` and `0.035 rad`. The real runtime preserves those trained
+target scales. Mode 7 replanning plus the configured 20 mm/s and 100 mm/s^2
+limits bound realized motion; clipping the targets themselves to sub-mm values
+was removed because it changed the LSTM's action/observation distribution.
+Synthetic socket-position noise is also disabled on the real robot.
 
-## Directional contact recovery
-
-The real deployment no longer treats every contact-force limit as an immediate
-episode stop. `sim2real.contact.ContactRecoverySupervisor` implements a
-unilateral insertion-axis constraint:
-
-- below the contact threshold, the actor controls XYZ/yaw normally;
-- once compressive insertion-axis force crosses the soft threshold, further
-  inward translation is removed while tangential XY/yaw commands remain;
-- while force remains above the unload target, the supervisor commands a
-  bounded outward step instead of merely holding the loaded position;
-- hysteresis, minimum recovery time, and a maximum recovery duration prevent
-  threshold chatter and unbounded sliding;
-- processed total force/torque, raw force/torque, and lateral force retain
-  independent emergency-stop paths.
-
-The actor still observes its filtered policy action rather than the guarded
-physical displacement. This matches the simulator contract, where a requested
-inward target can remain active while contact prevents the realized inward
-motion. The guarded target and complete recovery decision are logged on every
-step for later comparison.
-
-The checked-in thresholds are replay-only provisional values. The profile has
-`contact_recovery.verified: false`, so execute mode fails closed until the
-complete G2/F-T/peg tool chain has been recommissioned. Shadow inference and
-offline replay remain available.
-
-Offline replay never connects to the robot:
-
-```bash
-python -m script.sim2real.replay_contact_recovery \
-  --config sim2real/configs/xarm7_lab_model120.yaml \
-  --input logs/sim2real/execute_contact.jsonl \
-  --output logs/sim2real/execute_contact_replayed.jsonl
-```
+Yaw remains limited to 0.035 rad per command. Each absolute yaw target is
+anchored to the measured robot yaw, not the previous unachieved target. A
+two-second trial showed why this is necessary: accumulated targets reached
+-128.4 degrees while the robot had reached only -7.1 degrees, which made the
+Cartesian planner synchronize a 7 mm translation with an enormous rotation
+and almost stopped the insertion motion.
 
 ## Selected controller backend
 
-The laboratory profile intentionally disables the xArm native F/T admittance
-application. Execute mode uses the previously commissioned mode-1 Cartesian
-servo path. The directional contact supervisor is the only soft-contact layer:
+The laboratory profile selects native F/T admittance application mode 1 with
+base-Z compliance, then switches the controller once to Mode 7 for online
+Cartesian replanning. Firmware v2.7.1 requires this exact handshake:
 
-- free inward motion is limited to 0.1 mm per 20 ms tick, while XY/yaw retain
-  their existing hardware caps;
-- axial force at or above 6 N enters recovery even if the current policy tick
-  requests only XY/yaw correction;
-- recovery removes every inward Z component and preserves XY/yaw;
-- above 4 N it commands a bounded 0.5 mm outward Z step per 20 ms tick;
-- insertion can resume only after force is at or below 2 N for five confirmed
-  ticks and the 15-tick minimum recovery interval has elapsed;
-- recovery exceeding 100 ticks, lateral force above 12 N, total processed force
-  above 20 N, or the existing raw limits still causes a hard stop.
+1. enter the official controller-mode-0 admittance sequence and remain silent
+   for two seconds;
+2. call `set_mode(7)` once and allow state 5 `MODE_CHANGE` to settle;
+3. call `set_state(0)` once and immediately send the first current-pose target.
 
-The optional native-admittance implementation remains in the repository for
-future experiments, but the checked-in profile has
-`native_admittance.enabled: false`. This path therefore does not select an F/T
-application mode or configure M/K/B parameters during motion preparation.
-The dedicated commissioning entry point follows UFACTORY's official sequence
-in controller mode 0, remains silent for the firmware's two-second asynchronous
-transition, and then verifies F/T application mode 1 and bounded drift. It does
-not send a policy, position, or mode-1 Cartesian-servo command.
+Reissuing Mode 7 creates a second state 5 and clears commands. Waiting or
+querying between the final `set_state(0)` and the first target can instead make
+that first target fail with controller code 9.
 
-The no-contact laboratory acceptance on 2026-07-30 used the `base-z`
-candidate and confirmed controller mode 0/state 2, F/T application mode 1,
-an empty command buffer, zero motion commands, and zero measured TCP drift.
-Cleanup then returned the controller to state 4 with F/T application mode 0
-and sampling disabled. The production profile intentionally remains disabled
-until the later compliance-direction, parameter, and contact gates are
-commissioned independently.
+The Mode-7 acceptance sent 100 targets in two seconds at 49.9985 Hz with queue
+count zero. A 0.5 mm base-Z `sin^2` trajectory reached 0.4576 mm with about
+200 ms lag and 0.0459 mm aligned RMSE. The production policy path subsequently
+sent 100/100 targets at 49.947 Hz with queue count zero.
 
-A second no-contact acceptance found that the first position command is
-rejected with controller code 9 while the application remains in sleeping
-state 2. Requesting state 0 only after the two-second silent transition keeps
-F/T mode 1 active and makes mode-0 `set_position(wait=False)` available. A
-base +Z 1 mm command at 2 mm/s completed in 0.71 s and returned in 0.81 s;
-round-trip error was 0.094 mm, maximum force was 3.40 N, and transverse and
-orientation drift were negligible. This verifies only the no-contact command
-path; the checked-in profile remains disabled until the other gates pass.
+The contact-stage run also established two limits that must not be hidden:
 
-The policy-rate follow-up did not pass. A two-second 50 Hz stream used a smooth
-base-Z target that stayed between the starting pose and +0.5 mm. Python/SDK
-dispatch achieved 50.00 Hz with 1.31 ms p95 call latency, but the mode-0 motion
-planner began accumulating commands: the reported queue reached one at command
-46 and two at command 48. The safety gate stopped the stream at 0.94 s. At that
-point the target was +0.496 mm while the reported motion was only +0.145 mm, a
-0.350 mm tracking deficit. Force remained below 3.38 N and cleanup returned the
-controller to state 4 with F/T mode 0. The checked-in
-`command_mode_verified` gate is therefore false: low-rate motion works, but raw
-50 Hz `set_position(wait=False)` is not a valid InsertJoco execution backend.
+- native admittance does not by itself cap a continuing position target; after
+  yaw anchoring restored normal translation, the robot moved about 34.6 mm in
+  two seconds and reached 20.02 N at the physical insertion bottom;
+- the EMA-processed wrench was still only 0.14 N on the last logged policy
+  sample, so production now has a separate 8 N / 0.2 Nm stop on the fresh
+  compensated wrench, before the 35 N / 4 Nm absolute hard limit.
+
+`commission_xarm_policy_contact.py` keeps the controller armed after a staged
+policy run, immediately replaces the last target with a hold, retreats 5 mm in
+base +Z at 50 Hz, and only then disables admittance. A loaded start is allowed
+to unload, but force may not rise by more than 2 N and may never reach the raw
+hard limit. The first physical run required the independently proven mode-0,
+0.5 mm-step emergency retreat because the initial version rejected the already
+loaded 20 N sample before sending +Z; after 5 mm, fresh sampling returned to the
+normal approximately 2.9 N gravity baseline.
+
+The staged run left the round peg visibly inserted and unloaded. Nevertheless,
+the checked-in profile intentionally keeps `compliant_axis_verified: false`
+and `parameters_verified: false`: the observed 20 N bottoming event disproves
+the stronger claim that the present M/K/B values alone make unrestricted
+contact execution safe. Standard execute therefore remains fail-closed while
+the commissioning wrapper is the only permitted contact path.
 
 ## Artifact provenance
 

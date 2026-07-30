@@ -328,10 +328,53 @@ class XArmClient:
                 "native admittance post-transition re-arm was not confirmed: "
                 f"state={controller_state}, ft_mode={ft_mode}"
             )
+        if config.controller_mode == 7:
+            self._prepare_native_admittance_mode7()
+            controller_state = int(self.arm.state)
         self.admittance_prepared = True
         self.motion_prepared = True
         self.admittance_confirmed_state = controller_state
         self.admittance_confirmed_ft_status = ft_status
+
+    def _prepare_native_admittance_mode7(self) -> None:
+        hold_pose6 = finite_vector(self.arm.position, 6, "cached xArm pose")
+        _status(self.arm.set_mode(7), "set_mode(7) for native admittance")
+        _status(self.arm.set_state(0), "set_state(0) after set_mode(7)")
+        # state 5 is MODE_CHANGE. Let this one mode change finish, then re-arm
+        # exactly once. Reissuing set_mode(7) would create another state 5.
+        time.sleep(1.0)
+        controller_state = int(_payload(self.arm.get_state(), "get_state"))
+        ft_mode = int(_payload(self.arm.get_ft_sensor_mode(), "get_ft_sensor_mode"))
+        if (
+            int(self.arm.mode) != 7
+            or controller_state not in (0, 1, 2, 5)
+            or ft_mode != 1
+            or int(self.arm.cmd_num) != 0
+            or int(self.arm.error_code) != 0
+            or int(self.arm.warn_code) != 0
+        ):
+            raise XArmError(
+                "mode-7 native admittance MODE_CHANGE was not confirmed: "
+                f"mode={self.arm.mode}, state={controller_state}, ft_mode={ft_mode}, "
+                f"cmd={self.arm.cmd_num}, error={self.arm.error_code}, "
+                f"warning={self.arm.warn_code}"
+            )
+        _status(
+            self.arm.set_state(0),
+            "set_state(0) after stable mode-7 MODE_CHANGE",
+        )
+        # Firmware v2.7.1 requires the first online target immediately after
+        # set_state(0); another state query made it return code 9.
+        _status(
+            self.arm.set_position(
+                *hold_pose6.tolist(),
+                speed=self.config.safety.command_speed_mm_s,
+                mvacc=self.config.safety.command_acc_mm_s2,
+                wait=False,
+                is_radian=True,
+            ),
+            "set_position(mode-7 native-admittance zero target)",
+        )
 
     def _wait_report_ready(
         self,
@@ -379,6 +422,9 @@ class XArmClient:
                     )
         with suppress(Exception):
             _status(self.arm.set_state(4), "set_state(4)")
+        if int(getattr(self.arm, "mode", 0)) != 0:
+            with suppress(Exception):
+                _status(self.arm.set_mode(0), "set_mode(0)")
 
     def command_fingertip_pose(
         self,
@@ -409,9 +455,19 @@ class XArmClient:
         ):
             raise XArmError("target translation exceeds the per-command hardware limit")
         rpy = quat_wxyz_to_euler_xyz(target_api[3:])
+        current_rpy = quat_wxyz_to_euler_xyz(current[3:])
+        yaw_error = float(
+            np.arctan2(
+                np.sin(rpy[2] - current_rpy[2]),
+                np.cos(rpy[2] - current_rpy[2]),
+            )
+        )
+        if abs(yaw_error) > self.config.safety.max_yaw_step_rad + 1.0e-6:
+            raise XArmError("target yaw exceeds the per-command hardware limit")
         sdk_target = np.concatenate((target_api[:3] * 1.0e3, rpy))
         if self.config.native_admittance.enabled:
-            if not self.admittance_prepared or int(self.arm.mode) != 0:
+            expected_mode = self.config.native_admittance.controller_mode
+            if not self.admittance_prepared or int(self.arm.mode) != expected_mode:
                 raise XArmError("native admittance mode is not prepared")
             if command_buffer_count < 0:
                 raise XArmError("controller command-buffer count is unavailable")
@@ -471,6 +527,11 @@ class XArmClient:
             _status(self.arm.set_state(4), "set_state(4)")
         except Exception as exc:
             failures.append(str(exc))
+        if int(getattr(self.arm, "mode", 0)) != 0:
+            try:
+                _status(self.arm.set_mode(0), "set_mode(0)")
+            except Exception as exc:
+                failures.append(str(exc))
         if failures:
             raise XArmError("xArm stop cleanup failed: " + "; ".join(failures))
 

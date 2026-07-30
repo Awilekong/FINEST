@@ -22,9 +22,11 @@ COMMISSION_INTER_QUERY_DELAY_S = 0.15
 
 
 def select_candidate(config: Any, name: str) -> Any:
-    native = config.native_admittance
+    # Commissioning owns its controller-mode transition explicitly and starts
+    # from the official mode-0 admittance sequence even when production uses 7.
+    native = replace(config.native_admittance, controller_mode=0)
     if name == "production":
-        return config
+        return replace(config, native_admittance=native)
     if name == "lab-known":
         native = replace(
             native,

@@ -32,11 +32,11 @@ calibration:
     position_base_m: [0.507764152, 0.010041032, 0.025741294]
     verified: true
 
-# Exact actor-side observation noise used by model_120 training. Fingertip,
-# orientation, velocity, previous-action, and wrench observation noise were
-# disabled; only the observed socket position used 4 mm step noise per axis.
+# Do not inject synthetic socket jitter on the real robot. The previous 4 mm
+# independently resampled step noise made the LSTM see an artificial hole
+# position jump every 20 ms and amplified lateral random walk.
 observation_noise:
-  socket_position_step_std_m: [0.004, 0.004, 0.004]
+  socket_position_step_std_m: [0.0, 0.0, 0.0]
   seed: 0
 
 wrench:
@@ -57,10 +57,10 @@ wrench:
   frame_verified: true
 
 contact_recovery:
-  # Offline-designed unilateral contact supervisor. It is intentionally not
-  # motion-ready until the axial force magnitude, release hysteresis, and
-  # unload direction are recommissioned with the complete G2/peg tool chain.
-  enabled: true
+  # Native Z admittance now owns compliant contact response. Retain the old
+  # supervisor parameters for reference, but do not distort the trained target
+  # a second time in the production Mode-7 path.
+  enabled: false
   verified: false
   insertion_direction_policy: [0.0, 0.0, -1.0]
   # Two hardware trials showed that a 0.5 mm inward servo step can cross the
@@ -78,37 +78,40 @@ contact_recovery:
   lateral_force_stop_n: 12.0
 
 native_admittance:
-  # Optional xArm F/T admittance backend retained for future experiments, but
-  # intentionally disabled. The active deployment uses mode-1 Cartesian servo
-  # commands plus the directional Z-axis contact-recovery supervisor above.
-  enabled: false
-  reference_frame: tool
+  # Mode 7 + F/T application mode 1 passed a 100-command 50 Hz no-contact
+  # stream without queue growth. Contact compliance remains fail-closed below.
+  enabled: true
+  controller_mode: 7
+  reference_frame: base
   compliant_axes: [0, 0, 1, 0, 0, 0]
-  mass: [0.06, 0.06, 0.06, 0.0006, 0.0006, 0.0006]
-  stiffness: [300.0, 300.0, 300.0, 4.0, 4.0, 4.0]
-  damping: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-  controller_load_verified: false
-  controller_zero_verified: false
+  mass: [0.06, 0.06, 0.08, 0.0006, 0.0006, 0.0006]
+  stiffness: [2000.0, 2000.0, 1600.0, 8.0, 8.0, 8.0]
+  damping: [0.0, 0.0, 0.35, 0.0, 0.0, 0.0]
+  controller_load_verified: true
+  controller_zero_verified: true
   compliant_axis_verified: false
   parameters_verified: false
-  # Low-rate mode-0 position commands passed a no-contact 1 mm round trip, but
-  # a 50 Hz stream accumulated two queued commands by tick 48 and lagged the
-  # target by 0.35 mm. The InsertJoco policy-rate command path is not verified.
-  command_mode_verified: false
+  command_mode_verified: true
   max_command_buffer_count: 1
   disable_sensor_on_stop: true
 
 safety:
   workspace_lower_m: [0.10, -0.40, 0.00]
   workspace_upper_m: [0.70, 0.40, 0.80]
-  # A successful model_120 MJLab rollout measured about 0.35/0.23 mm p95
-  # actual X/Y motion and 0.50 mm mean Z motion per 20 ms step. These caps
-  # match that realized closed-loop motion rather than the much larger
-  # 10/10/7 mm controller target increments.
-  max_translation_step_m: [0.00035, 0.00025, 0.0005]
-  max_yaw_step_rad: 0.0035
+  # Preserve the trained 10/10/7 mm and 0.035 rad target semantics. Mode 7
+  # interrupts/replans targets while speed/acceleration bound realized motion;
+  # clipping targets to realized displacement caused recurrent-policy drift.
+  max_translation_step_m: [0.010, 0.010, 0.007]
+  max_yaw_step_rad: 0.035
   max_initial_down_tilt_rad: 0.035
   command_speed_mm_s: 20.0
   command_acc_mm_s2: 100.0
   stop_force_norm_n: 20.0
   stop_torque_norm_nm: 2.0
+  # The successful insertion-stage trace reached the physical bottom between
+  # two 50 Hz samples: processed force was still 0.14 N while the next raw
+  # sample was 20.02 N.  Stop on the fresh compensated sample before the EMA
+  # can hide that first contact/bottoming transient; 35 N/4 Nm remain the
+  # lower-level absolute hard limits in the wrench processor.
+  stop_raw_force_norm_n: 8.0
+  stop_raw_torque_norm_nm: 0.2

@@ -95,8 +95,15 @@ class ActionPostprocessor:
         )
         effective[5] = yaw_delta / self.contract.rotation_step_rad[2]
         yaw_was_limited = not np.isclose(policy_yaw_delta, yaw_delta)
-        assert self.current_yaw_rad is not None
-        self.current_yaw_rad += yaw_delta
+        # The simulator's target yaw is normally close to the realized yaw,
+        # but a real online planner can lag behind repeated targets.  Building
+        # the next absolute target from the old target would then grow an
+        # unbounded target-to-robot angle (observed at 121 degrees in 2 s),
+        # even though every policy delta is within 0.035 rad.  Anchor each
+        # command to the measured pose so the configured limit is truly a
+        # per-command hardware limit while realized yaw can still accumulate.
+        measured_yaw_rad = float(quat_wxyz_to_euler_xyz(pose[3:])[2])
+        self.current_yaw_rad = measured_yaw_rad + yaw_delta
         target = np.concatenate(
             (pose[:3] + safe_delta, down_quat_wxyz(self.current_yaw_rad))
         )

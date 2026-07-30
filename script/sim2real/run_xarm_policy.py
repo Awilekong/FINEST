@@ -104,6 +104,35 @@ def _contact_dict(decision: ContactDecision) -> dict[str, Any]:
     }
 
 
+def _enforce_wrench_stops(
+    config: DeploymentConfig,
+    *,
+    raw_wrench: np.ndarray,
+    processed_wrench: np.ndarray,
+) -> tuple[float, float, float, float]:
+    raw_force_norm = float(np.linalg.norm(raw_wrench[:3]))
+    raw_torque_norm = float(np.linalg.norm(raw_wrench[3:]))
+    force_norm = float(np.linalg.norm(processed_wrench[:3]))
+    torque_norm = float(np.linalg.norm(processed_wrench[3:]))
+    if raw_force_norm > config.safety.stop_raw_force_norm_n:
+        raise XArmError(
+            f"raw force stop threshold exceeded: {raw_force_norm:.3f} N"
+        )
+    if raw_torque_norm > config.safety.stop_raw_torque_norm_nm:
+        raise XArmError(
+            f"raw torque stop threshold exceeded: {raw_torque_norm:.3f} Nm"
+        )
+    if force_norm > config.safety.stop_force_norm_n:
+        raise XArmError(
+            f"processed force stop threshold exceeded: {force_norm:.3f} N"
+        )
+    if torque_norm > config.safety.stop_torque_norm_nm:
+        raise XArmError(
+            f"processed torque stop threshold exceeded: {torque_norm:.3f} Nm"
+        )
+    return raw_force_norm, raw_torque_norm, force_norm, torque_norm
+
+
 def _read_only(
     client: XArmClient,
     *,
@@ -130,7 +159,15 @@ def _run_policy(
     mode: str,
     duration_s: float,
     output: Path | None,
+    stop_on_exit: bool = True,
 ) -> None:
+    """Run the policy loop, optionally leaving an armed client to a safe caller.
+
+    ``stop_on_exit=False`` is reserved for commissioning wrappers that must
+    replace the last policy target with an upward Mode-7 retreat before force
+    control is disabled.  Such callers remain responsible for always invoking
+    :meth:`XArmClient.stop`, including after policy-loop exceptions.
+    """
     _verify_artifact(config)
     if config.policy_artifact.suffix == ".npz":
         from sim2real.numpy_policy import load_numpy_policy
@@ -196,7 +233,7 @@ def _run_policy(
         client.prepare_motion()
 
     controller_backend = (
-        "native_admittance_mode1_servo"
+        f"native_admittance_mode{config.native_admittance.controller_mode}_position"
         if config.native_admittance.enabled
         else "servo_cartesian_mode1"
     )
@@ -209,16 +246,16 @@ def _run_policy(
             next_tick += period
             state = client.read_state(read_gripper=False)
             wrench_sample = wrench.process(state.wrist_wrench)
-            force_norm = float(np.linalg.norm(wrench_sample.processed[:3]))
-            torque_norm = float(np.linalg.norm(wrench_sample.processed[3:]))
-            if force_norm > config.safety.stop_force_norm_n:
-                raise XArmError(
-                    f"processed force stop threshold exceeded: {force_norm:.3f} N"
-                )
-            if torque_norm > config.safety.stop_torque_norm_nm:
-                raise XArmError(
-                    f"processed torque stop threshold exceeded: {torque_norm:.3f} Nm"
-                )
+            (
+                raw_force_norm,
+                raw_torque_norm,
+                force_norm,
+                torque_norm,
+            ) = _enforce_wrench_stops(
+                config,
+                raw_wrench=wrench_sample.raw,
+                processed_wrench=wrench_sample.processed,
+            )
             socket_noise = observation_rng.normal(0.0, socket_noise_std)
             observation = builder.build(
                 api_pose_base=state.api_pose_base,
@@ -272,6 +309,8 @@ def _run_policy(
                 **_state_dict(state),
                 "observation": observation.observation.tolist(),
                 "processed_wrench": wrench_sample.processed.tolist(),
+                "raw_force_norm_n": raw_force_norm,
+                "raw_torque_norm_nm": raw_torque_norm,
                 "socket_position_noise_m": socket_noise.tolist(),
                 "raw_action": action.raw_action.tolist(),
                 "filtered_action": action.filtered_action.tolist(),
@@ -314,7 +353,7 @@ def _run_policy(
                 )
             _wait_until(next_tick)
     finally:
-        if mode == "execute":
+        if mode == "execute" and stop_on_exit:
             with suppress(Exception):
                 client.stop()
 
