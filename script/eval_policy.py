@@ -9,10 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from benchmark.config import load_config, validate_eval
 from benchmark.console import console
 from benchmark.logging import configure_logging
-from benchmark.config import load_config
-from benchmark.config import validate_eval
 from benchmark.terminal import EvaluationTerminal
 
 
@@ -36,6 +35,7 @@ def main() -> None:
     )
     parser.add_argument("--environment-config-path", type=Path)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--seed-start", type=int)
     parser.add_argument("--episodes", type=int)
     parser.add_argument("--max-steps", type=int)
     parser.add_argument(
@@ -83,6 +83,8 @@ def main() -> None:
         )
     if args.output_dir is not None:
         config["evaluation"]["output_dir"] = str(args.output_dir)
+    if args.seed_start is not None:
+        config["evaluation"]["seed_start"] = args.seed_start
     if args.episodes is not None:
         config["evaluation"]["episodes"] = args.episodes
     if args.max_steps is not None:

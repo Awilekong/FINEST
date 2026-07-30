@@ -29,6 +29,7 @@ from benchmark.evaluation import _resolve_environment  # noqa: E402
 from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
 from benchmark.protocol import PROTOCOL_VERSION  # noqa: E402
 from benchmark.protocol import PolicyPrediction  # noqa: E402
+from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
 from benchmark.protocol import WebSocketPolicyServer  # noqa: E402
 from benchmark.video_artifacts import _capture_enabled  # noqa: E402
 from benchmark.video_artifacts import _keep_capture  # noqa: E402
@@ -171,6 +172,87 @@ class _ChunkPolicy:
             [np.full(6, offset + index + 2.0, dtype=np.float32) for index in range(3)]
         )
         return PolicyPrediction(actions, SINGLE_ARM_DELTA_POSE_6D.spec_id)
+
+
+class _BlockingPolicy(_ChunkPolicy):
+    def __init__(self) -> None:
+        super().__init__()
+        self.predict_started = threading.Event()
+        self.release_predict = threading.Event()
+        self.second_reset_entered = threading.Event()
+        self.reset_count = 0
+
+    def reset(self, episode_context):
+        self.reset_count += 1
+        if self.reset_count == 2:
+            self.second_reset_entered.set()
+        return super().reset(episode_context)
+
+    def predict(self, observation):
+        self.predict_started.set()
+        if not self.release_predict.wait(timeout=5.0):
+            raise TimeoutError("test did not release predict")
+        return super().predict(observation)
+
+
+def test_policy_reset_cannot_clear_state_during_inference() -> None:
+    policy = _BlockingPolicy()
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    server_thread = threading.Thread(
+        target=server.serve_until,
+        args=(stop,),
+        daemon=True,
+    )
+    server_thread.start()
+    first = WebSocketPolicyClient("127.0.0.1", port, connect_timeout_s=5.0)
+    second = WebSocketPolicyClient("127.0.0.1", port, connect_timeout_s=5.0)
+    errors: list[BaseException] = []
+
+    def infer_first() -> None:
+        try:
+            first.infer({"task": {"task_id": "regular_insert"}})
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    def reset_second() -> None:
+        try:
+            second.reset(
+                session_id="second",
+                context={"task_id": "regular_insert"},
+            )
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    try:
+        first.reset(
+            session_id="first",
+            context={"task_id": "regular_insert"},
+        )
+        infer_thread = threading.Thread(target=infer_first, daemon=True)
+        infer_thread.start()
+        assert policy.predict_started.wait(timeout=5.0)
+
+        reset_thread = threading.Thread(target=reset_second, daemon=True)
+        reset_thread.start()
+        assert not policy.second_reset_entered.wait(timeout=0.2)
+
+        policy.release_predict.set()
+        infer_thread.join(timeout=5.0)
+        reset_thread.join(timeout=5.0)
+        assert not infer_thread.is_alive()
+        assert not reset_thread.is_alive()
+        assert policy.second_reset_entered.is_set()
+        assert not errors
+        with pytest.raises(RuntimeError, match="superseded"):
+            first.infer({"task": {"task_id": "regular_insert"}})
+    finally:
+        first.close()
+        second.close()
+        stop.set()
+        server_thread.join(timeout=5.0)
+    assert not server_thread.is_alive()
 
 
 @dataclass

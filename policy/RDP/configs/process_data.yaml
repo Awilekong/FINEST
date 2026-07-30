@@ -1,0 +1,20 @@
+source:
+  dataset_dir: data
+
+output:
+  dataset_dir: data/rdp_converted
+  overwrite: false
+
+image:
+  # Keeps the complete frame. The current 640x640 videos become 320x320
+  # without cropping or geometric distortion.
+  mode: letterbox
+  height: 320
+  width: 320
+  pad_value: 0
+
+trajectory:
+  # Keep the original 50 Hz control alignment for the first benchmark.
+  temporal_stride: 1
+  # InsertJoco insertion tasks do not command the gripper during rollout.
+  nominal_gripper_width: 0.04
