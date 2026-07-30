@@ -1,5 +1,19 @@
 # Repository Guidelines
 
+## Development Host & Environment Paths
+
+Agent and IDE processes on the current development host run with `USER=root`
+and `HOME=/root`. These values describe only the process account; `/root` must
+not be used for project-managed Python environments.
+
+All Conda environments, uv executables, uv-managed Python interpreters, virtual
+environments, dependency caches, and other project environment artifacts must
+be created under `/home/YongweiZhang` or one of its subdirectories. Never
+install a project Python environment under `/root`. Do not use `~` or
+`${HOME}` to derive environment paths because they resolve to `/root` in the
+current runtime. Use repository-relative paths when appropriate; when an
+absolute path is required, root it explicitly under `/home/YongweiZhang`.
+
 ## Project Structure & Module Organization
 
 InsertJoco follows a RoboTwin-style repository-root platform layout. MuJoCo assets
