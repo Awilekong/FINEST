@@ -4,8 +4,8 @@ defaults:
 - environment@_global_
 - _self_
 experiment:
-  name: square_0p5mm_mjlab_seed0_overnight400
+  name: square_0p5mm_mjlab_seed0_50m
 training:
-  total_timesteps: 13107200
+  total_timesteps: 50000000
 evaluation:
-  evaluations_per_training: 3
+  evaluations_per_training: 10

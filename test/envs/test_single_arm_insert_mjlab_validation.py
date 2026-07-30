@@ -206,9 +206,9 @@ def test_polygon_overnight_profiles_match_tacinsert_training_domain(
     assert reset["hand_yaw"]["high"] == pytest.approx(hand_yaw_limit)
     assert socket_noise["episode_bias_std"] == pytest.approx([0.001] * 3)
     assert socket_noise["step_noise_std"] == pytest.approx([0.0005] * 3)
-    assert config["training"]["total_timesteps"] == 13_107_200
-    assert config["evaluation"]["evaluations_per_training"] == 3
-    assert plan.max_iterations == 400
+    assert config["training"]["total_timesteps"] == 50_000_000
+    assert config["evaluation"]["evaluations_per_training"] == 10
+    assert plan.max_iterations == 1_526
 
 
 def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
