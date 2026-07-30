@@ -175,6 +175,9 @@ def _move_segment(
 def execute_policy_start_positioning(
     client: XArmClient,
     report: dict[str, Any],
+    *,
+    route_speed_mm_s: float = 10.0,
+    descent_speed_mm_s: float = 5.0,
 ) -> dict[str, Any]:
     if not report["valid"]:
         raise XArmError(
@@ -207,7 +210,7 @@ def execute_policy_start_positioning(
                 client,
                 label="raise to safe Z",
                 target_pose=route_current_orientation,
-                speed_mm_s=10.0,
+                speed_mm_s=route_speed_mm_s,
             )
         )
         segments.append(
@@ -215,7 +218,7 @@ def execute_policy_start_positioning(
                 client,
                 label="align trained downward orientation",
                 target_pose=route_down,
-                speed_mm_s=10.0,
+                speed_mm_s=route_speed_mm_s,
             )
         )
         segments.append(
@@ -223,7 +226,7 @@ def execute_policy_start_positioning(
                 client,
                 label="translate above calibrated socket",
                 target_pose=route_xy,
-                speed_mm_s=10.0,
+                speed_mm_s=route_speed_mm_s,
             )
         )
         segments.append(
@@ -231,7 +234,7 @@ def execute_policy_start_positioning(
                 client,
                 label="descend to policy start",
                 target_pose=target,
-                speed_mm_s=5.0,
+                speed_mm_s=descent_speed_mm_s,
             )
         )
         report.update(
@@ -240,6 +243,8 @@ def execute_policy_start_positioning(
                 "segments": segments,
                 "final_api_pose_base": segments[-1]["api_pose_base"],
                 "final_wrist_wrench": segments[-1]["wrist_wrench"],
+                "route_speed_mm_s": route_speed_mm_s,
+                "descent_speed_mm_s": descent_speed_mm_s,
             }
         )
         return report
@@ -259,6 +264,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--safe-z-mm", type=float, default=150.0)
     parser.add_argument("--start-offset-x-mm", type=float, default=0.0)
     parser.add_argument("--start-offset-y-mm", type=float, default=0.0)
+    parser.add_argument("--route-speed-mm-s", type=float, default=10.0)
+    parser.add_argument("--descent-speed-mm-s", type=float, default=5.0)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--config-sha256")
     parser.add_argument("--acknowledge-policy-start")
@@ -269,6 +276,10 @@ def main() -> None:
     args = parse_args()
     if not 130.0 <= args.safe_z_mm <= 250.0:
         raise ValueError("--safe-z-mm must be within [130, 250]")
+    if not 1.0 <= args.route_speed_mm_s <= 20.0:
+        raise ValueError("--route-speed-mm-s must be within [1, 20]")
+    if not 1.0 <= args.descent_speed_mm_s <= 10.0:
+        raise ValueError("--descent-speed-mm-s must be within [1, 10]")
     config = load_deployment_config(args.config)
     if args.execute:
         if args.config_sha256 != config.sha256:
@@ -296,7 +307,12 @@ def main() -> None:
             }
         )
         if args.execute:
-            report = execute_policy_start_positioning(client, report)
+            report = execute_policy_start_positioning(
+                client,
+                report,
+                route_speed_mm_s=args.route_speed_mm_s,
+                descent_speed_mm_s=args.descent_speed_mm_s,
+            )
     finally:
         client.close()
     output = Path(args.output).expanduser().resolve()

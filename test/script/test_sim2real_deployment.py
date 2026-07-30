@@ -458,6 +458,7 @@ class _FakeArm:
         self.ft_sensor_enabled = 1
         self.angles = [0.0] * 7
         self.mutations: list[str] = []
+        self.position_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
         self.last_position: tuple[tuple[object, ...], dict[str, object]] | None = None
         self.last_servo_cartesian: (
             tuple[tuple[object, ...], dict[str, object]] | None
@@ -546,6 +547,7 @@ class _FakeArm:
     def set_position(self, *args, **kwargs):
         self.mutations.append("set_position")
         self.last_position = (args, kwargs)
+        self.position_calls.append((args, kwargs))
         return 0
 
     def set_servo_cartesian(self, *args, **kwargs):
@@ -977,6 +979,22 @@ def test_policy_start_pose_supports_trained_positive_x_offset() -> None:
     np.testing.assert_allclose(shifted[:3] - centered[:3], [0.005, 0.0, 0.0])
     with pytest.raises(ValueError, match="trained"):
         policy_start_pose(config, start_offset_xy_m=(0.0201, 0.0))
+
+
+def test_policy_start_positioning_accepts_faster_one_click_speeds() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = policy_start_preflight(client, safe_z_mm=150.0)
+    result = execute_policy_start_positioning(
+        client,
+        report,
+        route_speed_mm_s=20.0,
+        descent_speed_mm_s=10.0,
+    )
+    assert result["route_speed_mm_s"] == 20.0
+    assert result["descent_speed_mm_s"] == 10.0
+    assert [call[1]["speed"] for call in arm.position_calls] == [20.0, 20.0, 20.0, 10.0]
 
 
 def test_static_admittance_commissioning_sends_no_motion_commands() -> None:

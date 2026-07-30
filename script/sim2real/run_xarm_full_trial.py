@@ -18,6 +18,8 @@ from sim2real.config import load_deployment_config
 
 RESET_ACKNOWLEDGEMENT = "INSERTJOCO_POLICY_START"
 CONTACT_ACKNOWLEDGEMENT = "INSERTJOCO_POLICY_CONTACT_STAGE"
+FAST_RESET_ROUTE_SPEED_MM_S = 20.0
+FAST_RESET_DESCENT_SPEED_MM_S = 10.0
 EXPECTED_STOP_FRAGMENTS = (
     "force stop threshold exceeded",
     "torque stop threshold exceeded",
@@ -170,9 +172,9 @@ def main() -> int:
     reset_stdout = trial_dir / "reset.stdout.log"
     policy_output = trial_dir / "policy.jsonl"
     policy_stdout = trial_dir / "policy.stdout.log"
-    video_output = trial_dir / "wrist.avi"
-    camera_stdout = trial_dir / "wrist.stdout.log"
-    camera_ready = trial_dir / "wrist.ready.json"
+    camera_output_dir = trial_dir / "cameras"
+    camera_stdout = trial_dir / "cameras.stdout.log"
+    camera_ready = trial_dir / "cameras.ready.json"
     summary_output = trial_dir / "summary.json"
 
     python = sys.executable
@@ -193,13 +195,17 @@ def main() -> int:
         str(args.start_offset_x_mm),
         "--start-offset-y-mm",
         str(args.start_offset_y_mm),
+        "--route-speed-mm-s",
+        str(FAST_RESET_ROUTE_SPEED_MM_S),
+        "--descent-speed-mm-s",
+        str(FAST_RESET_DESCENT_SPEED_MM_S),
     ]
     camera_command = [
         python,
         "-m",
-        "script.sim2real.record_wrist_realsense",
-        "--output",
-        str(video_output),
+        "script.sim2real.record_realsense_triplet",
+        "--output-dir",
+        str(camera_output_dir),
         "--duration-s",
         str(args.camera_max_duration_s),
         "--ready-file",
@@ -229,7 +235,7 @@ def main() -> int:
     print(
         json.dumps(
             {
-                "message": "Starting reset, wrist recording, policy, and 100 mm retreat",
+                "message": "Starting fast reset, three-camera recording, policy, and 100 mm retreat",
                 "config_sha256": loaded.sha256,
                 "trial_dir": str(trial_dir),
                 "start_offset_xy_mm": [
@@ -279,7 +285,7 @@ def main() -> int:
             camera_ready,
             timeout_s=args.camera_ready_timeout_s,
         )
-        print("Wrist camera ready; starting complete policy.", flush=True)
+        print("All three cameras ready; starting complete policy.", flush=True)
         policy_returncode = _run_tee(
             policy_command,
             cwd=repo_root,
@@ -316,8 +322,13 @@ def main() -> int:
         "workflow_error": workflow_error,
         "expected_policy_stop": expected_policy_stop,
         "camera_returncode": camera_returncode,
-        "video": str(video_output),
-        "video_report": str(video_output.with_suffix(video_output.suffix + ".json")),
+        "videos": {
+            role: str(camera_output_dir / f"{role}.avi")
+            for role in ("robot_left", "robot_right", "wrist")
+        },
+        "camera_report": str(camera_output_dir / "cameras.json"),
+        "reset_route_speed_mm_s": FAST_RESET_ROUTE_SPEED_MM_S,
+        "reset_descent_speed_mm_s": FAST_RESET_DESCENT_SPEED_MM_S,
         "policy_log": str(policy_output),
         "retreat": retreat,
     }
