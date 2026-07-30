@@ -1255,21 +1255,89 @@ class SingleArmInsertState:
                 else float(CONTRACT.success_xy_threshold)
             )
         xy, z = self.root_to_socket_metrics()
-        return (xy < xy_threshold) & (z < self.insertion_depth_m * fraction)
+        position_success = (xy < xy_threshold) & (
+            z < self.insertion_depth_m * fraction
+        )
+        yaw_cfg = reward_cfg.get("yaw_alignment", {})
+        return position_success & self._yaw_threshold_mask(
+            threshold_deg=float(yaw_cfg.get("milestone_threshold_deg", 3.0)),
+            enabled=bool(reward_cfg["enabled"])
+            and bool(yaw_cfg.get("enabled", False))
+            and bool(yaw_cfg.get("milestone_gate_enabled", False)),
+        )
 
     @property
     def connector_diagnostics_applicable(self) -> bool:
         return bool(self.asset and self.asset.connector_diagnostics_applicable)
 
-    def connector_yaw_error_rad(self) -> torch.Tensor:
-        if not self.connector_diagnostics_applicable:
+    def symmetry_aware_signed_yaw_error_rad(self) -> torch.Tensor:
+        if not self.asset or self.asset.yaw_symmetry_order == 0:
             return torch.zeros(self.num_envs, device=self.device)
         peg_rotation = self.data.xmat[:, self.peg_body_id]
         socket_rotation = self.data.xmat[:, self.socket_body_id]
         relative = socket_rotation.transpose(-1, -2) @ peg_rotation
         yaw = torch.atan2(relative[:, 1, 0], relative[:, 0, 0])
         period = 2.0 * np.pi / self.asset.yaw_symmetry_order
-        return torch.abs(torch.remainder(yaw + period / 2.0, period) - period / 2.0)
+        return torch.remainder(yaw + period / 2.0, period) - period / 2.0
+
+    def connector_yaw_error_rad(self) -> torch.Tensor:
+        return self.symmetry_aware_signed_yaw_error_rad().abs()
+
+    def _yaw_threshold_mask(
+        self, *, threshold_deg: float, enabled: bool
+    ) -> torch.Tensor:
+        if not enabled or not self.asset or self.asset.yaw_symmetry_order == 0:
+            return torch.ones(self.num_envs, device=self.device, dtype=torch.bool)
+        threshold_rad = float(np.deg2rad(threshold_deg))
+        return self.connector_yaw_error_rad() < threshold_rad
+
+    def _yaw_alignment_axial_error(self) -> torch.Tensor:
+        if self.socket_entry_site_id is None:
+            return self.tip_to_socket_metrics()[1]
+        return (
+            self.data.site_xpos[:, self.peg_tip_site_id, 2]
+            - self.data.site_xpos[:, self.socket_entry_site_id, 2]
+        )
+
+    def _yaw_alignment_reward(
+        self, yaw_cfg: Mapping[str, Any], tip_xy_dist: torch.Tensor
+    ) -> torch.Tensor:
+        if (
+            not bool(yaw_cfg.get("enabled", False))
+            or not self.asset
+            or self.asset.yaw_symmetry_order == 0
+        ):
+            return torch.zeros(self.num_envs, device=self.device)
+        yaw_error = self.connector_yaw_error_rad()
+        mode = str(yaw_cfg.get("mode", "gaussian_local"))
+        if mode == "tacinsert_squashing":
+            return float(yaw_cfg["scale"]) * self._squash(
+                yaw_error, *yaw_cfg["coef"], clip=False
+            )
+        if mode == "periodic_cosine_axial_gate":
+            phase_alignment = 0.5 * (
+                1.0
+                + torch.cos(
+                    self.asset.yaw_symmetry_order
+                    * self.symmetry_aware_signed_yaw_error_rad()
+                )
+            )
+            xy_gate = torch.exp(
+                -float(self.cfg["reward"]["tacinsert"]["z_gate_sharpness"])
+                * tip_xy_dist
+            )
+            gate_start = float(yaw_cfg.get("axial_gate_start_m", 0.002))
+            gate_depth = float(yaw_cfg.get("axial_gate_full_depth_m", 0.004))
+            axial_gate = (
+                (gate_start - self._yaw_alignment_axial_error())
+                / max(gate_start + gate_depth, 1.0e-8)
+            ).clamp(0.0, 1.0)
+            return float(yaw_cfg["scale"]) * xy_gate * axial_gate * phase_alignment
+        yaw_sigma = float(np.deg2rad(float(yaw_cfg["sigma_deg"])))
+        xy_sigma = float(yaw_cfg["xy_gate_sigma_m"])
+        yaw_gate = torch.exp(-0.5 * (yaw_error / yaw_sigma).square())
+        xy_gate = torch.exp(-0.5 * (tip_xy_dist / xy_sigma).square())
+        return float(yaw_cfg["scale"]) * yaw_gate * xy_gate
 
     def peg_socket_penetration_m(self) -> torch.Tensor:
         return self.max_penetration(self._peg_geom_mask, self._socket_geom_mask)
@@ -1334,6 +1402,7 @@ class SingleArmInsertState:
             self.reward_components = {"reward_legacy": reward}
             return reward
         xy_dist, z_disp = self.root_to_socket_metrics()
+        tip_xy_dist, _ = self.tip_to_socket_metrics()
         xy_reward = float(reward_cfg["xy_dist_scale"]) * self._squash(
             xy_dist, *reward_cfg["xy_dist_coef"], clip=False
         )
@@ -1342,6 +1411,12 @@ class SingleArmInsertState:
             * self._squash(z_disp.abs(), *reward_cfg["z_dist_coef"], clip=False)
             * torch.exp(-float(reward_cfg["z_gate_sharpness"]) * xy_dist)
         )
+        yaw_cfg = reward_cfg.get("yaw_alignment", {})
+        z_reward *= self._yaw_threshold_mask(
+            threshold_deg=float(yaw_cfg.get("z_gate_threshold_deg", 5.0)),
+            enabled=bool(yaw_cfg.get("enabled", False))
+            and bool(yaw_cfg.get("z_gate_enabled", False)),
+        ).float()
         action_reward = -float(
             reward_cfg["action_penalty_scale"]
         ) * torch.linalg.vector_norm(self.actions, dim=-1)
@@ -1349,17 +1424,25 @@ class SingleArmInsertState:
             reward_cfg["action_gradient_penalty_scale"]
         ) * torch.linalg.vector_norm(self.actions - self.prev_actions, dim=-1)
         threshold = float(reward_cfg["milestone_xy_threshold_m"])
+        milestone_yaw_mask = self._yaw_threshold_mask(
+            threshold_deg=float(yaw_cfg.get("milestone_threshold_deg", 3.0)),
+            enabled=bool(yaw_cfg.get("enabled", False))
+            and bool(yaw_cfg.get("milestone_gate_enabled", False)),
+        ).float()
         engage_half = (
             float(reward_cfg["engage_half_scale"])
             * self.success(float(reward_cfg["engage_half_fraction"]), threshold).float()
+            * milestone_yaw_mask
         )
         engage = (
             float(reward_cfg["engage_scale"])
             * self.success(float(reward_cfg["engage_fraction"]), threshold).float()
+            * milestone_yaw_mask
         )
         success = (
             float(reward_cfg["success_scale"])
             * self.success(float(reward_cfg["success_fraction"]), threshold).float()
+            * milestone_yaw_mask
         )
         force_cfg = reward_cfg["force_limit"]
         if force_cfg["enabled"]:
@@ -1372,6 +1455,7 @@ class SingleArmInsertState:
             )
         else:
             force_reward = torch.zeros(self.num_envs, device=self.device)
+        yaw_alignment_reward = self._yaw_alignment_reward(yaw_cfg, tip_xy_dist)
         self.reward_components = {
             "reward_xy": xy_reward,
             "reward_z": z_reward,
@@ -1381,6 +1465,7 @@ class SingleArmInsertState:
             "reward_engage": engage,
             "reward_success": success,
             "reward_force_limit": force_reward,
+            "reward_yaw_alignment": yaw_alignment_reward,
         }
         return sum(self.reward_components.values())
 

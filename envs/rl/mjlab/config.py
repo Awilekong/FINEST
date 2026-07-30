@@ -4,10 +4,13 @@ import copy
 import hashlib
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
+import yaml
+from omegaconf import DictConfig, OmegaConf
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -16,15 +19,14 @@ from pydantic import (
     StrictBool,
     model_validator,
 )
-import yaml
-from omegaconf import DictConfig, OmegaConf
 
+from envs import assets as insert_assets
 from envs.rl.common.manifest import RUN_MANIFEST_NAME, validate_run_manifest
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v2"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
@@ -385,6 +387,20 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
                 "threshold_n": 30.0,
                 "excess_squared_scale": 0.01,
             },
+            "yaw_alignment": {
+                "enabled": False,
+                "mode": "tacinsert_squashing",
+                "scale": 3.0,
+                "sigma_deg": 10.0,
+                "xy_gate_sigma_m": 0.005,
+                "coef": [5.0, 4.0],
+                "z_gate_enabled": False,
+                "z_gate_threshold_deg": 1.0,
+                "milestone_gate_enabled": False,
+                "milestone_threshold_deg": 3.0,
+                "axial_gate_start_m": 0.002,
+                "axial_gate_full_depth_m": 0.004,
+            },
         }
     },
     "randomization": {
@@ -413,6 +429,22 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
                 "wrist_wrench": 6,
             }.items()
         },
+    },
+}
+
+
+_TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, float]] = {
+    "square": {
+        "z_dist_scale": 2.0,
+        "milestone_threshold_deg": math.degrees(0.05),
+    },
+    "triangle_upright": {
+        "z_dist_scale": 2.5,
+        "milestone_threshold_deg": math.degrees(0.005),
+    },
+    "hexagon": {
+        "z_dist_scale": 2.5,
+        "milestone_threshold_deg": math.degrees(0.005),
     },
 }
 
@@ -692,6 +724,26 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
     expanded["task_id"] = task_id
     expanded["asset_id"] = asset_id
+    asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
+    polygon_contract = (
+        _TACINSERT_POLYGON_CONTRACTS.get(asset.shape) if asset else None
+    )
+    if polygon_contract is not None:
+        expanded["tacinsert_observation"]["relative_quaternion_enabled"] = True
+        reward = expanded["reward"]["tacinsert"]
+        reward["z_dist_scale"] = polygon_contract["z_dist_scale"]
+        reward["action_penalty_scale"] = 0.03
+        reward["action_gradient_penalty_scale"] = 0.1
+        reward["yaw_alignment"].update(
+            {
+                "enabled": True,
+                "z_gate_enabled": True,
+                "milestone_gate_enabled": True,
+                "milestone_threshold_deg": polygon_contract[
+                    "milestone_threshold_deg"
+                ],
+            }
+        )
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,

@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Mapping
+from typing import Any
 
 import mujoco
 import numpy as np
 import torch
-from tensordict import TensorDict
-
 from mjlab.entity import EntityCfg
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.envs.mdp import time_out
@@ -25,6 +24,7 @@ from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.scene import SceneCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.viewer import ViewerConfig
+from tensordict import TensorDict
 
 from envs import assets as insert_assets
 from envs.rl.mjlab.state import SingleArmInsertState
@@ -43,6 +43,7 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+    "reward_yaw_alignment",
 )
 INVALID_REASON_METRIC_KEYS = (
     "invalid_non_finite_state",

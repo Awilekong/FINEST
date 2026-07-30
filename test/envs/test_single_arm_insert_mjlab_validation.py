@@ -50,6 +50,7 @@ from envs.rl.mjlab.layout import (
 )
 from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner
+from envs.rl.mjlab.state import SingleArmInsertState
 from envs.rl.mjlab.task import make_runner_cfg
 from envs.rl.mjlab.train import (
     _configure_logging,
@@ -69,6 +70,102 @@ def _config() -> dict:
         ROOT / "task_config/regular_insert/mjlab/default/train.yaml"
     )
     return resolved_config(source, mode="train")
+
+
+def _profile_config(name: str) -> dict:
+    _, source = compose_profile(
+        ROOT / f"task_config/regular_insert/mjlab/{name}/train.yaml"
+    )
+    return resolved_config(source, mode="train")
+
+
+@pytest.mark.parametrize(
+    ("profile", "shape", "z_dist_scale", "milestone_threshold_rad"),
+    (
+        ("square_clearance_0p5mm_tacinsert", "square", 2.0, 0.05),
+        ("triangle_clearance_0p02mm_tacinsert", "triangle_upright", 2.5, 0.005),
+        ("hexagon_clearance_0p02mm_tacinsert", "hexagon", 2.5, 0.005),
+    ),
+)
+def test_polygon_profiles_use_tacinsert_orientation_contract(
+    profile: str,
+    shape: str,
+    z_dist_scale: float,
+    milestone_threshold_rad: float,
+) -> None:
+    config = _profile_config(profile)
+    environment = config["environment"]
+    reward = environment["reward"]["tacinsert"]
+    yaw = reward["yaw_alignment"]
+
+    assert shape in environment["asset_id"]
+    assert environment["tacinsert_observation"]["relative_quaternion_enabled"]
+    assert reward["z_dist_scale"] == pytest.approx(z_dist_scale)
+    assert reward["action_penalty_scale"] == pytest.approx(0.03)
+    assert reward["action_gradient_penalty_scale"] == pytest.approx(0.1)
+    assert yaw["enabled"]
+    assert yaw["mode"] == "tacinsert_squashing"
+    assert yaw["scale"] == pytest.approx(3.0)
+    assert yaw["coef"] == [5.0, 4.0]
+    assert yaw["z_gate_enabled"]
+    assert yaw["z_gate_threshold_deg"] == pytest.approx(1.0)
+    assert yaw["milestone_gate_enabled"]
+    assert yaw["milestone_threshold_deg"] == pytest.approx(
+        torch.rad2deg(torch.tensor(milestone_threshold_rad)).item()
+    )
+
+
+def test_default_circle_profile_keeps_orientation_contract_disabled() -> None:
+    environment = _config()["environment"]
+    reward = environment["reward"]["tacinsert"]
+
+    assert not environment["tacinsert_observation"]["relative_quaternion_enabled"]
+    assert not reward["yaw_alignment"]["enabled"]
+    assert reward["action_penalty_scale"] == pytest.approx(0.3)
+    assert reward["action_gradient_penalty_scale"] == pytest.approx(0.6)
+
+
+def test_mjlab_polygon_yaw_error_is_symmetry_aware_and_gates_success() -> None:
+    state = object.__new__(SingleArmInsertState)
+    state.device = torch.device("cpu")
+    state.num_envs = 3
+    state.asset = SimpleNamespace(yaw_symmetry_order=4)
+    state.peg_body_id = 0
+    state.socket_body_id = 1
+    state.insertion_depth_m = 0.04
+    angles = torch.deg2rad(torch.tensor([0.0, 44.0, 46.0]))
+    rotations = torch.eye(3).repeat(3, 2, 1, 1)
+    rotations[:, 0, 0, 0] = torch.cos(angles)
+    rotations[:, 0, 0, 1] = -torch.sin(angles)
+    rotations[:, 0, 1, 0] = torch.sin(angles)
+    rotations[:, 0, 1, 1] = torch.cos(angles)
+    state.data = SimpleNamespace(xmat=rotations)
+    state.cfg = {
+        "reward": {
+            "tacinsert": {
+                "enabled": True,
+                "success_fraction": 0.04,
+                "milestone_xy_threshold_m": 0.0025,
+                "yaw_alignment": {
+                    "enabled": True,
+                    "milestone_gate_enabled": True,
+                    "milestone_threshold_deg": 1.5,
+                },
+            }
+        }
+    }
+    state.root_to_socket_metrics = lambda: (
+        torch.zeros(3),
+        torch.zeros(3),
+    )
+
+    assert torch.allclose(
+        torch.rad2deg(state.connector_yaw_error_rad()),
+        torch.tensor([0.0, 44.0, 44.0]),
+        atol=1.0e-4,
+    )
+    assert state.success().tolist() == [True, False, False]
+    assert "reward_yaw_alignment" in REWARD_COMPONENT_KEYS
 
 
 def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
