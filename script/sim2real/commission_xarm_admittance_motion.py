@@ -47,6 +47,7 @@ def _command_and_wait(
     target_position_m: np.ndarray,
     target_rpy_rad: np.ndarray,
     reference_quaternion: np.ndarray,
+    expected_controller_mode: int = 0,
 ) -> dict[str, Any]:
     target6 = np.concatenate((target_position_m * 1.0e3, target_rpy_rad))
     _status(
@@ -97,7 +98,10 @@ def _command_and_wait(
             "command_buffer_count": int(client.arm.cmd_num),
         }
         samples.append(sample)
-        if int(client.arm.mode) != 0 or controller_state not in (0, 1, 2):
+        if (
+            int(client.arm.mode) != expected_controller_mode
+            or controller_state not in (0, 1, 2)
+        ):
             raise XArmError(
                 f"{label} left admittance run state: "
                 f"mode={client.arm.mode}, state={controller_state}"

@@ -40,6 +40,7 @@ from script.sim2real.commission_xarm_admittance_motion import (
 )
 from script.sim2real.commission_xarm_admittance_50hz import (
     execute_admittance_50hz_stream,
+    execute_admittance_mode_compatibility,
 )
 from script.sim2real.replay_contact_recovery import replay
 from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
@@ -545,6 +546,34 @@ class _RetreatFakeArm(_FakeArm):
         return result
 
 
+class _Mode7DisablesAdmittanceFakeArm(_RetreatFakeArm):
+    def set_mode(self, mode, **kwargs):
+        result = super().set_mode(mode, **kwargs)
+        if mode == 7:
+            self.ft_sensor_mode = 0
+        return result
+
+
+class _Mode7ChangeStateFakeArm(_RetreatFakeArm):
+    def __init__(self, *_args, **_kwargs) -> None:
+        super().__init__(*_args, **_kwargs)
+        self.mode7_state_zero_calls = 0
+
+    def set_mode(self, mode, **kwargs):
+        result = super().set_mode(mode, **kwargs)
+        if mode == 7:
+            self.state = 5
+        return result
+
+    def set_state(self, state):
+        result = super().set_state(state)
+        if self.mode == 7 and state == 0:
+            self.mode7_state_zero_calls += 1
+            if self.mode7_state_zero_calls == 1:
+                self.state = 5
+        return result
+
+
 def test_xarm_client_read_is_non_mutating_until_explicit_motion_prepare() -> None:
     config = _motion_ready_config()
     arm = _FakeArm()
@@ -735,6 +764,85 @@ def test_admittance_50hz_commissioning_streams_bounded_targets() -> None:
     assert arm.ft_sensor_mode == 0
     assert arm.ft_sensor_enabled == 0
     assert arm.state == 4
+
+
+def test_mode7_admittance_50hz_preserves_ft_application_and_returns_safe() -> None:
+    config = _admittance_ready_config()
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    result = execute_admittance_50hz_stream(
+        client,
+        report,
+        duration_s=0.06,
+        amplitude_mm=0.5,
+        controller_mode=7,
+    )
+    assert result["executed"]
+    assert result["controller_mode"] == 7
+    assert result["acceptance"]["controller_mode"]
+    assert result["mode7_switch_snapshot"]["ft_mode"] == 1
+    assert arm.mutations.count("set_position") == 4
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+    assert arm.mode == 0
+
+
+def test_mode7_admittance_rejects_firmware_that_drops_ft_application() -> None:
+    config = _admittance_ready_config()
+    arm = _Mode7DisablesAdmittanceFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    with pytest.raises(XArmError, match="did not preserve native admittance"):
+        execute_admittance_50hz_stream(
+            client,
+            report,
+            duration_s=0.06,
+            amplitude_mm=0.5,
+            controller_mode=7,
+        )
+    assert arm.mutations.count("set_position") == 0
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+    assert arm.mode == 0
+
+
+def test_mode7_compatibility_only_sends_zero_target_heartbeat() -> None:
+    config = _admittance_ready_config()
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    result = execute_admittance_mode_compatibility(
+        client,
+        report,
+        controller_mode=7,
+    )
+    assert result["mode_admittance_compatible"]
+    assert not result["validated_50hz"]
+    assert arm.mutations.count("set_position") == 10
+    assert result["mode7_zero_target_heartbeat"]["translation_drift_mm"] == pytest.approx(
+        0.0
+    )
+    assert arm.state == 4
+    assert arm.mode == 0
+
+
+def test_mode7_change_state_is_rearmed_without_reissuing_mode_change() -> None:
+    config = _admittance_ready_config()
+    arm = _Mode7ChangeStateFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    result = execute_admittance_mode_compatibility(
+        client,
+        report,
+        controller_mode=7,
+    )
+    assert result["mode7_delayed_rearm_attempted"]
+    assert arm.mode7_state_zero_calls == 2
+    assert arm.mutations.count("set_mode") == 3
+    assert arm.mutations.count("set_position") == 10
 
 
 def test_admittance_commissioning_candidate_overrides_are_not_production_mutations() -> (
