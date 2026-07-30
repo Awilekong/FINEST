@@ -168,6 +168,49 @@ def test_mjlab_polygon_yaw_error_is_symmetry_aware_and_gates_success() -> None:
     assert "reward_yaw_alignment" in REWARD_COMPONENT_KEYS
 
 
+def test_polygon_relative_quaternion_uses_closest_symmetry_equivalent() -> None:
+    state = object.__new__(SingleArmInsertState)
+    state.asset = SimpleNamespace(yaw_symmetry_order=4)
+    yaw = torch.deg2rad(torch.tensor([44.0, 46.0]))
+    zeros = torch.zeros_like(yaw)
+    fingertip = torch.stack(
+        (torch.cos(yaw / 2.0), zeros, zeros, torch.sin(yaw / 2.0)), dim=-1
+    )
+    fixed = torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(2, 1)
+
+    relative = state._symmetry_aware_relative_quaternion(fingertip, fixed)
+    relative_yaw = torch.rad2deg(state._yaw_from_quaternion(relative))
+
+    assert torch.allclose(relative_yaw, torch.tensor([-44.0, 44.0]), atol=1.0e-4)
+
+
+@pytest.mark.parametrize(
+    ("profile", "hand_yaw_limit"),
+    (
+        ("square_clearance_0p5mm_tacinsert_overnight", 0.785),
+        ("triangle_clearance_0p02mm_tacinsert_overnight", 0.2),
+        ("hexagon_clearance_0p02mm_tacinsert_overnight", 0.2),
+    ),
+)
+def test_polygon_overnight_profiles_match_tacinsert_training_domain(
+    profile: str,
+    hand_yaw_limit: float,
+) -> None:
+    config = _profile_config(profile)
+    environment = config["environment"]
+    reset = environment["randomization"]["reset"]
+    socket_noise = environment["observation_noise"]["socket_position"]
+    plan = derive_training_plan(config, world_size=1)
+
+    assert reset["hand_yaw"]["low"] == pytest.approx(-hand_yaw_limit)
+    assert reset["hand_yaw"]["high"] == pytest.approx(hand_yaw_limit)
+    assert socket_noise["episode_bias_std"] == pytest.approx([0.001] * 3)
+    assert socket_noise["step_noise_std"] == pytest.approx([0.0005] * 3)
+    assert config["training"]["total_timesteps"] == 13_107_200
+    assert config["evaluation"]["evaluations_per_training"] == 3
+    assert plan.max_iterations == 400
+
+
 def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
     text = format_training_summary(
         iteration=54,

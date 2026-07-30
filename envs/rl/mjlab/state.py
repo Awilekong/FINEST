@@ -1165,7 +1165,12 @@ class SingleArmInsertState:
         fields = [position, fingertip_quat]
         if self.cfg["tacinsert_observation"]["relative_quaternion_enabled"]:
             fixed_quat = quat_from_matrix(self.data.xmat[:, self.socket_body_id])
-            fields.append(quat_mul(quat_inv(fingertip_quat), fixed_quat))
+            fields.append(
+                self._symmetry_aware_relative_quaternion(
+                    fingertip_quat,
+                    fixed_quat,
+                )
+            )
         fields.extend(
             (
                 self.ee_linvel + self._noise("linear_velocity"),
@@ -1181,6 +1186,39 @@ class SingleArmInsertState:
             (observed_prev + self._noise("previous_action")).clamp(-1.0, 1.0)
         )
         return torch.cat(fields, dim=-1).to(dtype=torch.float32)
+
+    @staticmethod
+    def _yaw_from_quaternion(quaternion: torch.Tensor) -> torch.Tensor:
+        quaternion = quaternion / torch.linalg.vector_norm(
+            quaternion, dim=-1, keepdim=True
+        ).clamp_min(1.0e-9)
+        w, x, y, z = quaternion.unbind(dim=-1)
+        return torch.atan2(
+            2.0 * (w * z + x * y),
+            1.0 - 2.0 * (y.square() + z.square()),
+        )
+
+    def _symmetry_aware_relative_quaternion(
+        self,
+        fingertip_quat: torch.Tensor,
+        fixed_quat: torch.Tensor,
+    ) -> torch.Tensor:
+        relative = quat_mul(quat_inv(fingertip_quat), fixed_quat)
+        if not self.asset or self.asset.yaw_symmetry_order == 0:
+            return relative
+        fingertip_yaw = self._yaw_from_quaternion(fingertip_quat)
+        fixed_yaw = self._yaw_from_quaternion(fixed_quat)
+        period = 2.0 * np.pi / self.asset.yaw_symmetry_order
+        relative_yaw = torch.remainder(
+            fixed_yaw - fingertip_yaw + period / 2.0,
+            period,
+        ) - period / 2.0
+        closest_fixed_yaw = fingertip_yaw + relative_yaw
+        yaw_adjustment = wrap_to_pi(closest_fixed_yaw - fixed_yaw)
+        rotvec = torch.zeros_like(fingertip_quat[..., :3])
+        rotvec[..., 2] = yaw_adjustment
+        closest_fixed_quat = quat_mul(quat_from_rotvec(rotvec), fixed_quat)
+        return quat_mul(quat_inv(fingertip_quat), closest_fixed_quat)
 
     def critic_observation(self) -> torch.Tensor:
         self.prepare_post_step()
