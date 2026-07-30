@@ -38,6 +38,9 @@ from script.sim2real.commission_xarm_admittance import (
 from script.sim2real.commission_xarm_admittance_motion import (
     execute_admittance_z_round_trip,
 )
+from script.sim2real.commission_xarm_admittance_50hz import (
+    execute_admittance_50hz_stream,
+)
 from script.sim2real.replay_contact_recovery import replay
 from script.sim2real.retreat_xarm_z import execute_retreat, retreat_preflight
 from script.sim2real.run_xarm_policy import _warmup_policy
@@ -407,6 +410,16 @@ class _FakeArm:
     def get_robot_sn(self):
         return 0, "XS130505P66E05"
 
+    @property
+    def position(self):
+        if hasattr(self, "pose"):
+            return self.pose.copy()
+        return [500.0, 0.0, 250.0, np.pi, 0.0, 0.0]
+
+    @property
+    def ft_ext_force(self):
+        return [0.0] * 6
+
     def get_state(self):
         return 0, self.state
 
@@ -701,13 +714,36 @@ def test_admittance_z_motion_commissioning_moves_out_and_returns() -> None:
     assert arm.state == 4
 
 
+def test_admittance_50hz_commissioning_streams_bounded_targets() -> None:
+    config = _admittance_ready_config()
+    arm = _RetreatFakeArm()
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = admittance_preflight(client)
+    result = execute_admittance_50hz_stream(
+        client,
+        report,
+        duration_s=0.06,
+        amplitude_mm=0.5,
+    )
+    assert result["executed"]
+    assert result["command_rate_hz"] == pytest.approx(50.0)
+    assert result["command_count"] == 3
+    assert result["acceptance"]["all_commands_accepted"]
+    assert result["active_ft_mode_after_stream"] == 1
+    assert result["maximum_command_buffer_count"] == 0
+    assert arm.mutations.count("set_position") == 4
+    assert arm.ft_sensor_mode == 0
+    assert arm.ft_sensor_enabled == 0
+    assert arm.state == 4
+
+
 def test_admittance_commissioning_candidate_overrides_are_not_production_mutations() -> (
     None
 ):
     config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
     known = select_candidate(config, "lab-known")
     base_z = select_candidate(config, "base-z")
-    assert config.native_admittance.command_mode_verified
+    assert not config.native_admittance.command_mode_verified
     assert config.native_admittance.reference_frame == "tool"
     assert config.native_admittance.compliant_axes == (0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
     assert known.native_admittance.reference_frame == "base"

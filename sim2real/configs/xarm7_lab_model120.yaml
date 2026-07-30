@@ -91,11 +91,10 @@ native_admittance:
   controller_zero_verified: false
   compliant_axis_verified: false
   parameters_verified: false
-  # The official xArm admittance application runs in controller mode 0. A
-  # no-contact base +Z 1 mm round trip at 2 mm/s was verified online after the
-  # two-second transition and delayed state-0 re-arm. Policy execution remains
-  # blocked by the independent calibration/compliance/parameter gates above.
-  command_mode_verified: true
+  # Low-rate mode-0 position commands passed a no-contact 1 mm round trip, but
+  # a 50 Hz stream accumulated two queued commands by tick 48 and lagged the
+  # target by 0.35 mm. The InsertJoco policy-rate command path is not verified.
+  command_mode_verified: false
   max_command_buffer_count: 1
   disable_sensor_on_stop: true
 

@@ -103,6 +103,17 @@ round-trip error was 0.094 mm, maximum force was 3.40 N, and transverse and
 orientation drift were negligible. This verifies only the no-contact command
 path; the checked-in profile remains disabled until the other gates pass.
 
+The policy-rate follow-up did not pass. A two-second 50 Hz stream used a smooth
+base-Z target that stayed between the starting pose and +0.5 mm. Python/SDK
+dispatch achieved 50.00 Hz with 1.31 ms p95 call latency, but the mode-0 motion
+planner began accumulating commands: the reported queue reached one at command
+46 and two at command 48. The safety gate stopped the stream at 0.94 s. At that
+point the target was +0.496 mm while the reported motion was only +0.145 mm, a
+0.350 mm tracking deficit. Force remained below 3.38 N and cleanup returned the
+controller to state 4 with F/T mode 0. The checked-in
+`command_mode_verified` gate is therefore false: low-rate motion works, but raw
+50 Hz `set_position(wait=False)` is not a valid InsertJoco execution backend.
+
 ## Artifact provenance
 
 - Source checkpoint iteration: 120.
