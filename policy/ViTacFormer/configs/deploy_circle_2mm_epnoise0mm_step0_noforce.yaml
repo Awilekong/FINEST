@@ -1,0 +1,17 @@
+policy:
+  checkpoint: outputs/vitacformer/circle_2mm_100ep_epnoise0mm_step0_noforce/selected.pt
+  device: cuda:0
+  precision: bf16
+  environment_source_index: 0
+
+input:
+  state:
+    joint_pos: joint_pos
+  images:
+    front: front
+    wrist: wrist
+
+server:
+  host: 127.0.0.1
+  port: 10300
+  metadata_output: null

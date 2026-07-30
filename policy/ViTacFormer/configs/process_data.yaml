@@ -1,0 +1,12 @@
+source:
+  dataset_dirs:
+    - data/single_arm_insert_act/raw/single_arm_insert_act_v3
+
+split:
+  train_ratio: 0.9
+  seed: 42
+
+output:
+  dataset_dir: data/vitacformer/processed/insertjoco_vitacformer_v1
+  compression_level: 4
+  overwrite: false

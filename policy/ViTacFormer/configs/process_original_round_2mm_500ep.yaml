@@ -1,0 +1,12 @@
+source:
+  dataset_dirs:
+    - data/expert_raw/original_round_2mm_expert_500ep_v1
+
+split:
+  train_ratio: 0.9
+  seed: 42
+
+output:
+  dataset_dir: data/vitacformer/processed/original_round_2mm_500ep_v1
+  compression_level: 4
+  overwrite: false

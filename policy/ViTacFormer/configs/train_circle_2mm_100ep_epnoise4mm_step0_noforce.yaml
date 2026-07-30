@@ -1,0 +1,39 @@
+experiment:
+  name: vitacformer_circle_2mm_100ep_epnoise4mm_step0_noforce
+  seed: 42
+  device: cuda
+  output_dir: outputs/vitacformer/circle_2mm_100ep_epnoise4mm_step0_noforce
+
+dataset:
+  directory: data/vitacformer/processed/circle_2mm_100ep_epnoise4mm_step0
+
+model:
+  use_force: false
+  hidden_dim: 256
+  feedforward_dim: 2048
+  encoder_layers: 4
+  decoder_layers: 6
+  heads: 8
+  dropout: 0.1
+  backbone: resnet18
+  pretrained_backbone: true
+  kl_weight: 10.0
+  tactile_weight: 0.0
+
+optimization:
+  learning_rate: 0.0001
+  backbone_learning_rate: 0.00001
+  weight_decay: 0.0001
+  gradient_clip_norm: 1.0
+  micro_batch_size: 8
+  gradient_accumulation_steps: 1
+
+training:
+  precision: bf16
+  num_workers: 4
+  max_optimizer_steps: 50000
+  checkpoint_every_steps: 5000
+  validation_every_steps: 1000
+  validation_batches: 20
+  log_every_steps: 20
+  teacher_force_tactile_until_fraction: 0.0
