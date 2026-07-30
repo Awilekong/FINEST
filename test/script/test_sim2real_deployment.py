@@ -808,6 +808,24 @@ def test_contact_stage_replaces_policy_target_and_retreats_before_stop() -> None
     assert arm.ft_sensor_mode == 0
 
 
+def test_contact_stage_accepts_expected_positive_x_start_offset() -> None:
+    config = _contact_stage_config(
+        load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    )
+    arm = _RetreatFakeArm()
+    offset = (0.005, 0.0)
+    target = policy_start_pose(config, start_offset_xy_m=offset)
+    arm.pose = [*(target[:3] * 1.0e3).tolist(), np.pi, 0.0, 0.0]
+    client = XArmClient(config, api_factory=lambda *_args, **_kwargs: arm)
+    report = contact_stage_preflight(
+        client,
+        config,
+        expected_start_offset_xy_m=offset,
+    )
+    assert report["valid"]
+    assert report["expected_start_offset_xy_mm"] == [5.0, 0.0]
+
+
 def test_contact_stage_retreat_allows_existing_load_but_requires_unloading() -> None:
     config = _contact_stage_config(
         load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
@@ -950,6 +968,15 @@ def test_policy_start_positioning_uses_staged_mode_zero_route() -> None:
     assert arm.mutations.count("set_position") == 4
     assert arm.mode == 0
     assert arm.state == 4
+
+
+def test_policy_start_pose_supports_trained_positive_x_offset() -> None:
+    config = load_deployment_config(Path("sim2real/configs/xarm7_lab_model120.yaml"))
+    centered = policy_start_pose(config)
+    shifted = policy_start_pose(config, start_offset_xy_m=(0.005, 0.0))
+    np.testing.assert_allclose(shifted[:3] - centered[:3], [0.005, 0.0, 0.0])
+    with pytest.raises(ValueError, match="trained"):
+        policy_start_pose(config, start_offset_xy_m=(0.0201, 0.0))
 
 
 def test_static_admittance_commissioning_sends_no_motion_commands() -> None:

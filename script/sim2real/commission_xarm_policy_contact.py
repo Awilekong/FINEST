@@ -56,9 +56,14 @@ def _contact_stage_config(config: DeploymentConfig) -> DeploymentConfig:
 def contact_stage_preflight(
     client: XArmClient,
     config: DeploymentConfig,
+    *,
+    expected_start_offset_xy_m: tuple[float, float] = (0.0, 0.0),
 ) -> dict[str, Any]:
     state = client.read_state(read_gripper=False)
-    target = policy_start_pose(config)
+    target = policy_start_pose(
+        config,
+        start_offset_xy_m=expected_start_offset_xy_m,
+    )
     position_error_m = float(np.linalg.norm(state.api_pose_base[:3] - target[:3]))
     orientation_error_deg = _orientation_error_deg(target[3:], state.api_pose_base[3:])
     force_norm_n = float(np.linalg.norm(state.wrist_wrench[:3]))
@@ -92,6 +97,9 @@ def contact_stage_preflight(
         "orientation_error_deg": orientation_error_deg,
         "force_norm_n": force_norm_n,
         "torque_norm_nm": torque_norm_nm,
+        "expected_start_offset_xy_mm": (
+            np.asarray(expected_start_offset_xy_m) * 1.0e3
+        ).tolist(),
         "state": _state_dict(state),
     }
 
@@ -280,6 +288,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--config-sha256")
     parser.add_argument("--acknowledge-contact-stage")
+    parser.add_argument("--start-offset-x-mm", type=float, default=0.0)
+    parser.add_argument("--start-offset-y-mm", type=float, default=0.0)
     return parser.parse_args()
 
 
@@ -305,7 +315,14 @@ def main() -> None:
     retreat_result: dict[str, Any] | None = None
     try:
         client.enable_ft_sampling()
-        report = contact_stage_preflight(client, config)
+        report = contact_stage_preflight(
+            client,
+            config,
+            expected_start_offset_xy_m=(
+                args.start_offset_x_mm * 1.0e-3,
+                args.start_offset_y_mm * 1.0e-3,
+            ),
+        )
         print(
             json.dumps(
                 {

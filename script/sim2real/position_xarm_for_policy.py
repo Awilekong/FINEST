@@ -18,15 +18,26 @@ from sim2real.xarm import XArmClient, XArmError, _status
 
 
 POLICY_START_HEIGHT_M = 0.081
+TRAINING_START_XY_LIMIT_M = 0.020
 MAX_FORCE_N = 5.0
 MAX_TORQUE_NM = 0.2
 POSITION_TOLERANCE_M = 0.0005
 ORIENTATION_TOLERANCE_DEG = 0.25
 
 
-def policy_start_pose(config: DeploymentConfig) -> np.ndarray:
+def policy_start_pose(
+    config: DeploymentConfig,
+    *,
+    start_offset_xy_m: tuple[float, float] = (0.0, 0.0),
+) -> np.ndarray:
+    offset = np.asarray(start_offset_xy_m, dtype=np.float64)
+    if offset.shape != (2,) or not np.all(np.isfinite(offset)):
+        raise ValueError("start_offset_xy_m must contain two finite values")
+    if np.any(np.abs(offset) > TRAINING_START_XY_LIMIT_M + 1.0e-12):
+        raise ValueError("start XY offset must stay within the trained +/-20 mm range")
     position = np.asarray(config.calibration.socket_position_base_m, dtype=np.float64)
     position = position.copy()
+    position[:2] += offset
     position[2] += POLICY_START_HEIGHT_M
     return np.concatenate((position, down_quat_wxyz(0.0)))
 
@@ -35,11 +46,15 @@ def policy_start_preflight(
     client: XArmClient,
     *,
     safe_z_mm: float,
+    start_offset_xy_m: tuple[float, float] = (0.0, 0.0),
 ) -> dict[str, Any]:
     errors = client.identity_errors()
     state = client.read_state(read_gripper=False)
     ft_status = client.read_ft_sensor_status()
-    target = policy_start_pose(client.config)
+    target = policy_start_pose(
+        client.config,
+        start_offset_xy_m=start_offset_xy_m,
+    )
     if state.controller_state not in (2, 4, 5):
         errors.append(
             "policy-start positioning requires stationary state 2, 4, or 5, "
@@ -79,6 +94,7 @@ def policy_start_preflight(
         "start_api_pose_base": state.api_pose_base.tolist(),
         "start_wrist_wrench": state.wrist_wrench.tolist(),
         "target_api_pose_base": target.tolist(),
+        "requested_start_offset_xy_mm": (np.asarray(start_offset_xy_m) * 1.0e3).tolist(),
         "route_z_m": route_z_m,
         "controller_state": state.controller_state,
         "controller_mode": state.controller_mode,
@@ -241,6 +257,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--safe-z-mm", type=float, default=150.0)
+    parser.add_argument("--start-offset-x-mm", type=float, default=0.0)
+    parser.add_argument("--start-offset-y-mm", type=float, default=0.0)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--config-sha256")
     parser.add_argument("--acknowledge-policy-start")
@@ -262,7 +280,14 @@ def main() -> None:
             )
     client = XArmClient(config)
     try:
-        report = policy_start_preflight(client, safe_z_mm=args.safe_z_mm)
+        report = policy_start_preflight(
+            client,
+            safe_z_mm=args.safe_z_mm,
+            start_offset_xy_m=(
+                args.start_offset_x_mm * 1.0e-3,
+                args.start_offset_y_mm * 1.0e-3,
+            ),
+        )
         report.update(
             {
                 "config_sha256": config.sha256,

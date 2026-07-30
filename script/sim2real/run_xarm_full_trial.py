@@ -143,6 +143,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--camera-max-duration-s", type=float, default=30.0)
     parser.add_argument("--camera-ready-timeout-s", type=float, default=10.0)
     parser.add_argument("--output-root", default="logs/sim2real")
+    parser.add_argument("--start-offset-x-mm", type=float, default=0.0)
+    parser.add_argument("--start-offset-y-mm", type=float, default=0.0)
     return parser.parse_args()
 
 
@@ -187,6 +189,10 @@ def main() -> int:
         loaded.sha256,
         "--acknowledge-policy-start",
         RESET_ACKNOWLEDGEMENT,
+        "--start-offset-x-mm",
+        str(args.start_offset_x_mm),
+        "--start-offset-y-mm",
+        str(args.start_offset_y_mm),
     ]
     camera_command = [
         python,
@@ -214,6 +220,10 @@ def main() -> int:
         loaded.sha256,
         "--acknowledge-contact-stage",
         CONTACT_ACKNOWLEDGEMENT,
+        "--start-offset-x-mm",
+        str(args.start_offset_x_mm),
+        "--start-offset-y-mm",
+        str(args.start_offset_y_mm),
     ]
 
     print(
@@ -222,6 +232,10 @@ def main() -> int:
                 "message": "Starting reset, wrist recording, policy, and 100 mm retreat",
                 "config_sha256": loaded.sha256,
                 "trial_dir": str(trial_dir),
+                "start_offset_xy_mm": [
+                    args.start_offset_x_mm,
+                    args.start_offset_y_mm,
+                ],
             },
             sort_keys=True,
         ),
@@ -291,6 +305,10 @@ def main() -> int:
     summary = {
         "completed": completed,
         "config_sha256": loaded.sha256,
+        "start_offset_xy_mm": [
+            args.start_offset_x_mm,
+            args.start_offset_y_mm,
+        ],
         "trial_dir": str(trial_dir),
         "reset_returncode": reset_returncode,
         "policy_returncode": policy_returncode,

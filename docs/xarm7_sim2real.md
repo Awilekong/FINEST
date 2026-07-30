@@ -118,6 +118,22 @@ AVI/metadata, and the combined summary. The wrapper computes and supplies the
 current config SHA and fixed acknowledgements internally; it has no additional
 interactive confirmation or deployment gate.
 
+The reset start can be shifted horizontally relative to the calibrated socket
+without changing the socket observation or calibration. Offsets are expressed
+in millimetres in the xArm base frame and default to zero:
+
+```bash
+bash /home/haoce/insertjoco/script/sim2real/run_xarm_full_trial.sh \
+  --start-offset-x-mm 5 --start-offset-y-mm 0
+```
+
+Positive X/Y follow the robot base axes. Each component is accepted within the
+trained reset range of `[-20, 20] mm`. The same offset is supplied to both the
+reset target and the contact-stage start check, while policy observations still
+use the original calibrated socket centre; the actor therefore sees and must
+correct the requested physical displacement. `summary.json`, `reset.json`, and
+the contact preflight record the requested offset.
+
 Read-only hardware preflight:
 
 ```bash
