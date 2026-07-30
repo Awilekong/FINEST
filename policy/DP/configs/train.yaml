@@ -1,0 +1,30 @@
+experiment:
+  name: single_arm_insert_dp_smoke
+  seed: 0
+  device: cuda:0
+  output_dir: logs/single_arm_insert_dp/single_arm_insert_dp_smoke
+
+dataset:
+  directory: data/single_arm_insert_dp/processed/single_arm_insert_dp_smoke.zarr
+  validation_ratio: 0.1
+
+model:
+  config_name: robot_dp_6
+  horizon: 8
+  n_obs_steps: 3
+  n_action_steps: 6
+  num_inference_steps: 100
+
+dataloader:
+  batch_size: 8
+  num_workers: 0
+
+training:
+  num_epochs: 2
+  max_train_steps: 20
+  max_val_steps: 5
+  checkpoint_every_epochs: 1
+  validation_every_epochs: 1
+  sample_every_epochs: 1
+  resume: false
+  debug: false
