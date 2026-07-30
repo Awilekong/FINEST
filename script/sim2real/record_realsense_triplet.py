@@ -17,7 +17,7 @@ from script.sim2real.capture_realsense import CAMERAS
 
 _STOP_REQUESTED = False
 _STOP_SIGNAL: int | None = None
-FRAME_SIZE = (640, 480)
+FRAME_SIZE = (1280, 720)
 FPS = 30.0
 WARMUP_FRAMES = 15
 
@@ -76,7 +76,13 @@ def main() -> None:
     writers: dict[str, cv2.VideoWriter] = {}
     outputs = {role: output_dir / f"{role}.avi" for role in CAMERAS}
     frames_written = dict.fromkeys(CAMERAS, 0)
+    frame_number_gaps = dict.fromkeys(CAMERAS, 0)
+    largest_frame_number_gap = dict.fromkeys(CAMERAS, 0)
+    previous_frame_number: dict[str, int | None] = dict.fromkeys(CAMERAS)
+    first_frame_monotonic: dict[str, float | None] = dict.fromkeys(CAMERAS)
+    last_frame_monotonic: dict[str, float | None] = dict.fromkeys(CAMERAS)
     started = time.monotonic()
+    capture_ended = started
     try:
         for role, serial in CAMERAS.items():
             pipeline = rs.pipeline()
@@ -130,31 +136,65 @@ def main() -> None:
                     continue
                 color = frames.get_color_frame()
                 if color:
+                    now = time.monotonic()
+                    frame_number = int(color.get_frame_number())
+                    previous = previous_frame_number[role]
+                    if previous is not None:
+                        gap = max(0, frame_number - previous - 1)
+                        frame_number_gaps[role] += gap
+                        largest_frame_number_gap[role] = max(
+                            largest_frame_number_gap[role], gap
+                        )
+                    previous_frame_number[role] = frame_number
+                    if first_frame_monotonic[role] is None:
+                        first_frame_monotonic[role] = now
+                    last_frame_monotonic[role] = now
                     writers[role].write(np.asanyarray(color.get_data()))
                     frames_written[role] += 1
                     wrote_frame = True
             if not wrote_frame:
                 time.sleep(0.001)
+        capture_ended = time.monotonic()
     finally:
         for writer in writers.values():
             writer.release()
         for pipeline in pipelines.values():
             pipeline.stop()
 
-    elapsed_s = time.monotonic() - started
+    capture_duration_s = capture_ended - started
+    total_elapsed_s = time.monotonic() - started
+
+    def camera_report(role: str) -> dict:
+        first = first_frame_monotonic[role]
+        last = last_frame_monotonic[role]
+        measured_span_s = 0.0 if first is None or last is None else last - first
+        count = frames_written[role]
+        observed = count + frame_number_gaps[role]
+        return {
+            "serial": CAMERAS[role],
+            "output": str(outputs[role]),
+            "frames_written": count,
+            "effective_fps": (
+                (count - 1) / measured_span_s
+                if count > 1 and measured_span_s > 0.0
+                else 0.0
+            ),
+            "frame_number_gaps": frame_number_gaps[role],
+            "largest_frame_number_gap": largest_frame_number_gap[role],
+            "frame_number_drop_fraction": (
+                frame_number_gaps[role] / observed if observed else 0.0
+            ),
+        }
+
     report = {
-        "duration_s": elapsed_s,
+        "capture_duration_s": capture_duration_s,
+        "total_elapsed_s": total_elapsed_s,
+        "width": FRAME_SIZE[0],
+        "height": FRAME_SIZE[1],
+        "requested_fps": FPS,
         "stop_signal": _STOP_SIGNAL,
         "stopped_by_request": _STOP_REQUESTED,
-        "cameras": {
-            role: {
-                "serial": CAMERAS[role],
-                "output": str(outputs[role]),
-                "frames_written": frames_written[role],
-                "average_fps": frames_written[role] / max(elapsed_s, 1.0e-9),
-            }
-            for role in CAMERAS
-        },
+        "cameras": {role: camera_report(role) for role in CAMERAS},
     }
     report_path = output_dir / "cameras.json"
     report_path.write_text(

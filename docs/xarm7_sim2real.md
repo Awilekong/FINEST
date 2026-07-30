@@ -110,8 +110,8 @@ bash /home/haoce/insertjoco/script/sim2real/run_xarm_full_trial.sh
 ```
 
 It resets to the calibrated policy start, starts the robot-left D435i,
-robot-right D435, and wrist D405 recorders and waits until all three streams are
-usable, runs the complete 10-second policy wrapper
+robot-right D435, and wrist D405 recorders at 1280x720/30 FPS and waits until
+all three streams are usable, runs the complete 10-second policy wrapper
 (including its single-command base-+Z 100 mm retreat), then stops the recorder
 and writes `summary.json`. Each invocation creates a timestamped directory
 under `logs/sim2real/` containing the reset report, policy JSONL/stdout, three
@@ -260,7 +260,8 @@ python -m script.sim2real.record_wrist_realsense \
 The 2026-07-30 policy run captured 900 frames in 30.44 seconds at an average
 29.57 FPS.
 
-`record_realsense_triplet` records all three color streams concurrently:
+`record_realsense_triplet` records all three color streams concurrently at
+1280x720/30 FPS:
 
 ```bash
 python -m script.sim2real.record_realsense_triplet \
@@ -268,4 +269,6 @@ python -m script.sim2real.record_realsense_triplet \
 ```
 
 It writes `robot_left.avi`, `robot_right.avi`, `wrist.avi`, and a combined
-`cameras.json`. The one-click workflow uses this recorder automatically.
+`cameras.json`. The report includes effective FPS, missing device-frame numbers,
+largest frame-number gap, and drop fraction for each camera. The one-click
+workflow uses this recorder automatically.
