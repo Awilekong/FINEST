@@ -673,9 +673,11 @@ class SingleArmInsertState:
         self,
         env_ids: torch.Tensor,
         *,
-        held_noise_scale: float,
+        reset_noise_scale: float,
     ) -> None:
         """Rebuild only rejected grasps before the next synchronized settle."""
+        if not 0.0 <= reset_noise_scale <= 1.0:
+            raise ValueError("reset_noise_scale must be within [0, 1]")
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids] = 0.0
         pregrasp = self.pregrasp_width * 0.5
@@ -683,8 +685,18 @@ class SingleArmInsertState:
         self.ik_solved[env_ids] = False
         self.env.sim.forward()
 
-        target_pos = self.target_pos[env_ids]
-        target_quat = self.target_quat[env_ids]
+        centered_pos = self.fixed_pos_obs_frame[env_ids] + self.initial_hand_pos
+        target_pos = centered_pos + reset_noise_scale * (
+            self.target_pos[env_ids] - centered_pos
+        )
+        yaw_offset = wrap_to_pi(
+            self.current_yaw[env_ids] - self.socket_yaw[env_ids]
+        )
+        target_yaw = self.socket_yaw[env_ids] + reset_noise_scale * yaw_offset
+        target_quat = down_quat(target_yaw)
+        self.target_pos[env_ids] = target_pos
+        self.target_quat[env_ids] = target_quat
+        self.current_yaw[env_ids] = target_yaw
         self._ik(env_ids, target_pos, target_quat, iterations=250)
         current_pos = self.data.site_xpos[env_ids, self.pinch_site_id]
         current_quat = quat_from_matrix(
@@ -699,7 +711,10 @@ class SingleArmInsertState:
         self.data.mocap_pos[env_ids, self.mocap_id] = target_pos
         self.data.mocap_quat[env_ids, self.mocap_id] = target_quat
         self.env.sim.forward()
-        self._set_peg_from_grasp(env_ids, held_noise_scale=held_noise_scale)
+        self._set_peg_from_grasp(
+            env_ids,
+            held_noise_scale=reset_noise_scale,
+        )
 
     def _stabilize_reset_grasps(self) -> None:
         """Retry rejected worlds while keeping rank-local simulation synchronized."""
@@ -710,16 +725,16 @@ class SingleArmInsertState:
         for retry in range(_RESET_REGRASP_MAX_RETRIES):
             if not bool(torch.any(violations)):
                 return
-            # Full-range held-peg resampling has a non-zero rejection rate for
-            # polygon handles. Repeating that same distribution cannot make a
-            # 256-world batch reliably converge. Preserve the training domain
-            # on the first retry, then anneal rejected worlds to a centered,
+            # Repeating an unchanged noisy hand target cannot recover polygon
+            # worlds whose initial grasp is deterministically unstable.
+            # Preserve the sampled training domain on the first retry, then
+            # anneal hand position, hand yaw, and held-peg noise to a centered,
             # deterministic final fallback instead of aborting the whole run.
             denominator = max(1, _RESET_REGRASP_MAX_RETRIES - 1)
-            held_noise_scale = 1.0 - retry / denominator
+            reset_noise_scale = 1.0 - retry / denominator
             self._regrasp_reset_worlds(
                 torch.nonzero(violations).flatten(),
-                held_noise_scale=held_noise_scale,
+                reset_noise_scale=reset_noise_scale,
             )
             self._settle_grasp()
             violations = self._reset_invariant_violation_mask()

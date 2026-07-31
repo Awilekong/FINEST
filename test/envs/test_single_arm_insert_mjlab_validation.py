@@ -184,7 +184,7 @@ def test_polygon_relative_quaternion_uses_closest_symmetry_equivalent() -> None:
     assert torch.allclose(relative_yaw, torch.tensor([-44.0, 44.0]), atol=1.0e-4)
 
 
-def test_reset_regrasp_anneals_held_noise_to_centered_fallback() -> None:
+def test_reset_regrasp_anneals_all_reset_noise_to_centered_fallback() -> None:
     state = object.__new__(SingleArmInsertState)
     state.reset_invariant_violations = torch.tensor(0.0)
     violations = deque(
@@ -200,7 +200,7 @@ def test_reset_regrasp_anneals_held_noise_to_centered_fallback() -> None:
     scales: list[float] = []
     state._reset_invariant_violation_mask = violations.popleft
     state._regrasp_reset_worlds = (
-        lambda env_ids, *, held_noise_scale: scales.append(held_noise_scale)
+        lambda env_ids, *, reset_noise_scale: scales.append(reset_noise_scale)
     )
     state._settle_grasp = lambda: None
 
