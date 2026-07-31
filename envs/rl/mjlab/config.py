@@ -26,7 +26,7 @@ from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v3"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v4"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128

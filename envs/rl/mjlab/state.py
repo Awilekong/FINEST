@@ -669,7 +669,12 @@ class SingleArmInsertState:
             | (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp)
         )
 
-    def _regrasp_reset_worlds(self, env_ids: torch.Tensor) -> None:
+    def _regrasp_reset_worlds(
+        self,
+        env_ids: torch.Tensor,
+        *,
+        held_noise_scale: float,
+    ) -> None:
         """Rebuild only rejected grasps before the next synchronized settle."""
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids] = 0.0
@@ -694,7 +699,7 @@ class SingleArmInsertState:
         self.data.mocap_pos[env_ids, self.mocap_id] = target_pos
         self.data.mocap_quat[env_ids, self.mocap_id] = target_quat
         self.env.sim.forward()
-        self._set_peg_from_grasp(env_ids)
+        self._set_peg_from_grasp(env_ids, held_noise_scale=held_noise_scale)
 
     def _stabilize_reset_grasps(self) -> None:
         """Retry rejected worlds while keeping rank-local simulation synchronized."""
@@ -702,10 +707,20 @@ class SingleArmInsertState:
         self.reset_invariant_violations += torch.count_nonzero(violations).to(
             torch.float32
         )
-        for _ in range(_RESET_REGRASP_MAX_RETRIES):
+        for retry in range(_RESET_REGRASP_MAX_RETRIES):
             if not bool(torch.any(violations)):
                 return
-            self._regrasp_reset_worlds(torch.nonzero(violations).flatten())
+            # Full-range held-peg resampling has a non-zero rejection rate for
+            # polygon handles. Repeating that same distribution cannot make a
+            # 256-world batch reliably converge. Preserve the training domain
+            # on the first retry, then anneal rejected worlds to a centered,
+            # deterministic final fallback instead of aborting the whole run.
+            denominator = max(1, _RESET_REGRASP_MAX_RETRIES - 1)
+            held_noise_scale = 1.0 - retry / denominator
+            self._regrasp_reset_worlds(
+                torch.nonzero(violations).flatten(),
+                held_noise_scale=held_noise_scale,
+            )
             self._settle_grasp()
             violations = self._reset_invariant_violation_mask()
             self.reset_invariant_violations += torch.count_nonzero(violations).to(
@@ -884,10 +899,18 @@ class SingleArmInsertState:
             self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
         self.env.sim.forward()
 
-    def _set_peg_from_grasp(self, env_ids: torch.Tensor) -> None:
+    def _set_peg_from_grasp(
+        self,
+        env_ids: torch.Tensor,
+        *,
+        held_noise_scale: float = 1.0,
+    ) -> None:
+        if not 0.0 <= held_noise_scale <= 1.0:
+            raise ValueError("held_noise_scale must be within [0, 1]")
         held_cfg = self.cfg["randomization"]["reset"]["held_peg_position"]
         noise = (
             self._uniform(held_cfg["low"], held_cfg["high"], (len(env_ids), 3))
+            * held_noise_scale
             if held_cfg["enabled"]
             else torch.zeros(len(env_ids), 3, device=self.device)
         )
