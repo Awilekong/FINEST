@@ -640,8 +640,8 @@ class SingleArmInsertState:
             self.env.sim.step()
         self.env.sim.forward()
 
-    def _reset_invariant_violation_mask(self) -> torch.Tensor:
-        """Return unstable reset worlds without mutating episode termination state."""
+    def _reset_invariant_violation_terms(self) -> dict[str, torch.Tensor]:
+        """Return per-reason reset rejection masks without changing episode state."""
         peg_qacc = (
             self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6]
             .abs()
@@ -659,15 +659,71 @@ class SingleArmInsertState:
         peg_socket_penetration = self.max_penetration(
             self._peg_geom_mask, self._socket_geom_mask
         )
-        return (
-            ~finite
-            | ~self.ik_solved
-            | (peg_qacc > self.invalid_qacc_threshold)
-            | (finger_penetration > self.invalid_finger_peg_penetration)
-            | (peg_socket_penetration > self.invalid_peg_socket_penetration)
-            | (self.peg_tilt_deg() > self.invalid_peg_tilt_deg)
-            | (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp)
+        return {
+            "non_finite": ~finite,
+            "ik_unsolved": ~self.ik_solved,
+            "qacc_limit": peg_qacc > self.invalid_qacc_threshold,
+            "finger_peg_penetration": (
+                finger_penetration > self.invalid_finger_peg_penetration
+            ),
+            "peg_socket_penetration": (
+                peg_socket_penetration > self.invalid_peg_socket_penetration
+            ),
+            "peg_tilt": self.peg_tilt_deg() > self.invalid_peg_tilt_deg,
+            "pinch_to_grasp": (
+                self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp
+            ),
+        }
+
+    def _reset_invariant_violation_mask(self) -> torch.Tensor:
+        """Return unstable reset worlds without mutating episode termination state."""
+        terms = self._reset_invariant_violation_terms()
+        return torch.stack(tuple(terms.values())).any(dim=0)
+
+    def _anneal_reset_scene(
+        self,
+        env_ids: torch.Tensor,
+        *,
+        reset_noise_scale: float,
+    ) -> None:
+        """Move rejected randomized scenes toward the known-safe default pose."""
+        if reset_noise_scale >= 1.0:
+            return
+        delta_h = self.delta_h[env_ids] * reset_noise_scale
+        self.delta_h[env_ids] = delta_h
+        table_pos = self.table_pos0.repeat(len(env_ids), 1)
+        table_pos[:, 2] += delta_h
+        self.data.mocap_pos[env_ids, self.table_mocap_id] = table_pos
+        self.data.mocap_quat[env_ids, self.table_mocap_id] = self.table_quat0
+        if self.table_leg_geom_ids.numel():
+            self.gpu_model.geom_size[
+                env_ids[:, None], self.table_leg_geom_ids[None, :], 1
+            ] = self.table_leg_half_len0[None, :] + delta_h[:, None]
+
+        current_socket_pos = self.data.mocap_pos[env_ids, self.socket_mocap_id]
+        socket_pos = self.socket_pos0.repeat(len(env_ids), 1) + reset_noise_scale * (
+            current_socket_pos - self.socket_pos0
         )
+        socket_yaw = wrap_to_pi(self.socket_yaw[env_ids]) * reset_noise_scale
+        self.socket_yaw[env_ids] = socket_yaw
+        zeros = torch.zeros_like(socket_yaw)
+        yaw_quat = torch.stack(
+            (torch.cos(socket_yaw / 2), zeros, zeros, torch.sin(socket_yaw / 2)),
+            dim=-1,
+        )
+        socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(len(env_ids), 1))
+        self.data.mocap_pos[env_ids, self.socket_mocap_id] = socket_pos
+        self.data.mocap_quat[env_ids, self.socket_mocap_id] = socket_quat
+        self.env.sim.recompute_constants(RecomputeLevel.set_const)
+        self.env.sim.forward()
+
+        socket_rot = self.data.xmat[env_ids, self.socket_body_id]
+        local_top = torch.tensor(
+            [0.0, 0.0, self.socket_top_local_z], device=self.device
+        ).repeat(len(env_ids), 1)
+        self.fixed_pos_obs_frame[env_ids] = self.data.xpos[
+            env_ids, self.socket_body_id
+        ] + torch.bmm(socket_rot, local_top.unsqueeze(-1)).squeeze(-1)
 
     def _regrasp_reset_worlds(
         self,
@@ -678,6 +734,10 @@ class SingleArmInsertState:
         """Rebuild only rejected grasps before the next synchronized settle."""
         if not 0.0 <= reset_noise_scale <= 1.0:
             raise ValueError("reset_noise_scale must be within [0, 1]")
+        self._anneal_reset_scene(
+            env_ids,
+            reset_noise_scale=reset_noise_scale,
+        )
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids] = 0.0
         pregrasp = self.pregrasp_width * 0.5
@@ -725,11 +785,10 @@ class SingleArmInsertState:
         for retry in range(_RESET_REGRASP_MAX_RETRIES):
             if not bool(torch.any(violations)):
                 return
-            # Repeating an unchanged noisy hand target cannot recover polygon
-            # worlds whose initial grasp is deterministically unstable.
-            # Preserve the sampled training domain on the first retry, then
-            # anneal hand position, hand yaw, and held-peg noise to a centered,
-            # deterministic final fallback instead of aborting the whole run.
+            # Repeating an unchanged noisy scene cannot recover polygon worlds
+            # whose initial grasp is deterministically unreachable. Preserve
+            # the sampled training domain on the first retry, then anneal the
+            # rejected scene and grasp to a centered deterministic fallback.
             denominator = max(1, _RESET_REGRASP_MAX_RETRIES - 1)
             reset_noise_scale = 1.0 - retry / denominator
             self._regrasp_reset_worlds(
@@ -743,6 +802,12 @@ class SingleArmInsertState:
             )
         if bool(torch.any(violations)):
             rejected = torch.nonzero(violations).flatten()
+            terms = self._reset_invariant_violation_terms()
+            reason_counts = {
+                name: int(torch.count_nonzero(mask[rejected]))
+                for name, mask in terms.items()
+                if bool(torch.any(mask[rejected]))
+            }
             peg_qacc = (
                 self.data.qacc[rejected, self.peg_qvel_adr : self.peg_qvel_adr + 6]
                 .abs()
@@ -751,7 +816,8 @@ class SingleArmInsertState:
             raise RuntimeError(
                 "MJLab reset remained unstable after "
                 f"{_RESET_REGRASP_MAX_RETRIES} partial regrasp retries: "
-                f"worlds={rejected.tolist()}, max_peg_qacc={float(peg_qacc.max())}"
+                f"worlds={rejected.tolist()}, reasons={reason_counts}, "
+                f"max_peg_qacc={float(peg_qacc.max())}"
             )
 
     def consume_reset_invariant_violations(self) -> torch.Tensor:
