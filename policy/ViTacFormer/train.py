@@ -407,10 +407,17 @@ def main() -> None:
         training_config=config,
         dataset_metadata=dataset_metadata,
         prediction_horizon=100,
-        model_input_mapping={
-            "state": "canonical_14d",
-            "images": ["front", "wrist"],
-            "force_enabled": bool(config["model"]["use_force"]),
+        observation_requirements={
+            "state_fields": [
+                "joint_pos",
+                "gripper_width",
+                *(
+                    ["wrist_wrench_processed"]
+                    if bool(config["model"]["use_force"])
+                    else []
+                ),
+            ],
+            "image_fields": ["front", "wrist"],
         },
     )
     console.print(

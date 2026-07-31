@@ -9,7 +9,7 @@ This package is the complete ACT policy unit for InsertJoco:
 - `inference.py`, `deploy_policy.py`, `deploy_policy.sh`: ACT input mapping,
   inference and model server built on the benchmark WebSocket transport.
 - `configs/`: ACT processing and training configuration.
-- `deploy_policy.yml`: deployment and input configuration.
+- `deploy_policy.yaml`: deployment, input, and action-execution configuration.
 - `robotwin_adapter.py`: configuration-only bridge to the upstream model.
 - `third_party/robotwin/ACT/`: unmodified RoboTwin ACT source.
 

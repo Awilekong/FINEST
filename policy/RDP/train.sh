@@ -29,6 +29,16 @@ TASK_MODE="$(
     python -c 'import json,sys; print(json.load(open(sys.argv[1]))["task_mode"])' \
     "${DATASET_DIR}/dataset_meta.json"
 )"
+OBSERVATION_ARGS=(
+  --state-field eef_pos
+  --state-field eef_quat_wxyz
+  --state-field wrist_wrench_processed
+  --image-field front
+  --image-field wrist
+)
+if [[ "${TASK_MODE}" == "grasp_then_insert" ]]; then
+  OBSERVATION_ARGS+=(--state-field gripper_width)
+fi
 conda run --no-capture-output -n "${CONDA_ENV}" \
   python -m policy.package_checkpoint \
   --policy rdp \
@@ -36,4 +46,5 @@ conda run --no-capture-output -n "${CONDA_ENV}" \
   --run "${RUN_DIR}" \
   --dataset "${DATASET_DIR}" \
   --task-mode "${TASK_MODE}" \
-  --prediction-horizon 1
+  --prediction-horizon 1 \
+  "${OBSERVATION_ARGS[@]}"

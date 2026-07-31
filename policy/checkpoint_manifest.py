@@ -9,7 +9,6 @@ import subprocess
 from typing import Any
 
 from benchmark.common import canonical_hash, file_sha256, repo_path
-from benchmark.contract import CANONICAL_STATE_ORDER
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.policy_manifest import POLICY_MANIFEST_FILENAME
 from benchmark.policy_manifest import PolicyManifest
@@ -36,7 +35,7 @@ def package_checkpoint(
     training_config: dict[str, Any],
     dataset_metadata: dict[str, Any],
     prediction_horizon: int,
-    model_input_mapping: dict[str, Any],
+    observation_requirements: dict[str, list[str]],
 ) -> Path:
     native = Path(native_weight).resolve()
     native_checkpoint = native if native.is_dir() else None
@@ -126,7 +125,7 @@ def package_checkpoint(
             },
             "contracts": {
                 "observation": {
-                    "state_order": list(CANONICAL_STATE_ORDER),
+                    "requirements": observation_requirements,
                 },
                 "action": {
                     "spec_id": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
@@ -148,8 +147,7 @@ def package_checkpoint(
                 }
                 for path in packaged_artifacts
             ],
-            "model": {
-                "input_mapping": model_input_mapping,
+            "inference": {
                 "prediction_horizon": int(prediction_horizon),
             },
             "training": {

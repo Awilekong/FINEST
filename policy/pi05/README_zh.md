@@ -84,9 +84,9 @@ data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/dataset_meta.json
 | --- | --- |
 | 图像 | `front + wrist` |
 | OpenPI 第三相机 | 右腕零图，`mask=false` |
-| 原始 state | `joint_pos[7] + wrist_wrench_processed[6]`，共 13 维 |
-| 训练 action | 环境实际执行的 `applied_action[6]` |
-| action 顺序 | `x, y, z, roll_unused, pitch_unused, yaw` |
+| π0.5 私有 processed state | `joint_pos[7] + wrist_wrench_processed[6] + gripper_width[1]`，共 14 维 |
+| π0.5 私有训练 action | `demonstration_action[7]` |
+| action 顺序 | `x, y, z, roll_unused, pitch_unused, yaw, gripper_width_m` |
 | control period | `0.02 s`，即 50 Hz |
 | action horizon | 10 |
 | action execution | `sequential_non_overlapping` |
@@ -94,7 +94,7 @@ data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/dataset_meta.json
 | episode 尾部 | 不足 10 帧时重复末动作补齐 |
 
 state 和 action 在 OpenPI 模型边界补零到 32 维；模型输出在反归一化后裁剪回前
-6 维。
+7 维。
 
 ### 2.3 state 开关
 
@@ -619,7 +619,7 @@ videos:                front + wrist，全部 episode
 
 - 无-state checkpoint 自动使用 `TokenizePrompt(False)`；
 - 有-state checkpoint 自动使用 `TokenizePrompt(True)`；
-- client 仍会发送统一的 13 维 state observation；
+- evaluator 发送公共具名 observation，π0.5 adapter 在服务端构造私有 14 维 state；
 - 无-state 模型会在 tokenizer 和 π0.5 forward 中忽略该 state；
 - 不允许通过 server/client 参数手动覆盖 checkpoint 的 state 模式。
 

@@ -93,9 +93,13 @@ def main() -> None:
             training_config=config,
             dataset_metadata=dataset_meta,
             prediction_horizon=int(config["model"]["chunk_size"]),
-            model_input_mapping={
-                "state": "canonical_14d",
-                "images": ["front", "wrist"],
+            observation_requirements={
+                "state_fields": [
+                    "joint_pos",
+                    "wrist_wrench_processed",
+                    "gripper_width",
+                ],
+                "image_fields": ["front", "wrist"],
             },
         )
 

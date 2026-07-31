@@ -18,6 +18,8 @@ pytest.importorskip("websockets", minversion="15")
 from benchmark.evaluation import _recover_step_log  # noqa: E402
 from benchmark import msgpack_numpy  # noqa: E402
 from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
+from benchmark.protocol import PolicyProtocolError  # noqa: E402
+from policy.ACT.config import load_config, validate_serve  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyAdapter  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyServer  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
@@ -42,6 +44,13 @@ class _FakeEngine:
     @staticmethod
     def denormalize(action):
         return np.asarray(action, dtype=np.float32)
+
+
+def test_act_has_one_valid_default_deployment_config() -> None:
+    config_path = ROOT / "policy" / "ACT" / "deploy_policy.yaml"
+
+    validate_serve(load_config(config_path))
+    assert not config_path.with_suffix(".yml").exists()
 
 
 class _FakeV4Engine(_FakeEngine):
@@ -87,11 +96,11 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         metadata,
         {
             "state": {
-                "joint_pos": "robot_joint_position",
-                "wrist_wrench": "filtered_wrench",
+                "joint_pos": "joint_pos",
+                "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },
-            "images": {"front": "head_rgb", "wrist": "hand_rgb"},
+            "images": {"front": "front", "wrist": "wrist"},
         },
         host="127.0.0.1",
         port=port,
@@ -113,16 +122,25 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
             "action_execution_owner": "policy_server",
             "buffered_actions": 0,
         }
+        with pytest.raises(PolicyProtocolError) as invalid:
+            client.infer(
+                {
+                    "task": {"task_id": "regular_insert"},
+                    "state": {},
+                    "images": {},
+                }
+            )
+        assert invalid.value.code == "INVALID_OBSERVATION"
         frame = np.zeros((640, 640, 3), dtype=np.uint8)
         response = client.infer(
             {
                 "task": {"task_id": "regular_insert"},
                 "state": {
-                    "robot_joint_position": np.zeros(7, dtype=np.float32),
-                    "filtered_wrench": np.zeros(6, dtype=np.float32),
+                    "joint_pos": np.zeros(7, dtype=np.float32),
+                    "wrist_wrench_processed": np.zeros(6, dtype=np.float32),
                     "gripper_width": np.asarray([0.0], dtype=np.float32),
                 },
-                "images": {"head_rgb": frame, "hand_rgb": frame},
+                "images": {"front": frame, "wrist": frame},
             }
         )
         np.testing.assert_allclose(
@@ -135,9 +153,13 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         assert client.metadata["execution"]["strategy"] == (
             "sequential_non_overlapping"
         )
-        assert client.metadata["model_input_mapping"]["images"] == {
-            "front": "head_rgb",
-            "wrist": "hand_rgb",
+        assert client.metadata["observation_requirements"] == {
+            "state_fields": [
+                "joint_pos",
+                "wrist_wrench_processed",
+                "gripper_width",
+            ],
+            "image_fields": ["front", "wrist"],
         }
     finally:
         client.close()
@@ -155,8 +177,8 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
         },
         {
             "state": {
-                "joint_pos": "joint",
-                "wrist_wrench": "wrench",
+                "joint_pos": "joint_pos",
+                "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },
             "images": {"front": "front", "wrist": "wrist"},
@@ -167,8 +189,8 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
         {
             "task": {"task_id": "regular_insert"},
             "state": {
-                "joint": np.zeros(7, dtype=np.float32),
-                "wrench": np.zeros(6, dtype=np.float32),
+                "joint_pos": np.zeros(7, dtype=np.float32),
+                "wrist_wrench_processed": np.zeros(6, dtype=np.float32),
                 "gripper_width": np.asarray([0.04], dtype=np.float32),
             },
             "images": {"front": frame, "wrist": frame},
@@ -198,8 +220,8 @@ def test_v4_adapter_advertises_the_checkpoint_task(task_id: str) -> None:
         },
         {
             "state": {
-                "joint_pos": "joint",
-                "wrist_wrench": "wrench",
+                "joint_pos": "joint_pos",
+                "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },
             "images": {"front": "front", "wrist": "wrist"},

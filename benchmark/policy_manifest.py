@@ -12,13 +12,13 @@ from .common import atomic_write_json, file_sha256
 from .contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     CANONICAL_ACTION_DIM,
-    CANONICAL_STATE_DIM,
+    ObservationRequirements,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 
 
 POLICY_MANIFEST_FILENAME = "policy_manifest.json"
-POLICY_MANIFEST_VERSION = "insertjoco.policy_manifest.v1"
+POLICY_MANIFEST_VERSION = "insertjoco.policy_manifest.v2"
 
 
 class _ManifestModel(BaseModel):
@@ -60,11 +60,10 @@ class DatasetIdentity(_ManifestModel):
 
 
 class ObservationContract(_ManifestModel):
-    contract_id: Literal["benchmark_observation.v2"] = (
+    contract_id: Literal["benchmark_observation.v3"] = (
         BENCHMARK_OBSERVATION_CONTRACT_ID
     )
-    state_dim: Literal[14] = CANONICAL_STATE_DIM
-    state_order: list[str] = Field(min_length=3, max_length=3)
+    requirements: ObservationRequirements
 
 
 class ActionContract(_ManifestModel):
@@ -86,8 +85,7 @@ class WeightIdentity(_ManifestModel):
     sha256: str = Field(min_length=64, max_length=64)
 
 
-class ModelIdentity(_ManifestModel):
-    input_mapping: dict[str, Any]
+class InferenceIdentity(_ManifestModel):
     prediction_horizon: int = Field(gt=0)
 
 
@@ -97,7 +95,7 @@ class TrainingIdentity(_ManifestModel):
 
 
 class PolicyManifest(_ManifestModel):
-    manifest_version: Literal["insertjoco.policy_manifest.v1"] = (
+    manifest_version: Literal["insertjoco.policy_manifest.v2"] = (
         POLICY_MANIFEST_VERSION
     )
     policy: PolicyIdentity
@@ -106,7 +104,7 @@ class PolicyManifest(_ManifestModel):
     contracts: ContractIdentity
     weights: list[WeightIdentity] = Field(min_length=1)
     artifacts: list[WeightIdentity] = Field(default_factory=list)
-    model: ModelIdentity
+    inference: InferenceIdentity
     training: TrainingIdentity
 
     @model_validator(mode="after")
@@ -186,6 +184,9 @@ def deployment_metadata(manifest: PolicyManifest) -> dict[str, Any]:
         },
         "environment_config": environment,
         "dataset_identity": manifest.dataset.model_dump(mode="python"),
+        "observation_requirements": (
+            manifest.contracts.observation.requirements.model_dump(mode="python")
+        ),
         "manifest": manifest.model_dump(mode="python"),
     }
 

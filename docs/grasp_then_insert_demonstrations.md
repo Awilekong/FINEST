@@ -68,10 +68,10 @@ seed 52 需要 14.92–14.98 s，因此 handoff 的 8 s 配置仅作为尾部失
 
 ## 数据与评测
 
-旧模式继续写 raw V1，并转换为 ACT V3 的 13D state / 6D action。新模式写 raw V2，完整轨迹
-额外包含 phase、control source、夹爪命令和 7D demonstration action，转换为 ACT V4 的
-14D state / 7D action。转换、训练、服务和评测都从 artifact metadata 选择合同，不需要第二个
-模式开关。
+当前公共流程统一写 raw V3 具名轨迹。`insert_only` 与 `grasp_then_insert` 都记录完整状态、
+phase、control source、夹爪命令和 7D demonstration action；ACT 转换器再将所需字段转换为
+私有 ACT V4 的 14D state / 7D action。其他 baseline 各自选择并转换 raw v3 字段，不共享
+统一模型 state。
 
 V4 checkpoint 的公共评测从相同桌面初始化开始，由 ACT 自己控制手臂和夹爪。只有连续满足
 handoff 门槛后才启用插入阶段安全与成功判定；视频覆盖桌面初态、抓取、handoff 和插入全过程，

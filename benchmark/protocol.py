@@ -16,11 +16,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import msgpack_numpy
 from .contract import ActionSpec
 from .contract import BENCHMARK_OBSERVATION_CONTRACT_ID
+from .contract import ObservationRequirements
 from .contract import validate_action
+from .contract import validate_benchmark_observation
 
 
 PROTOCOL_VERSION = "insertjoco.policy.msgpack.v2"
-POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v3"
+POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v4"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
 
@@ -42,7 +44,7 @@ class _ActionSpecMetadata(_MetadataModel):
 
 
 class _PolicyCapabilities(_MetadataModel):
-    observation_contract: Literal["benchmark_observation.v2"]
+    observation_contract: Literal["benchmark_observation.v3"]
     preprocessing_owner: Literal["policy_server"]
     action_normalization: Literal["server_denormalized"]
     session_reset: Literal["required"]
@@ -71,6 +73,7 @@ class _PolicyMetadata(_MetadataModel):
     action_spec: _ActionSpecMetadata
     execution: _PolicyExecution
     capabilities: _PolicyCapabilities
+    observation_requirements: ObservationRequirements
 
     @model_validator(mode="after")
     def _protocol_and_tasks(self) -> "_PolicyMetadata":
@@ -137,7 +140,8 @@ class WebSocketPolicyServer:
         self.port = int(port)
         if not 1 <= self.port <= 65535:
             raise ValueError("Policy server port must be in [1, 65535]")
-        validate_policy_metadata(adapter.metadata)
+        validated_metadata = _PolicyMetadata.model_validate(adapter.metadata)
+        self._observation_requirements = validated_metadata.observation_requirements
         self._inference_lock: asyncio.Lock | None = None
         self._active_session_id: str | None = None
         self._active_connection_id: str | None = None
@@ -245,6 +249,15 @@ class WebSocketPolicyServer:
                                 "INVALID_REQUEST",
                                 "infer requires payload.observation",
                             )
+                        try:
+                            validate_benchmark_observation(
+                                observation,
+                                self._observation_requirements,
+                            )
+                        except (TypeError, ValueError) as error:
+                            raise PolicyProtocolError(
+                                "INVALID_OBSERVATION", str(error)
+                            ) from error
                         started = time.perf_counter()
                         assert self._inference_lock is not None
                         async with self._inference_lock:

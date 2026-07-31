@@ -57,14 +57,15 @@ implements the `PolicyAdapter` protocol from
   spec, chunk size, environment identity and capability ownership. Capabilities
   must declare the raw benchmark observation contract, server-side
   preprocessing/denormalization, required reset sessions, and policy-server-owned
-  action execution.
+  action execution. `observation_requirements` lists only the named public state
+  and image fields the adapter actually consumes.
 - `reset(episode_context)`: reset policy-owned episode state.
 - `predict(observation)`: transform a raw benchmark observation into one finite
   `[7]` action selected by the policy-owned execution strategy.
 
 Policy-specific image selection, state construction, normalization and model
 inference belong in this adapter. The common evaluator validates task/action
-compatibility before rollout. Chunk buffering, receding horizon, temporal
+compatibility and declared observation fields before rollout/inference. Chunk buffering, receding horizon, temporal
 ensemble and reactive state are policy-side behavior. The evaluator neither
 clips actions nor applies environment EMA.
 
@@ -114,7 +115,9 @@ The transport classes are named `WebSocketPolicyClient` and
 evaluation runner. Protocol v2 intentionally has no legacy aliases.
 
 Adding a new policy therefore requires a converter, training/inference code,
-checkpoint manifest packaging and one protocol adapter. A baseline may keep
+checkpoint manifest v2 packaging and one protocol adapter. The manifest and
+server handshake must declare matching `observation_requirements`; there is no
+platform-level flattened state or model-input mapping. A baseline may keep
 its own training-time eval; it must not copy the repository-level post-training
 benchmark rollout.
 

@@ -12,6 +12,7 @@ from benchmark.common import canonical_hash, load_yaml
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    verified_observation_requirements,
 )
 from benchmark.protocol import (
     POLICY_METADATA_VERSION,
@@ -47,13 +48,28 @@ class RDPPolicyAdapter:
         dataset_metadata: dict[str, Any],
         environment_identity: dict[str, Any],
         environment_config: dict[str, Any],
+        declared_observation_requirements: dict[str, Any] | None = None,
     ) -> None:
         self.engine = engine
         self.contract = getattr(engine, "contract", RDP_CONTRACT_V1)
         if self.contract.benchmark_action_dim != 7:
-            raise ValueError("RDP checkpoint does not use the canonical 7D action contract")
+            raise ValueError("RDP checkpoint does not use the public 7D action contract")
         self.task_id = str(environment_identity["task_id"])
         action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        state_fields = [
+            "eef_pos",
+            "eef_quat_wxyz",
+            "wrist_wrench_processed",
+        ]
+        if self.contract.task_mode == "grasp_then_insert":
+            state_fields.append("gripper_width")
+        observation_requirements = verified_observation_requirements(
+            declared_observation_requirements,
+            {
+                "state_fields": state_fields,
+                "image_fields": ["front", "wrist"],
+            },
+        )
         self._metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
@@ -77,6 +93,7 @@ class RDPPolicyAdapter:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": observation_requirements,
             "checkpoint_path": str(checkpoint.resolve()),
             "checkpoint_epoch": int(checkpoint_epoch),
             "dataset_meta_sha256": canonical_hash(dataset_metadata),
@@ -257,6 +274,13 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
         dataset_metadata=dataset_metadata,
         environment_identity=environment_identity,
         environment_config=environment_config,
+        declared_observation_requirements=(
+            None
+            if manifest is None
+            else manifest.contracts.observation.requirements.model_dump(
+                mode="python"
+            )
+        ),
     )
     if manifest is not None:
         adapter._metadata.update(deployment_metadata(manifest))

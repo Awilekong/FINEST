@@ -21,7 +21,7 @@ InsertJoco 包含 RL 训练、RL expert 原始数采、策略特定数据转换�
 
 ## 公共 raw 数据合同
 
-`script/collect_data.py` 从 SB3 PPO/RecurrentPPO expert 采集 policy-independent schema v1。每一步在
+`script/collect_data.py` 从 RL expert 采集 policy-independent schema v3。每一步在
 动作执行前记录：
 
 - 完整的命名状态、front/wrist RGB 和 actor 原始/归一化观测；
@@ -35,33 +35,31 @@ raw 元数据使用 `insertjoco.raw_episode` 合同，不包含 `act_contract`�
 轨迹，各策略在自己的目录中提供转换器。ACT 转换器提取：
 
 ```text
-observations/state              float32 [T, 13]  # joint_pos 7 + processed wrench 6
+observations/state              float32 [T, 14]  # ACT 私有 joint 7 + wrench 6 + gripper 1
 observations/images/front       uint8   [T, 640, 640, 3]
 observations/images/wrist       uint8   [T, 640, 640, 3]
-action                          float32 [T, 6]   # RL applied_action（EMA 后标签）
+action                          float32 [T, 7]   # ACT 私有 demonstration action
 ```
 
 ACT 转换器仍能读取旧 ACT v3 raw 数据，但新 collector 不再生成 ACT 专属 schema。
 
 ## 公共 WebSocket eval
 
-协议为 `insertjoco.policy.msgpack.v1`。连接时策略服务器声明：
+协议为 `insertjoco.policy.msgpack.v2`，metadata 为 v4。连接时策略服务器声明：
 
 - `policy_name`、checkpoint 和支持的 task IDs；
-- 输入/动作合同以及 `action_chunk_size`；
+- `observation_requirements`、动作合同和执行 horizon；
 - metadata schema、预处理/反归一化/session reset 的所有权；
-- evaluator 可选择的 action chunk 执行策略；
+- 策略服务自己选择并拥有的 action chunk 执行策略；
 - 环境与训练数据身份等策略诊断元数据。
 
 benchmark client 在 episode 开始发送 `reset`，推理时发送原始命名状态、全部相机和任务上下文。
-策略 adapter 在服务器侧完成相机选择、13 维 ACT state 构造、模型归一化和反归一化。响应返回
-`[T, action_dim]` 原始 action chunk。
+策略 adapter 在服务器侧完成相机选择、14 维 ACT 私有 state 构造、模型归一化、反归一化和
+chunk/temporal-ensemble 状态管理。每个控制步响应只返回一个 7D 动作。
 
-公共 eval 默认采用非重叠顺序执行：chunk 未耗尽时不重新请求，耗尽后用最新观测请求下一块；
-episode 结束时丢弃剩余动作。也可显式选择 evaluator-side `temporal_ensemble`，它会对重叠
-chunk 按预测年龄加权；该模式不会隐式启用，实际策略写入 resolved config、step log 和 summary。
-ACT server 不做 temporal aggregation。ACT 反归一化后不执行 `np.clip`，eval 环境也不执行裁剪
-或 EMA。
+公共 evaluator 每个控制步都请求一次服务。ACT server 可使用非重叠顺序执行或
+`temporal_ensemble`，并在 episode reset 时清空私有执行状态。ACT 反归一化后不执行
+`np.clip`，eval 环境也不执行裁剪或 EMA。
 
 公共 pipeline 记录逐步动作、chunk 查询点、剩余缓冲、奖励、诊断、视频、延迟、episode 结果、
 稳定成功率与 Wilson 95% 区间。视频先写入隐藏 staging 文件，编码完成后原子发布；文件名包含

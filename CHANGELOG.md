@@ -8,7 +8,7 @@
 
 ### 新增
 
-- IL 公共交付边界统一为 raw v3（14D state/7D action）、严格
+- IL 公共交付边界统一为具名结构化 raw v3 / 7D action、严格
   `policy_manifest.json`、单 session WebSocket v2 协议和策略服务端动作执行；
   ACT、DP、RDP、ViTacFormer 与 π0.5 共用 profile 驱动的 process/train/serve
   身份以及训练完成后的根级 eval。
@@ -33,7 +33,7 @@
   对应原生后端中评测，无需第二套 GPU evaluator 配置。
 - 数采增加 `grasp_then_insert` 模式：常规插杆从带小幅随机的桌面位姿开始，由确定性
   minimum-jerk 抓取规划物理衔接原 PPO 插入 expert，并保存完整 front/wrist 轨迹和视频。
-- 增加 raw V2 与 ACT V4 合同；新流程使用关节、腕力和夹爪宽度组成的 14 维状态，以及
+- 增加 raw V2 与 ACT V4 合同；ACT 私有转换使用关节、腕力和夹爪宽度组成的 14 维状态，以及
   6 维位姿动作加绝对夹爪开度组成的 7 维动作。
 - ACT 公共评测支持从桌面抓取到稳定插入的端到端状态机，并单独报告抓取与 handoff 成功率。
 - 公共 eval 从 task profile 读取 `task_mode`，并在 rollout 前与 checkpoint
@@ -44,6 +44,10 @@
 
 ### 变更
 
+- 公共 observation 升级为 `benchmark_observation.v3`，checkpoint manifest 升级为
+  v2，服务 metadata 升级为 v4；移除平台级 14D state 与未执行的
+  `model_input_mapping`，改由每个策略声明并由协议实际校验具名
+  `observation_requirements`。14D 等模型输入仅保留在 baseline 私有转换器中。
 - MJLab 的 `training.recipe` 现在只负责 PPO、优化器和网络结构；reward 默认值及
   33 个历史 reward preset 已迁移到 Hydra YAML，运行时不再用 Python recipe
   覆盖 profile 中显式声明的 reward 参数，`--resolve` 与真实训练配置保持一致。

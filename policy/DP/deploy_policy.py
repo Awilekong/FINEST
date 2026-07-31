@@ -14,6 +14,7 @@ from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from benchmark.contract import verified_observation_requirements
 from benchmark.logging import configure_logging
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
@@ -61,12 +62,23 @@ class DpPolicyAdapter:
         if not isinstance(identity, dict) or not identity.get("task_id"):
             raise ValueError("DP checkpoint metadata must declare environment_identity")
         if self.contract.state_dim != 14 or self.contract.action_dim != 7:
-            raise ValueError("DP checkpoint does not use the canonical 14D/7D contract")
+            raise ValueError("DP checkpoint does not use its deployable 14D/7D contract")
         self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
         if self.task_mode not in {"insert_only", "grasp_then_insert"}:
             raise ValueError("DP checkpoint metadata must declare task_mode")
         self.supported_task_ids = [str(identity["task_id"])]
         self._pending_actions: deque[np.ndarray] = deque()
+        observation_requirements = verified_observation_requirements(
+            checkpoint_metadata.get("observation_requirements"),
+            {
+                "state_fields": [
+                    self.input_config["state"]["joint_pos"],
+                    self.input_config["state"]["wrist_wrench"],
+                    self.input_config["state"]["gripper_width"],
+                ],
+                "image_fields": [self.input_config["images"]["front"]],
+            },
+        )
         self._metadata = {
             **checkpoint_metadata,
             "protocol": PROTOCOL_VERSION,
@@ -94,8 +106,8 @@ class DpPolicyAdapter:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": observation_requirements,
             "model_input_contract": self.contract.to_metadata(),
-            "model_input_mapping": self.input_config,
         }
 
     @property

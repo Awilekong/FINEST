@@ -106,7 +106,7 @@ def test_act_is_a_self_contained_policy_strategy() -> None:
         "inference.py",
         "deploy_policy.py",
         "deploy_policy.sh",
-        "deploy_policy.yml",
+        "deploy_policy.yaml",
         "eval.sh",
         "run_pipeline.sh",
         "robotwin_adapter.py",

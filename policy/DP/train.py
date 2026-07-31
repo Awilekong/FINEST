@@ -259,9 +259,13 @@ def main() -> None:
         training_config=config,
         dataset_metadata=dataset_meta,
         prediction_horizon=int(config["model"]["n_action_steps"]),
-        model_input_mapping={
-            "state": "canonical_14d",
-            "images": ["front"],
+        observation_requirements={
+            "state_fields": [
+                "joint_pos",
+                "wrist_wrench_processed",
+                "gripper_width",
+            ],
+            "image_fields": ["front"],
         },
     )
 

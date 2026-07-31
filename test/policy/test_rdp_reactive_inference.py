@@ -312,6 +312,14 @@ def test_rdp_protocol_forces_one_fresh_observation_per_action(
     assert adapter.metadata["capabilities"]["action_execution_owner"] == (
         "policy_server"
     )
+    assert adapter.metadata["observation_requirements"] == {
+        "state_fields": [
+            "eef_pos",
+            "eef_quat_wxyz",
+            "wrist_wrench_processed",
+        ],
+        "image_fields": ["front", "wrist"],
+    }
     adapter.reset({"task_id": "charger_insert"})
     prediction = adapter.predict(
         {"task": {"task_id": "charger_insert"}}
@@ -346,6 +354,9 @@ def test_rdp_grasp_protocol_declares_and_returns_7d_actions(
     assert adapter.metadata["task_mode"] == "grasp_then_insert"
     assert adapter.metadata["action_spec"]["spec_id"] == (
         "single_arm_delta_pose_gripper_7d"
+    )
+    assert adapter.metadata["observation_requirements"]["state_fields"][-1] == (
+        "gripper_width"
     )
     adapter.reset({"task_id": "charger_insert"})
     prediction = adapter.predict(

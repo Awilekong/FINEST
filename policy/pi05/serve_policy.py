@@ -16,6 +16,7 @@ from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from benchmark.contract import verified_observation_requirements
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
@@ -147,7 +148,7 @@ class Pi05PolicyAdapter:
         if engine.model_action_dim != 32:
             raise ValueError("π0.5 engine action dimension must be 32")
         if contract.state_dim != 14 or contract.action_dim != 7:
-            raise ValueError("π0.5 checkpoint does not use the canonical 14D/7D contract")
+            raise ValueError("π0.5 checkpoint does not use its deployable 14D/7D contract")
         self.engine = engine
         task_mode = str(dataset_metadata.get("demonstration_mode") or "")
         if task_mode not in {"insert_only", "grasp_then_insert"}:
@@ -165,6 +166,17 @@ class Pi05PolicyAdapter:
             )
         self._rng: np.random.Generator | None = None
         self._query_index = 0
+        observation_requirements = verified_observation_requirements(
+            dataset_metadata.get("observation_requirements"),
+            {
+                "state_fields": [
+                    "joint_pos",
+                    "wrist_wrench_processed",
+                    "gripper_width",
+                ],
+                "image_fields": ["front", "wrist"],
+            },
+        )
         self._metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
@@ -188,6 +200,7 @@ class Pi05PolicyAdapter:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": observation_requirements,
             "checkpoint_path": str(engine.checkpoint_path),
             "checkpoint_step": engine.checkpoint_step,
             "inference_model_config": engine.model_config,
@@ -197,15 +210,6 @@ class Pi05PolicyAdapter:
             "source_dataset_meta_sha256": dataset_metadata_sha256,
             "model_input_contract": contract.to_metadata(),
             "dataset_contract": dataset_contract,
-            "model_input_mapping": {
-                "state": list(
-                    ("joint_pos", "wrist_wrench_processed")
-                    + (("gripper_width",) if contract.state_dim == 14 else ())
-                ),
-                "images": {"front": "front", "wrist": "wrist"},
-                "prompt": selected_task.task,
-                "right_wrist": "zero_image_with_mask_false",
-            },
         }
         self.contract = contract
         self.dataset_contract = dataset_contract
@@ -364,6 +368,9 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
         "policy_revision": manifest.policy.revision,
         "backend": manifest.task.backend,
         "training_profile": manifest.task.training_profile,
+        "observation_requirements": manifest_metadata[
+            "observation_requirements"
+        ],
     }
     return Pi05PolicyServer(
         engine,

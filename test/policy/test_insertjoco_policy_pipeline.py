@@ -186,6 +186,10 @@ class _ChunkPolicy:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": {
+                "state_fields": [],
+                "image_fields": [],
+            },
             "checkpoint_path": "fake.ckpt",
             "checkpoint_sha256": "1" * 64,
             "environment_config": environment,
@@ -260,7 +264,13 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
 
     def infer_first() -> None:
         try:
-            first.infer({"task": {"task_id": "regular_insert"}})
+            first.infer(
+                {
+                    "task": {"task_id": "regular_insert"},
+                    "state": {},
+                    "images": {},
+                }
+            )
         except BaseException as error:  # noqa: BLE001
             errors.append(error)
 
@@ -294,7 +304,13 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
         assert not policy.second_reset_entered.is_set()
         assert len(errors) == 1
         assert getattr(errors[0], "code", None) == "BUSY"
-        first.infer({"task": {"task_id": "regular_insert"}})
+        first.infer(
+            {
+                "task": {"task_id": "regular_insert"},
+                "state": {},
+                "images": {},
+            }
+        )
     finally:
         first.close()
         second.close()

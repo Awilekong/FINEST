@@ -14,7 +14,7 @@ from benchmark.policy_manifest import load_policy_manifest, write_policy_manifes
 
 def _manifest(weight_hash: str) -> dict:
     return {
-        "manifest_version": "insertjoco.policy_manifest.v1",
+        "manifest_version": "insertjoco.policy_manifest.v2",
         "policy": {"name": "act", "revision": "test"},
         "task": {
             "task_id": "regular_insert",
@@ -37,13 +37,15 @@ def _manifest(weight_hash: str) -> dict:
         },
         "contracts": {
             "observation": {
-                "contract_id": "benchmark_observation.v2",
-                "state_dim": 14,
-                "state_order": [
-                    "joint_pos[0:7]",
-                    "wrist_wrench_processed[7:13]",
-                    "gripper_width[13]",
-                ],
+                "contract_id": "benchmark_observation.v3",
+                "requirements": {
+                    "state_fields": [
+                        "joint_pos",
+                        "wrist_wrench_processed",
+                        "gripper_width",
+                    ],
+                    "image_fields": ["front", "wrist"],
+                },
             },
             "action": {
                 "spec_id": "single_arm_delta_pose_gripper_7d",
@@ -61,7 +63,9 @@ def _manifest(weight_hash: str) -> dict:
             },
         },
         "weights": [{"path": "model.pt", "sha256": weight_hash}],
-        "model": {"input_mapping": {"state": "canonical_14d"}, "prediction_horizon": 16},
+        "inference": {
+            "prediction_horizon": 16,
+        },
         "training": {
             "resolved_config": {
                 "seed": 0,
@@ -82,7 +86,11 @@ def test_policy_manifest_verifies_checkpoint_directory(tmp_path: Path) -> None:
     manifest = load_policy_manifest(checkpoint)
 
     assert manifest.task.task_mode == "insert_only"
-    assert manifest.contracts.observation.state_dim == 14
+    assert manifest.contracts.observation.requirements.state_fields == [
+        "joint_pos",
+        "wrist_wrench_processed",
+        "gripper_width",
+    ]
     assert manifest.contracts.action.action_dim == 7
 
 
@@ -98,6 +106,34 @@ def test_policy_manifest_rejects_tampered_weight(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="hash mismatch"):
         load_policy_manifest(checkpoint)
+
+
+def test_policy_manifest_rejects_undeclared_public_state_fields(
+    tmp_path: Path,
+) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    payload = b"native weights"
+    (checkpoint / "model.pt").write_bytes(payload)
+    manifest = _manifest(sha256(payload).hexdigest())
+    manifest["contracts"]["observation"]["requirements"]["state_fields"].append(
+        "private_model_state"
+    )
+
+    with pytest.raises(ValueError, match="Unknown benchmark state fields"):
+        write_policy_manifest(checkpoint, manifest)
+
+
+def test_policy_manifest_v1_requires_explicit_repackaging(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    payload = b"native weights"
+    (checkpoint / "model.pt").write_bytes(payload)
+    manifest = _manifest(sha256(payload).hexdigest())
+    manifest["manifest_version"] = "insertjoco.policy_manifest.v1"
+
+    with pytest.raises(ValueError, match="policy_manifest.v2"):
+        write_policy_manifest(checkpoint, manifest)
 
 
 def test_policy_manifest_verifies_non_weight_artifacts(tmp_path: Path) -> None:

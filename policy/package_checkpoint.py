@@ -21,6 +21,8 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--task-mode", required=True)
     parser.add_argument("--prediction-horizon", type=int, required=True)
+    parser.add_argument("--state-field", action="append", required=True)
+    parser.add_argument("--image-field", action="append", required=True)
     args = parser.parse_args()
     metadata_path = args.dataset / "dataset_meta.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -34,7 +36,10 @@ def main() -> None:
         },
         dataset_metadata=metadata,
         prediction_horizon=args.prediction_horizon,
-        model_input_mapping={"state": "canonical_14d"},
+        observation_requirements={
+            "state_fields": args.state_field,
+            "image_fields": args.image_field,
+        },
     )
 
 

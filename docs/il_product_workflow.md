@@ -39,10 +39,15 @@ policy/<baseline>/checkpoints/<task>/<backend>/<profile>/<episodes>/<seed>/run/
 
 公共 raw episode 固定使用：
 
-- observation state：14D，`joint_pos[7] + wrist_wrench_processed[6] +
-  gripper_width[1]`；
+- observation：raw v3 的具名结构化状态与图像，包括 `joint_pos`、TCP pose、
+  wrist wrench、gripper width、front/wrist RGB 等字段；
 - action：7D，`delta_pose[6] + absolute_gripper_width[1]`；
 - raw schema：`insertjoco.raw_episode` v3。
+
+平台不规定统一的模型 state。ACT、DP 和 π0.5 当前在各自转换器内拼接 14D
+私有 state；RDP 使用 TCP pose；ViTacFormer 使用 proprio/tactile 历史。公共
+评测只提供具名 observation，并按服务声明的 `observation_requirements` 检查字段、
+shape、有限值和图像格式。
 
 `insert_only` 的第 7 维仍被记录并训练，但环境执行端使用 profile 的固定夹爪保持
 值；`grasp_then_insert` 执行策略预测的第 7 维。
@@ -81,10 +86,14 @@ bash eval_policy.sh regular_insert sb3/default 200000
 - task/backend/profile/task mode；
 - environment 与 asset SHA-256；
 - raw dataset identity；
-- 14D observation / 7D action contract；
+- 具名 observation v3 / 7D action contract；
 - 原生权重文件及 SHA-256；
 - 推理依赖的 metadata、归一化统计和 assets 等制品及 SHA-256；
-- 模型输入映射、prediction horizon 和完整训练配置。
+- 策略所需的公共 observation 字段、prediction horizon 和完整训练配置。
+
+`observation_requirements` 只声明 evaluator 必须提供哪些公共字段，不描述或干涉
+模型内部如何拼接、归一化、维护历史或构造 token。manifest v2 checkpoint 与服务
+握手中的 requirements 必须一致；旧 manifest 需要重新 package，无需重新训练。
 
 服务协议为 `insertjoco.policy.msgpack.v2`。一次只允许一个活动 session，策略服务
 拥有 action chunk、receding-horizon、temporal ensemble 或 reactive 执行状态；

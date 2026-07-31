@@ -83,10 +83,13 @@ def main() -> None:
         },
         dataset_metadata=metadata,
         prediction_horizon=contract.action_horizon,
-        model_input_mapping={
-            "state": "canonical_14d",
-            "images": {"front": "front", "wrist": "wrist"},
-            "prompt": "dataset_task",
+        observation_requirements={
+            "state_fields": [
+                "joint_pos",
+                "wrist_wrench_processed",
+                "gripper_width",
+            ],
+            "image_fields": ["front", "wrist"],
         },
     )
 

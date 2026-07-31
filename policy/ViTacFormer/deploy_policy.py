@@ -13,6 +13,7 @@ from benchmark.console import console
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    verified_observation_requirements,
 )
 from benchmark.logging import configure_logging
 from benchmark.protocol import (
@@ -51,7 +52,7 @@ class ViTacFormerPolicyAdapter:
         self.contract = engine.contract
         if self.contract.proprio_dim != 8 or self.contract.action_dim != 7:
             raise ValueError(
-                "ViTacFormer checkpoint does not use the canonical 14D/7D contract"
+                "ViTacFormer checkpoint does not use its deployable 8D/7D contract"
             )
         self.input_config = {
             "state": dict(input_config["state"]),
@@ -73,6 +74,22 @@ class ViTacFormerPolicyAdapter:
         )
         self._proprio_history: list[np.ndarray] = []
         self._tactile_history: list[np.ndarray] = []
+        state_fields = [
+            self.input_config["state"]["joint_pos"],
+            self.input_config["state"]["gripper_width"],
+        ]
+        if engine.use_force:
+            state_fields.append(self.input_config["state"]["wrist_wrench"])
+        observation_requirements = verified_observation_requirements(
+            checkpoint_metadata.get("observation_requirements"),
+            {
+                "state_fields": state_fields,
+                "image_fields": [
+                    self.input_config["images"]["front"],
+                    self.input_config["images"]["wrist"],
+                ],
+            },
+        )
         self._metadata = {
             **checkpoint_metadata,
             "protocol": PROTOCOL_VERSION,
@@ -99,9 +116,9 @@ class ViTacFormerPolicyAdapter:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": observation_requirements,
             "model_input_contract": self.contract.to_metadata(),
             "use_force": engine.use_force,
-            "model_input_mapping": self.input_config,
             "online_history": {
                 "warmup": "repeat_first_observation",
                 "requires_query_every_control_step": True,

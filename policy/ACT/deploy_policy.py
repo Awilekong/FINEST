@@ -13,6 +13,7 @@ from benchmark.logging import configure_logging
 from benchmark.common import atomic_write_json
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from benchmark.contract import verified_observation_requirements
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
@@ -52,7 +53,7 @@ class ActPolicyAdapter:
         }
         self.contract = getattr(engine, "contract", ACT_CONTRACT_V3)
         if self.contract.policy_action_dim != 7 or self.contract.state_dim != 14:
-            raise ValueError("ACT checkpoint does not use the canonical 14D/7D contract")
+            raise ValueError("ACT checkpoint does not use its deployable 14D/7D contract")
         self.action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
         self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
         if self.task_mode not in {"insert_only", "grasp_then_insert"}:
@@ -75,6 +76,20 @@ class ActPolicyAdapter:
         if not isinstance(task_id, str) or not task_id:
             raise ValueError("ACT checkpoint metadata must declare its environment task")
         self.supported_task_ids = [task_id]
+        observation_requirements = verified_observation_requirements(
+            checkpoint_metadata.get("observation_requirements"),
+            {
+                "state_fields": [
+                    self.input_config["state"]["joint_pos"],
+                    self.input_config["state"]["wrist_wrench"],
+                    self.input_config["state"]["gripper_width"],
+                ],
+                "image_fields": [
+                    self.input_config["images"]["front"],
+                    self.input_config["images"]["wrist"],
+                ],
+            },
+        )
         self._metadata = {
             **checkpoint_metadata,
             "protocol": PROTOCOL_VERSION,
@@ -101,8 +116,8 @@ class ActPolicyAdapter:
                 "action_execution_owner": "policy_server",
                 "requires_observation_every_step": True,
             },
+            "observation_requirements": observation_requirements,
             "model_input_contract": self.contract.to_metadata(),
-            "model_input_mapping": self.input_config,
         }
 
     @property

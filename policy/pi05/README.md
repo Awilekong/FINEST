@@ -52,15 +52,15 @@ model boundary is:
 | --- | --- |
 | Model | `Pi0Config(pi05=True)` |
 | Cameras | `front`, `wrist`, plus a masked black right-wrist image |
-| Raw state | 13 values: `joint_pos[7] + wrist_wrench_processed[6]` |
-| Raw action | 6 values from the environment's executed `applied_action` |
+| Private processed state | 14 values: `joint_pos[7] + wrist_wrench_processed[6] + gripper_width[1]` |
+| Private training action | 7 values from `demonstration_action` |
 | Model state/action width | 32, with zero padding at the model boundary |
 | Action horizon | 10 |
 | Control rate | 50 Hz |
 | Normalization | π0.5 quantile normalization |
 | Default chunk execution | `sequential_non_overlapping` |
 
-The model output is denormalized and cropped back to six action dimensions
+The model output is denormalized and cropped back to seven action dimensions
 before it reaches the evaluator. The evaluator does not add action clipping or
 action EMA.
 
