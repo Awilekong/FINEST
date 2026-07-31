@@ -86,10 +86,28 @@ ACT_CONTRACT_V4 = ActContract(
     collection_action_processing="planning_or_rl_pose_ema_and_absolute_gripper",
     evaluation_action_processing="act_pose_direct_and_absolute_gripper",
 )
+ACT_CONTRACT_V5 = ActContract(
+    schema_version=5,
+    state_dim=16,
+    state_order=(
+        "eef_pos[0:3]",
+        "eef_rotation6d[3:9]",
+        "wrist_wrench_processed[9:15]",
+        "gripper_width[15]",
+    ),
+    policy_action_dim=7,
+    policy_action_order=ACT_CONTRACT_V4.policy_action_order,
+    environment_action_dim=7,
+    environment_action_order=ACT_CONTRACT_V4.environment_action_order,
+    training_action_target="demonstration_action_7d",
+    collection_action_processing="planning_or_rl_pose_ema_and_absolute_gripper",
+    evaluation_action_processing="act_pose_direct_and_absolute_gripper",
+)
 
 _CONTRACTS = {
     ACT_CONTRACT_V3.schema_version: ACT_CONTRACT_V3,
     ACT_CONTRACT_V4.schema_version: ACT_CONTRACT_V4,
+    ACT_CONTRACT_V5.schema_version: ACT_CONTRACT_V5,
 }
 
 
@@ -106,7 +124,7 @@ def act_contract_for_schema(schema_version: int) -> ActContract:
 def act_contract_for_task_mode(task_mode: str) -> ActContract:
     if task_mode not in {"insert_only", "grasp_then_insert"}:
         raise ValueError(f"Unsupported ACT task_mode={task_mode!r}")
-    return ACT_CONTRACT_V4
+    return ACT_CONTRACT_V5
 
 
 class _MetadataModel(BaseModel):
@@ -187,14 +205,23 @@ def validate_contract_metadata(
 
 
 def act_state_from_snapshot(
-    snapshot: Any, contract: ActContract = ACT_CONTRACT_V3
+    snapshot: Any, contract: ActContract = ACT_CONTRACT_V5
 ) -> np.ndarray:
-    fields = [
-        np.asarray(snapshot.joint_pos, dtype=np.float32),
-        np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
-    ]
-    if contract.state_dim == ACT_CONTRACT_V4.state_dim:
-        fields.append(np.asarray(snapshot.gripper_width, dtype=np.float32))
+    if contract.schema_version == ACT_CONTRACT_V5.schema_version:
+        from policy.proprioception import tcp_pose_9d
+
+        fields = [
+            tcp_pose_9d(snapshot.eef_pos, snapshot.eef_quat_wxyz),
+            np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
+            np.asarray(snapshot.gripper_width, dtype=np.float32),
+        ]
+    else:
+        fields = [
+            np.asarray(snapshot.joint_pos, dtype=np.float32),
+            np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
+        ]
+        if contract.schema_version == ACT_CONTRACT_V4.schema_version:
+            fields.append(np.asarray(snapshot.gripper_width, dtype=np.float32))
     state = np.concatenate(fields)
     if state.shape != (contract.state_dim,) or not np.isfinite(state).all():
         raise ValueError(

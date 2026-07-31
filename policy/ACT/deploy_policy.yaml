@@ -5,7 +5,8 @@ policy:
 
 input:
   state:
-    joint_pos: joint_pos
+    eef_pos: eef_pos
+    eef_quat_wxyz: eef_quat_wxyz
     wrist_wrench: wrist_wrench_processed
     gripper_width: gripper_width
   images:

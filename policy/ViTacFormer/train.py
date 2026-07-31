@@ -27,7 +27,7 @@ from .data import ViTacFormerEpisodeDataset
 from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
 
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_circle_2mm.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train.yaml"
 
 
 def _seed_everything(seed: int) -> None:
@@ -409,7 +409,8 @@ def main() -> None:
         prediction_horizon=100,
         observation_requirements={
             "state_fields": [
-                "joint_pos",
+                "eef_pos",
+                "eef_quat_wxyz",
                 "gripper_width",
                 *(
                     ["wrist_wrench_processed"]

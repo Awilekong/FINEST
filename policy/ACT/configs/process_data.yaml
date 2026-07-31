@@ -8,6 +8,6 @@ split:
   seed: 42
 
 output:
-  dataset_dir: data/single_arm_insert_act/processed/single_arm_insert_act_v3
+  dataset_dir: data/single_arm_insert_act/processed/single_arm_insert_act_v5
   compression_level: 4
   overwrite: false

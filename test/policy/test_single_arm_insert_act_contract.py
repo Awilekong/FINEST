@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from benchmark.collection import DatasetCoordinator  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V3  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V5  # noqa: E402
 from policy.ACT.contract import act_state_from_snapshot  # noqa: E402
 from policy.ACT.contract import effective_action_from_environment  # noqa: E402
 from policy.ACT.contract import policy_action_to_environment  # noqa: E402
@@ -76,7 +77,8 @@ def test_collection_environment_applies_action_ema() -> None:
         environment = monitored.unwrapped
         before = environment.rollout_snapshot()
         state = act_state_from_snapshot(before)
-        assert state.shape == (13,)
+        assert state.shape == (ACT_CONTRACT_V5.state_dim,)
+        np.testing.assert_allclose(state[:3], before.eef_pos)
         assert before.joint_pos.shape == (7,)
         assert before.wrist_wrench_processed.shape == (6,)
         assert before.policy_observation_slices["previous_action"] == (

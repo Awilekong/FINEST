@@ -1,13 +1,13 @@
 task_mode: insert_only
 
 experiment:
-  name: single_arm_insert_act_v3
+  name: single_arm_insert_act_v5
   seed: 0
   device: cuda:0
-  output_dir: logs/single_arm_insert_act/single_arm_insert_act_v3
+  output_dir: logs/single_arm_insert_act/single_arm_insert_act_v5
 
 dataset:
-  directory: data/single_arm_insert_act/processed/single_arm_insert_act_v3
+  directory: data/single_arm_insert_act/processed/single_arm_insert_act_v5
 
 model:
   chunk_size: 16

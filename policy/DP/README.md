@@ -24,11 +24,11 @@ DP 的模型、视觉编码器、扩散网络、数据集与 workspace 保留在
 | 相机 | `front` |
 | 模型图像键 | `head_cam` |
 | 图像格式 | RGB、`uint8`、HWC 输入，转换为 `3 × 224 × 224`、`float32` |
-| 低维状态 | `joint_pos(7) + wrist_wrench_processed(6)` |
-| 状态维数 | 13 |
-| 动作 | `single_arm_delta_pose_6d` |
-| 动作顺序 | `x, y, z, roll, pitch, yaw` |
-| 训练动作标签 | RL expert 实际施加的 `applied_action` |
+| 低维状态 | `eef_pos(3) + rotation6D(6) + wrist_wrench_processed(6) + gripper_width(1)` |
+| 状态维数 | 16 |
+| 动作 | `single_arm_delta_pose_gripper_7d` |
+| 动作顺序 | `x, y, z, roll, pitch, yaw, gripper_width_m` |
+| 训练动作标签 | raw v3 的 `demonstration_action` |
 | 观测采集相位 | `pre_action` |
 | `horizon` | 8 |
 | `n_obs_steps` | 3 |
@@ -56,7 +56,7 @@ policy/DP/
 ├── .gitignore
 │
 ├── config.py                  # Pydantic 配置校验
-├── contract.py                # 13D state / 6D action 固定合同
+├── contract.py                # 16D Cartesian state / 7D action 合同
 ├── conversion.py              # InsertJoco raw episode -> DP Zarr
 ├── robotwin_adapter.py        # checkpoint 加载、观测历史与动作推理
 ├── dp_model.py                # DP 模型兼容入口
@@ -69,7 +69,7 @@ policy/DP/
 │
 ├── deploy_policy.py           # InsertJoco WebSocket policy server
 ├── deploy_policy.sh           # policy server 启动入口
-├── deploy_policy.yml          # 默认部署配置
+├── deploy_policy.yaml         # 默认部署配置
 ├── eval.sh                    # 转发至项目公共 eval_policy.sh
 │
 ├── configs/
@@ -235,19 +235,21 @@ data/single_arm_insert_dp/raw/<dataset_name>/
     └── ...
 ```
 
-DP v1 只读取成功 episode，并使用：
+DP v3 只读取成功 episode，并使用：
 
 ```text
 front.mp4
-replay.zarr/data/joint_pos
+replay.zarr/data/eef_pos
+replay.zarr/data/eef_quat_wxyz
 replay.zarr/data/wrist_wrench_processed
-replay.zarr/data/applied_action
+replay.zarr/data/gripper_width
+replay.zarr/data/demonstration_action
 ```
 
 训练时间对齐关系为：
 
 ```text
-observation[t] -> applied_action[t]
+observation[t] -> demonstration_action[t]
 ```
 
 不是 RoboTwin 原双臂数据中的“下一帧关节状态”标签。
@@ -397,7 +399,7 @@ dataloader:
 默认部署配置：
 
 ```text
-policy/DP/deploy_policy.yml
+policy/DP/deploy_policy.yaml
 ```
 
 建议复制配置并填写实际 checkpoint：
@@ -412,8 +414,10 @@ policy:
 
 input:
   state:
-    joint_pos: joint_pos
+    eef_pos: eef_pos
+    eef_quat_wxyz: eef_quat_wxyz
     wrist_wrench: wrist_wrench_processed
+    gripper_width: gripper_width
   images:
     front: front
 
@@ -431,7 +435,7 @@ Smoke 测试可暂时将 `num_inference_steps` 改为 10，以加快推理；正
 CONDA_ENV=insertjoco_dp \
 GPU_ID=0 \
 bash policy/DP/deploy_policy.sh \
-  --config /path/to/deploy_policy.yml \
+  --config /path/to/deploy_policy.yaml \
   --validate-config
 ```
 
@@ -441,7 +445,7 @@ bash policy/DP/deploy_policy.sh \
 CONDA_ENV=insertjoco_dp \
 GPU_ID=0 \
 bash policy/DP/deploy_policy.sh \
-  --config /path/to/deploy_policy.yml \
+  --config /path/to/deploy_policy.yaml \
   --gpu-id 0
 ```
 
@@ -703,7 +707,7 @@ policy/DP/LICENSE
 
 对 `diffusion_policy/` 上游代码的更新应保留许可证，并重新验证：
 
-- 13D state / 6D action 配置；
+- 16D Cartesian state / 7D action 配置；
 - Zarr 数据键名与 shape；
 - checkpoint 载入；
 - Diffusers scheduler 兼容性；

@@ -28,6 +28,7 @@ from policy.action_execution import TemporalEnsembleExecutor
 from .config import load_config
 from .config import validate_serve
 from .contract import ACT_CONTRACT_V3
+from policy.proprioception import tcp_pose_9d
 from .inference import ActInferenceEngine
 from .inference import load_inference_engine
 from .terminal import print_server_started
@@ -52,8 +53,8 @@ class ActPolicyAdapter:
             "images": dict(input_config["images"]),
         }
         self.contract = getattr(engine, "contract", ACT_CONTRACT_V3)
-        if self.contract.policy_action_dim != 7 or self.contract.state_dim != 14:
-            raise ValueError("ACT checkpoint does not use its deployable 14D/7D contract")
+        if self.contract.policy_action_dim != 7 or self.contract.state_dim != 16:
+            raise ValueError("ACT checkpoint does not use its deployable 16D/7D contract")
         self.action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
         self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
         if self.task_mode not in {"insert_only", "grasp_then_insert"}:
@@ -80,7 +81,8 @@ class ActPolicyAdapter:
             checkpoint_metadata.get("observation_requirements"),
             {
                 "state_fields": [
-                    self.input_config["state"]["joint_pos"],
+                    self.input_config["state"]["eef_pos"],
+                    self.input_config["state"]["eef_quat_wxyz"],
                     self.input_config["state"]["wrist_wrench"],
                     self.input_config["state"]["gripper_width"],
                 ],
@@ -149,15 +151,14 @@ class ActPolicyAdapter:
             image_mapping = self.input_config["images"]
             act_state = np.concatenate(
                 (
-                    np.asarray(state[state_mapping["joint_pos"]], dtype=np.float32),
+                    tcp_pose_9d(
+                        state[state_mapping["eef_pos"]],
+                        state[state_mapping["eef_quat_wxyz"]],
+                    ),
                     np.asarray(state[state_mapping["wrist_wrench"]], dtype=np.float32),
-                )
-            )
-            gripper_key = state_mapping.get("gripper_width", "gripper_width")
-            act_state = np.concatenate(
-                (
-                    act_state,
-                    np.asarray(state[gripper_key], dtype=np.float32),
+                    np.asarray(
+                        state[state_mapping["gripper_width"]], dtype=np.float32
+                    ),
                 )
             )
             front = np.asarray(images[image_mapping["front"]])

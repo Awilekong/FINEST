@@ -13,7 +13,11 @@ from torch.utils.data import Dataset
 
 from benchmark.common import repo_path
 
-from .contract import VITACFORMER_CONTRACT_V1, vitacformer_contract_for_schema
+from .contract import (
+    VITACFORMER_CONTRACT_V1,
+    vitacformer_contract_for_schema,
+    vitacformer_proprio_key,
+)
 
 
 Split = Literal["train", "validation"]
@@ -158,15 +162,16 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
             step, length, self.contract.action_chunk_size
         )
         with h5py.File(path, "r") as root:
-            joint_sequence = np.asarray(
-                root["observations/joint_pos"][:], dtype=np.float32
+            proprio_key = vitacformer_proprio_key(self.contract)
+            proprio_sequence = np.asarray(
+                root[f"observations/{proprio_key}"][:], dtype=np.float32
             )
             wrench_sequence = np.asarray(
                 root["observations/wrist_wrench_processed"][:], dtype=np.float32
             )
             action_sequence = np.asarray(root["action"][:], dtype=np.float32)
             proprio = np.asarray(
-                joint_sequence[proprio_indices], dtype=np.float32
+                proprio_sequence[proprio_indices], dtype=np.float32
             )
             tactile_history = np.asarray(
                 wrench_sequence[tactile_indices],
@@ -189,7 +194,7 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
         return {
             "images": images,
             "proprio": torch.from_numpy(
-                self._normalize(proprio, self.normalization["joint_pos"])
+                self._normalize(proprio, self.normalization[proprio_key])
             ),
             "tactile": torch.from_numpy(
                 self._normalize(

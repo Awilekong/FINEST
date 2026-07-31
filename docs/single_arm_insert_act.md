@@ -35,13 +35,13 @@ raw 元数据使用 `insertjoco.raw_episode` 合同，不包含 `act_contract`�
 轨迹，各策略在自己的目录中提供转换器。ACT 转换器提取：
 
 ```text
-observations/state              float32 [T, 14]  # ACT 私有 joint 7 + wrench 6 + gripper 1
+observations/state              float32 [T, 16]  # TCP xyz 3 + rotation6D 6 + wrench 6 + gripper 1
 observations/images/front       uint8   [T, 640, 640, 3]
 observations/images/wrist       uint8   [T, 640, 640, 3]
 action                          float32 [T, 7]   # ACT 私有 demonstration action
 ```
 
-ACT 转换器仍能读取旧 ACT v3 raw 数据，但新 collector 不再生成 ACT 专属 schema。
+ACT 转换器仍能识别旧 ACT v3/v4 数据合同，但新 raw v3 数据只生成 Cartesian ACT v5。
 
 ## 公共 WebSocket eval
 
@@ -54,7 +54,7 @@ ACT 转换器仍能读取旧 ACT v3 raw 数据，但新 collector 不再生成 A
 - 环境与训练数据身份等策略诊断元数据。
 
 benchmark client 在 episode 开始发送 `reset`，推理时发送原始命名状态、全部相机和任务上下文。
-策略 adapter 在服务器侧完成相机选择、14 维 ACT 私有 state 构造、模型归一化、反归一化和
+策略 adapter 在服务器侧完成相机选择、16 维 ACT 私有 state 构造、模型归一化、反归一化和
 chunk/temporal-ensemble 状态管理。每个控制步响应只返回一个 7D 动作。
 
 公共 evaluator 每个控制步都请求一次服务。ACT server 可使用非重叠顺序执行或

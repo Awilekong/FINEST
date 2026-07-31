@@ -112,7 +112,8 @@ class _Policy(_ConfigModel):
 
 
 class _InputState(_ConfigModel):
-    joint_pos: str = Field(min_length=1)
+    eef_pos: str = Field(min_length=1)
+    eef_quat_wxyz: str = Field(min_length=1)
     gripper_width: str | None = Field(default=None, min_length=1)
     wrist_wrench: str | None = Field(default=None, min_length=1)
 

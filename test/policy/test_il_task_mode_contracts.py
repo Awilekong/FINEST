@@ -7,9 +7,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from envs.assets import load_insert_asset
-from policy.DP.contract import DP_CONTRACT_V2, dp_state, validate_action_chunk
+from policy.DP.contract import DP_CONTRACT_V3, dp_state, validate_action_chunk
 from policy.RDP.contract import RDP_CONTRACT_V3, rdp_contract_for_task_mode
-from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V2
+from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V3
 from policy.pi05.contract import (
     PI05_LEROBOT_CONTRACT_V2,
     validate_state_action,
@@ -23,13 +23,13 @@ def test_every_grasp_then_insert_policy_contract_has_gripper_io() -> None:
         7,
     )
     assert (
-        VITACFORMER_CONTRACT_V2.proprio_dim,
-        VITACFORMER_CONTRACT_V2.action_dim,
-    ) == (8, 7)
-    assert (DP_CONTRACT_V2.state_dim, DP_CONTRACT_V2.action_dim) == (14, 7)
+        VITACFORMER_CONTRACT_V3.proprio_dim,
+        VITACFORMER_CONTRACT_V3.action_dim,
+    ) == (10, 7)
+    assert (DP_CONTRACT_V3.state_dim, DP_CONTRACT_V3.action_dim) == (16, 7)
     assert PI05_LEROBOT_CONTRACT_V2.training_action_target == "demonstration_action"
-    assert VITACFORMER_CONTRACT_V2.action_source == "demonstration_action"
-    assert DP_CONTRACT_V2.training_action_target == "demonstration_action"
+    assert VITACFORMER_CONTRACT_V3.action_source == "demonstration_action"
+    assert DP_CONTRACT_V3.training_action_target == "demonstration_action"
     assert RDP_CONTRACT_V3.model_action_dim == 10
     assert RDP_CONTRACT_V3.benchmark_action_dim == 7
     assert RDP_CONTRACT_V3.gripper_action_source == "demonstration_action[6]"
@@ -44,15 +44,16 @@ def test_grasp_then_insert_state_and_action_validators_accept_7d_data() -> None:
         contract=PI05_LEROBOT_CONTRACT_V2,
     )
     assert dp_state(
-        np.zeros(7),
+        np.zeros(3),
+        np.asarray([1.0, 0.0, 0.0, 0.0]),
         np.zeros(6),
         0.04,
-        contract=DP_CONTRACT_V2,
-    ).shape == (14,)
+        contract=DP_CONTRACT_V3,
+    ).shape == (16,)
     assert validate_action_chunk(
         np.zeros((6, 7)),
         chunk_size=6,
-        contract=DP_CONTRACT_V2,
+        contract=DP_CONTRACT_V3,
     ).shape == (6, 7)
 
 

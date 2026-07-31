@@ -44,10 +44,12 @@ policy/<baseline>/checkpoints/<task>/<backend>/<profile>/<episodes>/<seed>/run/
 - action：7D，`delta_pose[6] + absolute_gripper_width[1]`；
 - raw schema：`insertjoco.raw_episode` v3。
 
-平台不规定统一的模型 state。ACT、DP 和 π0.5 当前在各自转换器内拼接 14D
-私有 state；RDP 使用 TCP pose；ViTacFormer 使用 proprio/tactile 历史。公共
-评测只提供具名 observation，并按服务声明的 `observation_requirements` 检查字段、
-shape、有限值和图像格式。
+平台不规定一个公共模型 state。ACT、DP、RDP 和 ViTacFormer 分别在自己的适配层
+把 raw v3 的 `eef_pos + eef_quat_wxyz` 转换为连续的
+`xyz(3) + rotation6D(6)`；ACT/DP 再拼接 wrist wrench 和 gripper，ViTacFormer
+维护 proprio/tactile 历史。π0.5 为保持预训练对齐，仍使用关节角。公共评测只提供
+具名 observation，并按服务声明的 `observation_requirements` 检查字段、shape、
+有限值和图像格式，不保存或规定派生的 rotation6D 字段。
 
 `insert_only` 的第 7 维仍被记录并训练，但环境执行端使用 profile 的固定夹爪保持
 值；`grasp_then_insert` 执行策略预测的第 7 维。
@@ -94,6 +96,10 @@ bash eval_policy.sh regular_insert sb3/default 200000
 `observation_requirements` 只声明 evaluator 必须提供哪些公共字段，不描述或干涉
 模型内部如何拼接、归一化、维护历史或构造 token。manifest v2 checkpoint 与服务
 握手中的 requirements 必须一致；旧 manifest 需要重新 package，无需重新训练。
+
+ACT v3/v4、DP v1/v2 和 ViTacFormer v1/v2 权重使用关节角本体感觉，不能仅靠重新
+package 迁移到 Cartesian 合同；必须从 raw v3 重新转换并训练。服务端会按合同维度和
+metadata 拒绝这些旧权重，避免把关节角归一化统计误用于 TCP pose。
 
 服务协议为 `insertjoco.policy.msgpack.v2`。一次只允许一个活动 session，策略服务
 拥有 action chunk、receding-horizon、temporal ensemble 或 reactive 执行状态；

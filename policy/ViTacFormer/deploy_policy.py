@@ -30,6 +30,7 @@ from policy.action_execution import TemporalEnsembleExecutor
 from .config import load_config, validate_serve
 from .contract import vitacformer_contract_for_task_mode
 from .inference import ViTacFormerInferenceEngine, load_inference_engine
+from policy.proprioception import tcp_pose_9d
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yaml"
@@ -50,9 +51,9 @@ class ViTacFormerPolicyAdapter:
     ) -> None:
         self.engine = engine
         self.contract = engine.contract
-        if self.contract.proprio_dim != 8 or self.contract.action_dim != 7:
+        if self.contract.proprio_dim != 10 or self.contract.action_dim != 7:
             raise ValueError(
-                "ViTacFormer checkpoint does not use its deployable 8D/7D contract"
+                "ViTacFormer checkpoint does not use its deployable 10D/7D contract"
             )
         self.input_config = {
             "state": dict(input_config["state"]),
@@ -75,7 +76,8 @@ class ViTacFormerPolicyAdapter:
         self._proprio_history: list[np.ndarray] = []
         self._tactile_history: list[np.ndarray] = []
         state_fields = [
-            self.input_config["state"]["joint_pos"],
+            self.input_config["state"]["eef_pos"],
+            self.input_config["state"]["eef_quat_wxyz"],
             self.input_config["state"]["gripper_width"],
         ]
         if engine.use_force:
@@ -156,23 +158,20 @@ class ViTacFormerPolicyAdapter:
         state_mapping = self.input_config["state"]
         image_mapping = self.input_config["images"]
         try:
-            proprio = np.asarray(
-                state[state_mapping["joint_pos"]], dtype=np.float32
+            proprio = tcp_pose_9d(
+                state[state_mapping["eef_pos"]],
+                state[state_mapping["eef_quat_wxyz"]],
             )
-            if self.contract.proprio_dim == 8:
-                gripper_key = state_mapping.get("gripper_width")
-                if not gripper_key:
-                    raise ValueError(
-                        "grasp_then_insert requires input.state.gripper_width"
-                    )
-                proprio = np.concatenate(
-                    (
-                        proprio,
-                        np.atleast_1d(
-                            np.asarray(state[gripper_key], dtype=np.float32)
-                        ),
-                    )
+            proprio = np.concatenate(
+                (
+                    proprio,
+                    np.atleast_1d(
+                        np.asarray(
+                            state[state_mapping["gripper_width"]], dtype=np.float32
+                        )
+                    ),
                 )
+            )
             front = np.asarray(images[image_mapping["front"]])
             wrist = np.asarray(images[image_mapping["wrist"]])
         except KeyError as error:
@@ -181,7 +180,7 @@ class ViTacFormerPolicyAdapter:
             ) from error
         contract = self.contract
         if proprio.shape != (contract.proprio_dim,):
-            raise ValueError(f"joint_pos has invalid shape {proprio.shape}")
+            raise ValueError(f"TCP proprioception has invalid shape {proprio.shape}")
         tactile = None
         if self.engine.use_force:
             wrench_key = state_mapping.get("wrist_wrench")

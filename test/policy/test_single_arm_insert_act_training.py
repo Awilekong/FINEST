@@ -17,12 +17,17 @@ from policy.ACT.checkpoint import load_payload  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V3  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V5  # noqa: E402
 from policy.ACT.inference import load_inference_engine  # noqa: E402
 from policy.ACT.training import train_act  # noqa: E402
 
 
 def _dataset(root: Path, schema_version: int) -> None:
-    contract = ACT_CONTRACT_V4 if schema_version == 4 else ACT_CONTRACT_V3
+    contract = {
+        3: ACT_CONTRACT_V3,
+        4: ACT_CONTRACT_V4,
+        5: ACT_CONTRACT_V5,
+    }[schema_version]
     episode_dir = root / "episodes"
     episode_dir.mkdir(parents=True)
     with h5py.File(episode_dir / "episode_000000.hdf5", "w") as episode:
@@ -70,14 +75,20 @@ def _dataset(root: Path, schema_version: int) -> None:
     if schema_version == 4:
         metadata["demonstration_mode"] = "grasp_then_insert"
         metadata["grasp_planning"] = {"max_planning_steps": 800}
+    elif schema_version == 5:
+        metadata["demonstration_mode"] = "insert_only"
     (root / "dataset_meta.json").write_text(json.dumps(metadata), encoding="utf-8")
 
 
-@pytest.mark.parametrize("schema_version", [3, 4])
+@pytest.mark.parametrize("schema_version", [3, 4, 5])
 def test_one_step_training_writes_a_strict_resumable_checkpoint(
     tmp_path: Path, schema_version: int
 ) -> None:
-    contract = ACT_CONTRACT_V4 if schema_version == 4 else ACT_CONTRACT_V3
+    contract = {
+        3: ACT_CONTRACT_V3,
+        4: ACT_CONTRACT_V4,
+        5: ACT_CONTRACT_V5,
+    }[schema_version]
     dataset = tmp_path / "dataset"
     _dataset(dataset, schema_version)
     output = tmp_path / "run"

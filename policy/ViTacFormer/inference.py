@@ -15,6 +15,7 @@ from benchmark.common import file_sha256
 from .contract import (
     ViTacFormerContract,
     vitacformer_contract_for_schema,
+    vitacformer_proprio_key,
 )
 from .data import preprocess_rgb_image
 from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
@@ -40,16 +41,17 @@ class ViTacFormerInferenceEngine:
         self.payload = payload
         self.device = device
         self.precision = precision
+        self.proprio_key = vitacformer_proprio_key(self.contract)
         self.normalization = {
             key: {
                 field: np.asarray(stats[field], dtype=np.float32)
                 for field in ("mean", "std")
             }
             for key, stats in normalization.items()
-            if key in {"joint_pos", "tactile_features", "action"}
+            if key in {self.proprio_key, "tactile_features", "action"}
         }
         expected = {
-            "joint_pos": (self.contract.proprio_dim,),
+            self.proprio_key: (self.contract.proprio_dim,),
             "action": (self.contract.action_dim,),
         }
         if self.use_force:
@@ -105,7 +107,7 @@ class ViTacFormerInferenceEngine:
         tensors: dict[str, torch.Tensor] = {
             "images": images.unsqueeze(0).to(self.device),
             "proprio": torch.from_numpy(
-                self._normalize(proprio, "joint_pos")
+                self._normalize(proprio, self.proprio_key)
             ).unsqueeze(0).to(self.device),
         }
         if self.use_force:

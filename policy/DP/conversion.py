@@ -23,6 +23,7 @@ from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V3
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import DP_CONTRACT_V1, DpContract, dp_contract_for_task_mode
+from policy.proprioception import tcp_pose_9d
 
 
 def _decode_front_video(
@@ -257,22 +258,17 @@ def convert_dataset(
 
             length = int(meta["stable_success_step"]) + 1
             replay = zarr.open_group(str(source_episode / "replay.zarr"), mode="r")
-            joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
+            proprio = tcp_pose_9d(
+                replay["data/eef_pos"][:length],
+                replay["data/eef_quat_wxyz"][:length],
+            )
             wrench = np.asarray(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
-            state = np.concatenate((joint, wrench), axis=1)
-            if contract.state_dim == 14:
-                state = np.concatenate(
-                    (
-                        state,
-                        np.asarray(
-                            replay["data/gripper_width"][:length],
-                            dtype=np.float32,
-                        ),
-                    ),
-                    axis=1,
-                )
+            gripper = np.asarray(
+                replay["data/gripper_width"][:length], dtype=np.float32
+            )
+            state = np.concatenate((proprio, wrench, gripper), axis=1)
             action = np.asarray(
                 replay[f"data/{contract.training_action_target}"][:length],
                 dtype=np.float32,

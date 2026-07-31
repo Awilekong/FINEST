@@ -61,8 +61,8 @@ class DpPolicyAdapter:
         identity = checkpoint_metadata.get("environment_identity")
         if not isinstance(identity, dict) or not identity.get("task_id"):
             raise ValueError("DP checkpoint metadata must declare environment_identity")
-        if self.contract.state_dim != 14 or self.contract.action_dim != 7:
-            raise ValueError("DP checkpoint does not use its deployable 14D/7D contract")
+        if self.contract.state_dim != 16 or self.contract.action_dim != 7:
+            raise ValueError("DP checkpoint does not use its deployable 16D/7D contract")
         self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
         if self.task_mode not in {"insert_only", "grasp_then_insert"}:
             raise ValueError("DP checkpoint metadata must declare task_mode")
@@ -72,7 +72,8 @@ class DpPolicyAdapter:
             checkpoint_metadata.get("observation_requirements"),
             {
                 "state_fields": [
-                    self.input_config["state"]["joint_pos"],
+                    self.input_config["state"]["eef_pos"],
+                    self.input_config["state"]["eef_quat_wxyz"],
                     self.input_config["state"]["wrist_wrench"],
                     self.input_config["state"]["gripper_width"],
                 ],
@@ -138,14 +139,10 @@ class DpPolicyAdapter:
             state_mapping = self.input_config["state"]
             image_mapping = self.input_config["images"]
             model_state = dp_state(
-                state[state_mapping["joint_pos"]],
+                state[state_mapping["eef_pos"]],
+                state[state_mapping["eef_quat_wxyz"]],
                 state[state_mapping["wrist_wrench"]],
-                (
-                    state[state_mapping["gripper_width"]]
-                    if self.contract.state_dim == 14
-                    and state_mapping.get("gripper_width")
-                    else None
-                ),
+                state[state_mapping["gripper_width"]],
                 contract=self.contract,
             )
             front = np.asarray(images[image_mapping["front"]])

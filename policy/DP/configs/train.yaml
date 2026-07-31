@@ -1,13 +1,13 @@
 task_mode: insert_only
 
 experiment:
-  name: single_arm_insert_dp_smoke
+  name: single_arm_insert_dp_tcp_v3
   seed: 0
   device: cuda:0
-  output_dir: logs/single_arm_insert_dp/single_arm_insert_dp_smoke
+  output_dir: logs/single_arm_insert_dp/single_arm_insert_dp_tcp_v3
 
 dataset:
-  directory: data/single_arm_insert_dp/processed/single_arm_insert_dp_smoke.zarr
+  directory: data/single_arm_insert_dp/processed/single_arm_insert_dp_tcp_v3.zarr
   validation_ratio: 0.1
 
 model:

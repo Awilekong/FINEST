@@ -22,15 +22,15 @@ from benchmark.protocol import PolicyProtocolError  # noqa: E402
 from policy.ACT.config import load_config, validate_serve  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyAdapter  # noqa: E402
 from policy.ACT.deploy_policy import ActPolicyServer  # noqa: E402
-from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
+from policy.ACT.contract import ACT_CONTRACT_V4, ACT_CONTRACT_V5  # noqa: E402
 
 
 class _FakeEngine:
     chunk_size = 3
-    contract = ACT_CONTRACT_V4
+    contract = ACT_CONTRACT_V5
 
     def predict_chunk(self, state, front_rgb, wrist_rgb):
-        assert np.asarray(state).shape == (14,)
+        assert np.asarray(state).shape == (16,)
         assert np.asarray(front_rgb).shape == (640, 640, 3)
         assert np.asarray(wrist_rgb).shape == (640, 640, 3)
         return np.tile(
@@ -53,12 +53,34 @@ def test_act_has_one_valid_default_deployment_config() -> None:
     assert not config_path.with_suffix(".yml").exists()
 
 
-class _FakeV4Engine(_FakeEngine):
-    contract = ACT_CONTRACT_V4
+class _FakeV5Engine(_FakeEngine):
+    contract = ACT_CONTRACT_V5
 
     def predict_chunk(self, state, front_rgb, wrist_rgb):
-        assert np.asarray(state).shape == (14,)
+        assert np.asarray(state).shape == (16,)
         return np.zeros((self.chunk_size, 7), dtype=np.float32)
+
+
+def test_act_adapter_rejects_old_joint_state_checkpoint() -> None:
+    engine = _FakeV5Engine()
+    engine.contract = ACT_CONTRACT_V4
+    with pytest.raises(ValueError, match="16D/7D"):
+        ActPolicyAdapter(
+            engine,
+            {
+                "task_mode": "insert_only",
+                "environment_identity": {"task_id": "regular_insert"},
+            },
+            {
+                "state": {
+                    "eef_pos": "eef_pos",
+                    "eef_quat_wxyz": "eef_quat_wxyz",
+                    "wrist_wrench": "wrist_wrench_processed",
+                    "gripper_width": "gripper_width",
+                },
+                "images": {"front": "front", "wrist": "wrist"},
+            },
+        )
 
 
 def _available_port() -> int:
@@ -96,7 +118,8 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         metadata,
         {
             "state": {
-                "joint_pos": "joint_pos",
+                "eef_pos": "eef_pos",
+                "eef_quat_wxyz": "eef_quat_wxyz",
                 "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },
@@ -136,7 +159,10 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
             {
                 "task": {"task_id": "regular_insert"},
                 "state": {
-                    "joint_pos": np.zeros(7, dtype=np.float32),
+                    "eef_pos": np.zeros(3, dtype=np.float32),
+                    "eef_quat_wxyz": np.asarray(
+                        [1.0, 0.0, 0.0, 0.0], dtype=np.float32
+                    ),
                     "wrist_wrench_processed": np.zeros(6, dtype=np.float32),
                     "gripper_width": np.asarray([0.0], dtype=np.float32),
                 },
@@ -155,7 +181,8 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         )
         assert client.metadata["observation_requirements"] == {
             "state_fields": [
-                "joint_pos",
+                "eef_pos",
+                "eef_quat_wxyz",
                 "wrist_wrench_processed",
                 "gripper_width",
             ],
@@ -168,16 +195,17 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
     assert not thread.is_alive()
 
 
-def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions() -> None:
+def test_v5_adapter_uses_tcp_state_and_advertises_seven_dimensional_actions() -> None:
     adapter = ActPolicyAdapter(
-        _FakeV4Engine(),
+        _FakeV5Engine(),
         {
             "task_mode": "grasp_then_insert",
             "environment_identity": {"task_id": "regular_insert"},
         },
         {
             "state": {
-                "joint_pos": "joint_pos",
+                "eef_pos": "eef_pos",
+                "eef_quat_wxyz": "eef_quat_wxyz",
                 "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },
@@ -189,7 +217,10 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
         {
             "task": {"task_id": "regular_insert"},
             "state": {
-                "joint_pos": np.zeros(7, dtype=np.float32),
+                "eef_pos": np.zeros(3, dtype=np.float32),
+                "eef_quat_wxyz": np.asarray(
+                    [1.0, 0.0, 0.0, 0.0], dtype=np.float32
+                ),
                 "wrist_wrench_processed": np.zeros(6, dtype=np.float32),
                 "gripper_width": np.asarray([0.04], dtype=np.float32),
             },
@@ -211,16 +242,17 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
         "gear_assembly",
     ],
 )
-def test_v4_adapter_advertises_the_checkpoint_task(task_id: str) -> None:
+def test_v5_adapter_advertises_the_checkpoint_task(task_id: str) -> None:
     adapter = ActPolicyAdapter(
-        _FakeV4Engine(),
+        _FakeV5Engine(),
         {
             "task_mode": "grasp_then_insert",
             "environment_identity": {"task_id": task_id},
         },
         {
             "state": {
-                "joint_pos": "joint_pos",
+                "eef_pos": "eef_pos",
+                "eef_quat_wxyz": "eef_quat_wxyz",
                 "wrist_wrench": "wrist_wrench_processed",
                 "gripper_width": "gripper_width",
             },

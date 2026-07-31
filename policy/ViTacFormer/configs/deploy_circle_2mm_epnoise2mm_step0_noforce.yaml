@@ -1,5 +1,3 @@
-task_mode: insert_only
-
 policy:
   checkpoint: outputs/vitacformer/circle_2mm_100ep_epnoise2mm_step0_noforce/selected.pt
   device: cuda:0
@@ -8,10 +6,16 @@ policy:
 
 input:
   state:
-    joint_pos: joint_pos
+    eef_pos: eef_pos
+    eef_quat_wxyz: eef_quat_wxyz
   images:
     front: front
     wrist: wrist
+
+execution:
+  strategy: temporal_ensemble
+  temporal_ensemble_decay: 0.25
+  query_interval: 1
 
 server:
   host: 127.0.0.1

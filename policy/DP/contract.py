@@ -73,10 +73,24 @@ DP_CONTRACT_V2 = DpContract(
     ),
     training_action_target="demonstration_action",
 )
+DP_CONTRACT_V3 = DpContract(
+    schema_version=3,
+    state_dim=16,
+    state_order=(
+        "eef_pos[0:3]",
+        "eef_rotation6d[3:9]",
+        "wrist_wrench_processed[9:15]",
+        "gripper_width[15]",
+    ),
+    action_dim=7,
+    action_order=DP_CONTRACT_V2.action_order,
+    training_action_target="demonstration_action",
+)
 
 _CONTRACTS = {
     DP_CONTRACT_V1.schema_version: DP_CONTRACT_V1,
     DP_CONTRACT_V2.schema_version: DP_CONTRACT_V2,
+    DP_CONTRACT_V3.schema_version: DP_CONTRACT_V3,
 }
 
 
@@ -93,7 +107,7 @@ def dp_contract_for_schema(schema_version: int) -> DpContract:
 def dp_contract_for_task_mode(task_mode: str) -> DpContract:
     if task_mode not in {"insert_only", "grasp_then_insert"}:
         raise ValueError(f"Unsupported DP task_mode={task_mode!r}")
-    return DP_CONTRACT_V2
+    return DP_CONTRACT_V3
 
 
 def validate_contract_metadata(metadata: Mapping[str, Any]) -> DpContract:
@@ -106,21 +120,25 @@ def validate_contract_metadata(metadata: Mapping[str, Any]) -> DpContract:
 
 
 def dp_state(
-    joint_pos: Sequence[float],
+    eef_pos: Sequence[float],
+    eef_quat_wxyz: Sequence[float],
     wrist_wrench: Sequence[float],
-    gripper_width: Sequence[float] | float | None = None,
+    gripper_width: Sequence[float] | float,
     *,
-    contract: DpContract = DP_CONTRACT_V1,
+    contract: DpContract = DP_CONTRACT_V3,
 ) -> np.ndarray:
+    if contract.schema_version != DP_CONTRACT_V3.schema_version:
+        raise ValueError("dp_state only constructs the Cartesian DP v3 state")
+    from policy.proprioception import tcp_pose_9d
+
     value = np.concatenate(
         (
-            np.asarray(joint_pos, dtype=np.float32),
-            np.asarray(wrist_wrench, dtype=np.float32),
-            *(
-                (np.atleast_1d(np.asarray(gripper_width, dtype=np.float32)),)
-                if contract.state_dim == 14 and gripper_width is not None
-                else ()
+            tcp_pose_9d(
+                np.asarray(eef_pos, dtype=np.float32),
+                np.asarray(eef_quat_wxyz, dtype=np.float32),
             ),
+            np.asarray(wrist_wrench, dtype=np.float32),
+            np.atleast_1d(np.asarray(gripper_width, dtype=np.float32)),
         )
     )
     if value.shape != (contract.state_dim,):
@@ -150,6 +168,7 @@ def validate_action_chunk(
 __all__ = [
     "DP_CONTRACT_V1",
     "DP_CONTRACT_V2",
+    "DP_CONTRACT_V3",
     "DpContract",
     "dp_contract_for_schema",
     "dp_contract_for_task_mode",

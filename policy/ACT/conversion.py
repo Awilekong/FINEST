@@ -20,6 +20,7 @@ from benchmark.common import publish_staging_output
 from benchmark.common import repo_path
 from .contract import ACT_CONTRACT_V3
 from .contract import ACT_CONTRACT_V4
+from .contract import ACT_CONTRACT_V5
 from .contract import ActContract
 from .contract import act_contract_for_task_mode
 from .contract import validate_contract_metadata
@@ -30,6 +31,7 @@ from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V3
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+from policy.proprioception import tcp_pose_9d
 
 
 def _decode_video(path: Path, length: int, contract: ActContract) -> np.ndarray:
@@ -180,7 +182,7 @@ def convert_dataset(
         dataset_meta.get("demonstration_mode")
         or (
             "grasp_then_insert"
-            if contract.schema_version == ACT_CONTRACT_V4.schema_version
+            if contract.policy_action_dim == 7
             else "insert_only"
         )
     )
@@ -277,16 +279,28 @@ def convert_dataset(
             source_episode = source_dir / record["source_episode"]
             length = int(record["converted_length"])
             replay = zarr.open_group(str(source_episode / "replay.zarr"), mode="r")
-            joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
             wrench = np.asarray(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
-            state = np.concatenate((joint, wrench), axis=1)
-            if contract.schema_version == ACT_CONTRACT_V4.schema_version:
+            if contract.schema_version == ACT_CONTRACT_V5.schema_version:
+                proprio = tcp_pose_9d(
+                    replay["data/eef_pos"][:length],
+                    replay["data/eef_quat_wxyz"][:length],
+                )
                 gripper = np.asarray(
                     replay["data/gripper_width"][:length], dtype=np.float32
                 )
-                state = np.concatenate((state, gripper), axis=1)
+                state = np.concatenate((proprio, wrench, gripper), axis=1)
+            else:
+                joint = np.asarray(
+                    replay["data/joint_pos"][:length], dtype=np.float32
+                )
+                state = np.concatenate((joint, wrench), axis=1)
+                if contract.schema_version == ACT_CONTRACT_V4.schema_version:
+                    gripper = np.asarray(
+                        replay["data/gripper_width"][:length], dtype=np.float32
+                    )
+                    state = np.concatenate((state, gripper), axis=1)
             action = np.asarray(
                 replay[f"data/{action_dataset_name}"][:length], dtype=np.float32
             )

@@ -35,9 +35,9 @@ RL expert 数据采集和通用仿真评测仍由 `benchmark/` 负责。策略�
 InsertJoco 当前提供：
 
 - `front` 和 `wrist` 两路 RGB 图像；
-- 单个 Panda 机械臂的 7 维关节位置；
+- 单个 Panda TCP 的位置和四元数，在策略层转换成 rotation6D；
 - 单个六轴腕部 wrench，而不是分布式指尖触觉阵列；
-- 6 维归一化 TCP 增量动作。
+- 7 维 `delta TCP pose + absolute gripper width` 动作。
 
 本地适配保留 ViTacFormer 的时序建模和跨模态结构，同时改变机器人本体
 和输入输出维度。当前 tactile 输入实际是腕部力/力矩代理信号，不能把它
@@ -51,10 +51,10 @@ InsertJoco 当前提供：
 | --- | --- | --- |
 | `observations/images/front` | `[T]` JPEG bytes | 外部 640×640 RGB 图像 |
 | `observations/images/wrist` | `[T]` JPEG bytes | 腕部 640×640 RGB 图像 |
-| `observations/joint_pos` | `[T,7]` | Panda 关节角 |
+| `observations/tcp_pose` | `[T,10]` | TCP `xyz + rotation6D` 与夹爪宽度 |
 | `observations/wrist_wrench_raw` | `[T,6]` | 原始力/力矩 `[F,T]` |
 | `observations/wrist_wrench_processed` | `[T,6]` | 去皮、滤波后的力/力矩 |
-| `action` | `[T,6]` | 环境实际执行的动作 |
+| `action` | `[T,7]` | delta TCP pose 与绝对夹爪宽度 |
 | `timestamp` | `[T,1]` | 控制时间戳，单位为秒 |
 
 `ViTacFormerEpisodeDataset` 在读取时动态构造：
@@ -62,17 +62,17 @@ InsertJoco 当前提供：
 | 模型字段 | 形状 | 构造方式 |
 | --- | --- | --- |
 | `images` | `[2,3,224,320]` | front/wrist 缩放并中心裁剪 |
-| `proprio` | `[6,7]` | 6 帧关节历史，stride=5 |
+| `proprio` | `[6,10]` | 6 帧 TCP pose 与夹爪历史，stride=5 |
 | `tactile` | `[18,12]` | 绝对 wrench 与相对历史起点的 wrench |
 | `tactile_next` | `[18,12]` | 未来 wrench 辅助预测目标 |
 | `tactile_next_is_pad` | `[18]` | 未来 wrench padding mask |
-| `action` | `[100,6]` | 环境执行动作块 |
+| `action` | `[100,7]` | 环境执行动作块 |
 | `action_is_pad` | `[100]` | episode 末尾动作 padding mask |
 
 图像以质量 95 的逐帧 JPEG 存入 HDF5，既支持随机帧读取，也避免把源
 H.264 视频完全展开为体积很大的原始 RGB 数组。
 
-InsertJoco 控制频率为 50 Hz。默认关节历史覆盖约 0.5 秒，wrench 历史
+InsertJoco 控制频率为 50 Hz。默认 proprio 历史覆盖约 0.5 秒，wrench 历史
 覆盖约 0.68 秒。这些定义冻结在 `VITACFORMER_CONTRACT_V1` 中；若要
 改变，需要建立新的数据契约版本。
 

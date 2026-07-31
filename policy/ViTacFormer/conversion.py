@@ -32,7 +32,9 @@ from .contract import (
     VITACFORMER_CONTRACT_V1,
     ViTacFormerContract,
     vitacformer_contract_for_task_mode,
+    vitacformer_proprio_key,
 )
+from policy.proprioception import tcp_pose_9d
 
 
 def _decode_video(
@@ -193,7 +195,7 @@ def _assign_split(
 def _write_hdf5(
     path: Path,
     *,
-    joint_pos: np.ndarray,
+    proprio: np.ndarray,
     wrench_raw: np.ndarray,
     wrench_processed: np.ndarray,
     action: np.ndarray,
@@ -206,14 +208,14 @@ def _write_hdf5(
     import cv2
     import h5py
 
-    length = len(joint_pos)
+    length = len(proprio)
     numeric_chunk = min(64, length)
     with h5py.File(path, "w") as root:
         observations = root.create_group("observations")
         observations.create_dataset(
-            "joint_pos",
-            data=joint_pos,
-            chunks=(numeric_chunk, joint_pos.shape[1]),
+            vitacformer_proprio_key(contract),
+            data=proprio,
+            chunks=(numeric_chunk, proprio.shape[1]),
             compression="gzip",
             compression_opts=compression_level,
         )
@@ -340,8 +342,9 @@ def convert_dataset(
     episode_dir = staging / "episodes"
     episode_dir.mkdir()
     converted: list[dict[str, Any]] = []
+    proprio_key = vitacformer_proprio_key(contract)
     train_values: dict[str, list[np.ndarray]] = {
-        "joint_pos": [],
+        proprio_key: [],
         "wrist_wrench_processed": [],
         "action": [],
     }
@@ -359,18 +362,20 @@ def convert_dataset(
             source_episode = source / record["source_episode"]
             replay = zarr.open_group(str(source_episode / "replay.zarr"), mode="r")
             length = int(record["converted_length"])
-            joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
-            if contract.proprio_dim == 8:
-                joint = np.concatenate(
-                    (
-                        joint,
-                        np.asarray(
-                            replay["data/gripper_width"][:length],
-                            dtype=np.float32,
-                        ),
+            proprio = tcp_pose_9d(
+                replay["data/eef_pos"][:length],
+                replay["data/eef_quat_wxyz"][:length],
+            )
+            proprio = np.concatenate(
+                (
+                    proprio,
+                    np.asarray(
+                        replay["data/gripper_width"][:length],
+                        dtype=np.float32,
                     ),
-                    axis=1,
-                )
+                ),
+                axis=1,
+            )
             wrench_raw = np.asarray(
                 replay["data/wrist_wrench_raw"][:length], dtype=np.float32
             )
@@ -385,7 +390,7 @@ def convert_dataset(
             frame_index = np.asarray(replay["data/frame_index"][:length]).reshape(-1)
             success = np.asarray(replay["data/success"][:length]).reshape(-1)
             expected_shapes = {
-                "joint_pos": (length, contract.proprio_dim),
+                proprio_key: (length, contract.proprio_dim),
                 "wrist_wrench_raw": (
                     length,
                     contract.tactile_raw_dim,
@@ -398,7 +403,7 @@ def convert_dataset(
                 "timestamp": (length, 1),
             }
             actual = {
-                "joint_pos": joint.shape,
+                proprio_key: proprio.shape,
                 "wrist_wrench_raw": wrench_raw.shape,
                 "wrist_wrench_processed": wrench_processed.shape,
                 "action": action.shape,
@@ -413,7 +418,7 @@ def convert_dataset(
                 raise ValueError(f"Invalid arrays in {source_episode}: {mismatches}")
             if not all(
                 np.isfinite(value).all()
-                for value in (joint, wrench_raw, wrench_processed, action, timestamp)
+                for value in (proprio, wrench_raw, wrench_processed, action, timestamp)
             ):
                 raise ValueError(f"Non-finite data in {source_episode}")
             if not np.array_equal(frame_index, np.arange(length)):
@@ -432,7 +437,7 @@ def convert_dataset(
             target = episode_dir / f"episode_{episode_id:06d}.hdf5"
             _write_hdf5(
                 target,
-                joint_pos=joint,
+                proprio=proprio,
                 wrench_raw=wrench_raw,
                 wrench_processed=wrench_processed,
                 action=action,
@@ -445,7 +450,7 @@ def convert_dataset(
             converted_record = {
                 **record,
                 "episode_id": episode_id,
-                "joint_pos_sha256": array_sha256(joint),
+                f"{proprio_key}_sha256": array_sha256(proprio),
                 "wrist_wrench_processed_sha256": array_sha256(wrench_processed),
                 "action_sha256": array_sha256(action),
                 **{
@@ -455,7 +460,7 @@ def convert_dataset(
             }
             converted.append(converted_record)
             if record["split"] == "train":
-                train_values["joint_pos"].append(joint)
+                train_values[proprio_key].append(proprio)
                 train_values["wrist_wrench_processed"].append(wrench_processed)
                 train_values["action"].append(action)
             total_steps += length

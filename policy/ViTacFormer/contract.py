@@ -75,10 +75,20 @@ VITACFORMER_CONTRACT_V2 = ViTacFormerContract(
     ),
     effective_action_indices=(0, 1, 2, 5, 6),
 )
+VITACFORMER_CONTRACT_V3 = ViTacFormerContract(
+    schema_version=3,
+    proprio_source="eef_pos_plus_rotation6d_plus_gripper_width",
+    proprio_dim=10,
+    action_source="demonstration_action",
+    action_dim=7,
+    action_order=VITACFORMER_CONTRACT_V2.action_order,
+    effective_action_indices=(0, 1, 2, 5, 6),
+)
 
 _CONTRACTS = {
     VITACFORMER_CONTRACT_V1.schema_version: VITACFORMER_CONTRACT_V1,
     VITACFORMER_CONTRACT_V2.schema_version: VITACFORMER_CONTRACT_V2,
+    VITACFORMER_CONTRACT_V3.schema_version: VITACFORMER_CONTRACT_V3,
 }
 
 
@@ -95,13 +105,19 @@ def vitacformer_contract_for_schema(schema_version: int) -> ViTacFormerContract:
 def vitacformer_contract_for_task_mode(task_mode: str) -> ViTacFormerContract:
     if task_mode not in {"insert_only", "grasp_then_insert"}:
         raise ValueError(f"Unsupported ViTacFormer task_mode={task_mode!r}")
-    return VITACFORMER_CONTRACT_V2
+    return VITACFORMER_CONTRACT_V3
+
+
+def vitacformer_proprio_key(contract: ViTacFormerContract) -> str:
+    return "tcp_pose" if contract.schema_version >= 3 else "joint_pos"
 
 
 __all__ = [
     "VITACFORMER_CONTRACT_V1",
     "VITACFORMER_CONTRACT_V2",
+    "VITACFORMER_CONTRACT_V3",
     "ViTacFormerContract",
     "vitacformer_contract_for_schema",
     "vitacformer_contract_for_task_mode",
+    "vitacformer_proprio_key",
 ]

@@ -95,7 +95,8 @@ def main() -> None:
             prediction_horizon=int(config["model"]["chunk_size"]),
             observation_requirements={
                 "state_fields": [
-                    "joint_pos",
+                    "eef_pos",
+                    "eef_quat_wxyz",
                     "wrist_wrench_processed",
                     "gripper_width",
                 ],
