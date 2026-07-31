@@ -87,7 +87,6 @@ class _TrainConfig(_ConfigModel):
 
 class _Policy(_ConfigModel):
     checkpoint: str
-    metadata: str | None = None
     device: str
     precision: Literal["fp32"] = "fp32"
     num_inference_steps: int | None = Field(default=None, gt=0)
@@ -96,7 +95,7 @@ class _Policy(_ConfigModel):
 class _StateInputs(_ConfigModel):
     joint_pos: str = Field(min_length=1)
     wrist_wrench: str = Field(min_length=1)
-    gripper_width: str | None = Field(default=None, min_length=1)
+    gripper_width: str = Field(min_length=1)
 
 
 class _ImageInputs(_ConfigModel):
@@ -115,21 +114,9 @@ class _Server(_ConfigModel):
 
 
 class _ServeConfig(_ConfigModel):
-    task_mode: Literal["insert_only", "grasp_then_insert"]
     policy: _Policy
     input: _Inputs
     server: _Server
-
-    @model_validator(mode="after")
-    def _gripper_input_for_grasp(self) -> "_ServeConfig":
-        if (
-            self.task_mode == "grasp_then_insert"
-            and self.input.state.gripper_width is None
-        ):
-            raise ValueError(
-                "grasp_then_insert requires input.state.gripper_width"
-            )
-        return self
 
 
 def load_config(path: Path) -> dict[str, Any]:

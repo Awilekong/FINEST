@@ -12,7 +12,6 @@ from benchmark.common import atomic_write_json, repo_path
 from benchmark.console import console
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
-    SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 from benchmark.logging import configure_logging
@@ -22,6 +21,10 @@ from benchmark.protocol import (
     PolicyPrediction,
     WebSocketPolicyServer,
 )
+from benchmark.policy_manifest import deployment_metadata
+from benchmark.policy_manifest import load_policy_manifest
+from benchmark.policy_manifest import primary_weight_path
+from policy.action_execution import TemporalEnsembleExecutor
 
 from .config import load_config, validate_serve
 from .contract import vitacformer_contract_for_task_mode
@@ -42,9 +45,14 @@ class ViTacFormerPolicyAdapter:
         engine: ViTacFormerInferenceEngine,
         checkpoint_metadata: dict[str, Any],
         input_config: dict[str, Any],
+        execution_config: dict[str, Any] | None = None,
     ) -> None:
         self.engine = engine
         self.contract = engine.contract
+        if self.contract.proprio_dim != 8 or self.contract.action_dim != 7:
+            raise ValueError(
+                "ViTacFormer checkpoint does not use the canonical 14D/7D contract"
+            )
         self.input_config = {
             "state": dict(input_config["state"]),
             "images": dict(input_config["images"]),
@@ -54,6 +62,15 @@ class ViTacFormerPolicyAdapter:
             for source in checkpoint_metadata["dataset_metadata"]["sources"]
         }
         self._supported_task_ids = sorted(source_tasks)
+        self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
+        if self.task_mode not in {"insert_only", "grasp_then_insert"}:
+            raise ValueError("ViTacFormer checkpoint metadata must declare task_mode")
+        execution = dict(execution_config or {})
+        self._executor = TemporalEnsembleExecutor(
+            engine.chunk_size,
+            decay=float(execution.get("temporal_ensemble_decay", 0.25)),
+            query_interval=int(execution.get("query_interval", 1)),
+        )
         self._proprio_history: list[np.ndarray] = []
         self._tactile_history: list[np.ndarray] = []
         self._metadata = {
@@ -61,31 +78,26 @@ class ViTacFormerPolicyAdapter:
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "vitacformer",
-            "supported_task_ids": self._supported_task_ids,
-            "task_mode": (
-                "insert_only"
-                if self.contract.schema_version == 1
-                else "grasp_then_insert"
+            "policy_revision": str(
+                checkpoint_metadata.get("policy_revision")
+                or checkpoint_metadata.get("git_revision")
+                or "unknown"
             ),
-            "action_spec": (
-                SINGLE_ARM_DELTA_POSE_6D
-                if self.contract.action_dim == 6
-                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-            ).to_metadata(),
-            "action_chunk_size": engine.chunk_size,
-            "chunk_execution": "sequential_non_overlapping",
-            "temporal_aggregation": False,
+            "supported_task_ids": self._supported_task_ids,
+            "task_mode": self.task_mode,
+            "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+            "execution": {
+                "strategy": "temporal_ensemble",
+                "prediction_horizon": engine.chunk_size,
+                "response_horizon": 1,
+            },
             "capabilities": {
                 "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
                 "preprocessing_owner": "policy_server",
                 "action_normalization": "server_denormalized",
                 "session_reset": "required",
-                "action_execution_owner": "evaluation",
-                "supported_action_execution": [
-                    "sequential_non_overlapping",
-                    "receding_horizon",
-                    "temporal_ensemble",
-                ],
+                "action_execution_owner": "policy_server",
+                "requires_observation_every_step": True,
             },
             "model_input_contract": self.contract.to_metadata(),
             "use_force": engine.use_force,
@@ -106,6 +118,7 @@ class ViTacFormerPolicyAdapter:
             raise ValueError(f"ViTacFormer does not support task_id={task_id!r}")
         self._proprio_history.clear()
         self._tactile_history.clear()
+        self._executor.reset()
         return {"history_owner": "policy_server", "history_length": 0}
 
     def predict(self, observation: dict[str, Any]) -> PolicyPrediction:
@@ -188,26 +201,31 @@ class ViTacFormerPolicyAdapter:
             if self.engine.use_force
             else None
         )
-        actions = self.engine.predict_chunk(
-            np.stack([self._proprio_history[index] for index in proprio_indices]),
-            (
+        def predict_chunk() -> np.ndarray:
+            return self.engine.predict_chunk(
                 np.stack(
-                    [self._tactile_history[index] for index in tactile_indices]
-                )
-                if tactile_indices is not None
-                else None
-            ),
-            front,
-            wrist,
-        )
+                    [self._proprio_history[index] for index in proprio_indices]
+                ),
+                (
+                    np.stack(
+                        [
+                            self._tactile_history[index]
+                            for index in tactile_indices
+                        ]
+                    )
+                    if tactile_indices is not None
+                    else None
+                ),
+                front,
+                wrist,
+            )
+
+        executed = self._executor.step(predict_chunk)
         return PolicyPrediction(
-            actions=actions,
-            action_spec_id=(
-                SINGLE_ARM_DELTA_POSE_6D
-                if contract.action_dim == 6
-                else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-            ).spec_id,
+            action=executed.action,
+            action_spec_id=SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
             diagnostics={
+                **executed.diagnostics,
                 "online_step": len(self._proprio_history) - 1,
                 "proprio_history_indices": proprio_indices.tolist(),
                 "tactile_history_indices": (
@@ -223,12 +241,13 @@ class ViTacFormerPolicyServer(WebSocketPolicyServer):
         engine: ViTacFormerInferenceEngine,
         checkpoint_metadata: dict[str, Any],
         input_config: dict[str, Any],
+        execution_config: dict[str, Any] | None = None,
         *,
         host: str,
         port: int,
     ) -> None:
         self.policy_adapter = ViTacFormerPolicyAdapter(
-            engine, checkpoint_metadata, input_config
+            engine, checkpoint_metadata, input_config, execution_config
         )
         super().__init__(self.policy_adapter, host=host, port=port)
 
@@ -236,19 +255,25 @@ class ViTacFormerPolicyServer(WebSocketPolicyServer):
 def build_policy_server(config: dict[str, Any]) -> ViTacFormerPolicyServer:
     validate_serve(config)
     policy = config["policy"]
-    engine, metadata = load_inference_engine(
-        repo_path(policy["checkpoint"]),
+    checkpoint_dir = repo_path(policy["checkpoint"])
+    manifest = load_policy_manifest(checkpoint_dir)
+    if manifest.policy.name != "vitacformer":
+        raise ValueError("Checkpoint manifest policy is not ViTacFormer")
+    engine, native_metadata = load_inference_engine(
+        primary_weight_path(checkpoint_dir, manifest),
         device=policy["device"],
         precision=policy["precision"],
         environment_source_index=int(policy["environment_source_index"]),
     )
-    selected_contract = vitacformer_contract_for_task_mode(str(config["task_mode"]))
+    metadata = {**native_metadata, **deployment_metadata(manifest)}
+    selected_contract = vitacformer_contract_for_task_mode(manifest.task.task_mode)
     if engine.contract != selected_contract:
-        raise ValueError("ViTacFormer checkpoint task_mode does not match serve config")
+        raise ValueError("ViTacFormer checkpoint contract does not match its manifest")
     return ViTacFormerPolicyServer(
         engine,
         metadata,
         config["input"],
+        config["execution"],
         host=config["server"]["host"],
         port=int(config["server"]["port"]),
     )

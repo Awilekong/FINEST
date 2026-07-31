@@ -4,7 +4,7 @@ set -euo pipefail
 
 BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${BACKEND_DIR}/../../.." && pwd -P)"
-CONFIG_PATH="task_config/regular_insert/mjlab/default/train.yaml"
+CONFIG_PATH="config/regular_insert/mjlab/default/train.yaml"
 DRY_RUN=false
 CONFIG_SELECTED=false
 HYDRA_ARGS=()
@@ -37,9 +37,9 @@ CONFIG_PATH="$(readlink -f "${CONFIG_PATH}")"
   exit 2
 }
 case "${CONFIG_PATH}" in
-  "${PROJECT_ROOT}"/task_config/*/mjlab/*/train.yaml) ;;
+  "${PROJECT_ROOT}"/config/*/mjlab/*/train.yaml) ;;
   *)
-    echo "MJLab config must match task_config/<task>/mjlab/<profile>/train.yaml" >&2
+    echo "MJLab config must match config/<task>/mjlab/<profile>/train.yaml" >&2
     exit 2
     ;;
 esac

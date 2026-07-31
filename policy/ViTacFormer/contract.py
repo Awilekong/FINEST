@@ -93,11 +93,9 @@ def vitacformer_contract_for_schema(schema_version: int) -> ViTacFormerContract:
 
 
 def vitacformer_contract_for_task_mode(task_mode: str) -> ViTacFormerContract:
-    if task_mode == "insert_only":
-        return VITACFORMER_CONTRACT_V1
-    if task_mode == "grasp_then_insert":
-        return VITACFORMER_CONTRACT_V2
-    raise ValueError(f"Unsupported ViTacFormer task_mode={task_mode!r}")
+    if task_mode not in {"insert_only", "grasp_then_insert"}:
+        raise ValueError(f"Unsupported ViTacFormer task_mode={task_mode!r}")
+    return VITACFORMER_CONTRACT_V2
 
 
 __all__ = [

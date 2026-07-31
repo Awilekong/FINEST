@@ -12,14 +12,18 @@ from benchmark.console import console
 from benchmark.logging import configure_logging
 from benchmark.common import atomic_write_json
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
 from benchmark.protocol import WebSocketPolicyServer
+from benchmark.policy_manifest import deployment_metadata
+from benchmark.policy_manifest import load_policy_manifest
+from benchmark.policy_manifest import primary_weight_path
 
 from benchmark.common import repo_path
+from policy.action_execution import SequentialChunkExecutor
+from policy.action_execution import TemporalEnsembleExecutor
 from .config import load_config
 from .config import validate_serve
 from .contract import ACT_CONTRACT_V3
@@ -28,7 +32,7 @@ from .inference import load_inference_engine
 from .terminal import print_server_started
 
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yaml"
 
 
 class ActPolicyAdapter:
@@ -39,6 +43,7 @@ class ActPolicyAdapter:
         engine: ActInferenceEngine,
         checkpoint_metadata: dict[str, Any],
         input_config: dict[str, Any],
+        execution_config: dict[str, Any] | None = None,
     ) -> None:
         self.engine = engine
         self.input_config = {
@@ -46,11 +51,25 @@ class ActPolicyAdapter:
             "images": dict(input_config["images"]),
         }
         self.contract = getattr(engine, "contract", ACT_CONTRACT_V3)
-        self.action_spec = (
-            SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-            if self.contract.schema_version >= 4
-            else SINGLE_ARM_DELTA_POSE_6D
-        )
+        if self.contract.policy_action_dim != 7 or self.contract.state_dim != 14:
+            raise ValueError("ACT checkpoint does not use the canonical 14D/7D contract")
+        self.action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        self.task_mode = str(checkpoint_metadata.get("task_mode") or "")
+        if self.task_mode not in {"insert_only", "grasp_then_insert"}:
+            raise ValueError("ACT checkpoint metadata must declare task_mode")
+        execution = dict(execution_config or {})
+        strategy = str(execution.get("strategy", "sequential_non_overlapping"))
+        if strategy == "temporal_ensemble":
+            self._executor = TemporalEnsembleExecutor(
+                engine.chunk_size,
+                decay=float(execution.get("temporal_ensemble_decay", 0.25)),
+                query_interval=int(execution.get("query_interval", 1)),
+            )
+        elif strategy == "sequential_non_overlapping":
+            self._executor = SequentialChunkExecutor(engine.chunk_size)
+        else:
+            raise ValueError(f"Unsupported ACT execution strategy={strategy!r}")
+        self.execution_strategy = strategy
         identity = checkpoint_metadata.get("environment_identity")
         task_id = identity.get("task_id") if isinstance(identity, dict) else None
         if not isinstance(task_id, str) or not task_id:
@@ -61,26 +80,26 @@ class ActPolicyAdapter:
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "act",
-            "task_mode": (
-                "grasp_then_insert"
-                if self.contract.schema_version >= 4
-                else "insert_only"
+            "policy_revision": str(
+                checkpoint_metadata.get("policy_revision")
+                or checkpoint_metadata.get("git_revision")
+                or "unknown"
             ),
+            "task_mode": self.task_mode,
             "supported_task_ids": self.supported_task_ids,
             "action_spec": self.action_spec.to_metadata(),
-            "action_chunk_size": engine.chunk_size,
-            "chunk_execution": "sequential_non_overlapping",
-            "temporal_aggregation": False,
+            "execution": {
+                "strategy": strategy,
+                "prediction_horizon": engine.chunk_size,
+                "response_horizon": 1,
+            },
             "capabilities": {
                 "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
                 "preprocessing_owner": "policy_server",
                 "action_normalization": "server_denormalized",
                 "session_reset": "required",
-                "action_execution_owner": "evaluation",
-                "supported_action_execution": [
-                    "sequential_non_overlapping",
-                    "temporal_ensemble",
-                ],
+                "action_execution_owner": "policy_server",
+                "requires_observation_every_step": True,
             },
             "model_input_contract": self.contract.to_metadata(),
             "model_input_mapping": self.input_config,
@@ -94,7 +113,8 @@ class ActPolicyAdapter:
         task_id = str(episode_context.get("task_id", ""))
         if task_id and task_id not in self.supported_task_ids:
             raise ValueError(f"ACT does not support task_id={task_id!r}")
-        return {"buffer_owner": "benchmark_client", "buffered_actions": 0}
+        self._executor.reset()
+        return {"action_execution_owner": "policy_server", "buffered_actions": 0}
 
     def predict(self, observation: dict[str, Any]) -> PolicyPrediction:
         task = observation.get("task")
@@ -118,25 +138,34 @@ class ActPolicyAdapter:
                     np.asarray(state[state_mapping["wrist_wrench"]], dtype=np.float32),
                 )
             )
-            if self.contract.schema_version >= 4:
-                act_state = np.concatenate(
-                    (
-                        act_state,
-                        np.asarray(state["gripper_width"], dtype=np.float32),
-                    )
+            gripper_key = state_mapping.get("gripper_width", "gripper_width")
+            act_state = np.concatenate(
+                (
+                    act_state,
+                    np.asarray(state[gripper_key], dtype=np.float32),
                 )
+            )
             front = np.asarray(images[image_mapping["front"]])
             wrist = np.asarray(images[image_mapping["wrist"]])
         except KeyError as error:
             raise ValueError(
                 f"ACT benchmark observation is missing {error.args[0]!r}"
             ) from error
-        normalized_chunk = self.engine.predict_chunk(act_state, front, wrist)
-        actions = self.engine.denormalize(normalized_chunk)
+        normalized_shape: list[int] = []
+
+        def predict_chunk() -> np.ndarray:
+            normalized_chunk = self.engine.predict_chunk(act_state, front, wrist)
+            normalized_shape[:] = normalized_chunk.shape
+            return self.engine.denormalize(normalized_chunk)
+
+        executed = self._executor.step(predict_chunk)
         return PolicyPrediction(
-            actions=actions,
+            action=executed.action,
             action_spec_id=self.action_spec.spec_id,
-            diagnostics={"normalized_chunk_shape": list(normalized_chunk.shape)},
+            diagnostics={
+                **executed.diagnostics,
+                "normalized_chunk_shape": normalized_shape or None,
+            },
         )
 
 
@@ -148,6 +177,7 @@ class ActPolicyServer(WebSocketPolicyServer):
         engine: ActInferenceEngine,
         checkpoint_metadata: dict[str, Any],
         input_config: dict[str, Any],
+        execution_config: dict[str, Any] | None = None,
         *,
         host: str,
         port: int,
@@ -156,22 +186,28 @@ class ActPolicyServer(WebSocketPolicyServer):
             engine,
             checkpoint_metadata,
             input_config,
+            execution_config,
         )
         super().__init__(self.policy_adapter, host=host, port=port)
 
 
 def build_policy_server(config: dict[str, Any]) -> ActPolicyServer:
     validate_serve(config)
-    checkpoint = repo_path(config["policy"]["checkpoint"])
-    engine, metadata = load_inference_engine(
-        checkpoint,
+    checkpoint_dir = repo_path(config["policy"]["checkpoint"])
+    manifest = load_policy_manifest(checkpoint_dir)
+    if manifest.policy.name != "act":
+        raise ValueError("Checkpoint manifest policy is not ACT")
+    engine, native_metadata = load_inference_engine(
+        primary_weight_path(checkpoint_dir, manifest),
         device=config["policy"]["device"],
         precision=config["policy"]["precision"],
     )
+    metadata = {**native_metadata, **deployment_metadata(manifest)}
     return ActPolicyServer(
         engine,
         metadata,
         config["input"],
+        config["execution"],
         host=config["server"]["host"],
         port=int(config["server"]["port"]),
     )

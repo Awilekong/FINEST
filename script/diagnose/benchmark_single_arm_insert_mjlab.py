@@ -170,7 +170,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("task_config/regular_insert/mjlab/default/train.yaml"),
+        default=Path("config/regular_insert/mjlab/default/train.yaml"),
     )
     return parser
 

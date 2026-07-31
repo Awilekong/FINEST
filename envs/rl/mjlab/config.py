@@ -7,7 +7,7 @@ import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from pydantic import (
     BaseModel,
@@ -21,7 +21,10 @@ import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from envs.rl.common.manifest import RUN_MANIFEST_NAME, validate_run_manifest
-from envs.rl.common.schema import RewardConfig
+from envs.rl.common.schema import (
+    PhaseGatingRewardConfig,
+    TacInsertRewardConfig,
+)
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
@@ -149,13 +152,50 @@ class _PhaseObservation(_ConfigModel):
         return self
 
 
+class _MjlabPhaseGatingRewardConfig(PhaseGatingRewardConfig):
+    z_gate_fine_weight: float = Field(default=0.2, ge=0.0, le=1.0)
+    z_gate_fine_activation_depths: float | None = Field(default=None, ge=0.0)
+    z_gate_fine_activation_width_depths: float = Field(default=0.25, gt=0.0)
+
+
+class _MjlabTacInsertRewardConfig(TacInsertRewardConfig):
+    xy_fine_dist_coef: list[float] | None = None
+    xy_fine_dist_scale: float = Field(default=0.0, ge=0.0)
+    xy_fine_activation_depths: float | None = Field(default=None, ge=0.0)
+    xy_fine_activation_width_depths: float = Field(default=0.25, gt=0.0)
+    z_linear_dist_scale: float = Field(default=0.0, ge=0.0)
+    z_linear_dist_max_depths: float = Field(default=8.0, gt=0.0)
+    staged_z_progress_enabled: bool = False
+    entry_progress_scale: float = Field(default=0.0, ge=0.0)
+    insertion_depth_scale: float = Field(default=0.0, ge=0.0)
+    insertion_progress_scale: float = Field(default=0.0, ge=0.0)
+    phase_gating: _MjlabPhaseGatingRewardConfig = Field(
+        default_factory=_MjlabPhaseGatingRewardConfig
+    )
+
+    @model_validator(mode="after")
+    def _valid_fine_distance(self) -> "_MjlabTacInsertRewardConfig":
+        if self.xy_fine_dist_coef is not None and (
+            len(self.xy_fine_dist_coef) != 2
+            or any(value <= 0.0 for value in self.xy_fine_dist_coef)
+        ):
+            raise ValueError("xy_fine_dist_coef must contain two positive values")
+        return self
+
+
+class _MjlabRewardConfig(_ConfigModel):
+    tacinsert: _MjlabTacInsertRewardConfig = Field(
+        default_factory=_MjlabTacInsertRewardConfig
+    )
+
+
 class _EnvironmentInput(_ConfigModel):
     task_id: str
     asset_id: str | None = None
     reset_randomization: _ResetRandomization
     observation_noise: _ObservationNoise
     phase_observation: _PhaseObservation
-    reward: RewardConfig = Field(default_factory=RewardConfig)
+    reward: _MjlabRewardConfig
 
 
 class _Experiment(_ConfigModel):
@@ -237,6 +277,8 @@ class _Logging(_ConfigModel):
 
 
 class _TrainConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
+    reward_recipe: str = Field(default="factory_v1", min_length=1)
     environment: dict[str, Any]
     experiment: _Experiment
     run: _TrainRun
@@ -282,6 +324,11 @@ class _EvalVideo(_ConfigModel):
 
 
 class _EvalConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
+    # Platform post-training evaluation settings. MJLab's private evaluator
+    # deliberately ignores these explicit, separately named sections.
+    policy_endpoint: dict[str, Any] = Field(default_factory=dict)
+    policy_evaluation: dict[str, Any] = Field(default_factory=dict)
     run: _EvalRun
     evaluation: _EvalEpisodes
     video: _EvalVideo
@@ -313,32 +360,6 @@ class PpoRecipe:
     desired_kl: float
     entropy_coef: float
     value_loss_coef: float = VALUE_LOSS_COEF
-    action_penalty_scale: float = 0.3
-    action_gradient_penalty_scale: float = 0.6
-    xy_dist_coef: tuple[float, float] = (50.0, 2.0)
-    xy_dist_scale: float = 2.0
-    xy_fine_dist_coef: tuple[float, float] | None = None
-    xy_fine_dist_scale: float = 0.0
-    xy_fine_activation_depths: float | None = None
-    xy_fine_activation_width_depths: float = 0.25
-    xy_progress_scale: float = 0.0
-    z_dist_coef: tuple[float, float] = (20.0, 4.0)
-    z_dist_scale: float = 2.5
-    z_linear_dist_scale: float = 0.0
-    z_linear_dist_max_depths: float = 8.0
-    z_progress_scale: float = 0.0
-    staged_z_progress_enabled: bool = False
-    entry_progress_scale: float = 0.0
-    insertion_depth_scale: float = 0.0
-    insertion_progress_scale: float = 0.0
-    z_gate_sharpness: float = 100.0
-    z_gate_periodic_sharpness: float = 1.0
-    z_gate_fine_weight: float = 0.2
-    z_gate_fine_activation_depths: float | None = None
-    z_gate_fine_activation_width_depths: float = 0.25
-    engage_half_scale: float = 1.0
-    engage_scale: float = 1.0
-    success_scale: float = 1.0
     hidden_dims: tuple[int, ...] = (512, 128, 64)
     rnn_hidden_dim: int = 1_024
     rnn_num_layers: int = 2
@@ -375,56 +396,36 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.15,
-            action_gradient_penalty_scale=0.3,
         ),
         "factory_contact_explore_light_v1": PpoRecipe(
             name="factory_contact_explore_light_v1",
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
         ),
         "factory_contact_z_v1": PpoRecipe(
             name="factory_contact_z_v1",
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.15,
-            action_gradient_penalty_scale=0.3,
-            z_dist_coef=(200.0, 4.0),
         ),
         "factory_contact_z_light_v1": PpoRecipe(
             name="factory_contact_z_light_v1",
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            z_dist_coef=(200.0, 4.0),
         ),
         "factory_force_insert_v1": PpoRecipe(
             name="factory_force_insert_v1",
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=500.0,
-            z_gate_periodic_sharpness=1.0,
         ),
         "factory_force_insert_fast_v1": PpoRecipe(
             name="factory_force_insert_fast_v1",
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=500.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -434,11 +435,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=1_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -448,12 +444,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            xy_dist_coef=(500.0, 2.0),
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=1_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -463,12 +453,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            xy_dist_coef=(1_000.0, 2.0),
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=1_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -478,13 +462,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            xy_dist_coef=(200.0, 2.0),
-            xy_progress_scale=1_000.0,
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=1_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -494,12 +471,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            xy_dist_coef=(500.0, 2.0),
-            z_dist_coef=(200.0, 4.0),
-            z_progress_scale=1_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -509,12 +480,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-3,
-            action_penalty_scale=0.05,
-            action_gradient_penalty_scale=0.1,
-            xy_dist_coef=(500.0, 2.0),
-            z_dist_coef=(50.0, 4.0),
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -524,16 +489,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(500.0, 2.0),
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=2_000.0,
-            z_gate_periodic_sharpness=1.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -543,16 +498,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=1.0e-4,
             desired_kl=8.0e-3,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(500.0, 2.0),
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=25.0,
-            z_progress_scale=2_000.0,
-            z_gate_periodic_sharpness=1.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -562,19 +507,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=2_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=0.8,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -584,19 +516,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=8.0,
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=2_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -606,21 +525,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -630,21 +534,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            z_dist_coef=(200.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.75,
-            z_gate_fine_activation_width_depths=0.25,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -654,23 +543,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -680,23 +552,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(20.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -706,25 +561,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=2.5,
-            z_linear_dist_scale=10.0,
-            z_linear_dist_max_depths=8.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -734,25 +570,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(4_000.0, 2.0),
-            xy_fine_dist_scale=4.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=2.5,
-            z_linear_dist_scale=25.0,
-            z_linear_dist_max_depths=8.0,
-            z_progress_scale=5_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -762,24 +579,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(8_000.0, 2.0),
-            xy_fine_dist_scale=12.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_sharpness=500.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -789,24 +588,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(8_000.0, 2.0),
-            xy_fine_dist_scale=12.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_sharpness=1_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -816,24 +597,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(8_000.0, 2.0),
-            xy_fine_dist_scale=12.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_sharpness=2_000.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=1.0,
-            z_gate_fine_activation_depths=1.25,
-            z_gate_fine_activation_width_depths=0.15,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -843,22 +606,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(8_000.0, 2.0),
-            xy_fine_dist_scale=12.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_sharpness=250.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=0.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -868,22 +615,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.01,
-            action_gradient_penalty_scale=0.02,
-            xy_dist_coef=(50.0, 2.0),
-            xy_fine_dist_coef=(8_000.0, 2.0),
-            xy_fine_dist_scale=12.0,
-            xy_fine_activation_depths=2.0,
-            xy_fine_activation_width_depths=0.25,
-            z_dist_coef=(50.0, 4.0),
-            z_dist_scale=10.0,
-            z_progress_scale=5_000.0,
-            z_gate_sharpness=500.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=0.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -893,23 +624,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=3.0e-3,
-            action_penalty_scale=0.005,
-            action_gradient_penalty_scale=0.01,
-            xy_dist_coef=(200.0, 2.0),
-            xy_dist_scale=0.0,
-            xy_progress_scale=5_000.0,
-            z_dist_scale=0.0,
-            z_progress_scale=0.0,
-            staged_z_progress_enabled=True,
-            entry_progress_scale=5_000.0,
-            insertion_depth_scale=1_000.0,
-            insertion_progress_scale=5_000.0,
-            z_gate_sharpness=250.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=0.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -919,23 +633,6 @@ PPO_RECIPES: Mapping[str, PpoRecipe] = MappingProxyType(
             learning_rate=2.0e-4,
             desired_kl=1.2e-2,
             entropy_coef=1.0e-2,
-            action_penalty_scale=0.005,
-            action_gradient_penalty_scale=0.01,
-            xy_dist_coef=(200.0, 2.0),
-            xy_dist_scale=0.0,
-            xy_progress_scale=5_000.0,
-            z_dist_scale=0.0,
-            z_progress_scale=0.0,
-            staged_z_progress_enabled=True,
-            entry_progress_scale=5_000.0,
-            insertion_depth_scale=1_000.0,
-            insertion_progress_scale=5_000.0,
-            z_gate_sharpness=250.0,
-            z_gate_periodic_sharpness=1.0,
-            z_gate_fine_weight=0.0,
-            engage_half_scale=5.0,
-            engage_scale=10.0,
-            success_scale=25.0,
             hidden_dims=(256, 128, 64),
             rnn_hidden_dim=512,
             rnn_num_layers=1,
@@ -1034,10 +731,9 @@ POLICY_CONTRACT: dict[str, Any] = {
 }
 
 
-# These values are the validated task contract, not user-facing hyperparameters.
-# The YAML exposes only the reset distribution and observation noise that define
-# the training domain. Keeping this expanded form in run metadata makes the
-# exact current contract fingerprinted.
+# These values are fixed non-reward task mechanics, not user-facing
+# hyperparameters. Reward semantics are supplied exclusively by YAML.
+# Keeping the expanded runtime form in metadata fingerprints the exact contract.
 _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
     "task_id": "regular_insert",
     "asset_id": None,
@@ -1056,49 +752,6 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
         "ema_alpha": 0.25,
     },
     "phase_observation": {"phase_source": "peg"},
-    "reward": {
-        "tacinsert": {
-            "enabled": True,
-            "xy_dist_coef": [50.0, 2.0],
-            "xy_dist_scale": 2.0,
-            "xy_progress_scale": 0.0,
-            "z_dist_coef": [20.0, 4.0],
-            "z_dist_scale": 2.5,
-            "z_gate_sharpness": 100.0,
-            "z_progress_scale": 0.0,
-            "action_penalty_scale": 0.3,
-            "action_gradient_penalty_scale": 0.6,
-            "engage_half_fraction": 0.55,
-            "engage_fraction": 0.9,
-            "success_fraction": 0.04,
-            "milestone_xy_threshold_m": 0.0025,
-            "engage_half_scale": 1.0,
-            "engage_scale": 1.0,
-            "success_scale": 1.0,
-            "force_limit": {
-                "enabled": True,
-                "threshold_n": 30.0,
-                "excess_squared_scale": 0.01,
-            },
-            "orientation": {
-                "enabled": False,
-                "mode": "none",
-                "scale": 0.0,
-                "dist_coef": [50.0, 2.0],
-                "xy_gate_sharpness": 100.0,
-                "axial_gate_start_m": 0.002,
-                "axial_gate_full_depth_m": 0.004,
-            },
-            "phase_gating": {
-                "mode": "periodic_smooth",
-                "z_gate_enabled": True,
-                "z_gate_periodic_sharpness": 1.0,
-                "z_gate_threshold_deg": 5.0,
-                "milestone_gate_enabled": True,
-                "milestone_threshold_deg": 3.0,
-            },
-        }
-    },
     "randomization": {
         "reset": {},
         "visual": {"enabled": False},
@@ -1154,50 +807,6 @@ def resolved_config(
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
     environment = copy.deepcopy(dict(config["environment"]))
-    recipe = training_recipe(config)
-    reward = environment["reward"]["tacinsert"]
-    reward["action_penalty_scale"] = recipe.action_penalty_scale
-    reward["action_gradient_penalty_scale"] = recipe.action_gradient_penalty_scale
-    reward["xy_dist_coef"] = list(recipe.xy_dist_coef)
-    reward["xy_dist_scale"] = recipe.xy_dist_scale
-    if recipe.xy_fine_dist_coef is not None and recipe.xy_fine_dist_scale > 0.0:
-        reward["xy_fine_dist_coef"] = list(recipe.xy_fine_dist_coef)
-        reward["xy_fine_dist_scale"] = recipe.xy_fine_dist_scale
-        if recipe.xy_fine_activation_depths is not None:
-            reward["xy_fine_activation_depths"] = (
-                recipe.xy_fine_activation_depths
-            )
-            reward["xy_fine_activation_width_depths"] = (
-                recipe.xy_fine_activation_width_depths
-            )
-    reward["xy_progress_scale"] = recipe.xy_progress_scale
-    reward["z_dist_coef"] = list(recipe.z_dist_coef)
-    reward["z_dist_scale"] = recipe.z_dist_scale
-    if recipe.z_linear_dist_scale > 0.0:
-        reward["z_linear_dist_scale"] = recipe.z_linear_dist_scale
-        reward["z_linear_dist_max_depths"] = recipe.z_linear_dist_max_depths
-    reward["z_progress_scale"] = recipe.z_progress_scale
-    if recipe.staged_z_progress_enabled:
-        reward["staged_z_progress_enabled"] = True
-        reward["entry_progress_scale"] = recipe.entry_progress_scale
-        reward["insertion_depth_scale"] = recipe.insertion_depth_scale
-        reward["insertion_progress_scale"] = recipe.insertion_progress_scale
-    reward["z_gate_sharpness"] = recipe.z_gate_sharpness
-    reward["engage_half_scale"] = recipe.engage_half_scale
-    reward["engage_scale"] = recipe.engage_scale
-    reward["success_scale"] = recipe.success_scale
-    reward["phase_gating"]["z_gate_periodic_sharpness"] = (
-        recipe.z_gate_periodic_sharpness
-    )
-    if recipe.z_gate_fine_weight != 0.2:
-        reward["phase_gating"]["z_gate_fine_weight"] = recipe.z_gate_fine_weight
-    if recipe.z_gate_fine_activation_depths is not None:
-        reward["phase_gating"]["z_gate_fine_activation_depths"] = (
-            recipe.z_gate_fine_activation_depths
-        )
-        reward["phase_gating"]["z_gate_fine_activation_width_depths"] = (
-            recipe.z_gate_fine_activation_width_depths
-        )
     return {
         "contract_version": TASK_CONTRACT_VERSION,
         "environment": environment,
@@ -1347,6 +956,9 @@ def wandb_product_config(
         },
         "training": {
             "recipe_version": recipe.name,
+            "reward_recipe_version": str(
+                config.get("reward_recipe", "factory_v1")
+            ),
             "total_timesteps": plan.target_timesteps,
             "max_total_timesteps": plan.target_timesteps,
             "scheduled_timesteps": plan.scheduled_timesteps,
@@ -1496,7 +1108,10 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     expanded["phase_observation"] = {
         "phase_source": parsed.phase_observation.phase_source
     }
-    expanded["reward"] = parsed.reward.model_dump(mode="python")
+    expanded["reward"] = parsed.reward.model_dump(
+        mode="python",
+        exclude_unset=True,
+    )
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,
@@ -1618,19 +1233,19 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
         "reset_randomization",
         "observation_noise",
         "phase_observation",
+        "reward",
     }
     keys = {str(key) for key in mapping}
     allowed_minimal_keys = (
         minimal_keys,
         minimal_keys | {"asset_id"},
-        minimal_keys | {"reward"},
-        minimal_keys | {"asset_id", "reward"},
     )
     if keys in allowed_minimal_keys:
         minimal = copy.deepcopy(dict(mapping))
         minimal.setdefault("asset_id", None)
         return _expand_environment(minimal)
     minimal = _compact_environment_from_resolved(mapping)
+    minimal["reward"]["tacinsert"].setdefault("xy_progress_scale", 0.0)
     expected = _expand_environment(minimal)
     resolved = copy.deepcopy(dict(mapping))
     # `xy_progress_scale` is an additive reward term whose disabled value is

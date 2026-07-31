@@ -4,7 +4,7 @@ set -euo pipefail
 
 BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${BACKEND_DIR}/../../.." && pwd -P)"
-CONFIG_PATH="${1:-task_config/regular_insert/mjlab/default/eval.yaml}"
+CONFIG_PATH="${1:-config/regular_insert/mjlab/default/eval.yaml}"
 [[ $# -eq 0 ]] || shift
 if [[ "${CONFIG_PATH}" != /* ]]; then
   CONFIG_PATH="${PROJECT_ROOT}/${CONFIG_PATH}"
@@ -15,9 +15,9 @@ CONFIG_PATH="$(readlink -f "${CONFIG_PATH}")"
   exit 2
 }
 case "${CONFIG_PATH}" in
-  "${PROJECT_ROOT}"/task_config/*/mjlab/*/eval.yaml) ;;
+  "${PROJECT_ROOT}"/config/*/mjlab/*/eval.yaml) ;;
   *)
-    echo "MJLab config must match task_config/<task>/mjlab/<profile>/eval.yaml" >&2
+    echo "MJLab config must match config/<task>/mjlab/<profile>/eval.yaml" >&2
     exit 2
     ;;
 esac

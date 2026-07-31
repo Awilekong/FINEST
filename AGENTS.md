@@ -6,7 +6,7 @@ InsertJoco follows a RoboTwin-style repository-root platform layout. MuJoCo asse
 live in `assets/`; environments, task registration, controllers, and RL expert
 backends live in `envs/`; policy-independent collection and evaluation live in
 `benchmark/`; imitation-learning strategies live in `policy/`. Configurations use
-`task_config/<task>/<backend>/<profile>/` and each runnable profile contains exactly
+`config/<task>/<backend>/<profile>/` and each runnable profile contains exactly
 `environment.yaml`, `train.yaml`, and `eval.yaml`. Commands live in `script/`, tests
 in `test/`, and design notes in `docs/`. Do not reintroduce `src/`, a monolithic
 installable package, or compatibility filesystem aliases.
@@ -20,9 +20,9 @@ editable root package installation.
 
 - `pytest -q`: run the repository regression suite (`pytest.ini` limits collection to `test/`).
 - `MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env`: run an environment smoke test.
-- `python -m script.rl.train --config task_config/regular_insert/sb3/default/train.yaml --resolve`: resolve and validate an SB3 profile.
-- `python -m script.rl.train --config task_config/regular_insert/mjlab/default/train.yaml --resolve`: resolve and validate an MJLab profile.
-- `bash collect_data.sh --config task_config/benchmark/collect.yaml`: collect benchmark episodes.
+- `python -m script.rl.train --config config/regular_insert/sb3/default/train.yaml --resolve`: resolve and validate an SB3 profile.
+- `python -m script.rl.train --config config/regular_insert/mjlab/default/train.yaml --resolve`: resolve and validate an MJLab profile.
+- `bash collect_data.sh --config config/benchmark/collect.yaml`: collect benchmark episodes.
 - `ruff check benchmark envs policy script test`: run Python static checks.
 
 ## Coding Style & Naming Conventions

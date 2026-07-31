@@ -1,6 +1,6 @@
-# Charger 与 Gear 专用插接任务
+# Charger、Gear Insert 与 Gear Assembly 专用插接任务
 
-Charger 和 Gear 是四类 RL 任务中的两个专用类别。它们与 Regular、Connector
+这些任务属于五个 RL 任务中的专用几何。它们与 Regular、Connector
 共享动作处理、控制器、MuJoCo 推进、基础观测、TacInsert 奖励、安全检查、
 终止和 info 汇总，但保留各自原有的几何指标、成功条件和观测排列。
 
@@ -8,20 +8,22 @@ Charger 和 Gear 是四类 RL 任务中的两个专用类别。它们与 Regular
 | --- | --- | --- | --- |
 | `charger_insert` | `charger_z_v1` | 基础 25 维 + 二重相位 2 维 | CPU/SB3、GPU/MJLab |
 | `gear_insert` | `native_z_involute_gear_recess_v1` | 基础 25 维 + 18 重相位 2 维 | CPU/SB3、GPU/MJLab |
+| `gear_assembly` | `factory_gear_assembly_v1` | 基础 25 维 + 连续对称占位 2 维 | CPU/SB3、GPU/MJLab |
 
 任务和资产必须经 `envs.tasks.resolve_task()` 配对。Charger 只接受 charger
-几何，Gear 只接受 gear 几何；CPU 和 MJLab 都走相同 catalog 校验，不会退化为
+几何，Gear insert 与 Gear assembly 分别只接受对应 gear shape；CPU 和 MJLab 都走相同 catalog 校验，不会退化为
 Regular 近似任务。Charger 的抓取容器仍只支持 CPU；这里的 GPU profile 是已经
 抓持物体后的插入训练，不包含抓取容器。
 
 ## 继承与职责
 
-两类环境直接继承 `SingleArmInsertionEnv`：
+三个环境直接继承 `SingleArmInsertionEnv`：
 
 ```text
 SingleArmInsertionEnv
 ├── ChargerInsertionEnv
-└── GearInsertionEnv
+├── GearInsertionEnv
+└── GearAssemblyEnv
 ```
 
 公共基类禁止子类覆盖完整的 `reset`、`step`、reward、info、observation、
@@ -70,33 +72,46 @@ XY 误差小于 2.5 mm、轴向误差位于 `[-0.3, 1.5)` mm，并且 18 重周�
 误差不超过 2°；相位不合格时不给里程碑奖励。reset 后保存的相对
 hand/gear yaw 用于诊断夹持漂移。
 
+## Gear Assembly 语义
+
+Gear assembly 把摩擦夹持的中齿轮装到两个自由转动邻轮之间的中心轴上。成功使用
+中心轴而非底座原点：XY 误差小于 0.75 mm，轴向误差位于
+`[-1.6, 1.5)` mm，倾角不超过 2°。待装齿轮绕轴连续对称，因此不要求离散相位；
+reset 只额外随机化两个邻轮的铰链相位。IL
+`grasp_then_insert` 使用资产标定的桌面锚点 `[0.02, -0.21]` 和公共 1 cm XY
+jitter，handoff 后恢复同一次 RL reset 的噪声与 RNG。
+
 ## 配置与命令
 
 ```text
-task_config/charger_insert/sb3/default/
-task_config/charger_insert/mjlab/default/
-task_config/gear_insert/sb3/default/
-task_config/gear_insert/mjlab/default/
+config/charger_insert/sb3/default/
+config/charger_insert/mjlab/default/
+config/gear_insert/sb3/default/
+config/gear_insert/mjlab/default/
+config/gear_assembly/sb3/default/
+config/gear_assembly/mjlab/default/
 ```
 
 每个 profile 只有 `environment.yaml`、`train.yaml`、`eval.yaml` 三个文件，
-通过 `_shared/v2` 组合公共配方。
+通过 `_shared` 组合公共配方。
 
 ```bash
 python -m script.rl.train \
-  --config task_config/charger_insert/sb3/default/train.yaml --resolve
+  --config config/charger_insert/sb3/default/train.yaml --resolve
 python -m script.rl.train \
-  --config task_config/gear_insert/sb3/default/train.yaml
+  --config config/gear_insert/sb3/default/train.yaml
 python -m script.rl.train \
-  --config task_config/charger_insert/mjlab/default/train.yaml --resolve
+  --config config/charger_insert/mjlab/default/train.yaml --resolve
 python -m script.rl.train \
-  --config task_config/gear_insert/mjlab/default/train.yaml
+  --config config/gear_insert/mjlab/default/train.yaml
+python -m script.rl.train \
+  --config config/gear_assembly/mjlab/default/train.yaml
 python -m script.rl.eval \
-  --config task_config/gear_insert/sb3/default/eval.yaml \
+  --config config/gear_insert/sb3/default/eval.yaml \
   'run.dir=/absolute/path/to/current/run'
 ```
 
-两个 MJLab profile 复用已经验证的 Factory-256 PPO 配方：256 个并行环境、
+这些 MJLab profile 复用已经验证的 Factory-256 PPO 配方：256 个并行环境、
 128-step recurrent rollout、512-transition 有效 minibatch、4 epochs、
 `1e-4` 初始学习率、`0.008` KL 自适应、零 entropy；正式 profile 预算为 5M。
 如果更换 GPU 型号，先运行任务自身的容量探测，不把吞吐最优环境数自动当成新的
@@ -104,7 +119,7 @@ python -m script.rl.eval \
 
 ```bash
 python -m script.diagnose.benchmark_single_arm_insert_mjlab \
-  --config task_config/gear_insert/mjlab/default/train.yaml
+  --config config/gear_insert/mjlab/default/train.yaml
 ```
 
 旧任务 ID、旧 profile 路径和旧 checkpoint 不受支持。

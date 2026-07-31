@@ -1,0 +1,11 @@
+# @package _global_
+reward_recipe: factory_force_insert_fast_v1
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.01
+      action_gradient_penalty_scale: 0.02
+      z_dist_coef:
+      - 200
+      - 4
+      z_progress_scale: 500

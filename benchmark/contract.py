@@ -30,13 +30,46 @@ class BenchmarkDatasetContract:
 
 BENCHMARK_DATASET_CONTRACT_V1 = BenchmarkDatasetContract()
 BENCHMARK_DATASET_CONTRACT_V2 = BenchmarkDatasetContract(schema_version=2)
-BENCHMARK_OBSERVATION_CONTRACT_ID = "benchmark_observation.v1"
+BENCHMARK_DATASET_CONTRACT_V3 = BenchmarkDatasetContract(schema_version=3)
+BENCHMARK_OBSERVATION_CONTRACT_ID = "benchmark_observation.v2"
+CANONICAL_STATE_DIM = 14
+CANONICAL_STATE_ORDER = (
+    "joint_pos[0:7]",
+    "wrist_wrench_processed[7:13]",
+    "gripper_width[13]",
+)
+CANONICAL_ACTION_DIM = 7
 
 
 def action_spec_for_task(task_id: str) -> ActionSpec:
     if str(task_id) == "bimanual_assembly":
         return DUAL_ARM_ABSOLUTE_POSE_16D
-    return get_task_spec(task_id).action_spec
+    get_task_spec(task_id)
+    return SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+
+
+def canonical_state(
+    joint_pos: Any,
+    wrist_wrench: Any,
+    gripper_width: Any,
+) -> np.ndarray:
+    """Build the policy-independent 14D single-arm state."""
+
+    value = np.concatenate(
+        (
+            np.asarray(joint_pos, dtype=np.float32).reshape(-1),
+            np.asarray(wrist_wrench, dtype=np.float32).reshape(-1),
+            np.asarray(gripper_width, dtype=np.float32).reshape(-1),
+        )
+    )
+    if value.shape != (CANONICAL_STATE_DIM,):
+        raise ValueError(
+            f"Canonical state must have shape ({CANONICAL_STATE_DIM},), "
+            f"got {value.shape}"
+        )
+    if not np.isfinite(value).all():
+        raise ValueError("Canonical state contains NaN or Inf")
+    return value
 
 
 def validate_action(action: Any, spec: ActionSpec) -> np.ndarray:
@@ -118,13 +151,18 @@ __all__ = [
     "ActionSpec",
     "BENCHMARK_DATASET_CONTRACT_V1",
     "BENCHMARK_DATASET_CONTRACT_V2",
+    "BENCHMARK_DATASET_CONTRACT_V3",
     "BENCHMARK_OBSERVATION_CONTRACT_ID",
     "BenchmarkDatasetContract",
+    "CANONICAL_ACTION_DIM",
+    "CANONICAL_STATE_DIM",
+    "CANONICAL_STATE_ORDER",
     "DUAL_ARM_ABSOLUTE_POSE_16D",
     "SINGLE_ARM_DELTA_POSE_6D",
     "SINGLE_ARM_DELTA_POSE_GRIPPER_7D",
     "action_spec_for_task",
     "benchmark_observation",
+    "canonical_state",
     "render_images",
     "validate_action",
 ]

@@ -8,10 +8,9 @@ from typing import Any
 
 import numpy as np
 
-from benchmark.common import canonical_hash
+from benchmark.common import canonical_hash, load_yaml
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
-    SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 from benchmark.protocol import (
@@ -20,6 +19,9 @@ from benchmark.protocol import (
     PolicyPrediction,
     WebSocketPolicyServer,
 )
+from benchmark.policy_manifest import deployment_metadata
+from benchmark.policy_manifest import load_policy_manifest
+from benchmark.policy_manifest import primary_weight_path
 from policy.RDP.inference import (
     UPSTREAM_COMMIT,
     ReactiveRDPInferenceEngine,
@@ -48,33 +50,32 @@ class RDPPolicyAdapter:
     ) -> None:
         self.engine = engine
         self.contract = getattr(engine, "contract", RDP_CONTRACT_V1)
+        if self.contract.benchmark_action_dim != 7:
+            raise ValueError("RDP checkpoint does not use the canonical 7D action contract")
         self.task_id = str(environment_identity["task_id"])
-        action_spec = (
-            SINGLE_ARM_DELTA_POSE_6D
-            if self.contract.benchmark_action_dim == 6
-            else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-        )
+        action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
         self._metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "rdp",
+            "policy_revision": UPSTREAM_COMMIT,
             "supported_task_ids": [self.task_id],
             "task_mode": self.contract.task_mode,
             "action_spec": action_spec.to_metadata(),
             # The benchmark must query every control step. RDP owns its latent
             # and ensemble buffers internally, exactly as RealRunner does.
-            "action_chunk_size": 1,
-            "chunk_execution": "sequential_non_overlapping",
-            "temporal_aggregation": False,
+            "execution": {
+                "strategy": "reactive",
+                "prediction_horizon": 1,
+                "response_horizon": 1,
+            },
             "capabilities": {
                 "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
                 "preprocessing_owner": "policy_server",
                 "action_normalization": "server_denormalized",
                 "session_reset": "required",
-                "action_execution_owner": "evaluation",
-                "supported_action_execution": [
-                    "sequential_non_overlapping",
-                ],
+                "action_execution_owner": "policy_server",
+                "requires_observation_every_step": True,
             },
             "checkpoint_path": str(checkpoint.resolve()),
             "checkpoint_epoch": int(checkpoint_epoch),
@@ -118,19 +119,45 @@ class RDPPolicyAdapter:
                 f"RDP checkpoint task={self.task_id!r}, got {task_id!r}"
             )
         action, diagnostics = self.engine.predict_step(observation)
-        action_spec = (
-            SINGLE_ARM_DELTA_POSE_6D
-            if self.contract.benchmark_action_dim == 6
-            else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-        )
         return PolicyPrediction(
-            actions=np.asarray(action, dtype=np.float32)[None],
-            action_spec_id=action_spec.spec_id,
+            action=np.asarray(action, dtype=np.float32),
+            action_spec_id=SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
             diagnostics=diagnostics,
         )
 
 
 def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
+    manifest = None
+    if args.dataset_dir is None:
+        checkpoint_dir = args.checkpoint.expanduser().resolve()
+        manifest = load_policy_manifest(checkpoint_dir)
+        if manifest.policy.name != "rdp":
+            raise ValueError("Checkpoint manifest policy is not RDP")
+        training_dataset = manifest.training.resolved_config.get("dataset")
+        if (
+            not isinstance(training_dataset, dict)
+            or not training_dataset.get("directory")
+        ):
+            raise ValueError(
+                "RDP manifest resolved training config must declare "
+                "dataset.directory"
+            )
+        args.checkpoint = primary_weight_path(checkpoint_dir, manifest)
+        args.dataset_dir = Path(str(training_dataset["directory"]))
+        args.source_dataset_meta = None
+        args.environment_config_path = None
+    else:
+        args.checkpoint = args.checkpoint.expanduser().resolve()
+        if not args.checkpoint.is_file():
+            raise FileNotFoundError(
+                "RDP private training-time evaluation requires a native "
+                f"checkpoint file: {args.checkpoint}"
+            )
+        args.dataset_dir = args.dataset_dir.expanduser().resolve()
+        if args.environment_config_path is None:
+            raise ValueError(
+                "--environment-config-path is required with --dataset-dir"
+            )
     dataset_metadata, environment_identity, environment_config = (
         load_dataset_contract(
             args.dataset_dir,
@@ -223,7 +250,7 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
             dtype=np.float64,
         ),
     )
-    return RDPPolicyAdapter(
+    adapter = RDPPolicyAdapter(
         engine,
         checkpoint=args.checkpoint,
         checkpoint_epoch=checkpoint_epoch,
@@ -231,31 +258,56 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
         environment_identity=environment_identity,
         environment_config=environment_config,
     )
+    if manifest is not None:
+        adapter._metadata.update(deployment_metadata(manifest))
+        adapter._metadata["policy_name"] = "rdp"
+        adapter._metadata["supported_task_ids"] = [adapter.task_id]
+        adapter._metadata["task_mode"] = manifest.task.task_mode
+    return adapter
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path(__file__).resolve().parent / "deploy_policy.yaml",
+    )
     parser.add_argument("--checkpoint", type=Path, required=True)
-    parser.add_argument("--dataset-dir", type=Path, required=True)
+    parser.add_argument("--dataset-dir", type=Path)
     parser.add_argument("--source-dataset-meta", type=Path)
     parser.add_argument("--environment-config-path", type=Path)
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=10093)
-    parser.add_argument("--num-inference-steps", type=int, default=8)
-    parser.add_argument("--external-camera", default="front")
-    parser.add_argument("--wrist-camera", default="wrist")
-    parser.add_argument("--inference-fps", type=float, default=12.5)
-    parser.add_argument("--obs-temporal-downsample-ratio", type=int, default=4)
-    parser.add_argument("--tcp-action-update-interval", type=int, default=32)
-    parser.add_argument("--gripper-action-update-interval", type=int, default=32)
-    parser.add_argument("--latency-step", type=int, default=8)
-    parser.add_argument("--gripper-latency-step", type=int, default=17)
+    parser.add_argument("--device")
+    parser.add_argument("--host")
+    parser.add_argument("--port", type=int)
     return parser
 
 
 def main() -> None:
     args = _parser().parse_args()
+    config = load_yaml(args.config.resolve())
+    policy = config["policy"]
+    images = config["input"]["images"]
+    execution = config["reactive_execution"]
+    server_config = config["server"]
+    args.device = args.device or str(policy["device"])
+    args.num_inference_steps = int(policy["num_inference_steps"])
+    args.external_camera = str(images["external"])
+    args.wrist_camera = str(images["wrist"])
+    args.inference_fps = float(execution["inference_fps"])
+    args.obs_temporal_downsample_ratio = int(
+        execution["observation_temporal_downsample_ratio"]
+    )
+    args.tcp_action_update_interval = int(
+        execution["tcp_action_update_interval"]
+    )
+    args.gripper_action_update_interval = int(
+        execution["gripper_action_update_interval"]
+    )
+    args.latency_step = int(execution["latency_step"])
+    args.gripper_latency_step = int(execution["gripper_latency_step"])
+    args.host = args.host or str(server_config["host"])
+    args.port = args.port or int(server_config["port"])
     adapter = build_adapter(args)
     server = WebSocketPolicyServer(
         adapter,

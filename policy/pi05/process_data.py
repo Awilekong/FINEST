@@ -6,8 +6,11 @@ import argparse
 from pathlib import Path
 
 from benchmark.console import console
+from benchmark.common import load_yaml
+from policy.workflow import resolve_il_workflow
 
-from .config import ConvertConfig, load_convert_config
+from .config import ConvertConfig
+from .contract import pi05_contract_for_task_mode
 from .conversion import convert_dataset
 from .terminal import ConversionTerminal
 
@@ -35,8 +38,38 @@ def main() -> None:
     parser.add_argument("--max-episodes", type=int)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--validate-config", action="store_true")
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
     args = parser.parse_args()
-    config = _apply_overrides(load_convert_config(args.config), args)
+    payload = load_yaml(args.config.resolve())
+    if any(value is not None for value in (args.task, args.profile, args.episodes)):
+        if any(value is None for value in (args.task, args.profile, args.episodes)):
+            parser.error("--task, --profile, and --episodes must be provided together")
+        workflow = resolve_il_workflow(
+            policy_directory="pi05",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+        )
+        contract = pi05_contract_for_task_mode(workflow.task_mode)
+        payload["task_mode"] = workflow.task_mode
+        payload["source"]["dataset_dir"] = str(workflow.raw_dataset)
+        payload["source"]["max_episodes"] = workflow.episode_count
+        payload["dataset"].update(
+            {
+                "repo_id": contract.repo_id,
+                "robot_type": contract.robot_type,
+                "fps": contract.fps,
+                "task": contract.task,
+                "action_horizon": contract.action_horizon,
+                "action_execution": contract.action_execution,
+            }
+        )
+        payload["output"]["dataset_dir"] = str(
+            workflow.processed_dataset / contract.repo_id
+        )
+    config = _apply_overrides(ConvertConfig.model_validate(payload), args)
     if args.validate_config:
         console.print("π0.5 conversion configuration is valid", style="success")
         return

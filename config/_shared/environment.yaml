@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+- /_shared/rewards/default@_global_
+- _self_
+
+task_mode: insert_only
+environment:
+  task_id: regular_insert
+  asset_id: null

@@ -8,10 +8,13 @@ from typing import Any
 import numpy as np
 import torch
 
+from benchmark.common import canonical_hash
+
 from .contract import (
     Pi05LeRobotContract,
-    pi05_contract_for_schema,
+    pi05_dataset_contract_for_repo,
     pi05_contract_for_task_mode,
+    pi05_task_specs_from_dataset_contract,
 )
 from .openpi_runtime import verify_openpi_import
 
@@ -44,7 +47,7 @@ def _load_checkpoint_metadata(checkpoint: Path) -> dict[str, Any]:
 
 def _validate_checkpoint_contract(
     metadata: dict[str, Any],
-) -> tuple[dict[str, Any], Pi05LeRobotContract]:
+) -> tuple[dict[str, Any], Pi05LeRobotContract, dict[str, Any]]:
     config = metadata["config"]
     model = config.get("model")
     data = config.get("data")
@@ -66,22 +69,31 @@ def _validate_checkpoint_contract(
         raise ValueError("π0.5 checkpoint metadata is missing policy_metadata")
     contract_payload = policy.get("model_input_contract")
     if isinstance(contract_payload, dict):
-        contract = pi05_contract_for_schema(int(contract_payload.get("schema_version", 0)))
+        contract = pi05_contract_for_task_mode(str(policy.get("task_mode") or ""))
         if contract_payload != contract.to_metadata():
             raise ValueError("π0.5 checkpoint model_input_contract mismatch")
     else:
         contract = pi05_contract_for_task_mode(
             str(policy.get("task_mode", "insert_only"))
         )
-    if not isinstance(data, dict) or data.get("repo_id") not in {
-        contract.repo_id,
-        (
-            "insertjoco/pi05_regular_insert_2mm"
-            if contract.schema_version == 1
-            else "insertjoco/pi05_regular_insert_2mm_grasp_then_insert"
-        ),
-    }:
-        raise ValueError("π0.5 checkpoint dataset repo_id does not match task_mode")
+    if not isinstance(data, dict) or not isinstance(data.get("repo_id"), str):
+        raise ValueError("π0.5 checkpoint metadata is missing dataset repo_id")
+    task_mode = contract.task_mode
+    expected_dataset_contract = pi05_dataset_contract_for_repo(
+        str(data["repo_id"]),
+        task_mode,
+    )
+    dataset_contract = policy.get("dataset_contract")
+    if dataset_contract is None:
+        raise ValueError(
+            "π0.5 checkpoint is missing its single-task dataset contract"
+        )
+    elif dataset_contract != expected_dataset_contract:
+        raise ValueError("π0.5 checkpoint dataset_contract mismatch")
+    expected_dataset_hash = canonical_hash(expected_dataset_contract)
+    dataset_hash = policy.get("dataset_contract_sha256")
+    if dataset_hash is not None and dataset_hash != expected_dataset_hash:
+        raise ValueError("π0.5 checkpoint dataset_contract hash mismatch")
     expected_policy = {
         "policy_name": "pi05",
         "state_dim": contract.state_dim,
@@ -99,7 +111,7 @@ def _validate_checkpoint_contract(
         raise ValueError(
             f"π0.5 checkpoint policy contract mismatch: {policy_mismatches}"
         )
-    return model, contract
+    return model, contract, expected_dataset_contract
 
 
 class OpenPiInferenceEngine:
@@ -113,12 +125,14 @@ class OpenPiInferenceEngine:
         checkpoint_step: int,
         model_config: dict[str, Any],
         contract: Pi05LeRobotContract,
+        dataset_contract: dict[str, Any],
     ) -> None:
         self._policy = policy
         self.checkpoint_path = checkpoint_path
         self.checkpoint_step = int(checkpoint_step)
         self.model_config = dict(model_config)
         self.contract = contract
+        self.dataset_contract = dict(dataset_contract)
         self.chunk_size = int(model_config["action_horizon"])
         self.model_action_dim = int(model_config["action_dim"])
 
@@ -158,7 +172,9 @@ def load_inference_engine(
     verify_openpi_import()
     checkpoint = checkpoint.resolve()
     metadata = _load_checkpoint_metadata(checkpoint)
-    validated_model, contract = _validate_checkpoint_contract(metadata)
+    validated_model, contract, dataset_contract = _validate_checkpoint_contract(
+        metadata
+    )
     model_payload = dict(validated_model)
     model_payload["pytorch_compile_mode"] = pytorch_compile_mode
 
@@ -198,7 +214,7 @@ def load_inference_engine(
         train_config,
         checkpoint,
         sample_kwargs={"num_steps": int(flow_denoising_steps)},
-        default_prompt=contract.task,
+        default_prompt=pi05_task_specs_from_dataset_contract(dataset_contract)[0].task,
         pytorch_device=device,
     )
     return OpenPiInferenceEngine(
@@ -207,6 +223,7 @@ def load_inference_engine(
         checkpoint_step=int(metadata["global_step"]),
         model_config=model_payload,
         contract=contract,
+        dataset_contract=dataset_contract,
     )
 
 

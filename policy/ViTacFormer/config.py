@@ -133,22 +133,17 @@ class _Server(_ConfigModel):
     metadata_output: str | None = None
 
 
+class _Execution(_ConfigModel):
+    strategy: Literal["temporal_ensemble"] = "temporal_ensemble"
+    temporal_ensemble_decay: float = Field(default=0.25, ge=0.0)
+    query_interval: int = Field(default=1, gt=0)
+
+
 class _ServeConfig(_ConfigModel):
-    task_mode: Literal["insert_only", "grasp_then_insert"]
     policy: _Policy
     input: _Input
+    execution: _Execution
     server: _Server
-
-    @model_validator(mode="after")
-    def _gripper_input_for_grasp(self) -> "_ServeConfig":
-        if (
-            self.task_mode == "grasp_then_insert"
-            and self.input.state.gripper_width is None
-        ):
-            raise ValueError(
-                "grasp_then_insert requires input.state.gripper_width"
-            )
-        return self
 
 
 def load_config(path: Path) -> dict[str, Any]:

@@ -1,0 +1,12 @@
+# @package _global_
+defaults:
+- /_shared/sb3/eval@_global_
+- environment@_global_
+- _self_
+sweep:
+  output_dir: logs/gear_insertion/controller_sweep
+diagnostics:
+  output_dir: logs/gear_insertion/diagnostics
+hydra:
+  run:
+    dir: outputs/gear_insertion_tools/${now:%Y%m%d_%H%M%S}

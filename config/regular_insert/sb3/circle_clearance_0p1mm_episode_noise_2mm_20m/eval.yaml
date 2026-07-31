@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+- /_shared/sb3/eval@_global_
+- environment@_global_
+- _self_
+eval:
+  run_dir: docs/reports/rlscale1p5/main_ppo_circle_0p1mm_episode_noise_1_2mm_20m_20260717/runs/circle_clearance_0p1mm_episode_noise_2mm
+  episodes: 10
+  max_steps: 500
+  seed: 100000

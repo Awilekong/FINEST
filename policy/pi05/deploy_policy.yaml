@@ -1,0 +1,14 @@
+policy:
+  checkpoint: policy/pi05/checkpoints/regular_insert/sb3/default/300/42/run/checkpoints/latest
+  device: cuda:0
+  flow_denoising_steps: 10
+  pytorch_compile_mode: null
+
+execution:
+  strategy: sequential_non_overlapping
+  execution_horizon: 1
+
+server:
+  host: 127.0.0.1
+  port: 10093
+  metadata_output: null

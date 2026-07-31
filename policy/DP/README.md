@@ -104,7 +104,7 @@ script/collect_data.py
 script/eval_policy.py
 collect_data.sh
 eval_policy.sh
-task_config/
+config/
 envs/
 ```
 
@@ -515,7 +515,7 @@ bash policy/DP/eval.sh \
   --task-id gear_insert \
   --task-mode insert_only \
   --environment-config-path \
-    task_config/gear_insert/sb3/default/environment.yaml \
+    config/gear_insert/sb3/default/environment.yaml \
   --host 127.0.0.1 \
   --port 10094 \
   --output-dir "$EVAL_OUT" \

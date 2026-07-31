@@ -8,12 +8,12 @@ if [[ $# -gt 0 ]]; then shift; fi
 
 case "${PROFILE}" in
   circle)
-    CONFIG="task_config/benchmark/eval_regular_circle_2mm_100ep_collision_v2.yaml"
-    ENVIRONMENT="task_config/benchmark/environments/circle_2mm_100ep_collision_v2.yaml"
+    CONFIG="config/benchmark/eval_regular_circle_2mm_100ep_collision_v2.yaml"
+    ENVIRONMENT="config/benchmark/environments/circle_2mm_100ep_collision_v2.yaml"
     ;;
   round)
-    CONFIG="task_config/benchmark/eval_original_round_2mm_100ep_v2.yaml"
-    ENVIRONMENT="task_config/benchmark/environments/original_round_2mm_100ep_v2.yaml"
+    CONFIG="config/benchmark/eval_original_round_2mm_100ep_v2.yaml"
+    ENVIRONMENT="config/benchmark/environments/original_round_2mm_100ep_v2.yaml"
     ;;
   *)
     echo "Usage: bash policy/ViTacFormer/eval_client.sh {circle|round} [eval options]" >&2

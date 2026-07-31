@@ -13,7 +13,7 @@ from envs.tasks import BackendId, resolve_task
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-TASK_CONFIG_ROOT = PROJECT_ROOT / "task_config"
+CONFIG_ROOT = PROJECT_ROOT / "config"
 _PROFILE_FILES = ("environment.yaml", "train.yaml", "eval.yaml")
 _BACKEND_DIRECTORIES = {
     "sb3": BackendId.CPU_SB3,
@@ -42,15 +42,15 @@ def resolve_profile_path(path: str | Path, *, expected_mode: str | None = None) 
         selected = PROJECT_ROOT / selected
     selected = selected.resolve()
     try:
-        relative = selected.relative_to(TASK_CONFIG_ROOT)
+        relative = selected.relative_to(CONFIG_ROOT)
     except ValueError as error:
         raise ValueError(
-            f"RL config must be below {TASK_CONFIG_ROOT}: {selected}"
+            f"RL config must be below {CONFIG_ROOT}: {selected}"
         ) from error
     if len(relative.parts) != 4:
         raise ValueError(
             "RL config must match "
-            "task_config/<task_id>/<backend>/<profile>/<mode>.yaml"
+            "config/<task_id>/<backend>/<profile>/<mode>.yaml"
         )
     task_id, backend_name, profile, filename = relative.parts
     if task_id == "_shared":
@@ -100,7 +100,7 @@ def compose_profile(
         raise ValueError(f"Expected {expected_mode}.yaml, got {selected.path.name}")
     with initialize_config_dir(
         version_base="1.3",
-        config_dir=str(TASK_CONFIG_ROOT),
+        config_dir=str(CONFIG_ROOT),
     ):
         config = compose(
             config_name=selected.config_name,
@@ -125,7 +125,7 @@ def compose_profile(
 
 def list_profiles() -> tuple[ProfileRef, ...]:
     result: list[ProfileRef] = []
-    for path in sorted(TASK_CONFIG_ROOT.glob("*/*/*/train.yaml")):
+    for path in sorted(CONFIG_ROOT.glob("*/*/*/train.yaml")):
         if "_shared" in path.parts:
             continue
         result.append(resolve_profile_path(path))
@@ -135,7 +135,7 @@ def list_profiles() -> tuple[ProfileRef, ...]:
 __all__ = [
     "PROJECT_ROOT",
     "ProfileRef",
-    "TASK_CONFIG_ROOT",
+    "CONFIG_ROOT",
     "compose_profile",
     "list_profiles",
     "resolve_profile_path",

@@ -19,8 +19,8 @@ from .contract import BENCHMARK_OBSERVATION_CONTRACT_ID
 from .contract import validate_action
 
 
-PROTOCOL_VERSION = "insertjoco.policy.msgpack.v1"
-POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v2"
+PROTOCOL_VERSION = "insertjoco.policy.msgpack.v2"
+POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v3"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
 
@@ -42,37 +42,34 @@ class _ActionSpecMetadata(_MetadataModel):
 
 
 class _PolicyCapabilities(_MetadataModel):
-    observation_contract: Literal["benchmark_observation.v1"]
+    observation_contract: Literal["benchmark_observation.v2"]
     preprocessing_owner: Literal["policy_server"]
     action_normalization: Literal["server_denormalized"]
     session_reset: Literal["required"]
-    action_execution_owner: Literal["evaluation"]
-    supported_action_execution: list[
-        Literal[
-            "sequential_non_overlapping",
-            "receding_horizon",
-            "temporal_ensemble",
-        ]
-    ] = Field(min_length=1)
+    action_execution_owner: Literal["policy_server"]
+    requires_observation_every_step: Literal[True] = True
 
-    @model_validator(mode="after")
-    def _unique_execution_strategies(self) -> "_PolicyCapabilities":
-        if len(self.supported_action_execution) != len(
-            set(self.supported_action_execution)
-        ):
-            raise ValueError("supported_action_execution must not contain duplicates")
-        return self
+
+class _PolicyExecution(_MetadataModel):
+    strategy: Literal[
+        "sequential_non_overlapping",
+        "receding_horizon",
+        "temporal_ensemble",
+        "reactive",
+    ]
+    prediction_horizon: int = Field(gt=0)
+    response_horizon: Literal[1] = 1
 
 
 class _PolicyMetadata(_MetadataModel):
     protocol: str
     metadata_version: str
     policy_name: str = Field(min_length=1)
+    policy_revision: str = Field(min_length=1)
     supported_task_ids: list[str] = Field(min_length=1)
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     action_spec: _ActionSpecMetadata
-    action_chunk_size: int = Field(gt=0)
-    chunk_execution: Literal["sequential_non_overlapping"]
-    temporal_aggregation: Literal[False]
+    execution: _PolicyExecution
     capabilities: _PolicyCapabilities
 
     @model_validator(mode="after")
@@ -90,21 +87,22 @@ class _PolicyMetadata(_MetadataModel):
             != BENCHMARK_OBSERVATION_CONTRACT_ID
         ):
             raise ValueError("Unsupported benchmark observation contract")
-        if (
-            self.chunk_execution
-            not in self.capabilities.supported_action_execution
-        ):
-            raise ValueError(
-                "chunk_execution must appear in supported_action_execution"
-            )
         return self
 
 
 @dataclass(frozen=True)
 class PolicyPrediction:
-    actions: np.ndarray
+    action: np.ndarray
     action_spec_id: str
     diagnostics: dict[str, Any] | None = None
+
+
+class PolicyProtocolError(RuntimeError):
+    """A stable, machine-readable protocol failure."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = str(code)
 
 
 class PolicyAdapter(Protocol):
@@ -142,6 +140,7 @@ class WebSocketPolicyServer:
         validate_policy_metadata(adapter.metadata)
         self._inference_lock: asyncio.Lock | None = None
         self._active_session_id: str | None = None
+        self._active_connection_id: str | None = None
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -158,6 +157,7 @@ class WebSocketPolicyServer:
 
         self._inference_lock = asyncio.Lock()
         self._active_session_id = None
+        self._active_connection_id = None
         async with websockets.asyncio.server.serve(
             self._handler,
             self.host,
@@ -177,6 +177,7 @@ class WebSocketPolicyServer:
 
         packer = msgpack_numpy.Packer()
         await websocket.send(packer.pack(self.adapter.metadata))
+        connection_id = str(uuid.uuid4())
         active_session_id: str | None = None
         try:
             async for encoded in websocket:
@@ -186,46 +187,99 @@ class WebSocketPolicyServer:
                 try:
                     if message_type == "ping":
                         data = {"pong": True}
-                    elif message_type == "reset":
+                    elif message_type == "start_session":
                         requested_session_id = str(
                             request.get("session_id") or ""
                         )
                         if not requested_session_id:
-                            raise ValueError("reset requires a non-empty session_id")
+                            raise PolicyProtocolError(
+                                "INVALID_REQUEST",
+                                "start_session requires a non-empty session_id",
+                            )
                         assert self._inference_lock is not None
                         async with self._inference_lock:
+                            if (
+                                self._active_connection_id is not None
+                                and self._active_connection_id != connection_id
+                            ):
+                                raise PolicyProtocolError(
+                                    "BUSY",
+                                    "policy server already has an active session",
+                                )
                             data = await asyncio.to_thread(
                                 self.adapter.reset,
                                 dict(request.get("payload") or {}),
                             )
                             self._active_session_id = requested_session_id
+                            self._active_connection_id = connection_id
                             active_session_id = requested_session_id
+                    elif message_type == "end_session":
+                        requested_session_id = str(request.get("session_id") or "")
+                        if requested_session_id != active_session_id:
+                            raise PolicyProtocolError(
+                                "SESSION_MISMATCH",
+                                "end_session requires this connection's active session",
+                            )
+                        assert self._inference_lock is not None
+                        async with self._inference_lock:
+                            if (
+                                self._active_session_id == requested_session_id
+                                and self._active_connection_id == connection_id
+                            ):
+                                self._active_session_id = None
+                                self._active_connection_id = None
+                        active_session_id = None
+                        data = {"ended": True}
                     elif message_type == "infer":
                         requested_session_id = str(
                             request.get("session_id") or ""
                         )
                         if requested_session_id != active_session_id:
-                            raise ValueError("infer requires the active reset session_id")
+                            raise PolicyProtocolError(
+                                "SESSION_REQUIRED",
+                                "infer requires this connection's active session",
+                            )
                         observation = request.get("payload", {}).get("observation")
                         if not isinstance(observation, dict):
-                            raise ValueError("infer requires payload.observation")
+                            raise PolicyProtocolError(
+                                "INVALID_REQUEST",
+                                "infer requires payload.observation",
+                            )
                         started = time.perf_counter()
                         assert self._inference_lock is not None
                         async with self._inference_lock:
-                            if requested_session_id != self._active_session_id:
-                                raise ValueError(
-                                    "infer session was superseded by another reset"
+                            if (
+                                requested_session_id != self._active_session_id
+                                or connection_id != self._active_connection_id
+                            ):
+                                raise PolicyProtocolError(
+                                    "SESSION_MISMATCH",
+                                    "infer session lease is no longer active",
                                 )
-                            prediction = await asyncio.to_thread(self.adapter.predict, observation)
+                            prediction = await asyncio.to_thread(
+                                self.adapter.predict, observation
+                            )
                         data = self._prediction_data(prediction)
-                        data["server_inference_ms"] = (time.perf_counter() - started) * 1000.0
+                        data["server_inference_ms"] = (
+                            time.perf_counter() - started
+                        ) * 1000.0
                     else:
-                        raise ValueError(f"Unsupported request type {message_type!r}")
+                        raise PolicyProtocolError(
+                            "INVALID_REQUEST",
+                            f"Unsupported request type {message_type!r}",
+                        )
                     response = {
                         "status": "ok",
                         "request_id": request_id,
                         "type": message_type,
                         "data": data,
+                    }
+                except PolicyProtocolError as error:
+                    response = {
+                        "status": "error",
+                        "request_id": request_id,
+                        "type": message_type,
+                        "error": {"code": error.code, "message": str(error)},
                     }
                 except Exception as error:
                     logger.exception("Policy request failed: {}", message_type)
@@ -233,28 +287,31 @@ class WebSocketPolicyServer:
                         "status": "error",
                         "request_id": request_id,
                         "type": message_type,
-                        "error": {"type": type(error).__name__, "message": str(error)},
+                        "error": {
+                            "code": "INFERENCE_ERROR"
+                            if message_type == "infer"
+                            else "INTERNAL_ERROR",
+                            "message": str(error),
+                        },
                     }
                 await websocket.send(packer.pack(response))
         except websockets.ConnectionClosed:
-            return
+            pass
+        finally:
+            if active_session_id is not None:
+                assert self._inference_lock is not None
+                async with self._inference_lock:
+                    if self._active_connection_id == connection_id:
+                        self._active_session_id = None
+                        self._active_connection_id = None
 
     def _prediction_data(self, prediction: PolicyPrediction) -> dict[str, Any]:
         spec = action_spec_from_metadata(self.adapter.metadata)
         if prediction.action_spec_id != spec.spec_id:
             raise ValueError("Policy prediction action spec differs from handshake metadata")
-        actions = np.asarray(prediction.actions, dtype=np.float32)
-        expected_tail = spec.shape
-        if actions.ndim != len(expected_tail) + 1 or tuple(actions.shape[1:]) != expected_tail:
-            raise ValueError(
-                f"Policy action chunk must have shape [T, {expected_tail}], got {actions.shape}"
-            )
-        if actions.shape[0] <= 0 or not np.isfinite(actions).all():
-            raise ValueError("Policy action chunk must be non-empty and finite")
-        if actions.shape[0] != int(self.adapter.metadata["action_chunk_size"]):
-            raise ValueError("Policy action chunk length differs from handshake metadata")
+        action = validate_action(prediction.action, spec)
         return {
-            "actions": actions,
+            "action": action,
             "action_spec_id": spec.spec_id,
             "diagnostics": prediction.diagnostics or {},
         }
@@ -263,10 +320,22 @@ class WebSocketPolicyServer:
 class WebSocketPolicyClient:
     """Synchronous transport proxy for a remote policy service."""
 
-    def __init__(self, host: str, port: int, *, connect_timeout_s: float = 300.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        connect_timeout_s: float = 300.0,
+        request_timeout_s: float = 10.0,
+        inference_timeout_s: float = 30.0,
+    ) -> None:
         import websockets.sync.client
 
         self.uri = f"ws://{host}:{int(port)}"
+        self.request_timeout_s = float(request_timeout_s)
+        self.inference_timeout_s = float(inference_timeout_s)
+        if self.request_timeout_s <= 0.0 or self.inference_timeout_s <= 0.0:
+            raise ValueError("Policy client timeouts must be positive")
         self._packer = msgpack_numpy.Packer()
         self._sequence = 0
         self._session_id: str | None = None
@@ -281,7 +350,9 @@ class WebSocketPolicyClient:
                     ping_interval=None,
                     proxy=None,
                 )
-                self.metadata = msgpack_numpy.unpackb(self._connection.recv())
+                self.metadata = msgpack_numpy.unpackb(
+                    self._connection.recv(timeout=self.request_timeout_s)
+                )
                 validate_policy_metadata(self.metadata)
                 break
             except OSError:
@@ -290,9 +361,20 @@ class WebSocketPolicyClient:
                 time.sleep(0.25)
 
     def close(self) -> None:
+        if self._session_id is not None:
+            try:
+                self.end_session()
+            except Exception:
+                logger.warning("Failed to end policy session during client close")
         self._connection.close()
 
-    def _request(self, message_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _request(
+        self,
+        message_type: str,
+        payload: dict[str, Any],
+        *,
+        timeout_s: float,
+    ) -> dict[str, Any]:
         self._sequence += 1
         request_id = f"{self._sequence:08d}"
         request = {
@@ -303,43 +385,82 @@ class WebSocketPolicyClient:
         }
         round_trip_started = time.perf_counter()
         self._connection.send(self._packer.pack(request))
-        response = msgpack_numpy.unpackb(self._connection.recv())
+        try:
+            response = msgpack_numpy.unpackb(
+                self._connection.recv(timeout=timeout_s)
+            )
+        except TimeoutError as error:
+            raise TimeoutError(
+                f"Policy request timed out: type={message_type} "
+                f"timeout_s={timeout_s}"
+            ) from error
         round_trip_ms = (time.perf_counter() - round_trip_started) * 1000.0
         if response.get("request_id") != request_id:
             raise RuntimeError("Policy server response request_id mismatch")
         if response.get("status") != "ok":
             error = response.get("error", {})
-            raise RuntimeError(f"Policy server {error.get('type')}: {error.get('message')}")
+            raise PolicyProtocolError(
+                str(error.get("code") or "UNKNOWN"),
+                str(error.get("message") or "policy request failed"),
+            )
         return {**response, "transport": {"round_trip_ms": round_trip_ms}}
 
-    def reset(self, *, session_id: str | None = None, context: dict[str, Any] | None = None) -> dict:
+    def start_session(
+        self,
+        *,
+        session_id: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if self._session_id is not None:
+            self.end_session()
         self._session_id = session_id or str(uuid.uuid4())
-        return self._request("reset", context or {})["data"]
+        try:
+            return self._request(
+                "start_session",
+                context or {},
+                timeout_s=self.request_timeout_s,
+            )["data"]
+        except Exception:
+            self._session_id = None
+            raise
+
+    def end_session(self) -> dict[str, Any]:
+        if self._session_id is None:
+            return {"ended": False}
+        try:
+            return self._request(
+                "end_session",
+                {},
+                timeout_s=self.request_timeout_s,
+            )["data"]
+        finally:
+            self._session_id = None
 
     def ping(self) -> dict[str, Any]:
         """Verify that the connected policy service is responsive."""
-        return self._request("ping", {})["transport"]
+        return self._request(
+            "ping",
+            {},
+            timeout_s=self.request_timeout_s,
+        )["transport"]
 
     def infer(self, observation: dict[str, Any]) -> dict[str, Any]:
         if self._session_id is None:
             raise RuntimeError(
-                "WebSocketPolicyClient.reset() is required before infer()"
+                "WebSocketPolicyClient.start_session() is required before infer()"
             )
-        response = self._request("infer", {"observation": observation})
+        response = self._request(
+            "infer",
+            {"observation": observation},
+            timeout_s=self.inference_timeout_s,
+        )
         data = response["data"]
         spec = action_spec_from_metadata(self.metadata)
-        actions = np.asarray(data["actions"], dtype=np.float32)
-        for action in actions:
-            validate_action(action, spec)
+        action = validate_action(data["action"], spec)
         if data.get("action_spec_id") != spec.spec_id:
             raise RuntimeError("Policy response action_spec_id mismatch")
-        data["actions"] = actions
+        data["action"] = action
         return response
-
-
-# Compatibility aliases for integrations using the former transport names.
-PolicyClient = WebSocketPolicyClient
-PolicyServer = WebSocketPolicyServer
 
 
 __all__ = [
@@ -347,9 +468,8 @@ __all__ = [
     "POLICY_METADATA_VERSION",
     "PROTOCOL_VERSION",
     "PolicyAdapter",
-    "PolicyClient",
     "PolicyPrediction",
-    "PolicyServer",
+    "PolicyProtocolError",
     "WebSocketPolicyClient",
     "WebSocketPolicyServer",
     "action_spec_from_metadata",

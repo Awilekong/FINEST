@@ -69,7 +69,7 @@ policy/checkpoint/task/episode/seed/result/camera，episode 与 `video_manifest.
 分辨率、大小和 SHA-256。支持保存全部、仅失败、仅成功或每 N 个 episode，并可保存动作执行后的
 terminal frame。resume 会验证已提交视频并清理未提交 episode 的残留制品。
 
-单臂四类插入任务的 IL eval 采用 `insertjoco.evaluation_metrics.v1` 指标合同。稳定成功定义不变；
+单臂五个插入任务的 IL eval 采用 `insertjoco.evaluation_metrics.v1` 指标合同。稳定成功定义不变；
 安全性用完整 rollout 中 tare 校正、EMA 处理后的腕部力和力矩范数峰值衡量，不引入人为安全阈值。
 效率以仿真控制时间为主：`grasp_then_insert` 覆盖抓取、handoff 和插入全过程，
 `insert_only` 只覆盖插入；稳定成功回合在首次达到稳定成功的控制步结束计时，失败回合在实际执行
@@ -92,20 +92,18 @@ horizon 处右删失。墙钟时间只保留为运行诊断，不能用于跨硬
 稳定成功率、核心安全/效率统计以及 `summary.json` 和分布图路径。已有
 `bimanual_assembly` eval 保持原输出合同。
 
-当前四类 RL 任务都有同一个目录提供的动作合同；ACT 可按 adapter 声明其支持的单臂任务，
+当前五个 RL 任务都有同一个目录提供的动作合同；ACT 可按 adapter 声明其支持的单臂任务，
 在非声明任务或双臂 benchmark 上会于 rollout 前明确拒绝。
 
 ## 命令与配置
 
-公共数采和 eval 配置位于 `task_config/benchmark/`：
+公共数采模板位于 `config/benchmark/collect.yaml`；训练后 eval 直接读取任务
+profile 的 `eval.yaml`：
 
 ```bash
-python script/collect_data.py --validate-config
-python script/eval_policy.py --validate-config
-
-bash collect_data.sh
-bash eval_policy.sh
-bash eval_policy_gpu.sh
+bash collect_data.sh regular_insert sb3/default 0 \
+  --checkpoint /path/to/expert.zip --validate-config
+bash eval_policy.sh regular_insert sb3/default 200000 --validate-config
 ```
 
 `collect_data.sh` 根据 RL checkpoint 所在 run 的 `run_manifest.json` 自动选择后端：
@@ -113,12 +111,9 @@ CPU/SB3 checkpoint 在 CPU 环境数采，MJLab checkpoint 在原生 CUDA/MJLab 
 每张 GPU 最多运行一个单环境 worker；可通过 `collection.egl_device_ids` 指定设备。
 两种后端写出相同的 raw dataset 合同。
 
-IL 仿真评测由启动脚本显式选择后端。`eval_policy.sh` 使用 CPU/SB3，
-`eval_policy_gpu.sh` 使用 `task_config/benchmark/eval_mjlab.yaml` 和 CUDA/MJLab。
-`evaluation.task_mode` 由 evaluator 自己管理，默认为 `grasp_then_insert`；可通过
-`--task-mode insert_only` 显式切换到旧的仅插入场景。evaluator 不要求、也不读取策略或
-checkpoint 中的 task mode 与抓取规划字段，因此集成新策略时不需要为该功能改动策略接口。
-CPU/MJLab 后端仍由评测启动脚本显式选择，并继续严格校验任务和 environment identity。
+`eval_policy.sh` 根据 `<backend>/<profile>` 选择 CPU/SB3 或 MJLab/CUDA。
+`task_mode` 由该 profile 的 `environment.yaml` 独占，并与 checkpoint manifest
+严格核对；公共 CLI 不提供临时 mode override。
 
 grasp-then-insert eval 不会调用示教 planning。IL policy 从与数采第 0 帧相同的固定机械臂
 起点开始，使用 7 维动作完成 approach、物理抓取、handoff 和插入。桌面中心、位置 jitter、
@@ -135,7 +130,7 @@ python -m policy.ACT.deploy_policy --validate-config
 
 bash policy/ACT/process_data.sh
 bash policy/ACT/train.sh
-bash policy/ACT/deploy_policy.sh
+bash policy/ACT/serve_policy.sh --checkpoint /path/to/checkpoint_dir --gpu-id 0
 ```
 
 服务端和 eval 分别在两个进程运行。ACT 一键采集、转换、训练脚本仍可使用，但采集调用公共入口：
@@ -150,21 +145,23 @@ Rich 输出、退出码和 Ctrl+C 生命周期。eval 自带连接等待、metad
 需要单独检查服务时运行：
 
 ```bash
-bash eval_policy.sh --check-server
+bash eval_policy.sh regular_insert sb3/default 200000 --check-server
 ```
 
-采集前将 `task_config/benchmark/collect.yaml` 的 expert checkpoint 指向包含匹配 `params.yaml` 和
-VecNormalize 的 RL checkpoint。评测环境由 `task_config/benchmark/eval.yaml` 的
-`benchmark.environment_config` 或 `environment_config_path` 显式拥有；policy metadata 只声明
-checkpoint 期望的环境 identity，eval 在 rollout 前验证二者哈希完全一致，不再从 server 静默
-采用环境配置。
+采集命令显式传入包含匹配 `params.yaml` 和 VecNormalize 的 RL checkpoint。
+评测环境由所选 profile 显式拥有；policy manifest 声明训练环境 identity，eval
+在 rollout 前执行 backend、mode、asset 和逐字段 profile 兼容性校验。
 
 切换任务时同时显式选择 task 与环境文件，例如：
 
 ```bash
-bash eval_policy.sh \
-  --task-id charger_insert \
-  --environment-config-path task_config/charger_insert/sb3/default/environment.yaml
+bash eval_policy.sh charger_insert sb3/default 200000
+
+# Gear assembly: CPU/SB3
+bash eval_policy.sh gear_assembly sb3/default 200000
+
+# Gear assembly: GPU/MJLab
+bash eval_policy.sh gear_assembly mjlab/default 200000
 ```
 
 所有 dataset、checkpoint、日志、staging 和 smoke 输出都必须在项目目录内，不使用 `/tmp`，并且
@@ -179,7 +176,7 @@ checkpoint/config 映射成原构造参数，没有重写 forward、loss 或网�
 
 当前公共服务直接调用模型生成 action chunk。zyw 源码中可选的 `temporal_agg` 代码仍原样保存在
 第三方目录，InsertJoco 不修改或调用这段第三方 deploy 逻辑；如显式选择 temporal ensemble，
-由公共 benchmark action executor 实现并记录。
+由 ACT policy server 的 action executor 实现并记录。
 
 ## 验证
 

@@ -112,7 +112,7 @@ reset 时采样一次，并在整个 episode 内保持不变；它只改变 expe
 
 ```bash
 bash collect_data.sh \
-  --config task_config/benchmark/collect_regular_circle_2mm_100ep_collision_v2.yaml
+  --config config/benchmark/collect_regular_circle_2mm_100ep_collision_v2.yaml
 ```
 
 转换为 ViTacFormer HDF5：

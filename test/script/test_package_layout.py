@@ -16,7 +16,7 @@ def test_repository_uses_the_robotwin_style_platform_layout() -> None:
         "envs",
         "policy",
         "script",
-        "task_config",
+        "config",
         "test",
     }
     assert required.issubset({path.name for path in REPO_ROOT.iterdir() if path.is_dir()})

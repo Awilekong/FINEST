@@ -21,11 +21,13 @@ from benchmark.common import repo_path
 from .contract import ACT_CONTRACT_V3
 from .contract import ACT_CONTRACT_V4
 from .contract import ActContract
+from .contract import act_contract_for_task_mode
 from .contract import validate_contract_metadata
 from .contract import validate_environment_identity
 from .contract import validate_rollout_contract
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2
+from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V3
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
@@ -158,6 +160,12 @@ def convert_dataset(
             contract = ACT_CONTRACT_V4
             if dataset_meta.get("demonstration_mode") != "grasp_then_insert":
                 raise ValueError("Raw v2 dataset must declare grasp_then_insert mode")
+        elif raw_version == BENCHMARK_DATASET_CONTRACT_V3.schema_version:
+            raw_contract = BENCHMARK_DATASET_CONTRACT_V3
+            expected_action_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+            action_dataset_name = "demonstration_action"
+            expected_task_mode = str(dataset_meta.get("demonstration_mode") or "")
+            contract = act_contract_for_task_mode(expected_task_mode)
         else:
             raise ValueError(f"Unsupported InsertJoco raw schema v{raw_version}")
         if dataset_meta.get("benchmark_contract") != raw_contract.to_metadata():
@@ -168,10 +176,13 @@ def convert_dataset(
             raise ValueError("Raw dataset action contract does not match its schema")
         raw_schema_version = raw_contract.schema_version
         capture_phase = raw_contract.capture_phase
-    expected_task_mode = (
-        "grasp_then_insert"
-        if contract.schema_version == ACT_CONTRACT_V4.schema_version
-        else "insert_only"
+    expected_task_mode = str(
+        dataset_meta.get("demonstration_mode")
+        or (
+            "grasp_then_insert"
+            if contract.schema_version == ACT_CONTRACT_V4.schema_version
+            else "insert_only"
+        )
     )
     if task_mode is not None and task_mode != expected_task_mode:
         raise ValueError(

@@ -507,6 +507,9 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "training_recipe_version": training_recipe(
                 self.forcebench_config
             ).name,
+            "reward_recipe_version": str(
+                self.forcebench_config.get("reward_recipe", "factory_v1")
+            ),
             "gpu_ids": list(self.forcebench_config["runtime"]["gpu_ids"]),
             "world_size": self.gpu_world_size,
             "num_envs": int(

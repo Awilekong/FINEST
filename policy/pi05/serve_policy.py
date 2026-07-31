@@ -12,26 +12,30 @@ import numpy as np
 
 from benchmark.common import atomic_write_json
 from benchmark.common import canonical_hash
-from benchmark.common import file_sha256
 from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.contract import BENCHMARK_OBSERVATION_CONTRACT_ID
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.protocol import POLICY_METADATA_VERSION
 from benchmark.protocol import PROTOCOL_VERSION
 from benchmark.protocol import PolicyPrediction
 from benchmark.protocol import WebSocketPolicyServer
+from benchmark.policy_manifest import deployment_metadata
+from benchmark.policy_manifest import load_policy_manifest
+from policy.action_execution import RecedingHorizonExecutor
+from policy.action_execution import SequentialChunkExecutor
 
 from .config import Pi05ServeConfig
 from .config import load_serve_config
 from .contract import PI05_LEROBOT_CONTRACT_V1
 from .contract import Pi05LeRobotContract
+from .contract import Pi05TaskSpec
 from .contract import pi05_contract_for_task_mode
+from .contract import pi05_task_specs_from_dataset_contract
 from .contract import validate_image
 
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/serve.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "deploy_policy.yaml"
 
 
 class Pi05InferenceEngine(Protocol):
@@ -41,6 +45,7 @@ class Pi05InferenceEngine(Protocol):
     model_action_dim: int
     model_config: dict[str, Any]
     contract: Pi05LeRobotContract
+    dataset_contract: dict[str, Any]
 
     def predict(
         self,
@@ -53,30 +58,54 @@ class Pi05InferenceEngine(Protocol):
 
 
 def _action_spec(contract: Pi05LeRobotContract):
-    return (
-        SINGLE_ARM_DELTA_POSE_6D
-        if contract.action_dim == 6
-        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-    )
+    if contract.action_dim != 7:
+        raise ValueError("π0.5 checkpoint does not use the canonical 7D contract")
+    return SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
 
 def _load_dataset_metadata(
     path: Path,
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
+    dataset_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise TypeError(f"Dataset metadata must be a JSON mapping: {path}")
-    environment = value.get("environment_config")
-    identity = value.get("environment_identity")
+    _select_task_spec(
+        value,
+        contract,
+        contract.to_metadata() if dataset_contract is None else dataset_contract,
+    )
+    return value
+
+
+def _select_task_spec(
+    dataset_metadata: dict[str, Any],
+    contract: Pi05LeRobotContract,
+    dataset_contract: dict[str, Any],
+) -> Pi05TaskSpec:
+    if dataset_contract.get("schema_name") != contract.schema_name or (
+        dataset_contract.get("schema_version") != contract.schema_version
+    ):
+        raise ValueError("π0.5 dataset contract schema does not match the model")
+    environment = dataset_metadata.get("environment_config")
+    identity = dataset_metadata.get("environment_identity")
     if not isinstance(environment, dict) or not isinstance(identity, dict):
         raise ValueError("Dataset metadata must contain environment config and identity")
-    if value.get("action_spec") != _action_spec(contract).to_metadata():
+    if dataset_metadata.get("action_spec") != _action_spec(contract).to_metadata():
         raise ValueError("Dataset action spec does not match π0.5 deployment")
+    task_specs = pi05_task_specs_from_dataset_contract(dataset_contract)
+    task_by_asset = {task.asset_id: task for task in task_specs}
+    selected_task = task_by_asset.get(str(identity.get("asset_id", "")))
+    if selected_task is None:
+        raise ValueError(
+            f"Dataset asset {identity.get('asset_id')!r} is not supported by "
+            "the π0.5 checkpoint"
+        )
     expected_identity = {
-        "task_id": contract.task_id,
-        "task_variant": contract.task_variant,
-        "asset_id": contract.asset_id,
+        "task_id": dataset_contract.get("task_id"),
+        "task_variant": dataset_contract.get("task_variant"),
+        "asset_id": selected_task.asset_id,
     }
     mismatches = {
         key: (identity.get(key), expected)
@@ -87,7 +116,7 @@ def _load_dataset_metadata(
         raise ValueError(f"Dataset environment identity mismatch: {mismatches}")
     if canonical_hash(environment) != identity.get("environment_sha256"):
         raise ValueError("Dataset environment config hash does not match its identity")
-    return value
+    return selected_task
 
 
 class Pi05PolicyAdapter:
@@ -99,39 +128,65 @@ class Pi05PolicyAdapter:
         dataset_metadata: dict[str, Any],
         *,
         dataset_metadata_sha256: str,
+        execution_strategy: str = "sequential_non_overlapping",
+        execution_horizon: int = 1,
     ) -> None:
         contract = getattr(engine, "contract", PI05_LEROBOT_CONTRACT_V1)
+        dataset_contract = getattr(
+            engine,
+            "dataset_contract",
+            contract.to_metadata(),
+        )
+        selected_task = _select_task_spec(
+            dataset_metadata,
+            contract,
+            dataset_contract,
+        )
         if engine.chunk_size != contract.action_horizon:
             raise ValueError("π0.5 engine action horizon does not match the contract")
         if engine.model_action_dim != 32:
             raise ValueError("π0.5 engine action dimension must be 32")
+        if contract.state_dim != 14 or contract.action_dim != 7:
+            raise ValueError("π0.5 checkpoint does not use the canonical 14D/7D contract")
         self.engine = engine
+        task_mode = str(dataset_metadata.get("demonstration_mode") or "")
+        if task_mode not in {"insert_only", "grasp_then_insert"}:
+            raise ValueError("π0.5 dataset metadata must declare demonstration_mode")
+        if execution_strategy == "sequential_non_overlapping":
+            self._executor = SequentialChunkExecutor(contract.action_horizon)
+        elif execution_strategy == "receding_horizon":
+            self._executor = RecedingHorizonExecutor(
+                contract.action_horizon,
+                execution_horizon,
+            )
+        else:
+            raise ValueError(
+                f"Unsupported π0.5 execution strategy={execution_strategy!r}"
+            )
         self._rng: np.random.Generator | None = None
         self._query_index = 0
         self._metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "pi05",
+            "policy_revision": str(dataset_metadata["policy_revision"]),
+            "backend": str(dataset_metadata["backend"]),
+            "training_profile": str(dataset_metadata["training_profile"]),
             "supported_task_ids": [contract.task_id],
-            "task_mode": (
-                "insert_only"
-                if contract.schema_version == 1
-                else "grasp_then_insert"
-            ),
+            "task_mode": task_mode,
             "action_spec": _action_spec(contract).to_metadata(),
-            "action_chunk_size": contract.action_horizon,
-            "chunk_execution": "sequential_non_overlapping",
-            "temporal_aggregation": False,
+            "execution": {
+                "strategy": execution_strategy,
+                "prediction_horizon": contract.action_horizon,
+                "response_horizon": 1,
+            },
             "capabilities": {
                 "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
                 "preprocessing_owner": "policy_server",
                 "action_normalization": "server_denormalized",
                 "session_reset": "required",
-                "action_execution_owner": "evaluation",
-                "supported_action_execution": [
-                    "sequential_non_overlapping",
-                    "receding_horizon",
-                ],
+                "action_execution_owner": "policy_server",
+                "requires_observation_every_step": True,
             },
             "checkpoint_path": str(engine.checkpoint_path),
             "checkpoint_step": engine.checkpoint_step,
@@ -141,17 +196,21 @@ class Pi05PolicyAdapter:
             "source_dataset": dataset_metadata.get("dataset_name"),
             "source_dataset_meta_sha256": dataset_metadata_sha256,
             "model_input_contract": contract.to_metadata(),
+            "dataset_contract": dataset_contract,
             "model_input_mapping": {
                 "state": list(
                     ("joint_pos", "wrist_wrench_processed")
                     + (("gripper_width",) if contract.state_dim == 14 else ())
                 ),
                 "images": {"front": "front", "wrist": "wrist"},
-                "prompt": contract.task,
+                "prompt": selected_task.task,
                 "right_wrist": "zero_image_with_mask_false",
             },
         }
         self.contract = contract
+        self.dataset_contract = dataset_contract
+        self.task_spec = selected_task
+        self.environment_identity = dict(dataset_metadata["environment_identity"])
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -166,8 +225,9 @@ class Pi05PolicyAdapter:
             raise ValueError("π0.5 reset requires an integer evaluation seed")
         self._rng = np.random.default_rng(seed)
         self._query_index = 0
+        self._executor.reset()
         return {
-            "buffer_owner": "benchmark_client",
+            "buffer_owner": "pi05_policy_server",
             "buffered_actions": 0,
             "inference_seed": seed,
         }
@@ -185,11 +245,11 @@ class Pi05PolicyAdapter:
         ):
             raise ValueError("π0.5 requires benchmark task, state, and images mappings")
         contract = self.contract
-        if task.get("task_id") != contract.task_id:
+        if task.get("task_id") != self.environment_identity["task_id"]:
             raise ValueError(f"π0.5 received unsupported task {task.get('task_id')!r}")
-        if task.get("task_variant") != contract.task_variant:
+        if task.get("task_variant") != self.environment_identity["task_variant"]:
             raise ValueError("π0.5 task variant differs from the training dataset")
-        if task.get("asset_id") != contract.asset_id:
+        if task.get("asset_id") != self.environment_identity["asset_id"]:
             raise ValueError("π0.5 asset differs from the training dataset")
         try:
             model_state = np.concatenate(
@@ -223,34 +283,33 @@ class Pi05PolicyAdapter:
         if not np.isfinite(model_state).all():
             raise ValueError("π0.5 state contains NaN or Inf")
 
-        noise = self._rng.standard_normal(
-            (contract.action_horizon, self.engine.model_action_dim),
-            dtype=np.float32,
-        )
-        actions, diagnostics = self.engine.predict(
-            model_state,
-            front,
-            wrist,
-            contract.task,
-            noise,
-        )
-        actions = np.asarray(actions, dtype=np.float32)
-        expected_shape = (contract.action_horizon, contract.action_dim)
-        if actions.shape != expected_shape:
-            raise ValueError(
-                f"π0.5 policy returned {actions.shape}, expected {expected_shape}"
+        model_diagnostics: dict[str, Any] = {}
+
+        def predict_chunk() -> np.ndarray:
+            noise = self._rng.standard_normal(
+                (contract.action_horizon, self.engine.model_action_dim),
+                dtype=np.float32,
             )
-        if not np.isfinite(actions).all():
-            raise ValueError("π0.5 policy returned NaN or Inf")
+            actions, diagnostics = self.engine.predict(
+                model_state,
+                front,
+                wrist,
+                self.task_spec.task,
+                noise,
+            )
+            model_diagnostics.update(dict(diagnostics))
+            return np.asarray(actions, dtype=np.float32)
+
+        executed = self._executor.step(predict_chunk)
         diagnostics = {
-            **dict(diagnostics),
+            **model_diagnostics,
+            **executed.diagnostics,
             "query_index": self._query_index,
             "state_shape": list(model_state.shape),
-            "action_chunk_shape": list(actions.shape),
         }
         self._query_index += 1
         return PolicyPrediction(
-            actions=actions,
+            action=executed.action,
             action_spec_id=_action_spec(contract).spec_id,
             diagnostics=diagnostics,
         )
@@ -263,6 +322,8 @@ class Pi05PolicyServer(WebSocketPolicyServer):
         dataset_metadata: dict[str, Any],
         *,
         dataset_metadata_sha256: str,
+        execution_strategy: str,
+        execution_horizon: int,
         host: str,
         port: int,
     ) -> None:
@@ -270,15 +331,18 @@ class Pi05PolicyServer(WebSocketPolicyServer):
             engine,
             dataset_metadata,
             dataset_metadata_sha256=dataset_metadata_sha256,
+            execution_strategy=execution_strategy,
+            execution_horizon=execution_horizon,
         )
         super().__init__(self.policy_adapter, host=host, port=port)
 
 
 def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
     checkpoint = repo_path(config.policy.checkpoint)
-    dataset_meta_path = repo_path(config.policy.dataset_meta)
-    selected_contract = pi05_contract_for_task_mode(config.task_mode)
-    dataset_metadata = _load_dataset_metadata(dataset_meta_path, selected_contract)
+    manifest = load_policy_manifest(checkpoint)
+    if manifest.policy.name != "pi05":
+        raise ValueError("Checkpoint manifest policy is not π0.5")
+    selected_contract = pi05_contract_for_task_mode(manifest.task.task_mode)
 
     from .inference import load_inference_engine
 
@@ -289,11 +353,24 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
         pytorch_compile_mode=config.policy.pytorch_compile_mode,
     )
     if engine.contract != selected_contract:
-        raise ValueError("π0.5 checkpoint task_mode does not match serve config")
+        raise ValueError("π0.5 checkpoint contract does not match its manifest")
+    manifest_metadata = deployment_metadata(manifest)
+    dataset_metadata = {
+        "environment_config": manifest_metadata["environment_config"],
+        "environment_identity": manifest_metadata["environment_identity"],
+        "demonstration_mode": manifest.task.task_mode,
+        "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+        "dataset_name": manifest.dataset.sha256,
+        "policy_revision": manifest.policy.revision,
+        "backend": manifest.task.backend,
+        "training_profile": manifest.task.training_profile,
+    }
     return Pi05PolicyServer(
         engine,
         dataset_metadata,
-        dataset_metadata_sha256=file_sha256(dataset_meta_path),
+        dataset_metadata_sha256=manifest.dataset.sha256,
+        execution_strategy=config.execution.strategy,
+        execution_horizon=config.execution.execution_horizon,
         host=config.server.host,
         port=config.server.port,
     )
@@ -303,7 +380,6 @@ def _apply_overrides(config: Pi05ServeConfig, args: argparse.Namespace) -> Pi05S
     payload = config.model_dump()
     for argument, key in (
         ("checkpoint", "checkpoint"),
-        ("dataset_meta", "dataset_meta"),
         ("device", "device"),
     ):
         value = getattr(args, argument)
@@ -325,7 +401,6 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--dataset-meta", type=Path)
     parser.add_argument("--device")
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)

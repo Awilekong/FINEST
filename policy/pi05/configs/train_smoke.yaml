@@ -8,7 +8,7 @@ experiment:
 
 dataset:
   root: data/pi05/lerobot
-  repo_id: insertjoco/pi05_regular_insert_circle_2mm
+  repo_id: insertjoco/pi05_regular_insert_circle_2mm_7d
   assets_base_dir: data/pi05/openpi_assets
 
 model:

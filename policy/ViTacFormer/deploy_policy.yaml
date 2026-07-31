@@ -1,7 +1,5 @@
-task_mode: insert_only
-
 policy:
-  checkpoint: outputs/vitacformer/circle_2mm_500ep_v2/selected.pt
+  checkpoint: policy/ViTacFormer/checkpoints/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
   device: cuda:0
   precision: bf16
   environment_source_index: 0
@@ -9,12 +7,18 @@ policy:
 input:
   state:
     joint_pos: joint_pos
+    gripper_width: gripper_width
     wrist_wrench: wrist_wrench_processed
   images:
     front: front
     wrist: wrist
 
+execution:
+  strategy: temporal_ensemble
+  temporal_ensemble_decay: 0.25
+  query_interval: 1
+
 server:
   host: 127.0.0.1
-  port: 10094
+  port: 10093
   metadata_output: null

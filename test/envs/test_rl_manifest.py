@@ -25,7 +25,7 @@ from envs.tasks import BackendId
 
 
 def _profile(relative: str):
-    _, config = compose_profile(ROOT / "task_config" / relative)
+    _, config = compose_profile(ROOT / "config" / relative)
     return config
 
 

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from benchmark.common import load_yaml
+from policy.workflow import resolve_il_workflow
 from policy.RDP.contract import ImageTransform
 from policy.RDP.conversion import (
     convert_dataset,
@@ -43,6 +44,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--validate-output", type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
     return parser
 
 
@@ -52,6 +56,20 @@ def _resolved_config(args: argparse.Namespace) -> dict:
     output = config.setdefault("output", {})
     image = config.setdefault("image", {})
     trajectory = config.setdefault("trajectory", {})
+    if any(value is not None for value in (args.task, args.profile, args.episodes)):
+        if any(value is None for value in (args.task, args.profile, args.episodes)):
+            raise ValueError(
+                "--task, --profile, and --episodes must be provided together"
+            )
+        workflow = resolve_il_workflow(
+            policy_directory="RDP",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+        )
+        config["task_mode"] = workflow.task_mode
+        source["dataset_dir"] = str(workflow.raw_dataset)
+        output["dataset_dir"] = str(workflow.processed_dataset)
     if args.task_mode is not None:
         config["task_mode"] = args.task_mode
     if args.source_dir is not None:

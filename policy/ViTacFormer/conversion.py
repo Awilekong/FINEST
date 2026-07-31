@@ -23,6 +23,7 @@ from benchmark.common import (
 from benchmark.contract import (
     BENCHMARK_DATASET_CONTRACT_V1,
     BENCHMARK_DATASET_CONTRACT_V2,
+    BENCHMARK_DATASET_CONTRACT_V3,
     SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
@@ -64,11 +65,13 @@ def _validate_source_metadata(
     if not path.is_file():
         raise FileNotFoundError(f"Missing raw dataset metadata: {path}")
     metadata = json.loads(path.read_text(encoding="utf-8"))
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    benchmark_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }.get(int(metadata.get("schema_version", -1)))
+    if benchmark_contract is None:
+        raise ValueError(f"{source} uses an unsupported raw dataset schema")
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
         if contract.action_dim == 6
@@ -93,11 +96,11 @@ def _source_records(
     contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     metadata = _validate_source_metadata(source, contract)
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    benchmark_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }[int(metadata["schema_version"])]
     manifest_path = source / "manifest.jsonl"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Missing raw dataset manifest: {manifest_path}")

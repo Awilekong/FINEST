@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
 import subprocess
@@ -10,6 +11,9 @@ import sys
 import time
 from pathlib import Path
 
+from benchmark.common import load_yaml
+from benchmark.config import validate_eval
+from benchmark.evaluation import evaluate_policy
 from benchmark.protocol import WebSocketPolicyClient
 from policy.RDP.inference import TRAINING_ROOT, load_dataset_contract
 
@@ -54,7 +58,7 @@ def _wait_for_server(
 
 
 def evaluate(args: argparse.Namespace) -> dict:
-    dataset_metadata, identity, _ = load_dataset_contract(
+    dataset_metadata, identity, environment_config = load_dataset_contract(
         args.dataset_dir,
         source_dataset_meta=args.source_dataset_meta,
         environment_config_path=args.environment_config_path,
@@ -121,57 +125,59 @@ def evaluate(args: argparse.Namespace) -> dict:
             args.server_timeout_s,
             server,
         )
-        evaluator_command = [
-            sys.executable,
-            str(REPO_ROOT / "script" / "eval_policy.py"),
-            "--config",
-            str(args.eval_config),
-            "--host",
-            args.host,
-            "--port",
-            str(args.port),
-            "--task-id",
-            task_id,
-            "--task-mode",
-            task_mode,
-            "--environment-config-path",
-            str(args.environment_config_path),
-            "--output-dir",
-            str(output_dir),
-            "--seed-start",
-            str(args.seed_start),
-            "--episodes",
-            str(args.episodes),
-            "--max-steps",
-            str(args.max_steps),
-            "--action-execution",
-            "sequential_non_overlapping",
-            "--video-policy",
-            args.video_policy,
-            "--video-every-n",
-            str(args.video_every_n),
-        ]
-        if args.no_videos:
-            evaluator_command.append("--no-videos")
-        if args.resume:
-            evaluator_command.append("--resume")
+        private_config = load_yaml(args.eval_config.resolve())
+        endpoint = dict(private_config.get("policy_endpoint") or {})
+        endpoint.update({"host": args.host, "port": args.port})
+        endpoint.setdefault("connect_timeout_s", args.server_timeout_s)
+        endpoint.setdefault("request_timeout_s", 10.0)
+        endpoint.setdefault("inference_timeout_s", 30.0)
+        environment_config = dict(environment_config)
+        environment_config["task_mode"] = task_mode
+        private_evaluation = dict(private_config.get("evaluation") or {})
+        evaluator_config = {
+            "policy_endpoint": endpoint,
+            "benchmark": {
+                "backend": "cpu_sb3",
+                "device": "cpu",
+                "profile": "rdp/private_training_eval",
+                "environment_config": environment_config,
+                "camera_keys": list(
+                    (private_config.get("benchmark") or {}).get(
+                        "camera_keys",
+                        ["front", "wrist"],
+                    )
+                ),
+            },
+            "evaluation": {
+                "seed_start": args.seed_start,
+                "episodes": args.episodes,
+                "max_candidate_seeds": max(args.episodes * 10, args.episodes),
+                "max_steps": args.max_steps,
+                "stable_success_steps": int(
+                    private_evaluation.get("stable_success_steps", 30)
+                ),
+                "stop_on_stable_success": bool(
+                    private_evaluation.get("stop_on_stable_success", True)
+                ),
+                "save_videos": not args.no_videos,
+                "video_policy": args.video_policy,
+                "video_every_n": args.video_every_n,
+                "save_terminal_frame": bool(
+                    private_evaluation.get("save_terminal_frame", True)
+                ),
+                "video_crf": int(private_evaluation.get("video_crf", 23)),
+                "output_dir": str(output_dir),
+                "namespace_by_policy": False,
+                "resume": args.resume,
+            },
+            "grasp_planning": private_config.get("grasp_planning") or {},
+        }
+        validate_eval(evaluator_config)
         with evaluator_log.open("w", encoding="utf-8") as evaluator_stream:
-            result = subprocess.run(
-                evaluator_command,
-                cwd=REPO_ROOT,
-                env=environment,
-                stdout=evaluator_stream,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-        if result.returncode != 0:
-            details = _tail(evaluator_log)
-            raise RuntimeError(
-                f"InsertJoco evaluator failed exit={result.returncode}\n{details}"
-            )
-        summary_path = output_dir / "summary.json"
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            with redirect_stdout(evaluator_stream), redirect_stderr(
+                evaluator_stream
+            ):
+                summary = evaluate_policy(evaluator_config)
         print(
             "[RDP] eval completed "
             f"success={summary['stable_success_count']}/{summary['episodes']} "
@@ -210,7 +216,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--eval-config",
         type=Path,
-        default=REPO_ROOT / "task_config" / "benchmark" / "eval.yaml",
+        default=REPO_ROOT / "policy" / "RDP" / "eval_policy.yaml",
     )
     parser.add_argument("--gpu-id", default="0")
     parser.add_argument("--host", default="127.0.0.1")

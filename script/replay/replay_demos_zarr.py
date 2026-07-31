@@ -47,7 +47,7 @@ FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "exp_name",
     "bimanual_assembly",
-    "Task name: bimanual_assembly or one of the four registered RL task IDs.",
+    "Task name: bimanual_assembly or one of the five registered RL task IDs.",
 )
 flags.DEFINE_string(
     "input_dir",

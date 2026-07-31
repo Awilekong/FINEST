@@ -6,7 +6,7 @@ source:
   max_episodes: null
 
 dataset:
-  repo_id: insertjoco/pi05_regular_insert_circle_2mm
+  repo_id: insertjoco/pi05_regular_insert_circle_2mm_7d
   robot_type: panda
   fps: 50
   task: insert the circular peg into the circular socket

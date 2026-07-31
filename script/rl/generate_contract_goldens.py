@@ -109,7 +109,7 @@ def generate_trajectory_golden() -> None:
     seed = 20_260_723
     tasks: dict[str, Any] = {}
     for task_id, relative_path in PROFILE_PATHS.items():
-        _, source = compose_profile(ROOT / "task_config" / relative_path)
+        _, source = compose_profile(ROOT / "config" / relative_path)
         config = resolved_config(
             structure_single_arm_config("train", source)
         )

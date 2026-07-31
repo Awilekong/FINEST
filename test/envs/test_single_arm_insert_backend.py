@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from envs.rl.mjlab.config import (
     MAX_ITERATIONS,
     NUM_STEPS_PER_ENV,
+    PPO_RECIPES,
     canonical_environment,
     derive_training_plan,
     resolved_config,
@@ -35,7 +36,7 @@ from envs.tasks import BackendId, resolve_task
 
 def _gpu_config(overrides: list[str] | None = None) -> dict:
     _, source = compose_profile(
-        ROOT / "task_config/regular_insert/mjlab/default/train.yaml",
+        ROOT / "config/regular_insert/mjlab/default/train.yaml",
         overrides=overrides or (),
     )
     return resolved_config(source, mode="train")
@@ -44,11 +45,17 @@ def _gpu_config(overrides: list[str] | None = None) -> dict:
 def _connector_gpu_config(overrides: list[str] | None = None) -> dict:
     _, source = compose_profile(
         ROOT
-        / "task_config/connector_insert/mjlab/"
+        / "config/connector_insert/mjlab/"
         "usb_a_phase_episode_noise_5deg_5m/train.yaml",
         overrides=overrides or (),
     )
     return resolved_config(source, mode="train")
+
+
+def _reward_gpu_config(recipe: str) -> dict:
+    return _gpu_config(
+        [f"_shared/reward_recipes/mjlab@_global_={recipe}"]
+    )
 
 
 def test_cpu_and_gpu_training_configs_are_independent() -> None:
@@ -64,9 +71,10 @@ def test_cpu_and_gpu_training_configs_are_independent() -> None:
         "total_timesteps": 20_000_000,
         "recipe": "factory_v1",
     }
+    assert gpu["reward_recipe"] == "factory_v1"
 
 
-def test_task_calibrated_gpu_recipe_presets_are_fixed_in_code() -> None:
+def test_task_calibrated_gpu_ppo_recipe_presets_are_fixed_in_code() -> None:
     config = _gpu_config()
     contract = task_calibrated_agent_contract()
     runner = make_runner_cfg(config)
@@ -97,6 +105,22 @@ def test_task_calibrated_gpu_recipe_presets_are_fixed_in_code() -> None:
 
     disabled = make_runner_cfg(_gpu_config(["logging.mode=disabled"]))
     assert disabled.logger["class_name"].endswith(":ForceBenchNullLogWriter")
+
+
+def test_ppo_recipes_do_not_contain_reward_parameters() -> None:
+    expected_fields = {
+        "name",
+        "learning_rate",
+        "desired_kl",
+        "entropy_coef",
+        "value_loss_coef",
+        "hidden_dims",
+        "rnn_hidden_dim",
+        "rnn_num_layers",
+    }
+
+    for recipe in PPO_RECIPES.values():
+        assert set(vars(recipe)) == expected_fields
 
 
 @pytest.mark.parametrize(
@@ -342,7 +366,7 @@ def test_gpu_recipe_selection_reaches_runner_contract(
         ),
     ],
 )
-def test_gpu_recipe_selection_reaches_task_reward_contract(
+def test_gpu_reward_recipe_selection_reaches_task_reward_contract(
     recipe: str,
     action_penalty: float,
     gradient_penalty: float,
@@ -351,7 +375,7 @@ def test_gpu_recipe_selection_reaches_task_reward_contract(
     z_dist_coef: list[float],
     z_progress_scale: float,
 ) -> None:
-    contract = task_config(_gpu_config([f"training.recipe={recipe}"]))
+    contract = task_config(_reward_gpu_config(recipe))
     reward = contract["environment"]["reward"]["tacinsert"]
     assert reward["action_penalty_scale"] == pytest.approx(action_penalty)
     assert reward["action_gradient_penalty_scale"] == pytest.approx(gradient_penalty)
@@ -360,6 +384,31 @@ def test_gpu_recipe_selection_reaches_task_reward_contract(
     assert reward["z_dist_coef"] == pytest.approx(z_dist_coef)
     assert reward["z_progress_scale"] == pytest.approx(z_progress_scale)
     assert reward["phase_gating"]["z_gate_periodic_sharpness"] == pytest.approx(1.0)
+
+
+def test_mjlab_runtime_preserves_explicit_yaml_reward_values() -> None:
+    config = _gpu_config(
+        [
+            "environment.reward.tacinsert.xy_dist_scale=7.5",
+            "environment.reward.tacinsert.z_gate_sharpness=321.0",
+            "environment.reward.tacinsert.action_penalty_scale=0.125",
+        ]
+    )
+
+    reward = task_config(config)["environment"]["reward"]["tacinsert"]
+
+    assert reward["xy_dist_scale"] == pytest.approx(7.5)
+    assert reward["z_gate_sharpness"] == pytest.approx(321.0)
+    assert reward["action_penalty_scale"] == pytest.approx(0.125)
+
+
+def test_ppo_recipe_selection_does_not_change_reward() -> None:
+    baseline = task_config(_gpu_config())["environment"]["reward"]
+    selected = task_config(
+        _gpu_config(["training.recipe=factory_force_insert_fast_v1"])
+    )["environment"]["reward"]
+
+    assert selected == baseline
 
 
 @pytest.mark.parametrize(
@@ -374,7 +423,7 @@ def test_gpu_phase_search_recipe_strengthens_only_strictly_gated_milestones(
     z_dist_scale: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     assert reward["z_dist_scale"] == pytest.approx(z_dist_scale)
     assert reward["engage_half_scale"] == pytest.approx(5.0)
@@ -397,7 +446,7 @@ def test_gpu_multiscale_recipe_adds_submillimeter_xy_signal(
     fine_weight: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     assert reward["xy_dist_coef"] == pytest.approx([50.0, 2.0])
     assert reward["xy_fine_dist_coef"] == pytest.approx([4_000.0, 2.0])
@@ -420,7 +469,7 @@ def test_gpu_contact_gate_defers_strict_phase_weight_until_contact(
     activation_width: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     phase = reward["phase_gating"]
     assert reward["z_progress_scale"] == pytest.approx(5_000.0)
@@ -447,7 +496,7 @@ def test_gpu_staged_dense_recipe_activates_precision_near_contact(
     z_coef: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     phase = reward["phase_gating"]
     assert reward["xy_fine_dist_coef"] == pytest.approx([4_000.0, 2.0])
@@ -473,7 +522,7 @@ def test_gpu_staged_linear_recipe_keeps_far_field_z_gradient(
     linear_scale: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     assert reward["z_linear_dist_scale"] == pytest.approx(linear_scale)
     assert reward["z_linear_dist_max_depths"] == pytest.approx(8.0)
@@ -495,7 +544,7 @@ def test_gpu_contact_precision_recipe_requires_submillimeter_alignment(
     gate_sharpness: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     assert reward["xy_fine_dist_coef"] == pytest.approx([8_000.0, 2.0])
     assert reward["xy_fine_dist_scale"] == pytest.approx(12.0)
@@ -517,7 +566,7 @@ def test_gpu_tactile_contact_recipe_reaches_contact_before_exact_phase(
     gate_sharpness: float,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     phase = reward["phase_gating"]
     assert reward["z_gate_sharpness"] == pytest.approx(gate_sharpness)
@@ -537,7 +586,7 @@ def test_gpu_tactile_progress_recipe_rewards_only_real_insertion_depth(
     recipe: str,
 ) -> None:
     reward = task_config(
-        _gpu_config([f"training.recipe={recipe}"])
+        _reward_gpu_config(recipe)
     )["environment"]["reward"]["tacinsert"]
     assert reward["z_dist_scale"] == pytest.approx(0.0)
     assert reward["staged_z_progress_enabled"]
@@ -667,7 +716,7 @@ def test_recurrent_minibatch_uses_closest_complete_sequence_layout() -> None:
 def test_cpu_yaml_has_no_gpu_backend_switch() -> None:
     for name in ("environment.yaml", "train.yaml", "eval.yaml"):
         value = OmegaConf.load(
-            ROOT / "task_config" / "regular_insert" / "sb3" / "default" / name
+            ROOT / "config" / "regular_insert" / "sb3" / "default" / name
         )
         assert "mjlab" not in OmegaConf.to_container(value, resolve=False)
 

@@ -91,11 +91,9 @@ def dp_contract_for_schema(schema_version: int) -> DpContract:
 
 
 def dp_contract_for_task_mode(task_mode: str) -> DpContract:
-    if task_mode == "insert_only":
-        return DP_CONTRACT_V1
-    if task_mode == "grasp_then_insert":
-        return DP_CONTRACT_V2
-    raise ValueError(f"Unsupported DP task_mode={task_mode!r}")
+    if task_mode not in {"insert_only", "grasp_then_insert"}:
+        raise ValueError(f"Unsupported DP task_mode={task_mode!r}")
+    return DP_CONTRACT_V2
 
 
 def validate_contract_metadata(metadata: Mapping[str, Any]) -> DpContract:

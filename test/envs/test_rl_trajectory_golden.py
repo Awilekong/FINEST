@@ -95,7 +95,7 @@ def test_current_tasks_match_v2_fixed_trajectories() -> None:
     actions = np.asarray(golden["actions"], dtype=np.float32)
     seed = int(golden["seed"])
     for task_id, relative_path in PROFILE_PATHS.items():
-        _, source = compose_profile(ROOT / "task_config" / relative_path)
+        _, source = compose_profile(ROOT / "config" / relative_path)
         config = resolved_config(structure_single_arm_config("train", source))
         expected = golden["tasks"][task_id]
         assert config["environment"].get("asset_id") == expected["asset_id"]

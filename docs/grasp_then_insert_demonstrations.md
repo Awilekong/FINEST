@@ -3,7 +3,7 @@
 ## 使用方式
 
 默认流程仍是 `insert_only`。启用完整抓取示教时，只修改
-`task_config/benchmark/collect.yaml` 中的一项：
+`config/benchmark/collect.yaml` 中的一项：
 
 ```yaml
 collection:
@@ -15,9 +15,9 @@ collection:
 和训练输出路径传给后续步骤。
 切回 `insert_only` 即继续使用原 `single_arm_insert_act_v3` 流程。
 
-当前模式覆盖 regular shape、gear、USB-A、Type-C 和 Charger。Type-C、USB-A 与
-Charger 在 `grasp_then_insert` 场景中分别加载版本化固定容器；其中 Type-C/USB-A
-同时支持 CPU/SB3 与 GPU/MJLab，Charger 当前按其 RL backend 仅支持 CPU/SB3。
+当前模式覆盖 regular shape、gear insert、gear assembly、USB-A、Type-C 和
+Charger。Gear assembly、Type-C 与 USB-A 同时支持 CPU/SB3 和 GPU/MJLab；
+需要固定容器的资产只在 `grasp_then_insert` 场景加载对应版本化容器。
 
 ## Handoff 语义
 
@@ -45,6 +45,12 @@ MuJoCo data 上顺序求 IK、检查关节限位与分阶段碰撞；lift 后
 reset 时的安全参数、gravcomp、episode/step noise 与 RNG，清零动作 EMA、速度、计步和
 recurrent state，然后调用原 PPO expert。也就是说，handoff 后的插入段与原 RL rollout 使用同一
 初态随机样本和同一后续噪声序列。规划失败只淘汰当前 attempt，并在 manifest 中保留稳定的失败原因。
+
+Gear assembly 先通过同一次 RL reset 采样底座、手部状态、观测噪声和两个邻轮的
+`[-π, π]` 铰链相位，再把待装中齿轮放到资产标定的桌面锚点
+`[0.02, -0.21]` 附近并施加公共 1 cm XY jitter。该中齿轮绕轴连续对称，因此桌面
+settle 后不强制恢复一个无物理意义的 yaw；机械臂 fixed start、handoff 状态以及
+handoff 后的噪声/RNG 恢复规则与其他任务完全相同。
 
 ## 规划器选择与验收
 

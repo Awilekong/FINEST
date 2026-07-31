@@ -673,7 +673,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--eval-config",
         type=Path,
-        default=REPO_ROOT / "task_config" / "benchmark" / "eval.yaml",
+        default=REPO_ROOT / "policy" / "RDP" / "eval_policy.yaml",
     )
     parser.add_argument("--gpu-id", default="0")
     parser.add_argument("--episodes", type=int, default=100)

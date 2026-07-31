@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from omegaconf import DictConfig, OmegaConf
 from pydantic import Field
@@ -13,7 +13,7 @@ from envs.tasks import BackendId, resolve_task
 
 CONFIG_DIR = (
     Path(__file__).resolve().parents[3]
-    / "task_config"
+    / "config"
     / "regular_insert"
     / "sb3"
     / "default"
@@ -124,6 +124,7 @@ class WandbConfig(ConfigModel):
 
 
 class TrainRootConfig(ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
     experiment: ExperimentConfig = Field(default_factory=ExperimentConfig)
     run: RunConfig = Field(default_factory=RunConfig)
     training: TrainingConfig = Field(default_factory=TrainingConfig)
@@ -208,6 +209,12 @@ class PhaseETrainOptions(ConfigModel):
 
 
 class EvalRootConfig(ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
+    # These two sections belong to the platform's post-training policy
+    # evaluator.  They are carried by the same runnable profile, but are not
+    # consumed by SB3's own evaluation workflows.
+    policy_endpoint: dict[str, Any] = Field(default_factory=dict)
+    policy_evaluation: dict[str, Any] = Field(default_factory=dict)
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     eval: EvaluationOptions = Field(default_factory=EvaluationOptions)
     matrix_eval: MatrixOptions = Field(default_factory=MatrixOptions)

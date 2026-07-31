@@ -51,7 +51,8 @@ task_parameters:
   bore_radius_m: 0.005
   success_xy_m: 0.00075
   success_bottom_error_m: 0.0015
-  bottom_overtravel_m: 0.003
+  bottom_overtravel_m: 0.0016
+  success_tilt_deg: 2.0
   keypoint_scale_m: 0.0375
   shaft_contact_z_m: 0.019
   descent_approach_z_m: 0.019

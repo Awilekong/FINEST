@@ -433,6 +433,29 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
             raise ValueError(
                 f"Specialized asset requires task_parameters: {metadata_path}"
             )
+        if asset.shape == "gear_assembly":
+            required_parameters = {
+                "success_xy_m",
+                "success_bottom_error_m",
+                "bottom_overtravel_m",
+                "success_tilt_deg",
+            }
+            missing_parameters = sorted(
+                required_parameters - asset.task_parameters.keys()
+            )
+            if missing_parameters:
+                raise ValueError(
+                    "Gear assembly asset is missing success parameters "
+                    f"{missing_parameters}: {metadata_path}"
+                )
+            if any(
+                not np.isfinite(float(asset.task_parameters[key]))
+                or float(asset.task_parameters[key]) <= 0.0
+                for key in required_parameters
+            ):
+                raise ValueError(
+                    f"Gear assembly success parameters must be positive: {metadata_path}"
+                )
     return asset
 
 

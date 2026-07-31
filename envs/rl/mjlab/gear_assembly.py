@@ -7,6 +7,7 @@ import mujoco
 import torch
 
 from envs.rl.mjlab.state import SingleArmInsertState
+from envs.rl.mjlab.task_geometry import gear_assembly_success
 
 
 class GearAssemblyState(SingleArmInsertState):
@@ -83,8 +84,15 @@ class GearAssemblyState(SingleArmInsertState):
         if xy_threshold is None:
             xy_threshold = float(reward_cfg["milestone_xy_threshold_m"])
         xy, remaining_z = self.root_to_socket_metrics()
-        return (xy < float(xy_threshold)) & (
-            remaining_z < self.insertion_depth_m * float(fraction)
+        return gear_assembly_success(
+            xy_dist=xy,
+            axial_error=remaining_z,
+            peg_tilt_deg=self.peg_tilt_deg(),
+            parameters=self.assembly_parameters,
+            insertion_depth_m=self.insertion_depth_m,
+            fraction=float(fraction),
+            xy_threshold=float(xy_threshold),
+            success_fraction=float(reward_cfg["success_fraction"]),
         )
 
     def keypoint_distance(self) -> torch.Tensor:
@@ -170,7 +178,7 @@ class GearAssemblyState(SingleArmInsertState):
         engaged = (
             (xy < float(parameters["success_xy_m"]))
             & (remaining_z < mesh_gate)
-            & (remaining_z > -float(parameters["bottom_overtravel_m"]))
+            & (remaining_z >= -float(parameters["bottom_overtravel_m"]))
         )
         mesh = (
             float(parameters["mesh_reward_scale"])

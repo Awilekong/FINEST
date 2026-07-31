@@ -269,6 +269,7 @@ class MjlabBenchmarkEnvironment:
         )
         xy_aligned = alignment_error < xy_threshold
         depth_reached = remaining_depth < insertion_depth * success_fraction
+        extra_conditions: dict[str, bool] = {}
         task_id = str(state.cfg["task_id"])
         diagnostics = state.task_diagnostics()
         if task_id == "charger_insert":
@@ -298,6 +299,21 @@ class MjlabBenchmarkEnvironment:
                 <= remaining_depth
                 < float(parameters["success_bottom_error_m"])
             )
+        elif task_id == "gear_assembly":
+            parameters = state.task_parameters
+            depth_reached = (
+                remaining_depth < float(parameters["success_bottom_error_m"])
+            )
+            extra_conditions = {
+                "not_overtravelled": bool(
+                    remaining_depth
+                    >= -float(parameters["bottom_overtravel_m"])
+                ),
+                "tilt_aligned": bool(
+                    state.peg_tilt_deg()[index].item()
+                    <= float(parameters["success_tilt_deg"])
+                ),
+            }
         yaw_error_deg = (
             None
             if state.asset is None or state.asset.yaw_symmetry_order == 0
@@ -320,6 +336,7 @@ class MjlabBenchmarkEnvironment:
                 "xy_aligned": bool(xy_aligned),
                 "depth_reached": bool(depth_reached),
                 "phase_aligned": bool(phase_success),
+                **extra_conditions,
                 "task_geometry_valid": bool(task_geometry_success),
             },
         }

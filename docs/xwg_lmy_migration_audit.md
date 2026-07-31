@@ -28,12 +28,12 @@ ACT 和其他未提交修改均视为用户工作，不在审计中回退或覆�
 
 | 任务族 | 正式配置根 | CPU/SB3 | MJLab GPU | 来源语义 |
 | --- | --- | --- | --- | --- |
-| charger | `task_config/charger_insert/sb3/default/` | 是 | 否，显式拒绝 | `lmy-dev` |
-| 18 齿 gear | `task_config/gear_insert/sb3/default/` | 是 | 否，显式拒绝 | `lmy-dev` |
-| main 圆孔 | `task_config/regular_insert/sb3/default/`、`task_config/regular_insert/mjlab/default/` | 是 | 是 | `main` |
-| regular shapes | `task_config/regular_insert/sb3/` | 是 | 否 | `xwg` |
-| USB-A | `task_config/connector_insert/sb3/` | 是 | 是 | `xwg` |
-| Type-C | `task_config/connector_insert/sb3/` | 是 | 是 | `xwg` |
+| charger | `config/charger_insert/sb3/default/` | 是 | 否，显式拒绝 | `lmy-dev` |
+| 18 齿 gear | `config/gear_insert/sb3/default/` | 是 | 否，显式拒绝 | `lmy-dev` |
+| main 圆孔 | `config/regular_insert/sb3/default/`、`config/regular_insert/mjlab/default/` | 是 | 是 | `main` |
+| regular shapes | `config/regular_insert/sb3/` | 是 | 否 | `xwg` |
+| USB-A | `config/connector_insert/sb3/` | 是 | 是 | `xwg` |
+| Type-C | `config/connector_insert/sb3/` | 是 | 是 | `xwg` |
 
 迁移前混用的专用任务与 connector 配置根已删除，避免同一配置出现两套路径。两个 backend
 统一训练入口支持：

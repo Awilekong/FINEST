@@ -117,6 +117,7 @@ class _Policy(_ConfigModel):
 class _StateInputs(_ConfigModel):
     joint_pos: str = Field(min_length=1)
     wrist_wrench: str = Field(min_length=1)
+    gripper_width: str = Field(min_length=1)
 
 
 class _ImageInputs(_ConfigModel):
@@ -135,9 +136,19 @@ class _Server(_ConfigModel):
     metadata_output: str | None = None
 
 
+class _Execution(_ConfigModel):
+    strategy: Literal[
+        "sequential_non_overlapping",
+        "temporal_ensemble",
+    ] = "sequential_non_overlapping"
+    temporal_ensemble_decay: float = Field(default=0.25, ge=0.0)
+    query_interval: int = Field(default=1, gt=0)
+
+
 class _ServeConfig(_ConfigModel):
     policy: _Policy
     input: _Inputs
+    execution: _Execution
     server: _Server
 
 

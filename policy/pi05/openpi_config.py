@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from benchmark.common import canonical_hash
 from benchmark.common import repo_path
 
 from .config import Pi05TrainConfig
+from .contract import pi05_dataset_contract_for_repo
 from .contract import pi05_contract_for_task_mode
 
 if TYPE_CHECKING:
@@ -26,6 +29,28 @@ def configure_dataset_root(config: Pi05TrainConfig) -> Path:
     return dataset_dir
 
 
+def _load_training_dataset_contract(config: Pi05TrainConfig) -> dict:
+    dataset_dir = repo_path(config.dataset.root) / config.dataset.repo_id
+    metadata_path = dataset_dir / "insertjoco_conversion_meta.json"
+    if not metadata_path.is_file():
+        raise FileNotFoundError(
+            f"π0.5 conversion metadata not found: {metadata_path}"
+        )
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise TypeError(f"π0.5 conversion metadata must be a mapping: {metadata_path}")
+    if metadata.get("repo_id") != config.dataset.repo_id:
+        raise ValueError("π0.5 conversion metadata repo_id mismatch")
+    dataset_contract = metadata.get("contract")
+    expected = pi05_dataset_contract_for_repo(
+        config.dataset.repo_id,
+        config.task_mode,
+    )
+    if dataset_contract != expected:
+        raise ValueError("π0.5 conversion dataset contract mismatch")
+    return expected
+
+
 def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
     """Create the exact OpenPI TrainConfig used by norm stats and training."""
 
@@ -36,6 +61,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
     from .openpi_adapter import InsertJocoLeRobotDataConfig
 
     contract = pi05_contract_for_task_mode(config.task_mode)
+    dataset_contract = _load_training_dataset_contract(config)
     model = pi0_config.Pi0Config(
         pi05=config.model.pi05,
         action_dim=config.model.action_dim,
@@ -93,6 +119,8 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
             "action_execution": contract.action_execution,
             "flow_denoising_steps": 10,
             "model_input_contract": contract.to_metadata(),
+            "dataset_contract": dataset_contract,
+            "dataset_contract_sha256": canonical_hash(dataset_contract),
         },
     )
 

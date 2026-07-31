@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /regular_insert/mjlab/default/train@_global_
+- _self_
+
+task_mode: grasp_then_insert

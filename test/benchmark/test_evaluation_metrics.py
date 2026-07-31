@@ -12,9 +12,18 @@ sys.path.insert(0, str(ROOT))
 
 from benchmark.evaluation_metrics import EVALUATION_METRICS_SCHEMA  # noqa: E402
 from benchmark.evaluation_metrics import EpisodeMetricAccumulator  # noqa: E402
+from benchmark.evaluation_metrics import INSERTION_TASK_IDS  # noqa: E402
 from benchmark.evaluation_metrics import summarize_evaluation_metrics  # noqa: E402
 from benchmark.evaluation_metrics import write_metric_distributions  # noqa: E402
 from benchmark.evaluation import _load_completed  # noqa: E402
+from benchmark.evaluation import _profile_compatibility  # noqa: E402
+from envs.tasks import list_rl_tasks  # noqa: E402
+
+
+def test_every_registered_single_arm_task_has_canonical_evaluation_metrics() -> None:
+    assert INSERTION_TASK_IDS == frozenset(
+        task.task_id for task in list_rl_tasks()
+    )
 
 
 def _info(
@@ -270,3 +279,63 @@ def test_resume_rejects_legacy_insertion_results_without_metric_schema(
             10,
             expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
         )
+
+
+def test_resume_accepts_ordered_non_contiguous_eligible_seeds(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "episodes.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "episode_index": index,
+                    "seed": seed,
+                    "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+                }
+            )
+            for index, seed in enumerate((10, 12, 15))
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    completed = _load_completed(
+        path,
+        10,
+        expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
+    )
+    assert [item["seed"] for item in completed] == [10, 12, 15]
+
+
+def test_profile_compatibility_allows_only_declared_evaluation_shift() -> None:
+    training = {
+        "task_id": "regular_insert",
+        "asset_id": None,
+        "controller_mode": "mujoco_opspace",
+        "cameras": ["front"],
+        "observation_noise": {"enabled": True},
+    }
+    config = {
+        "benchmark": {
+            "backend": "cpu_sb3",
+            "profile": "sb3/eval_shift",
+        }
+    }
+    metadata = {
+        "backend": "cpu_sb3",
+        "task_mode": "insert_only",
+        "training_profile": "default",
+        "environment_config": training,
+    }
+    evaluation = {
+        **training,
+        "task_mode": "insert_only",
+        "cameras": ["front", "wrist"],
+    }
+    result = _profile_compatibility(config, metadata, evaluation)
+    assert result["classification"] == "profile_shift"
+    assert [item["path"] for item in result["differences"]] == ["cameras"]
+
+    evaluation["controller_mode"] = "another_controller"
+    with pytest.raises(ValueError, match="immutable training fields"):
+        _profile_compatibility(config, metadata, evaluation)

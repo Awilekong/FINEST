@@ -6,50 +6,31 @@ POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
 OPENPI_PROJECT="${POLICY_DIR}/third_party/openpi"
 source "${POLICY_DIR}/runtime_env.sh"
-CONFIG_PATH="${PI05_SERVE_CONFIG:-${POLICY_DIR}/configs/serve.yaml}"
-GPU_ID="${GPU_ID:-0}"
-PYTHON_ARGS=()
+CONFIG_PATH="${POLICY_DIR}/deploy_policy.yaml"
+CHECKPOINT=""
+GPU_ID=""
 
 usage() {
   printf '%s\n' \
-    "Usage: bash policy/pi05/serve_policy.sh [options]" \
+    "Usage: bash policy/pi05/serve_policy.sh --checkpoint DIR --gpu-id ID" \
     "" \
     "Options:" \
-    "  --config PATH        Use another server YAML." \
-    "  --checkpoint PATH    Override policy.checkpoint." \
-    "  --dataset-meta PATH  Override policy.dataset_meta." \
-    "  --device DEVICE      Override policy.device." \
-    "  --host HOST          Override server.host." \
-    "  --port PORT          Override server.port." \
-    "  --gpu-id ID          Set CUDA_VISIBLE_DEVICES." \
-    "  --validate-config    Validate the server YAML and exit." \
-    "  -h, --help           Show this help message." \
-    "" \
-    "Environment: PI05_UV_BIN, PI05_UV_CACHE_DIR, PI05_VENV_DIR," \
-    "             UV_PYTHON_INSTALL_DIR, OPENPI_DATA_HOME," \
-    "             PI05_SERVE_CONFIG, GPU_ID"
+    "  --checkpoint DIR     Immutable packaged checkpoint directory." \
+    "  --gpu-id ID          CUDA device exposed to the policy process." \
+    "  -h, --help           Show this help message."
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --config)
-      [[ $# -ge 2 ]] || { echo "--config requires a value" >&2; exit 2; }
-      CONFIG_PATH="$2"
-      shift 2
-      ;;
-    --checkpoint|--dataset-meta|--device|--host|--port)
-      [[ $# -ge 2 ]] || { echo "$1 requires a value" >&2; exit 2; }
-      PYTHON_ARGS+=("$1" "$2")
+    --checkpoint)
+      [[ $# -ge 2 ]] || { echo "--checkpoint requires a value" >&2; exit 2; }
+      CHECKPOINT="$2"
       shift 2
       ;;
     --gpu-id)
       [[ $# -ge 2 ]] || { echo "--gpu-id requires a value" >&2; exit 2; }
       GPU_ID="$2"
       shift 2
-      ;;
-    --validate-config)
-      PYTHON_ARGS+=("$1")
-      shift
       ;;
     -h|--help)
       usage
@@ -62,6 +43,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+[[ -n "${CHECKPOINT}" && -n "${GPU_ID}" ]] || {
+  usage >&2
+  exit 2
+}
+[[ -d "${CHECKPOINT}" ]] || {
+  echo "Checkpoint directory does not exist: ${CHECKPOINT}" >&2
+  exit 2
+}
 
 [[ -x "${PI05_UV_BIN}" ]] || {
   echo "uv is not executable at ${PI05_UV_BIN}" >&2
@@ -86,4 +75,4 @@ CUDA_VISIBLE_DEVICES="${GPU_ID}" \
   exec "${PI05_UV_BIN}" run --project "${OPENPI_PROJECT}" --frozen \
     python -m policy.pi05.serve_policy \
       --config "${CONFIG_PATH}" \
-      "${PYTHON_ARGS[@]}"
+      --checkpoint "${CHECKPOINT}"

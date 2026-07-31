@@ -16,35 +16,35 @@ LAUNCHERS = {
 
 
 PROFILES = [
-    ("sb3", "task_config/regular_insert/sb3/default/train.yaml"),
-    ("sb3", "task_config/charger_insert/sb3/default/train.yaml"),
-    ("sb3", "task_config/gear_insert/sb3/default/train.yaml"),
-    ("sb3", "task_config/gear_assembly/sb3/default/train.yaml"),
+    ("sb3", "config/regular_insert/sb3/default/train.yaml"),
+    ("sb3", "config/charger_insert/sb3/default/train.yaml"),
+    ("sb3", "config/gear_insert/sb3/default/train.yaml"),
+    ("sb3", "config/gear_assembly/sb3/default/train.yaml"),
     (
         "sb3",
-        "task_config/regular_insert/sb3/"
+        "config/regular_insert/sb3/"
         "circle_clearance_0p5mm_step_noise_4mm_20m/train.yaml",
     ),
     (
         "sb3",
-        "task_config/connector_insert/sb3/"
+        "config/connector_insert/sb3/"
         "usb_a_phase_episode_noise_5deg_5m/train.yaml",
     ),
     (
         "sb3",
-        "task_config/connector_insert/sb3/"
+        "config/connector_insert/sb3/"
         "type_c_phase_episode_noise_5deg_5m/train.yaml",
     ),
-    ("mjlab", "task_config/regular_insert/mjlab/default/train.yaml"),
-    ("mjlab", "task_config/gear_assembly/mjlab/default/train.yaml"),
+    ("mjlab", "config/regular_insert/mjlab/default/train.yaml"),
+    ("mjlab", "config/gear_assembly/mjlab/default/train.yaml"),
     (
         "mjlab",
-        "task_config/connector_insert/mjlab/"
+        "config/connector_insert/mjlab/"
         "usb_a_phase_episode_noise_5deg_5m/train.yaml",
     ),
     (
         "mjlab",
-        "task_config/connector_insert/mjlab/"
+        "config/connector_insert/mjlab/"
         "type_c_phase_episode_noise_5deg_5m/train.yaml",
     ),
 ]
@@ -79,18 +79,18 @@ def test_backend_launchers_accept_every_task_profile(
 
 def test_backend_launcher_rejects_a_profile_for_the_other_backend() -> None:
     config = (
-        "task_config/connector_insert/mjlab/"
+        "config/connector_insert/mjlab/"
         "type_c_phase_episode_noise_5deg_5m/train.yaml"
     )
     result = _run("sb3", config, "--dry-run")
     assert result.returncode == 2
-    assert "task_config/<task>/sb3/<profile>/train.yaml" in result.stderr
+    assert "config/<task>/sb3/<profile>/train.yaml" in result.stderr
 
 
 def test_benchmark_owns_collection_and_evaluation_entrypoints() -> None:
     assert (ROOT / "collect_data.sh").is_file()
     assert (ROOT / "eval_policy.sh").is_file()
-    assert (ROOT / "eval_policy_gpu.sh").is_file()
+    assert not (ROOT / "eval_policy_gpu.sh").exists()
     assert (ROOT / "script/collect_data.py").is_file()
     assert (ROOT / "script/eval_policy.py").is_file()
 

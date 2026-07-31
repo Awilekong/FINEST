@@ -103,6 +103,12 @@ def act_contract_for_schema(schema_version: int) -> ActContract:
         ) from error
 
 
+def act_contract_for_task_mode(task_mode: str) -> ActContract:
+    if task_mode not in {"insert_only", "grasp_then_insert"}:
+        raise ValueError(f"Unsupported ACT task_mode={task_mode!r}")
+    return ACT_CONTRACT_V4
+
+
 class _MetadataModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -187,7 +193,7 @@ def act_state_from_snapshot(
         np.asarray(snapshot.joint_pos, dtype=np.float32),
         np.asarray(snapshot.wrist_wrench_processed, dtype=np.float32),
     ]
-    if contract.schema_version >= ACT_CONTRACT_V4.schema_version:
+    if contract.state_dim == ACT_CONTRACT_V4.state_dim:
         fields.append(np.asarray(snapshot.gripper_width, dtype=np.float32))
     state = np.concatenate(fields)
     if state.shape != (contract.state_dim,) or not np.isfinite(state).all():

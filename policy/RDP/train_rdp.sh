@@ -14,6 +14,7 @@ BATCH_SIZE=""
 NUM_WORKERS=""
 LOGGING_MODE="offline"
 REPORT_EVERY="10"
+SEED="42"
 ACTIVE_PID=""
 EVAL_PID=""
 EVAL_ENVIRONMENT_CONFIG=""
@@ -25,7 +26,7 @@ EVAL_STOP_FILE=""
 ALLOW_SHARED_EVAL_GPU="false"
 
 usage() {
-    echo "Usage: bash policy/RDP/train_rdp.sh --dataset-dir DIR --run-dir DIR [--mode smoke|full] [--stage all|at|ldp] [--gpu-id N] [--batch-size N] [--eval-environment-config FILE --eval-gpu-id N [--allow-shared-eval-gpu]]"
+    echo "Usage: bash policy/RDP/train_rdp.sh --dataset-dir DIR --run-dir DIR [--mode smoke|full] [--stage all|at|ldp] [--gpu-id N] [--seed N] [--batch-size N] [--eval-environment-config FILE --eval-gpu-id N [--allow-shared-eval-gpu]]"
 }
 
 while (($#)); do
@@ -64,6 +65,10 @@ while (($#)); do
             ;;
         --report-every)
             REPORT_EVERY="$2"
+            shift 2
+            ;;
+        --seed)
+            SEED="$2"
             shift 2
             ;;
         --eval-environment-config)
@@ -122,6 +127,10 @@ if [[ -n "${BATCH_SIZE}" ]] && {
 fi
 if [[ -n "${NUM_WORKERS}" ]] && [[ ! "${NUM_WORKERS}" =~ ^[0-9]+$ ]]; then
     echo "[RDP] --num-workers must be a non-negative integer, got ${NUM_WORKERS}"
+    exit 2
+fi
+if [[ ! "${SEED}" =~ ^[0-9]+$ ]]; then
+    echo "[RDP] --seed must be a non-negative integer"
     exit 2
 fi
 
@@ -293,6 +302,8 @@ if [[ "${STAGE}" == "all" || "${STAGE}" == "at" ]]; then
         "${PYTHON_BIN}" "${TRAINING_ROOT}/train.py" \
         --config-name=train_at_workspace \
         "task.dataset_path=${DATASET_DIR}" \
+        "task.dataset.seed=${SEED}" \
+        "training.seed=${SEED}" \
         "logging.mode=${LOGGING_MODE}" \
         "hydra.run.dir=${AT_DIR}" \
         "${AT_DATALOADER_OVERRIDES[@]}" \
@@ -313,6 +324,8 @@ if [[ "${STAGE}" == "all" || "${STAGE}" == "ldp" ]]; then
         "${TRAINING_ROOT}/train.py" \
         --config-name=train_ldp \
         "task.dataset_path=${DATASET_DIR}" \
+        "task.dataset.seed=${SEED}" \
+        "training.seed=${SEED}" \
         "at_load_dir=${AT_CHECKPOINT}" \
         "logging.mode=${LOGGING_MODE}" \
         "hydra.run.dir=${LDP_DIR}" \

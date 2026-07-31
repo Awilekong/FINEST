@@ -8,6 +8,12 @@
 
 ### 新增
 
+- IL 公共交付边界统一为 raw v3（14D state/7D action）、严格
+  `policy_manifest.json`、单 session WebSocket v2 协议和策略服务端动作执行；
+  ACT、DP、RDP、ViTacFormer 与 π0.5 共用 profile 驱动的 process/train/serve
+  身份以及训练完成后的根级 eval。
+- 新增 mode-specific 完整 profile 示例、同 backend profile-shift 审计、任务可选
+  seed eligibility、分层网络超时和不可变 checkpoint 权重哈希校验。
 - 将 `zsx-dev` 的齿轮插入啮合任务按现有平台合同迁移为 `gear_assembly`：
   保留中齿轮、双自由转动邻轮及 264 个齿轮碰撞代理，纳入 `gear` 类并同时提供
   CPU/SB3 与 MJLab 三文件 profile、中心轴成功判定、严格下降/啮合奖励和任务诊断。
@@ -23,25 +29,36 @@
   抓取，并记录资产版本哈希。
 - 公共 RL expert 数采现在从 checkpoint 的 `run_manifest.json` 自动选择 CPU/SB3 或
   GPU/MJLab 原生后端；MJLab expert 在训练后端直接完成 planning、策略推理、物理推进和视频采集。
-- 增加 `eval_policy_gpu.sh` 与 `task_config/benchmark/eval_mjlab.yaml`，让 ACT 等公共策略可在
-  原生 MJLab/CUDA 环境中评测，同时保留原 `eval_policy.sh` CPU 路径。
+- 公共 `eval_policy.sh` 可直接选择 SB3 或 MJLab task profile，让 ACT 等公共策略在
+  对应原生后端中评测，无需第二套 GPU evaluator 配置。
 - 数采增加 `grasp_then_insert` 模式：常规插杆从带小幅随机的桌面位姿开始，由确定性
   minimum-jerk 抓取规划物理衔接原 PPO 插入 expert，并保存完整 front/wrist 轨迹和视频。
 - 增加 raw V2 与 ACT V4 合同；新流程使用关节、腕力和夹爪宽度组成的 14 维状态，以及
   6 维位姿动作加绝对夹爪开度组成的 7 维动作。
 - ACT 公共评测支持从桌面抓取到稳定插入的端到端状态机，并单独报告抓取与 handoff 成功率。
-- 公共 eval 增加 evaluator-owned `evaluation.task_mode`，默认使用
-  grasp-then-insert，也可通过 `--task-mode insert_only` 显式选择仅插入场景。
+- 公共 eval 从 task profile 读取 `task_mode`，并在 rollout 前与 checkpoint
+  manifest 严格核对。
 - 单臂 IL eval 增加精密插入 benchmark 指标：稳定成功率之外，逐回合记录经 tare 与 EMA
   处理的腕部峰值力/力矩、仿真执行时间，并对失败回合记录最深插入点的 XY、深度进度、
   对称性 yaw 与多标签失败原因；终端、JSONL/JSON 结果和成败分组双面板分布图同步输出。
 
 ### 变更
 
+- MJLab 的 `training.recipe` 现在只负责 PPO、优化器和网络结构；reward 默认值及
+  33 个历史 reward preset 已迁移到 Hydra YAML，运行时不再用 Python recipe
+  覆盖 profile 中显式声明的 reward 参数，`--resolve` 与真实训练配置保持一致。
+- 明确保留每个 baseline 的训练期 validation/eval、checkpoint watcher、模型选择和
+  私有实验配置；根级 `eval_policy.sh` 仅负责训练完成后的统一横向 benchmark。
+- 公共 `task_mode` 改由
+  `config/<task>/<backend>/<profile>/environment.yaml` 独占，collect/eval
+  命令不再接受会改变任务语义的临时 override。
 - 齿轮装配资产为 `grasp_then_insert` 提供不与大尺寸底座重叠的桌面取件标定；
   连续旋转对称物体允许桌面静置产生无关的绕轴相位变化。MJLab 接触诊断现在忽略
   MuJoCo Warp 接触容量池中的未激活槽，避免高碰撞几何任务出现虚假穿透与重置失败。
-- 四类插入任务继续共享 27 维 actor 相位观测协议，但恢复各来源分支已经验证的
+- `gear_assembly` 现在完整进入公共 IL 数采与评测合同：CPU/SB3 和 GPU/MJLab
+  均覆盖 `insert_only` 与 `grasp_then_insert`，并输出标准腕力、深度、失败归因
+  和分布图；中心轴专用指标保留公共 `phase_aligned` 条件字段。
+- 五个插入任务继续共享 27 维 actor 相位观测协议，但恢复各来源分支已经验证的
   状态奖励语义：Gear 使用入口局部 18 重余弦奖励且不门控 Z，Charger 不使用
   姿态奖励或中间姿态门控，Connector 使用对称 yaw squashing 与 5°/3°硬门控；
   CPU/SB3 与 GPU/MJLab 读取同一组显式奖励配置，控制器保持不变。
@@ -64,7 +81,7 @@
 - 抓取轨迹在录制前一次性生成并经 MuJoCo scratch-data IK、关节限位和碰撞预检；下降、闭爪与
   handoff 改为稳定条件提前切换。五种常规形状共 500 个 seed 验收达到 100%、0 非法碰撞。
 - grasp-then-insert eval 与数采复用同一固定起点、随机化和规划配置；task mode 与
-  `grasp_planning` 由 evaluator 配置持有，不给 ACT 或后续新策略增加 checkpoint metadata 合约。
+  `grasp_planning` 由 task profile 持有，checkpoint manifest 记录 mode 用于兼容性校验。
 
 ## 0.1.0 - 2026-07-26
 

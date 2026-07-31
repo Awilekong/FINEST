@@ -1,0 +1,43 @@
+# @package _global_
+policy_endpoint:
+  host: 127.0.0.1
+  port: 10093
+  connect_timeout_s: 300.0
+  request_timeout_s: 10.0
+  inference_timeout_s: 30.0
+policy_evaluation:
+  device: cuda:0
+  camera_keys:
+  - front
+  - wrist
+  seed_start: 200000
+  episodes: 100
+  max_candidate_seeds: 1000
+  max_steps: 500
+  stable_success_steps: 30
+  stop_on_stable_success: true
+  save_videos: true
+  video_policy: all
+  video_every_n: 1
+  save_terminal_frame: true
+  video_crf: 23
+  output_dir: eval_result
+  namespace_by_policy: true
+  resume: false
+run:
+  dir: ''
+  checkpoint: null
+  output_dir: null
+evaluation:
+  episodes: 1024
+video:
+  cameras:
+  - front
+  - wrist
+  width: 320
+  height: 240
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: logs/hydra/single_arm_insert_mjlab_tools/${now:%Y%m%d_%H%M%S}

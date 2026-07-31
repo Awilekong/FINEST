@@ -33,7 +33,7 @@ fi
 
 echo "🚀 ACT End-to-End Pipeline Started"
 CONDA_ENV="${CONDA_ENV}" bash "${PROJECT_ROOT}/collect_data.sh"
-COLLECT_CONFIG="${INSERTJOCO_COLLECT_CONFIG:-task_config/benchmark/collect.yaml}"
+COLLECT_CONFIG="${INSERTJOCO_COLLECT_CONFIG:-config/benchmark/collect.yaml}"
 RAW_DATASET="$(cd "${PROJECT_ROOT}" && conda run --no-capture-output -n "${CONDA_ENV}" \
   python -m script.collect_data --config "${COLLECT_CONFIG}" --print-output-dir)"
 DATASET_NAME="$(basename "${RAW_DATASET}")"

@@ -31,6 +31,13 @@ from envs.rl.sb3.environment import make_single_arm_environment  # noqa: E402
 from policy.ACT.contract import ACT_CONTRACT_V4, act_state_from_snapshot  # noqa: E402
 
 
+def _resolved_training_profile(profile: str) -> dict:
+    _, source = compose_profile(ROOT / profile, expected_mode="train")
+    config = OmegaConf.to_container(source, resolve=True)
+    assert isinstance(config, dict)
+    return config
+
+
 def _yaw_from_wxyz(quaternion: np.ndarray) -> float:
     w, x, y, z = np.asarray(quaternion, dtype=np.float64)
     return float(math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
@@ -49,13 +56,10 @@ def test_lift_transfer_waypoints_are_axis_aligned() -> None:
 
 
 def test_grasp_mode_uses_one_switch_and_a_separate_dataset_name() -> None:
-    config = load_config(ROOT / "task_config/benchmark/collect.yaml")
+    config = load_config(ROOT / "config/benchmark/collect.yaml")
     config["collection"]["demonstration_mode"] = "grasp_then_insert"
     validate_collect(config)
-    assert (
-        resolve_dataset_root(config).name
-        == "single_arm_grasp_then_insert_act_v4_fixture_v1"
-    )
+    assert resolve_dataset_root(config).name == "profile"
 
 
 def test_mjlab_close_switch_waits_for_full_gripper_ramp() -> None:
@@ -348,7 +352,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
     [
         (
             "connector_insert",
-            "task_config/connector_insert/sb3/"
+            "config/connector_insert/sb3/"
             "usb_a_phase_episode_noise_5deg_5m/train.yaml",
             "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             3,
@@ -357,7 +361,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         ),
         (
             "connector_insert",
-            "task_config/connector_insert/sb3/"
+            "config/connector_insert/sb3/"
             "type_c_phase_episode_noise_5deg_5m/train.yaml",
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             5,
@@ -366,7 +370,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         ),
         (
             "charger_insert",
-            "task_config/charger_insert/sb3/default/train.yaml",
+            "config/charger_insert/sb3/default/train.yaml",
             "charger_z_v1",
             7,
             27,
@@ -374,7 +378,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         ),
         (
             "gear_insert",
-            "task_config/gear_insert/sb3/default/train.yaml",
+            "config/gear_insert/sb3/default/train.yaml",
             "native_z_involute_gear_recess_v1",
             11,
             27,
@@ -382,7 +386,7 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         ),
         (
             "gear_assembly",
-            "task_config/gear_assembly/sb3/default/train.yaml",
+            "config/gear_assembly/sb3/default/train.yaml",
             "factory_gear_assembly_v1",
             13,
             27,
@@ -614,9 +618,28 @@ def test_fixed_table_start_is_independent_of_episode_randomization() -> None:
     assert not np.allclose(target_hand_positions[0], target_hand_positions[1])
 
 
-def test_policy_evaluation_staging_matches_collection_fixed_start() -> None:
+@pytest.mark.parametrize(
+    ("profile", "expected_anchor", "gripper_atol"),
+    [
+        (
+            "config/regular_insert/sb3/default/train.yaml",
+            (-0.10, 0.04),
+            5.0e-4,
+        ),
+        (
+            "config/gear_assembly/sb3/default/train.yaml",
+            (0.02, -0.21),
+            1.0e-3,
+        ),
+    ],
+)
+def test_policy_evaluation_staging_matches_collection_fixed_start(
+    profile: str,
+    expected_anchor: tuple[float, float],
+    gripper_atol: float,
+) -> None:
     seed = 31
-    config = resolved_config(compose_single_arm_config("train"))
+    config = _resolved_training_profile(profile)
     snapshots = []
     table_poses = []
     policy_observations = []
@@ -668,11 +691,11 @@ def test_policy_evaluation_staging_matches_collection_fixed_start() -> None:
     )
     np.testing.assert_allclose(
         snapshots[1].eef_pos[:2],
-        DEFAULT_GRASP_PLANNING["table_anchor_xy"],
+        expected_anchor,
         atol=2.0e-3,
     )
     np.testing.assert_allclose(
         snapshots[1].gripper_width,
         DEFAULT_GRASP_PLANNING["initial_gripper_width_m"],
-        atol=5.0e-4,
+        atol=gripper_atol,
     )

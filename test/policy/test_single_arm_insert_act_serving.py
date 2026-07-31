@@ -25,13 +25,17 @@ from policy.ACT.contract import ACT_CONTRACT_V4  # noqa: E402
 
 class _FakeEngine:
     chunk_size = 3
+    contract = ACT_CONTRACT_V4
 
     def predict_chunk(self, state, front_rgb, wrist_rgb):
-        assert np.asarray(state).shape == (13,)
+        assert np.asarray(state).shape == (14,)
         assert np.asarray(front_rgb).shape == (640, 640, 3)
         assert np.asarray(wrist_rgb).shape == (640, 640, 3)
         return np.tile(
-            np.asarray([1.2, -0.2, 0.3, 0.4, -0.5, -1.6], dtype=np.float32),
+            np.asarray(
+                [1.2, -0.2, 0.3, 0.4, -0.5, -1.6, 0.04],
+                dtype=np.float32,
+            ),
             (self.chunk_size, 1),
         )
 
@@ -60,6 +64,7 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
         "checkpoint_path": "fake.ckpt",
         "checkpoint_sha256": "1" * 64,
         "checkpoint_step": 1,
+        "task_mode": "insert_only",
         "environment_config": {"task_id": "regular_insert"},
         "environment_identity": {
             "task_id": "regular_insert",
@@ -84,6 +89,7 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
             "state": {
                 "joint_pos": "robot_joint_position",
                 "wrist_wrench": "filtered_wrench",
+                "gripper_width": "gripper_width",
             },
             "images": {"front": "head_rgb", "wrist": "hand_rgb"},
         },
@@ -97,13 +103,16 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
     client = WebSocketPolicyClient("127.0.0.1", port, connect_timeout_s=5.0)
     try:
         assert client.ping()["round_trip_ms"] >= 0.0
-        with pytest.raises(RuntimeError, match="reset"):
+        with pytest.raises(RuntimeError, match="start_session"):
             client.infer({})
-        reset = client.reset(
+        reset = client.start_session(
             session_id="test-session",
             context={"task_id": "regular_insert"},
         )
-        assert reset == {"buffer_owner": "benchmark_client", "buffered_actions": 0}
+        assert reset == {
+            "action_execution_owner": "policy_server",
+            "buffered_actions": 0,
+        }
         frame = np.zeros((640, 640, 3), dtype=np.uint8)
         response = client.infer(
             {
@@ -111,17 +120,21 @@ def test_websocket_server_requires_reset_and_returns_raw_action_chunks() -> None
                 "state": {
                     "robot_joint_position": np.zeros(7, dtype=np.float32),
                     "filtered_wrench": np.zeros(6, dtype=np.float32),
+                    "gripper_width": np.asarray([0.0], dtype=np.float32),
                 },
                 "images": {"head_rgb": frame, "hand_rgb": frame},
             }
         )
         np.testing.assert_allclose(
-            response["data"]["actions"],
-            np.tile([1.2, -0.2, 0.3, 0.4, -0.5, -1.6], (3, 1)),
+            response["data"]["action"],
+            [1.2, -0.2, 0.3, 0.4, -0.5, -1.6, 0.04],
         )
-        assert response["data"]["action_spec_id"] == "single_arm_delta_pose_6d"
-        assert client.metadata["temporal_aggregation"] is False
-        assert client.metadata["chunk_execution"] == "sequential_non_overlapping"
+        assert response["data"]["action_spec_id"] == (
+            "single_arm_delta_pose_gripper_7d"
+        )
+        assert client.metadata["execution"]["strategy"] == (
+            "sequential_non_overlapping"
+        )
         assert client.metadata["model_input_mapping"]["images"] == {
             "front": "head_rgb",
             "wrist": "hand_rgb",
@@ -137,11 +150,15 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
     adapter = ActPolicyAdapter(
         _FakeV4Engine(),
         {
-            "demonstration_mode": "grasp_then_insert",
+            "task_mode": "grasp_then_insert",
             "environment_identity": {"task_id": "regular_insert"},
         },
         {
-            "state": {"joint_pos": "joint", "wrist_wrench": "wrench"},
+            "state": {
+                "joint_pos": "joint",
+                "wrist_wrench": "wrench",
+                "gripper_width": "gripper_width",
+            },
             "images": {"front": "front", "wrist": "wrist"},
         },
     )
@@ -157,7 +174,7 @@ def test_v4_adapter_adds_gripper_state_and_advertises_seven_dimensional_actions(
             "images": {"front": frame, "wrist": frame},
         }
     )
-    assert prediction.actions.shape == (3, 7)
+    assert prediction.action.shape == (7,)
     assert prediction.action_spec_id == "single_arm_delta_pose_gripper_7d"
     assert adapter.metadata["supported_task_ids"] == ["regular_insert"]
 
@@ -176,16 +193,22 @@ def test_v4_adapter_advertises_the_checkpoint_task(task_id: str) -> None:
     adapter = ActPolicyAdapter(
         _FakeV4Engine(),
         {
-            "demonstration_mode": "grasp_then_insert",
+            "task_mode": "grasp_then_insert",
             "environment_identity": {"task_id": task_id},
         },
         {
-            "state": {"joint_pos": "joint", "wrist_wrench": "wrench"},
+            "state": {
+                "joint_pos": "joint",
+                "wrist_wrench": "wrench",
+                "gripper_width": "gripper_width",
+            },
             "images": {"front": "front", "wrist": "wrist"},
         },
     )
     assert adapter.metadata["supported_task_ids"] == [task_id]
-    assert adapter.reset({"task_id": task_id})["buffer_owner"] == "benchmark_client"
+    assert adapter.reset({"task_id": task_id})["action_execution_owner"] == (
+        "policy_server"
+    )
 
 
 def test_evaluation_resume_discards_only_uncommitted_steps(tmp_path: Path) -> None:

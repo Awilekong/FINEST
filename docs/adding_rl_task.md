@@ -1,6 +1,7 @@
 # 扩展 RL 任务
 
-新增任务时先判断它是现有四类的一个资产变体，还是确实需要新的任务语义。
+新增任务时先判断它是现有五个任务（四个 task family）的一个资产变体，还是确实
+需要新的任务语义。
 
 ## 优先添加资产
 
@@ -28,8 +29,8 @@
    判定、额外观测、诊断、奖励别名和测试姿态。
 4. 在 `envs/tasks/catalog.py` 增加唯一 `TaskSpec`，声明 family、variant、
    environment class、资产范围和 backend 支持。
-5. 在 `task_config/_shared/v2/` 新增一个共享配方版本，再建立新任务三件套。
-   已发布的 `_shared/v2` 不原地修改。
+5. 在 `config/_shared/tasks/` 和需要的 `rewards/` 中增加任务共享配置，
+   再建立新任务三件套；实验特有差异应放在 runnable profile 中。
 6. benchmark、诊断和训练入口只调用 catalog API；不得复制 action spec 或
    task/asset 映射。
 

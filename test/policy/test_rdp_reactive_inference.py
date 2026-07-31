@@ -10,8 +10,15 @@ import pytest
 import torch
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from benchmark.common import canonical_hash
-from policy.RDP.contract import RDP_CONTRACT_V1, RDP_CONTRACT_V2, ImageTransform
+from policy.RDP.contract import (
+    RDP_CONTRACT_INSERT_ONLY_7D,
+    RDP_CONTRACT_V1,
+    RDP_CONTRACT_V2,
+    ImageTransform,
+)
 from policy.RDP.inference import ReactiveRDPInferenceEngine, load_dataset_contract
 from policy.RDP.reactive_runner import (
     EnsembleBuffer,
@@ -241,7 +248,7 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
         yaml.safe_dump({"environment": environment}), encoding="utf-8"
     )
 
-    with pytest.raises(ValueError, match="asset_sha256"):
+    with pytest.raises(ValueError, match="contract mismatch"):
         load_dataset_contract(
             dataset,
             environment_config_path=environment_path,
@@ -250,13 +257,13 @@ def test_dataset_environment_can_be_recovered_for_old_conversion(
 
 class _FakeEngine:
     runner = ReactiveRunnerConfig()
-    contract = RDP_CONTRACT_V1
+    contract = RDP_CONTRACT_INSERT_ONLY_7D
 
     def reset(self) -> None:
         return None
 
     def predict_step(self, _observation):
-        return np.zeros(6, dtype=np.float32), {"control_step": 0}
+        return np.zeros(7, dtype=np.float32), {"control_step": 0}
 
 
 class _FakeGraspEngine(_FakeEngine):
@@ -301,15 +308,15 @@ def test_rdp_protocol_forces_one_fresh_observation_per_action(
         environment_config=environment,
     )
     validate_policy_metadata(adapter.metadata)
-    assert adapter.metadata["action_chunk_size"] == 1
-    assert adapter.metadata["capabilities"][
-        "supported_action_execution"
-    ] == ["sequential_non_overlapping"]
+    assert adapter.metadata["execution"]["response_horizon"] == 1
+    assert adapter.metadata["capabilities"]["action_execution_owner"] == (
+        "policy_server"
+    )
     adapter.reset({"task_id": "charger_insert"})
     prediction = adapter.predict(
         {"task": {"task_id": "charger_insert"}}
     )
-    assert prediction.actions.shape == (1, 6)
+    assert prediction.action.shape == (7,)
 
 
 def test_rdp_grasp_protocol_declares_and_returns_7d_actions(
@@ -344,8 +351,8 @@ def test_rdp_grasp_protocol_declares_and_returns_7d_actions(
     prediction = adapter.predict(
         {"task": {"task_id": "charger_insert"}}
     )
-    assert prediction.actions.shape == (1, 7)
-    assert prediction.actions[0, 6] == pytest.approx(0.04)
+    assert prediction.action.shape == (7,)
+    assert prediction.action[6] == pytest.approx(0.04)
 
 
 def test_grasp_mode_keeps_width_while_reactive_buffer_warms_up() -> None:

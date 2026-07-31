@@ -27,6 +27,7 @@ from benchmark.common import (
 from benchmark.contract import (
     BENCHMARK_DATASET_CONTRACT_V1,
     BENCHMARK_DATASET_CONTRACT_V2,
+    BENCHMARK_DATASET_CONTRACT_V3,
     SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
@@ -63,11 +64,11 @@ def _validate_dataset_identity(
     expected_asset_id: str,
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> None:
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    benchmark_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }[contract.schema_version]
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
         if contract.action_dim == 6
@@ -81,9 +82,7 @@ def _validate_dataset_identity(
         raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
     if dataset_meta.get("action_spec") != action_spec.to_metadata():
         raise ValueError("π0.5 conversion raw action contract does not match task_mode")
-    expected_mode = (
-        "insert_only" if contract.schema_version == 1 else "grasp_then_insert"
-    )
+    expected_mode = contract.task_mode
     actual_mode = str(dataset_meta.get("demonstration_mode", "insert_only"))
     if actual_mode != expected_mode:
         raise ValueError("Raw dataset demonstration_mode does not match task_mode")
@@ -132,11 +131,11 @@ def _episode_records(
             )
         successes = successes[:max_episodes]
 
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    benchmark_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }[contract.schema_version]
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
         if contract.action_dim == 6
@@ -494,6 +493,12 @@ def _convert_prepared_sources(
                 "vecnormalize_sha256": source.dataset_meta["vecnormalize_sha256"],
                 "source_git_revision": source.dataset_meta.get("git_revision"),
                 "source_git_dirty": source.dataset_meta.get("git_dirty"),
+                "environment_identity": source.dataset_meta.get(
+                    "environment_identity"
+                ),
+                "environment_config": source.dataset_meta.get(
+                    "environment_config"
+                ),
                 "episode_count": len(source.records),
                 "total_frames": sum(
                     int(record["converted_length"]) for record in source.records

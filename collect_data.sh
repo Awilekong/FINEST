@@ -5,50 +5,68 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 CPU_CONDA_ENV="${CPU_CONDA_ENV:-${CONDA_ENV:-forcejoco}}"
 GPU_CONDA_ENV="${GPU_CONDA_ENV:-forcejoco-mjlab}"
-CONFIG_PATH="${INSERTJOCO_COLLECT_CONFIG:-task_config/benchmark/collect.yaml}"
-PYTHON_ARGS=()
 
 usage() {
   printf '%s\n' \
-    "Usage: bash collect_data.sh [options]" \
+    "Usage: bash collect_data.sh <task> <backend>/<profile> <gpu_id> --checkpoint PATH" \
     "" \
-    "Options:" \
-    "  --config PATH                 Use another collection YAML." \
-    "  --checkpoint PATH             Override expert.checkpoint." \
-    "  --demonstration-mode MODE     insert_only or grasp_then_insert." \
-    "  --dataset-name NAME           Override collection.dataset_name." \
-    "  --output-dir PATH             Override collection.output_dir." \
-    "  --target-success-episodes N   Override the success target." \
-    "  --num-workers N               Override worker count." \
-    "  --max-attempts N              Stop after at most N attempts." \
-    "  -h, --help                    Show this help message."
+    "The task profile owns task_mode and all environment semantics." \
+    "Only --checkpoint and --validate-config are accepted." \
+    ""
 }
 
+if [[ $# -lt 5 ]]; then
+  usage >&2
+  exit 2
+fi
+TASK_ID="$1"
+PROFILE_REF="$2"
+GPU_ID="$3"
+shift 3
+
+CHECKPOINT=""
+VALIDATE=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --config) CONFIG_PATH="$2"; shift 2 ;;
-    --checkpoint|--demonstration-mode|--dataset-name|--output-dir|--target-success-episodes|--num-workers|--max-attempts)
-      PYTHON_ARGS+=("$1" "$2"); shift 2 ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    --checkpoint)
+      [[ $# -ge 2 ]] || { printf '%s\n' "--checkpoint requires a value" >&2; exit 2; }
+      CHECKPOINT="$2"
+      shift 2
+      ;;
+    --validate-config)
+      VALIDATE+=("$1")
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'Unknown option: %s\n' "$1" >&2
+      exit 2
+      ;;
   esac
 done
+[[ -n "${CHECKPOINT}" ]] || { printf '%s\n' "--checkpoint is required" >&2; exit 2; }
 
 cd "${PROJECT_ROOT}"
+COMMON_ARGS=(
+  --task "${TASK_ID}"
+  --profile "${PROFILE_REF}"
+  --checkpoint "${CHECKPOINT}"
+)
 BACKEND="$(
   conda run --no-capture-output -n "${CPU_CONDA_ENV}" \
-    python -m script.collect_data --config "${CONFIG_PATH}" \
-    "${PYTHON_ARGS[@]}" --print-backend | tail -n 1
+    python -m script.collect_data "${COMMON_ARGS[@]}" \
+    "${VALIDATE[@]}" --print-backend | tail -n 1
 )"
 case "${BACKEND}" in
   cpu_sb3) TARGET_CONDA_ENV="${CPU_CONDA_ENV}" ;;
   mjlab) TARGET_CONDA_ENV="${GPU_CONDA_ENV}" ;;
-  *)
-    echo "Unsupported checkpoint backend: ${BACKEND}" >&2
-    exit 2
-    ;;
+  *) printf 'Unsupported checkpoint backend: %s\n' "${BACKEND}" >&2; exit 2 ;;
 esac
 
-MUJOCO_GL=egl PYTHONUNBUFFERED=1 \
+CUDA_VISIBLE_DEVICES="${GPU_ID}" MUJOCO_GL=egl \
+  MUJOCO_EGL_DEVICE_ID="${GPU_ID}" PYTHONUNBUFFERED=1 \
   conda run --no-capture-output -n "${TARGET_CONDA_ENV}" \
-  python -m script.collect_data --config "${CONFIG_PATH}" "${PYTHON_ARGS[@]}"
+  python -m script.collect_data "${COMMON_ARGS[@]}" "${VALIDATE[@]}"

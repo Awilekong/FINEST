@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+# ruff: noqa: E402
+
 import errno
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
 import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
 from policy.RDP.eval_checkpoints_parallel import (
     _write_shard_eval_config,
@@ -17,6 +23,27 @@ from policy.RDP.eval_checkpoints_parallel import (
     query_gpu_free_memory_mib,
     split_episodes,
 )
+from policy.RDP.eval_rdp import _parser as single_eval_parser
+
+
+def test_private_rdp_eval_owns_an_existing_default_config(
+    tmp_path: Path,
+) -> None:
+    args = single_eval_parser().parse_args(
+        [
+            "--checkpoint",
+            str(tmp_path / "epoch_0001.ckpt"),
+            "--dataset-dir",
+            str(tmp_path / "dataset"),
+            "--environment-config-path",
+            str(tmp_path / "environment.yaml"),
+            "--output-dir",
+            str(tmp_path / "evaluation"),
+        ]
+    )
+
+    assert args.eval_config == ROOT / "policy" / "RDP" / "eval_policy.yaml"
+    assert args.eval_config.is_file()
 
 
 def test_discover_checkpoints_uses_named_epochs_and_unique_latest(

@@ -15,6 +15,8 @@ from benchmark.common import file_sha256
 from benchmark.common import repo_path
 from benchmark.console import console
 from benchmark.logging import configure_logging
+from policy.workflow import resolve_il_workflow
+from policy.checkpoint_manifest import package_checkpoint
 
 from .config import load_config
 from .config import validate_train
@@ -193,8 +195,37 @@ def main() -> None:
     parser.add_argument("--max-train-steps", type=int)
     parser.add_argument("--checkpoint-every-epochs", type=int)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
+    parser.add_argument("--seed", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
+    if any(
+        value is not None
+        for value in (args.task, args.profile, args.episodes, args.seed)
+    ):
+        if any(
+            value is None
+            for value in (args.task, args.profile, args.episodes, args.seed)
+        ):
+            parser.error(
+                "--task, --profile, --episodes, and --seed must be provided together"
+            )
+        workflow = resolve_il_workflow(
+            policy_directory="DP",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+            seed=args.seed,
+        )
+        config["task_mode"] = workflow.task_mode
+        config["experiment"]["seed"] = args.seed
+        config["experiment"]["name"] = (
+            f"{workflow.task_id}-{workflow.backend}-{workflow.profile}"
+        )
+        config["experiment"]["output_dir"] = str(workflow.training_run)
+        config["dataset"]["directory"] = str(workflow.processed_dataset)
     if args.output_dir is not None:
         config["experiment"]["output_dir"] = str(args.output_dir)
     if args.dataset_dir is not None:
@@ -215,7 +246,24 @@ def main() -> None:
     if args.validate_config:
         console.print("DP training configuration is valid", style="success")
         return
-    train_dp(config)
+    metadata = train_dp(config)
+    dataset_meta = json.loads(
+        (
+            repo_path(config["dataset"]["directory"]) / "dataset_meta.json"
+        ).read_text(encoding="utf-8")
+    )
+    package_checkpoint(
+        policy_name="dp",
+        native_weight=metadata["checkpoint_path"],
+        run_directory=config["experiment"]["output_dir"],
+        training_config=config,
+        dataset_metadata=dataset_meta,
+        prediction_horizon=int(config["model"]["n_action_steps"]),
+        model_input_mapping={
+            "state": "canonical_14d",
+            "images": ["front"],
+        },
+    )
 
 
 if __name__ == "__main__":

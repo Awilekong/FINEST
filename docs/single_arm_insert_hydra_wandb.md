@@ -3,39 +3,40 @@
 所有 RL profile 使用同一条目录规则：
 
 ```text
-task_config/<task_id>/<backend>/<profile>/
+config/<task_id>/<backend>/<profile>/
 ├── environment.yaml
 ├── train.yaml
 └── eval.yaml
 ```
 
-四个任务 ID 是 `regular_insert`、`connector_insert`、`charger_insert` 和
-`gear_insert`。backend 目录为 `sb3` 或 `mjlab`。每个 runnable profile
-通过 Hydra defaults 组合 `task_config/_shared/v2/`，只保留该实验真正不同的字段。
+五个任务 ID 是 `regular_insert`、`connector_insert`、`charger_insert`、
+`gear_insert` 和 `gear_assembly`。backend 目录为 `sb3` 或 `mjlab`。每个 runnable profile
+通过 Hydra defaults 组合 `config/_shared/`，只保留该实验真正不同的字段。
 
 ## 共享配方层级
 
 配置组合顺序为：
 
 ```text
-_shared/v2/environment.yaml
-→ _shared/v2/tasks/<task_id>.yaml
-→ _shared/v2/<backend>/{environment,train,eval}.yaml
+_shared/environment.yaml
+→ _shared/tasks/<task_id>.yaml
+→ _shared/rewards/<task_id>.yaml（任务需要时）
+→ _shared/<backend>/{environment,train,eval}.yaml
 → <task_id>/<backend>/<profile>/{environment,train,eval}.yaml
 ```
 
-`_shared/v2` 是不可变配方。需要改变公共合同的配置应新增版本目录，而不是修改
-已有运行所依赖的版本。20 个 profile 的三件套解析结果由
+`_shared` 保存当前公共配方；修改它会影响所有引用该文件的 profile，因此
+实验特有差异应写在 runnable profile 中。全部 profile 的三件套解析结果由
 `test/fixtures/rl_profile_baseline_v2.json` 冻结。
 
 ## 统一入口
 
 ```bash
 python -m script.rl.train \
-  --config task_config/regular_insert/sb3/default/train.yaml
+  --config config/regular_insert/sb3/default/train.yaml
 
 python -m script.rl.eval \
-  --config task_config/regular_insert/sb3/default/eval.yaml \
+  --config config/regular_insert/sb3/default/eval.yaml \
   'run.dir=/absolute/path/to/current/run'
 ```
 
@@ -44,11 +45,11 @@ python -m script.rl.eval \
 
 ```bash
 python -m script.rl.train \
-  --config task_config/connector_insert/mjlab/type_c_phase_episode_noise_5deg_5m/train.yaml \
+  --config config/connector_insert/mjlab/type_c_phase_episode_noise_5deg_5m/train.yaml \
   --resolve
 
 python -m script.rl.train \
-  --config task_config/charger_insert/sb3/default/train.yaml \
+  --config config/charger_insert/sb3/default/train.yaml \
   --dry-run
 ```
 
@@ -56,7 +57,7 @@ Hydra override 直接放在命令末尾：
 
 ```bash
 python -m script.rl.train \
-  --config task_config/regular_insert/sb3/default/train.yaml \
+  --config config/regular_insert/sb3/default/train.yaml \
   training.total_timesteps=1000000 \
   training.max_total_timesteps=1000000 \
   environment.randomization.dynamics.enabled=true
@@ -96,7 +97,7 @@ checkpoint、评测视频和 `config_history/`。
 
 ```bash
 python -m script.rl.train \
-  --config task_config/regular_insert/sb3/default/train.yaml \
+  --config config/regular_insert/sb3/default/train.yaml \
   'run.dir=/absolute/path/to/current/run' \
   run.resume=true
 ```
@@ -115,7 +116,7 @@ MJLab 使用相同任务目录与 `single_arm_insertion.v2` 公共合同，但�
 
 - Regular：当前支持的常规资产；
 - Connector：USB-A、Type-C；
-- Charger、Gear：配置解析阶段拒绝。
+- Charger、Gear insert、Gear assembly：支持对应的默认资产。
 
 MJLab resume 只接受当前重构后生成且 fingerprint 完全一致的 run，不迁移旧
 fingerprint 或旧 checkpoint 布局。
@@ -125,7 +126,7 @@ fingerprint 或旧 checkpoint 布局。
 ```bash
 pytest -q test/envs/test_rl_profiles.py test/envs/test_rl_manifest.py
 python -m script.rl.train \
-  --config task_config/regular_insert/sb3/default/train.yaml --resolve
+  --config config/regular_insert/sb3/default/train.yaml --resolve
 python -m script.rl.train \
-  --config task_config/regular_insert/mjlab/default/train.yaml --resolve
+  --config config/regular_insert/mjlab/default/train.yaml --resolve
 ```

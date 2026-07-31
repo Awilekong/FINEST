@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.contract import action_spec_for_task
 from envs.tasks import (
     BackendId,
@@ -84,9 +85,10 @@ def test_every_asset_resolves_through_the_single_catalog() -> None:
     assert {item.spec.family for item in resolved} == set(TaskFamily)
 
 
-def test_benchmark_action_contract_delegates_to_task_catalog() -> None:
+def test_benchmark_action_contract_is_the_canonical_il_boundary() -> None:
     for spec in list_rl_tasks():
-        assert action_spec_for_task(spec.task_id) is spec.action_spec
+        assert action_spec_for_task(spec.task_id) is SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        assert spec.action_spec.shape == (6,)
 
 
 def test_task_subclasses_cannot_override_final_lifecycle_methods() -> None:

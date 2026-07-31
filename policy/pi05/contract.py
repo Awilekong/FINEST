@@ -12,6 +12,7 @@ import numpy as np
 class Pi05LeRobotContract:
     schema_name: str = "insertjoco.pi05_lerobot"
     schema_version: int = 1
+    task_mode: str = "insert_only"
     lerobot_codebase_version: str = "v2.1"
     lerobot_git_revision: str = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5"
     repo_id: str = "insertjoco/pi05_regular_insert_circle_2mm"
@@ -106,6 +107,31 @@ PI05_LEROBOT_CONTRACT_V2 = Pi05LeRobotContract(
     collection_action_processing="planning_or_rl_pose_ema_and_absolute_gripper",
     deployment_action_processing="policy_pose_direct_and_absolute_gripper",
 )
+PI05_LEROBOT_CONTRACT_V3 = Pi05LeRobotContract(
+    schema_version=3,
+    repo_id="insertjoco/pi05_regular_insert_circle_2mm_7d",
+    state_dim=14,
+    state_order=PI05_LEROBOT_CONTRACT_V2.state_order,
+    action_dim=7,
+    action_order=PI05_LEROBOT_CONTRACT_V2.action_order,
+    training_action_target="demonstration_action",
+    collection_action_processing="rl_pose_ema_plus_fixed_profile_gripper",
+    deployment_action_processing="policy_pose_direct_gripper_ignored_by_actuator_gate",
+)
+PI05_LEROBOT_GRASP_CONTRACT_V3 = Pi05LeRobotContract(
+    **{
+        **PI05_LEROBOT_CONTRACT_V3.__dict__,
+        "task_mode": "grasp_then_insert",
+        "repo_id": "insertjoco/pi05_regular_insert_circle_2mm_grasp_7d",
+        "task": "grasp the circular peg and insert it into the circular socket",
+        "collection_action_processing": (
+            "planning_or_rl_pose_ema_and_absolute_gripper"
+        ),
+        "deployment_action_processing": (
+            "policy_pose_direct_and_absolute_gripper"
+        ),
+    }
+)
 
 _CONTRACTS = {
     PI05_LEROBOT_CONTRACT_V1.schema_version: PI05_LEROBOT_CONTRACT_V1,
@@ -125,9 +151,9 @@ def pi05_contract_for_schema(schema_version: int) -> Pi05LeRobotContract:
 
 def pi05_contract_for_task_mode(task_mode: str) -> Pi05LeRobotContract:
     if task_mode == "insert_only":
-        return PI05_LEROBOT_CONTRACT_V1
+        return PI05_LEROBOT_CONTRACT_V3
     if task_mode == "grasp_then_insert":
-        return PI05_LEROBOT_CONTRACT_V2
+        return PI05_LEROBOT_GRASP_CONTRACT_V3
     raise ValueError(f"Unsupported π0.5 task_mode={task_mode!r}")
 
 
@@ -174,6 +200,21 @@ PI05_REGULAR_INSERT_2MM_TASKS = (
 )
 
 
+def pi05_regular_insert_2mm_tasks(task_mode: str) -> tuple[Pi05TaskSpec, ...]:
+    if task_mode == "insert_only":
+        return PI05_REGULAR_INSERT_2MM_TASKS
+    if task_mode != "grasp_then_insert":
+        raise ValueError(f"Unsupported π0.5 task_mode={task_mode!r}")
+    return tuple(
+        Pi05TaskSpec(
+            name=task.name,
+            asset_id=task.asset_id,
+            task=f"grasp the {task.name} peg and insert it into the {task.name} socket",
+        )
+        for task in PI05_REGULAR_INSERT_2MM_TASKS
+    )
+
+
 def regular_insert_2mm_suite_metadata(
     task_mode: str = "insert_only",
 ) -> dict[str, Any]:
@@ -186,9 +227,48 @@ def regular_insert_2mm_suite_metadata(
     metadata.pop("asset_id")
     metadata.pop("task")
     metadata["tasks"] = [
-        task.to_metadata() for task in PI05_REGULAR_INSERT_2MM_TASKS
+        task.to_metadata() for task in pi05_regular_insert_2mm_tasks(task_mode)
     ]
     return metadata
+
+
+def pi05_dataset_contract_for_repo(
+    repo_id: str,
+    task_mode: str,
+) -> dict[str, Any]:
+    contract = pi05_contract_for_task_mode(task_mode)
+    if repo_id == contract.repo_id:
+        return contract.to_metadata()
+    suite_repo_id = (
+        PI05_REGULAR_INSERT_2MM_REPO_ID
+        if task_mode == "insert_only"
+        else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
+    )
+    if repo_id == suite_repo_id:
+        return regular_insert_2mm_suite_metadata(task_mode)
+    raise ValueError(
+        f"π0.5 dataset repo_id={repo_id!r} does not match task_mode={task_mode!r}"
+    )
+
+
+def pi05_task_specs_from_dataset_contract(
+    dataset_contract: dict[str, Any],
+) -> tuple[Pi05TaskSpec, ...]:
+    tasks = dataset_contract.get("tasks")
+    if tasks is None:
+        tasks = [
+            {
+                "name": "single_task",
+                "asset_id": dataset_contract.get("asset_id"),
+                "task": dataset_contract.get("task"),
+            }
+        ]
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("π0.5 dataset contract has no tasks")
+    result = tuple(Pi05TaskSpec(**task) for task in tasks)
+    if any(not task.asset_id or not task.task for task in result):
+        raise ValueError("π0.5 single-task dataset contract is incomplete")
+    return result
 
 
 def validate_state_action(
@@ -231,6 +311,8 @@ def validate_image(
 __all__ = [
     "PI05_LEROBOT_CONTRACT_V1",
     "PI05_LEROBOT_CONTRACT_V2",
+    "PI05_LEROBOT_CONTRACT_V3",
+    "PI05_LEROBOT_GRASP_CONTRACT_V3",
     "PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_TASKS",
@@ -238,6 +320,9 @@ __all__ = [
     "Pi05TaskSpec",
     "pi05_contract_for_schema",
     "pi05_contract_for_task_mode",
+    "pi05_dataset_contract_for_repo",
+    "pi05_regular_insert_2mm_tasks",
+    "pi05_task_specs_from_dataset_contract",
     "regular_insert_2mm_suite_metadata",
     "validate_image",
     "validate_state_action",

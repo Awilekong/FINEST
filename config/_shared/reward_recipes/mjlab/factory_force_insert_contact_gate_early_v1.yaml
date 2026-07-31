@@ -1,0 +1,23 @@
+# @package _global_
+reward_recipe: factory_force_insert_contact_gate_early_v1
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.01
+      action_gradient_penalty_scale: 0.02
+      xy_fine_dist_coef:
+      - 4000
+      - 2
+      xy_fine_dist_scale: 4
+      z_dist_coef:
+      - 200
+      - 4
+      z_dist_scale: 10
+      z_progress_scale: 5000
+      engage_half_scale: 5
+      engage_scale: 10
+      success_scale: 25
+      phase_gating:
+        z_gate_fine_weight: 1
+        z_gate_fine_activation_depths: 1.75
+        z_gate_fine_activation_width_depths: 0.25

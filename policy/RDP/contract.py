@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Mapping
 
 RDP_CONTRACT_NAME = "insertjoco.rdp_replay_buffer"
@@ -78,11 +78,23 @@ RDP_CONTRACT_V2 = RdpContract(
     gripper_action_source="demonstration_action[6]",
     training_action_target="absolute_next_tcp_pose_plus_demonstrated_gripper",
 )
+RDP_CONTRACT_V3 = replace(
+    RDP_CONTRACT_V2,
+    schema_version=3,
+    raw_schema_version=3,
+)
+RDP_CONTRACT_INSERT_ONLY_7D = replace(
+    RDP_CONTRACT_V3,
+    task_mode="insert_only",
+    gripper_action_source="demonstration_action[6]_fixed_profile_hold",
+    training_action_target="absolute_next_tcp_pose_plus_fixed_profile_gripper",
+)
 RDP_CONTRACT_VERSION = RDP_CONTRACT_V1.schema_version
 
 _CONTRACTS = {
     RDP_CONTRACT_V1.schema_version: RDP_CONTRACT_V1,
     RDP_CONTRACT_V2.schema_version: RDP_CONTRACT_V2,
+    RDP_CONTRACT_V3.schema_version: RDP_CONTRACT_V3,
 }
 
 
@@ -97,15 +109,15 @@ def rdp_contract_for_schema(schema_version: int) -> RdpContract:
 
 
 def rdp_contract_for_task_mode(task_mode: str) -> RdpContract:
-    if task_mode == RDP_CONTRACT_V1.task_mode:
-        return RDP_CONTRACT_V1
-    if task_mode == RDP_CONTRACT_V2.task_mode:
-        return RDP_CONTRACT_V2
+    if task_mode == "insert_only":
+        return RDP_CONTRACT_INSERT_ONLY_7D
+    if task_mode == "grasp_then_insert":
+        return RDP_CONTRACT_V3
     raise ValueError(f"Unsupported RDP task_mode={task_mode!r}")
 
 
 def validate_contract_metadata(metadata: Mapping[str, Any]) -> RdpContract:
-    contract = rdp_contract_for_schema(int(metadata.get("schema_version", 0)))
+    contract = rdp_contract_for_task_mode(str(metadata.get("task_mode", "")))
     expected = contract.to_metadata()
     mismatches = [key for key, value in expected.items() if metadata.get(key) != value]
     if mismatches:
@@ -150,6 +162,8 @@ __all__ = [
     "RDP_CONTRACT_NAME",
     "RDP_CONTRACT_V1",
     "RDP_CONTRACT_V2",
+    "RDP_CONTRACT_V3",
+    "RDP_CONTRACT_INSERT_ONLY_7D",
     "RDP_CONTRACT_VERSION",
     "REQUIRED_OUTPUT_FIELDS",
     "REQUIRED_SOURCE_FIELDS",

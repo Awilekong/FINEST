@@ -10,11 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from benchmark.common import load_yaml
 
 from .contract import (
-    PI05_LEROBOT_CONTRACT_V1,
-    PI05_LEROBOT_CONTRACT_V2,
+    PI05_LEROBOT_CONTRACT_V3,
+    PI05_LEROBOT_GRASP_CONTRACT_V3,
     PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
     PI05_REGULAR_INSERT_2MM_REPO_ID,
-    PI05_REGULAR_INSERT_2MM_TASKS,
+    pi05_regular_insert_2mm_tasks,
     pi05_contract_for_task_mode,
 )
 
@@ -40,8 +40,8 @@ class DatasetConfig(_ConfigModel):
     @model_validator(mode="after")
     def _frozen_contract(self) -> DatasetConfig:
         if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V1.repo_id,
-            PI05_LEROBOT_CONTRACT_V2.repo_id,
+            PI05_LEROBOT_CONTRACT_V3.repo_id,
+            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
         }:
             raise ValueError("π0.5 repo_id does not match a frozen contract")
         return self
@@ -94,8 +94,8 @@ class SuiteDatasetConfig(_ConfigModel):
     action_execution: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def _frozen_contract(self) -> SuiteDatasetConfig:
-        expected = PI05_LEROBOT_CONTRACT_V1
+    def _frozen_contract(self) -> "SuiteDatasetConfig":
+        expected = PI05_LEROBOT_CONTRACT_V3
         values = {
             "robot_type": expected.robot_type,
             "fps": expected.fps,
@@ -117,7 +117,7 @@ class SuiteConvertConfig(_ConfigModel):
     output: OutputConfig
 
     @model_validator(mode="after")
-    def _frozen_sources(self) -> SuiteConvertConfig:
+    def _frozen_sources(self) -> "SuiteConvertConfig":
         expected_repo = (
             PI05_REGULAR_INSERT_2MM_REPO_ID
             if self.task_mode == "insert_only"
@@ -125,7 +125,7 @@ class SuiteConvertConfig(_ConfigModel):
         )
         if self.dataset.repo_id != expected_repo:
             raise ValueError("π0.5 suite repo_id does not match task_mode")
-        expected = PI05_REGULAR_INSERT_2MM_TASKS
+        expected = pi05_regular_insert_2mm_tasks(self.task_mode)
         if len(self.sources) != len(expected):
             raise ValueError(
                 f"π0.5 regular-insert suite requires {len(expected)} sources"
@@ -133,16 +133,8 @@ class SuiteConvertConfig(_ConfigModel):
         mismatches = [
             source.name
             for source, task in zip(self.sources, expected, strict=True)
-            if (
-                source.name,
-                source.asset_id,
-                source.task,
-            )
-            != (
-                task.name,
-                task.asset_id,
-                task.task,
-            )
+            if (source.name, source.asset_id, source.task)
+            != (task.name, task.asset_id, task.task)
         ]
         if mismatches:
             raise ValueError(
@@ -168,8 +160,8 @@ class TrainDatasetConfig(_ConfigModel):
     @model_validator(mode="after")
     def _frozen_contract(self) -> TrainDatasetConfig:
         if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V1.repo_id,
-            PI05_LEROBOT_CONTRACT_V2.repo_id,
+            PI05_LEROBOT_CONTRACT_V3.repo_id,
+            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
             PI05_REGULAR_INSERT_2MM_REPO_ID,
             PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
         }:
@@ -260,7 +252,6 @@ class Pi05TrainConfig(_ConfigModel):
 
 class ServePolicyConfig(_ConfigModel):
     checkpoint: str = Field(min_length=1)
-    dataset_meta: str = Field(min_length=1)
     device: str = Field(min_length=1)
     flow_denoising_steps: Literal[10] = 10
     pytorch_compile_mode: Literal[
@@ -277,9 +268,17 @@ class ServeRuntimeConfig(_ConfigModel):
     metadata_output: str | None = Field(default=None, min_length=1)
 
 
+class ServeExecutionConfig(_ConfigModel):
+    strategy: Literal[
+        "sequential_non_overlapping",
+        "receding_horizon",
+    ] = "sequential_non_overlapping"
+    execution_horizon: int = Field(default=1, gt=0, le=10)
+
+
 class Pi05ServeConfig(_ConfigModel):
-    task_mode: Literal["insert_only", "grasp_then_insert"]
     policy: ServePolicyConfig
+    execution: ServeExecutionConfig
     server: ServeRuntimeConfig
 
 
@@ -308,6 +307,7 @@ __all__ = [
     "Pi05ServeConfig",
     "Pi05TrainConfig",
     "ServePolicyConfig",
+    "ServeExecutionConfig",
     "ServeRuntimeConfig",
     "SourceConfig",
     "SuiteConvertConfig",

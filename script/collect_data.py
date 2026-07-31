@@ -25,41 +25,37 @@ def main() -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("task_config/benchmark/collect.yaml"),
+        default=Path("config/benchmark/collect.yaml"),
     )
+    parser.add_argument("--task", required=True)
+    parser.add_argument("--profile", required=True)
     parser.add_argument("--validate-config", action="store_true")
-    parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument(
-        "--demonstration-mode",
-        choices=("insert_only", "grasp_then_insert"),
-    )
-    parser.add_argument("--dataset-name")
-    parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--target-success-episodes", type=int)
-    parser.add_argument("--num-workers", type=int)
-    parser.add_argument("--max-attempts", type=int)
+    parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--print-output-dir", action="store_true")
     parser.add_argument("--print-backend", action="store_true")
     args = parser.parse_args()
     config = load_config(args.config)
-    if args.checkpoint is not None:
-        config["expert"]["checkpoint"] = str(args.checkpoint)
-    if args.demonstration_mode is not None:
-        config["collection"]["demonstration_mode"] = args.demonstration_mode
-    if args.dataset_name is not None:
-        name_key = (
-            "grasp_dataset_name"
-            if config["collection"].get("demonstration_mode")
-            == "grasp_then_insert"
-            else "dataset_name"
-        )
-        config["collection"][name_key] = args.dataset_name
-    if args.output_dir is not None:
-        config["collection"]["output_dir"] = str(args.output_dir)
-    for name in ("target_success_episodes", "num_workers", "max_attempts"):
-        value = getattr(args, name)
-        if value is not None:
-            config["collection"][name] = value
+    from omegaconf import OmegaConf
+
+    from envs.rl.common.profile import compose_profile
+
+    profile_path = (
+        Path("config") / args.task / args.profile / "environment.yaml"
+    )
+    profile, source = compose_profile(profile_path, expected_mode="environment")
+    resolved = OmegaConf.to_container(source, resolve=True)
+    if not isinstance(resolved, dict):
+        raise TypeError("Task environment profile did not resolve to a mapping")
+    task_mode = str(resolved.get("task_mode") or "")
+    if task_mode not in {"insert_only", "grasp_then_insert"}:
+        raise ValueError("Task environment profile must declare task_mode")
+    config["expert"]["checkpoint"] = str(args.checkpoint)
+    config["collection"]["demonstration_mode"] = task_mode
+    config["collection"]["dataset_name"] = profile.profile
+    config["collection"]["grasp_dataset_name"] = profile.profile
+    config["collection"]["output_dir"] = (
+        f"data/{profile.task_id}/{profile.backend_name}"
+    )
     validate_collect(config)
     if args.print_backend:
         print(resolve_expert_backend(config["expert"]["checkpoint"]))

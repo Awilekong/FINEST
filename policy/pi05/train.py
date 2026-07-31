@@ -13,9 +13,8 @@ from types import ModuleType
 
 from benchmark.common import repo_path
 from benchmark.console import console
+from policy.workflow import resolve_il_workflow
 
-from .checkpoint import install_checkpoint_hooks
-from .checkpoint import select_latest_checkpoint
 from .config import Pi05TrainConfig
 from .config import load_train_config
 from .openpi_config import build_openpi_train_config
@@ -24,6 +23,7 @@ from .openpi_runtime import vendored_openpi_revision
 from .openpi_runtime import vendored_openpi_root
 from .openpi_runtime import verify_openpi_import
 from .terminal import install_training_terminal
+from .contract import pi05_contract_for_task_mode
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_smoke.yaml"
@@ -50,6 +50,8 @@ def _checkpoint_directory(config: Pi05TrainConfig) -> Path:
 
 def _prepare_run_directory(config: Pi05TrainConfig) -> Path:
     """Perform destructive run-directory setup once, before torchrun."""
+
+    from .checkpoint import select_latest_checkpoint
 
     checkpoint_dir = _checkpoint_directory(config)
     if config.training.resume:
@@ -144,6 +146,29 @@ def _apply_overrides(
     args: argparse.Namespace,
 ) -> Pi05TrainConfig:
     payload = config.model_dump()
+    workflow_values = (args.task, args.profile, args.episodes, args.seed)
+    if any(value is not None for value in workflow_values):
+        if any(value is None for value in workflow_values):
+            raise ValueError(
+                "--task, --profile, --episodes, and --seed must be provided together"
+            )
+        workflow = resolve_il_workflow(
+            policy_directory="pi05",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+            seed=args.seed,
+        )
+        contract = pi05_contract_for_task_mode(workflow.task_mode)
+        payload["task_mode"] = workflow.task_mode
+        payload["experiment"]["config_name"] = str(args.seed)
+        payload["experiment"]["name"] = "run"
+        payload["experiment"]["seed"] = int(args.seed)
+        payload["dataset"]["root"] = str(workflow.processed_dataset)
+        payload["dataset"]["repo_id"] = contract.repo_id
+        payload["training"]["checkpoint_base_dir"] = str(
+            workflow.training_run.parents[1]
+        )
     if args.experiment_name is not None:
         payload["experiment"]["name"] = args.experiment_name
     if args.base_checkpoint is not None:
@@ -260,6 +285,10 @@ def main() -> None:
     parser.add_argument("--no-checkpoint", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--prepare-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--run-prepared", action="store_true", help=argparse.SUPPRESS)
@@ -270,6 +299,8 @@ def main() -> None:
     if args.validate_config:
         console.print("π0.5 training configuration is valid", style="success")
         return
+    from .checkpoint import install_checkpoint_hooks
+
     if args.run_prepared:
         checkpoint_dir = _checkpoint_directory(config)
         if not checkpoint_dir.is_dir():

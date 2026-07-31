@@ -85,11 +85,31 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
         height_fraction: float,
         xy_threshold: float = 0.00075,
     ) -> bool:
-        xy, remaining_z = self._root_to_socket_metrics()
-        return bool(
-            xy < float(xy_threshold)
-            and remaining_z < self._rl_socket_height * float(height_fraction)
+        parameters = self._assembly_parameters
+        success_fraction = float(
+            self._reward_config["tacinsert"]["success_fraction"]
         )
+        final_success = bool(
+            np.isclose(float(height_fraction), success_fraction)
+        )
+        upper_z = (
+            float(parameters["success_bottom_error_m"])
+            if final_success
+            else self._rl_socket_height * float(height_fraction)
+        )
+        xy, remaining_z = self._root_to_socket_metrics()
+        success = bool(
+            xy < float(xy_threshold)
+            and remaining_z >= -float(parameters["bottom_overtravel_m"])
+            and remaining_z < upper_z
+        )
+        if final_success:
+            success = bool(
+                success
+                and self._peg_tilt_deg()
+                <= float(parameters["success_tilt_deg"])
+            )
+        return success
 
     def compute_task_metrics(self) -> InsertionMetrics:
         root_xy, root_z = self._root_to_socket_metrics()
@@ -159,7 +179,7 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
         mesh_reward = 0.0
         if (
             xy < float(parameters["success_xy_m"])
-            and -float(parameters["bottom_overtravel_m"]) < remaining_z < mesh_gate
+            and -float(parameters["bottom_overtravel_m"]) <= remaining_z < mesh_gate
         ):
             mesh_reward = float(parameters["mesh_reward_scale"]) * (
                 mesh_gate - remaining_z
@@ -229,20 +249,32 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
             phase_success=phase_success,
         )
         parameters = self._assembly_parameters
+        conditions = dict(result["conditions"])
+        conditions.update(
+            {
+                "xy_aligned": bool(
+                    metrics.root_xy < float(parameters["success_xy_m"])
+                ),
+                "depth_reached": bool(
+                    metrics.root_z
+                    < float(parameters["success_bottom_error_m"])
+                ),
+                "not_overtravelled": bool(
+                    metrics.root_z
+                    >= -float(parameters["bottom_overtravel_m"])
+                ),
+                "tilt_aligned": bool(
+                    metrics.peg_tilt_deg
+                    <= float(parameters["success_tilt_deg"])
+                ),
+                "task_geometry_valid": bool(task_geometry_success),
+            }
+        )
         result.update(
             {
                 "alignment_error_m": float(metrics.root_xy),
                 "remaining_depth_m": float(metrics.root_z),
-                "conditions": {
-                    "xy_aligned": bool(
-                        metrics.root_xy < float(parameters["success_xy_m"])
-                    ),
-                    "depth_reached": bool(
-                        metrics.root_z
-                        < float(parameters["success_bottom_error_m"])
-                    ),
-                    "task_geometry_valid": bool(task_geometry_success),
-                },
+                "conditions": conditions,
             }
         )
         return result
@@ -253,12 +285,17 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
         xy_offset: tuple[float, float] = (0.0, 0.0),
         remaining_z: float = 0.0,
         yaw_offset: float = 0.0,
+        tilt_deg: float = 0.0,
     ) -> None:
         target = self._target_root_pos().copy()
         target[:2] += np.asarray(xy_offset, dtype=np.float64)
         target[2] += float(remaining_z)
         socket_rot = self._body_rot(self._socket_body_id)
-        gear_rot = R.from_euler("z", float(yaw_offset)) * socket_rot
+        gear_rot = (
+            R.from_euler("x", float(tilt_deg), degrees=True)
+            * R.from_euler("z", float(yaw_offset))
+            * socket_rot
+        )
         quat = gear_rot.as_quat(scalar_first=True)
         self._set_free_joint_pose(
             self._peg_qpos_adr,

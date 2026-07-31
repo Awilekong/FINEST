@@ -7,6 +7,7 @@ from pathlib import Path
 
 from benchmark.console import console
 from benchmark.logging import configure_logging
+from policy.workflow import resolve_il_workflow
 
 from .config import load_config
 from .config import validate_convert
@@ -24,8 +25,23 @@ def main() -> None:
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
+    if any(value is not None for value in (args.task, args.profile, args.episodes)):
+        if any(value is None for value in (args.task, args.profile, args.episodes)):
+            parser.error("--task, --profile, and --episodes must be provided together")
+        workflow = resolve_il_workflow(
+            policy_directory="DP",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+        )
+        config["task_mode"] = workflow.task_mode
+        config["source"]["dataset_dir"] = str(workflow.raw_dataset)
+        config["output"]["dataset_dir"] = str(workflow.processed_dataset)
     if args.source_dir is not None:
         config["source"]["dataset_dir"] = str(args.source_dir)
     if args.output_dir is not None:

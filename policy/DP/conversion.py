@@ -19,6 +19,7 @@ from benchmark.common import publish_staging_output
 from benchmark.common import repo_path
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1
 from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V2
+from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V3
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import DP_CONTRACT_V1, DpContract, dp_contract_for_task_mode
@@ -83,18 +84,23 @@ def _success_entries(source_dir: Path) -> list[dict[str, Any]]:
 def _validate_source_metadata(
     dataset_meta: dict[str, Any],
     contract: DpContract = DP_CONTRACT_V1,
+    *,
+    task_mode: str | None = None,
 ) -> None:
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    raw_version = int(dataset_meta.get("schema_version", -1))
+    benchmark_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }.get(raw_version)
+    if benchmark_contract is None:
+        raise ValueError("Unsupported raw dataset schema for DP")
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
         if contract.action_dim == 6
         else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
     )
-    task_mode = (
+    expected_task_mode = task_mode or (
         "insert_only" if contract.schema_version == 1 else "grasp_then_insert"
     )
     if int(dataset_meta.get("schema_version", -1)) != benchmark_contract.schema_version:
@@ -103,7 +109,7 @@ def _validate_source_metadata(
         raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
     if dataset_meta.get("action_spec") != action_spec.to_metadata():
         raise ValueError("Raw dataset action contract does not match DP task_mode")
-    if dataset_meta.get("demonstration_mode", "insert_only") != task_mode:
+    if dataset_meta.get("demonstration_mode", "insert_only") != expected_task_mode:
         raise ValueError("Raw dataset demonstration_mode does not match DP task_mode")
     identity = dataset_meta.get("environment_identity")
     environment = dataset_meta.get("environment_config")
@@ -184,15 +190,11 @@ def convert_dataset(
     import zarr
 
     contract = dp_contract_for_task_mode(task_mode)
-    benchmark_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    benchmark_contract = BENCHMARK_DATASET_CONTRACT_V3
     source_dir = repo_path(source_dir)
     output_dir = repo_path(output_dir)
     dataset_meta = json.loads((source_dir / "dataset_meta.json").read_text(encoding="utf-8"))
-    _validate_source_metadata(dataset_meta, contract)
+    _validate_source_metadata(dataset_meta, contract, task_mode=task_mode)
     if (image_height, image_width) != (
         contract.image_height,
         contract.image_width,

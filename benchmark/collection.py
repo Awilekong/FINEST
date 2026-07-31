@@ -28,8 +28,7 @@ from .common import repo_path
 from .checkpoint import resolve_checkpoint_backend
 from .checkpoint import resolve_expert_checkpoint
 from .config import resolve_grasp_planning_config
-from .contract import BENCHMARK_DATASET_CONTRACT_V1
-from .contract import BENCHMARK_DATASET_CONTRACT_V2
+from .contract import BENCHMARK_DATASET_CONTRACT_V3
 from .contract import SINGLE_ARM_DELTA_POSE_6D
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .grasp_planning import DemonstrationPhase
@@ -83,19 +82,11 @@ def _dataset_name(config: dict[str, Any]) -> str:
 
 
 def _dataset_contract(config: dict[str, Any]):
-    return (
-        BENCHMARK_DATASET_CONTRACT_V2
-        if _demonstration_mode(config) == "grasp_then_insert"
-        else BENCHMARK_DATASET_CONTRACT_V1
-    )
+    return BENCHMARK_DATASET_CONTRACT_V3
 
 
 def _dataset_action_spec(config: dict[str, Any]):
-    return (
-        SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-        if _demonstration_mode(config) == "grasp_then_insert"
-        else SINGLE_ARM_DELTA_POSE_6D
-    )
+    return SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
 
 def _grasp_planning_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -639,11 +630,15 @@ class RolloutWorker:
             "frame_index",
         )
         result = {name: [] for name in names}
+        result.update(
+            {
+                "demonstration_action": [],
+                "gripper_command_width": [],
+            }
+        )
         if self.demonstration_mode == "grasp_then_insert":
             result.update(
                 {
-                    "demonstration_action": [],
-                    "gripper_command_width": [],
                     "phase_id": [],
                     "control_source": [],
                 }
@@ -779,15 +774,15 @@ class RolloutWorker:
                 )
             applied = expected_applied.astype(np.float32, copy=False)
             buffers["applied_action"].append(applied)
+            buffers["demonstration_action"].append(
+                np.concatenate(
+                    (applied, np.asarray([gripper_command], dtype=np.float32))
+                )
+            )
+            buffers["gripper_command_width"].append(
+                np.asarray([gripper_command], dtype=np.float32)
+            )
             if self.demonstration_mode == "grasp_then_insert":
-                buffers["demonstration_action"].append(
-                    np.concatenate(
-                        (applied, np.asarray([gripper_command], dtype=np.float32))
-                    )
-                )
-                buffers["gripper_command_width"].append(
-                    np.asarray([gripper_command], dtype=np.float32)
-                )
                 buffers["phase_id"].append(
                     np.asarray([int(phase)], dtype=np.int8)
                 )

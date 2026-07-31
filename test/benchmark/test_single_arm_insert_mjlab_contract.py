@@ -31,7 +31,7 @@ def gpu_env():
     from envs.rl.common.profile import compose_profile
 
     _, source = compose_profile(
-        ROOT / "task_config/regular_insert/mjlab/default/train.yaml",
+        ROOT / "config/regular_insert/mjlab/default/train.yaml",
         overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
     )
     config = resolved_config(source, mode="train")

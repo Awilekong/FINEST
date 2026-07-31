@@ -10,7 +10,7 @@ from omegaconf import OmegaConf
 from envs.rl.common.profile import compose_profile
 
 
-DEFAULT_CONFIG = Path("task_config/regular_insert/sb3/default/train.yaml")
+DEFAULT_CONFIG = Path("config/regular_insert/sb3/default/train.yaml")
 
 
 def _parser() -> argparse.ArgumentParser:

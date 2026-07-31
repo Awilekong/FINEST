@@ -1,16 +1,16 @@
 # InsertJoco 多任务 RL 架构
 
-本文说明任务、资产、环境、配置和训练如何从一个 profile 串成完整运行，以及四类
-任务之间哪些内容共享、哪些内容必须独立。
+本文说明任务、资产、环境、配置和训练如何从一个 profile 串成完整运行，以及五个
+任务（四个 task family）之间哪些内容共享、哪些内容必须独立。
 
 ## 总体数据流
 
 ```text
-task_config/<task>/<backend>/<profile>/{environment,train,eval}.yaml
+config/<task>/<backend>/<profile>/{environment,train,eval}.yaml
     │
     ▼
 envs.rl.common.profile.compose_profile()
-    │  Hydra 组合 _shared/v2，并校验路径中的 task/backend
+    │  Hydra 组合 _shared，并校验路径中的 task/backend
     ▼
 envs.tasks.resolve_task(task_id, asset_id, backend)
     │  检查任务类别、资产几何、arm mode 和后端支持
@@ -31,7 +31,7 @@ logs/rl/<backend>/<task>/<experiment>/<timestamp>/
 `environment.task_id`/`asset_id`、任务目录支持矩阵必须同时一致，之后才加载训练
 后端。
 
-## 四类任务
+## 五个任务、四个 family
 
 唯一注册表是 `envs/tasks/catalog.py`。
 
@@ -41,6 +41,7 @@ logs/rl/<backend>/<task>/<experiment>/<timestamp>/
 | Connector | `connector_insert` | USB-A、Type-C | 支持 | 支持 |
 | Charger | `charger_insert` | `charger_z_v1` | 支持 | 支持 |
 | Gear | `gear_insert` | `native_z_involute_gear_recess_v1` | 支持 | 支持 |
+| Gear | `gear_assembly` | `factory_gear_assembly_v1` | 支持 | 支持 |
 
 `TaskSpec` 是冻结 dataclass，保存 task ID、variant、family、CPU 环境类、动作
 合同、支持后端、接受的资产 family/shape 和默认资产。`ResolvedTask` 是一次解析后
@@ -49,12 +50,12 @@ logs/rl/<backend>/<task>/<experiment>/<timestamp>/
 公共 API：
 
 - `get_task_spec(task_id)`：读取单个任务定义；
-- `list_rl_tasks()`：枚举四类任务；
+- `list_rl_tasks()`：枚举五个任务；
 - `resolve_task(task_id, asset_id, backend)`：得到经过完整兼容性校验的任务；
 - `resolve_task_for_asset(asset_id, backend)`：为诊断工具推导唯一兼容任务；
 - `create_cpu_environment(resolved_task, **options)`：构造对应 CPU 环境。
 
-非 RL 的 `bimanual_assembly` 由独立 factory 构造，不进入四类 RL 注册表。
+非 RL 的 `bimanual_assembly` 由独立 factory 构造，不进入五任务 RL 注册表。
 
 ## CPU 环境继承
 
@@ -64,7 +65,8 @@ SingleArmInsertionEnv
 │   ├── RegularInsertionEnv
 │   └── ConnectorInsertionEnv
 ├── ChargerInsertionEnv
-└── GearInsertionEnv
+├── GearInsertionEnv
+└── GearAssemblyEnv
 ```
 
 `SingleArmInsertionEnv` 使用严格 Template Method。以下生命周期由公共基类完整
@@ -104,8 +106,9 @@ SingleArmInsertionEnv
 
 Regular 保留圆柱/多边形和 clearance 行为。Connector 共享标准插孔动力学，
 但通过资产元数据启用 USB-A/Type-C 对称 yaw、严格 connector success 和穿透
-诊断。Charger 保留双插脚匹配、左右深度差、倾角、接触与穿透语义。Gear 保留
-底面深度、18 齿周期和相对 yaw 漂移诊断。
+诊断。Charger 保留双插脚匹配、左右深度差、倾角、接触与穿透语义。Gear insert
+保留底面深度、18 齿周期和相对 yaw 漂移诊断；Gear assembly 使用中心轴对齐、
+连续旋转对称和两个自由转动邻轮的相位/接触诊断。
 
 ## CPU 与 MJLab 公共契约
 
@@ -127,19 +130,21 @@ fingerprint。两端共享“字段与数值含义”，不共享不适合的计
 
 ## 配置组织
 
-22 个 runnable profile 都保留三件套，但公共内容只存在于 `_shared/v2`：
+所有 runnable profile 都保留三件套，但公共内容只存在于 `_shared`：
 
 ```text
-task_config/
-├── _shared/v2/
+config/
+├── _shared/
 │   ├── environment.yaml
-│   ├── tasks/{regular_insert,connector_insert,charger_insert,gear_insert}.yaml
+│   ├── tasks/{regular_insert,connector_insert,charger_insert,gear_insert,gear_assembly}.yaml
+│   ├── rewards/{connector_insert,charger_insert,gear_insert,gear_assembly}.yaml
 │   ├── sb3/{environment,train,eval}.yaml
 │   └── mjlab/{environment,train,eval}.yaml
 ├── regular_insert/<backend>/<profile>/
 ├── connector_insert/<backend>/<profile>/
 ├── charger_insert/{sb3,mjlab}/<profile>/
-└── gear_insert/{sb3,mjlab}/<profile>/
+├── gear_insert/{sb3,mjlab}/<profile>/
+└── gear_assembly/{sb3,mjlab}/<profile>/
 ```
 
 profile 只覆盖实验有意义的差异，例如资产、噪声、预算或实验名。所有 profile
@@ -169,9 +174,9 @@ VecNormalize、checkpoint、视频和 WandB。MJLab 负责 Torch/MuJoCo Warp
 
 ## 防漂移测试
 
-- `test_task_catalog.py`：四类注册、全部资产路由、backend 矩阵和 final 方法；
-- `test_rl_profiles.py`：22 个 profile 三件套与冻结解析哈希；
-- `test_rl_trajectory_golden.py`：从重构前版本生成的四类固定 seed/动作轨迹；
+- `test_task_catalog.py`：五任务注册、全部资产路由、backend 矩阵和 final 方法；
+- `test_rl_profiles.py`：全部 profile 三件套与冻结解析哈希；
+- `test_rl_trajectory_golden.py`：五任务固定 seed/动作轨迹；
 - `test_rl_manifest.py`：运行身份、合同字段和 resume 拒绝；
 - `test_single_arm_insert_rl.py`：Regular/Connector 公共轨迹和奖励；
 - `test_specialized_insert_tasks.py`：Charger/Gear 几何、观测与奖励；

@@ -1,0 +1,16 @@
+# @package _global_
+defaults:
+- /_shared/sb3/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: charger_source_aligned
+eval_video:
+  evaluations_per_training: 30
+wandb:
+  project: insertjoco-charger-insertion
+  tags:
+  - single_arm_insert
+  - charger
+  - source_aligned
+  - ppo

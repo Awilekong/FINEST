@@ -20,7 +20,8 @@ policy/
     ├── checkpoint.py
     ├── inference.py
     ├── deploy_policy.py    # input adapter + policy server
-    ├── deploy_policy.sh    # policy-specific server entrypoint
+    ├── serve_policy.sh     # public deployable-checkpoint server entrypoint
+    ├── deploy_policy.yaml  # fixed server/input/execution configuration
     ├── robotwin_adapter.py
     └── third_party/        # unmodified upstream model code
 ```
@@ -36,7 +37,8 @@ The shared implementation is under `benchmark/`:
 - `collection.py`: records policy-independent raw episodes.
 - `contract.py`: defines task action and raw dataset contracts.
 - `protocol.py`: defines the generic WebSocket transport and adapter interface.
-- `evaluation.py`: executes action chunks and owns videos, metrics and resume.
+- `evaluation.py`: owns rollout, videos, metrics and resume; it consumes one
+  server-decided action per control step.
 
 The public entrypoints are:
 
@@ -54,18 +56,17 @@ implements the `PolicyAdapter` protocol from
 - `metadata`: protocol/metadata versions, policy name, supported tasks, action
   spec, chunk size, environment identity and capability ownership. Capabilities
   must declare the raw benchmark observation contract, server-side
-  preprocessing/denormalization, required reset sessions, and evaluator-owned
+  preprocessing/denormalization, required reset sessions, and policy-server-owned
   action execution.
 - `reset(episode_context)`: reset policy-owned episode state.
-- `predict(observation)`: transform a raw benchmark observation into a finite
-  `[chunk, action_dim]` action array.
+- `predict(observation)`: transform a raw benchmark observation into one finite
+  `[7]` action selected by the policy-owned execution strategy.
 
 Policy-specific image selection, state construction, normalization and model
 inference belong in this adapter. The common evaluator validates task/action
-compatibility before rollout. Sequential non-overlapping execution is the
-benchmark default; evaluator-side temporal ensemble is available only when both
-the policy capability metadata and evaluation config select it. Neither mode
-clips actions or applies environment EMA.
+compatibility before rollout. Chunk buffering, receding horizon, temporal
+ensemble and reactive state are policy-side behavior. The evaluator neither
+clips actions nor applies environment EMA.
 
 ## Policy-specific conversion
 
@@ -77,7 +78,7 @@ the benchmark raw dataset in place.
 ACT provides the reference command and implementation:
 
 ```bash
-bash policy/ACT/process_data.sh
+bash policy/ACT/process_data.sh regular_insert sb3/default 300
 ```
 
 - implementation: `policy/ACT/conversion.py`
@@ -89,46 +90,33 @@ Evaluation is intentionally not policy-specific. Start the selected policy
 server, then run the shared evaluator:
 
 ```bash
-bash policy/ACT/deploy_policy.sh
-bash eval_policy.sh
+bash policy/ACT/serve_policy.sh --checkpoint /path/to/checkpoint_dir --gpu-id 0
+bash eval_policy.sh regular_insert sb3/default 200000
 ```
 
-For native MJLab/CUDA simulation evaluation, use the same policy server and
-shared evaluator through:
-
-```bash
-bash eval_policy_gpu.sh
-```
-
-The CPU and GPU launchers select only the simulation backend. They share the
-same WebSocket policy protocol, action execution, success accounting, and video
-artifact implementation.
+The selected profile chooses CPU/SB3 or MJLab/CUDA simulation. Both use the same
+WebSocket protocol, success accounting, and video artifact implementation.
 
 These are deliberately two terminal commands so the model and simulator may
 use independent Conda environments and retain independent logs, exit codes and
 signal handling. The evaluator waits for the endpoint and validates the
-metadata handshake; `bash eval_policy.sh --check-server` performs only
+metadata handshake; appending `--check-server` performs only
 the readiness handshake and ping.
 
-The evaluation configuration owns the simulator environment through exactly one
-of `benchmark.environment_config` or `benchmark.environment_config_path`.
+The selected task profile owns the resolved simulator environment.
 Policy metadata advertises the checkpoint's expected environment identity and
-the evaluator rejects a hash mismatch before rollout.
-
-`evaluation.task_mode` is evaluator-owned and defaults to
-`grasp_then_insert`. Use `--task-mode insert_only` for the legacy insertion-only
-setup. The evaluator neither requires nor reads task mode or grasp-planning
-metadata from a policy checkpoint; it reads `grasp_planning` from its own
-configuration and reproduces the collection start state and randomization. It
-never executes demonstration planning actions during policy evaluation.
+the evaluator rejects incompatible task, asset, backend, task mode or immutable
+environment fields before rollout. `task_mode` is declared by
+`environment.yaml`; changing mode means selecting another complete profile.
 
 The transport classes are named `WebSocketPolicyClient` and
 `WebSocketPolicyServer` to distinguish them from the environment-owning
-evaluation runner. Compatibility aliases for the former `PolicyClient` and
-`PolicyServer` names remain available to external adapters.
+evaluation runner. Protocol v2 intentionally has no legacy aliases.
 
-Adding a new policy therefore requires a converter, training/inference code and
-one protocol adapter, but no copied `eval_<policy>.py` rollout.
+Adding a new policy therefore requires a converter, training/inference code,
+checkpoint manifest packaging and one protocol adapter. A baseline may keep
+its own training-time eval; it must not copy the repository-level post-training
+benchmark rollout.
 
 ## Unsupported policy code
 

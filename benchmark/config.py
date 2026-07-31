@@ -101,14 +101,15 @@ class _PolicyEndpointConfig(_ConfigModel):
     host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
     connect_timeout_s: float = Field(gt=0)
+    request_timeout_s: float = Field(gt=0)
+    inference_timeout_s: float = Field(gt=0)
 
 
 class _BenchmarkConfig(_ConfigModel):
     backend: Literal["cpu_sb3", "mjlab"] = "cpu_sb3"
     device: str = "cpu"
-    task_id: str | None = Field(default=None, min_length=1)
-    environment_config: dict[str, Any] | None
-    environment_config_path: str | None = Field(default=None, min_length=1)
+    profile: str = Field(min_length=1)
+    environment_config: dict[str, Any]
     camera_keys: list[str] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -117,33 +118,17 @@ class _BenchmarkConfig(_ConfigModel):
             raise ValueError("camera_keys must contain non-empty names")
         if len(self.camera_keys) != len(set(self.camera_keys)):
             raise ValueError("camera_keys must not contain duplicates")
-        sources = sum(
-            value is not None
-            for value in (self.environment_config, self.environment_config_path)
-        )
-        if sources != 1:
-            raise ValueError(
-                "Exactly one of benchmark.environment_config or "
-                "benchmark.environment_config_path is required"
-            )
+        if self.environment_config.get("task_mode") not in {
+            "insert_only",
+            "grasp_then_insert",
+        }:
+            raise ValueError("environment.task_mode is required")
         if self.backend == "mjlab" and not self.device.startswith("cuda"):
             raise ValueError("MJLab benchmark evaluation requires a CUDA device")
         return self
 
 
-class _ActionExecutionConfig(_ConfigModel):
-    strategy: Literal[
-        "sequential_non_overlapping",
-        "receding_horizon",
-        "temporal_ensemble",
-    ] = "sequential_non_overlapping"
-    execution_horizon: int = Field(default=1, gt=0)
-    temporal_ensemble_decay: float = Field(default=0.25, ge=0.0)
-    query_interval: int = Field(default=1, gt=0)
-
-
 class _EvaluationConfig(_ConfigModel):
-    task_mode: Literal["insert_only", "grasp_then_insert"] = "grasp_then_insert"
     seed_start: int
     episodes: int = Field(gt=0)
     max_steps: int = Field(gt=0)
@@ -160,11 +145,16 @@ class _EvaluationConfig(_ConfigModel):
     video_every_n: int = Field(default=1, gt=0)
     save_terminal_frame: bool = True
     video_crf: int = Field(ge=0, le=51)
-    action_execution: _ActionExecutionConfig = Field(
-        default_factory=_ActionExecutionConfig
-    )
+    max_candidate_seeds: int = Field(gt=0)
     output_dir: str
+    namespace_by_policy: bool = False
     resume: bool
+
+    @model_validator(mode="after")
+    def _candidate_budget_covers_episodes(self) -> "_EvaluationConfig":
+        if self.max_candidate_seeds < self.episodes:
+            raise ValueError("max_candidate_seeds must be >= episodes")
+        return self
 
 
 class _EvalRoot(_ConfigModel):

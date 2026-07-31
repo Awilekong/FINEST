@@ -4,7 +4,7 @@ set -euo pipefail
 
 BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${BACKEND_DIR}/../../.." && pwd -P)"
-CONFIG_PATH="task_config/regular_insert/sb3/default/train.yaml"
+CONFIG_PATH="config/regular_insert/sb3/default/train.yaml"
 DRY_RUN=false
 CONFIG_SELECTED=false
 HYDRA_ARGS=()
@@ -38,9 +38,9 @@ if [[ ! -f "${CONFIG_PATH}" || "$(basename "${CONFIG_PATH}")" != "train.yaml" ]]
   exit 2
 fi
 case "${CONFIG_PATH}" in
-  "${PROJECT_ROOT}"/task_config/*/sb3/*/train.yaml) ;;
+  "${PROJECT_ROOT}"/config/*/sb3/*/train.yaml) ;;
   *)
-    echo "SB3 config must match task_config/<task>/sb3/<profile>/train.yaml" >&2
+    echo "SB3 config must match config/<task>/sb3/<profile>/train.yaml" >&2
     exit 2
     ;;
 esac

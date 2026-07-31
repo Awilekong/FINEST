@@ -68,7 +68,7 @@ from envs.rl.mjlab.train import (
 
 def _config() -> dict:
     _, source = compose_profile(
-        ROOT / "task_config/regular_insert/mjlab/default/train.yaml"
+        ROOT / "config/regular_insert/mjlab/default/train.yaml"
     )
     return resolved_config(source, mode="train")
 
@@ -432,7 +432,7 @@ def test_atomic_json_never_leaves_a_partial_target(tmp_path: Path) -> None:
 
 
 def test_product_yaml_contains_only_public_runtime_decisions() -> None:
-    root = ROOT / "task_config/regular_insert/mjlab/default"
+    root = ROOT / "config/regular_insert/mjlab/default"
     _, environment_source = compose_profile(root / "environment.yaml")
     _, train_source = compose_profile(root / "train.yaml")
     _, evaluation_source = compose_profile(root / "eval.yaml")
@@ -447,6 +447,7 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
         "task_id",
         "asset_id",
         "phase_observation",
+        "reward",
         "reset_randomization",
         "observation_noise",
     }
@@ -467,6 +468,7 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
         "total_timesteps": 20_000_000,
         "recipe": "factory_v1",
     }
+    assert train["reward_recipe"] == "factory_v1"
     assert train_unresolved["run"]["log_root"] == (
         "logs/rl/mjlab/${environment.task_id}"
     )
@@ -608,6 +610,7 @@ def test_gpu_wandb_config_uses_cpu_product_sections() -> None:
     assert product["backend"] == "mjlab_gpu"
     assert product["logging_contract_version"] == "synchronized_episode_v2"
     assert product["training"]["recipe_version"] == "factory_v1"
+    assert product["training"]["reward_recipe_version"] == "factory_v1"
     assert product["training"]["num_envs"] == 256
     assert product["training"]["num_envs_per_gpu"] == 64
     assert product["training"]["gpu_ids"] == [0, 1, 2, 3]

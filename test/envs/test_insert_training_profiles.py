@@ -43,7 +43,7 @@ MJLAB_CONNECTOR_PROFILES = {
 
 
 def _profile_dir(family: str, profile: str, *, backend: str = "sb3") -> Path:
-    return ROOT / "task_config" / family / backend / profile
+    return ROOT / "config" / family / backend / profile
 
 
 def _compose_cpu(profile_dir: Path, config_name: str):
@@ -58,8 +58,12 @@ def _compose_mjlab(profile_dir: Path, config_name: str) -> dict:
 
 def test_profile_catalog_is_complete_and_each_profile_has_three_configs() -> None:
     expected = {
-        ("regular_insert", "sb3"): REGULAR_PROFILES | {"default"},
-        ("regular_insert", "mjlab"): {"default"},
+        ("regular_insert", "sb3"): REGULAR_PROFILES
+        | {"default", "default_grasp_then_insert"},
+        ("regular_insert", "mjlab"): {
+            "default",
+            "default_grasp_then_insert",
+        },
         ("connector_insert", "sb3"): CPU_CONNECTOR_PROFILES,
         ("connector_insert", "mjlab"): MJLAB_CONNECTOR_PROFILES,
         ("charger_insert", "sb3"): {"default"},
@@ -70,7 +74,7 @@ def test_profile_catalog_is_complete_and_each_profile_has_three_configs() -> Non
         ("gear_assembly", "mjlab"): {"default"},
     }
     for (family, backend), profiles in expected.items():
-        backend_dir = ROOT / "task_config" / family / backend
+        backend_dir = ROOT / "config" / family / backend
         actual = {
             path.name
             for path in backend_dir.iterdir()

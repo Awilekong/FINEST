@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark.common import file_sha256
+from benchmark.policy_manifest import load_policy_manifest, write_policy_manifest
+
+
+def _manifest(weight_hash: str) -> dict:
+    return {
+        "manifest_version": "insertjoco.policy_manifest.v1",
+        "policy": {"name": "act", "revision": "test"},
+        "task": {
+            "task_id": "regular_insert",
+            "task_variant": "single_arm_regular_insert",
+            "asset_id": None,
+            "asset_sha256": None,
+            "environment_sha256": "e" * 64,
+            "backend": "cpu_sb3",
+            "training_profile": "default_insert_only",
+            "task_mode": "insert_only",
+            "embodiment": "single_arm_panda",
+            "control_dt_s": 0.02,
+            "units": "si",
+        },
+        "dataset": {
+            "schema_name": "insertjoco.raw_episode",
+            "schema_version": 3,
+            "sha256": "d" * 64,
+            "episode_count": 1,
+        },
+        "contracts": {
+            "observation": {
+                "contract_id": "benchmark_observation.v2",
+                "state_dim": 14,
+                "state_order": [
+                    "joint_pos[0:7]",
+                    "wrist_wrench_processed[7:13]",
+                    "gripper_width[13]",
+                ],
+            },
+            "action": {
+                "spec_id": "single_arm_delta_pose_gripper_7d",
+                "action_dim": 7,
+                "order": [
+                    "x",
+                    "y",
+                    "z",
+                    "roll_unused",
+                    "pitch_unused",
+                    "yaw",
+                    "gripper_width_m",
+                ],
+                "semantics": "task_scaled_delta_pose_and_absolute_gripper_width_m",
+            },
+        },
+        "weights": [{"path": "model.pt", "sha256": weight_hash}],
+        "model": {"input_mapping": {"state": "canonical_14d"}, "prediction_horizon": 16},
+        "training": {
+            "resolved_config": {
+                "seed": 0,
+                "environment": {"task_id": "regular_insert"},
+            },
+            "provenance": {"git": "test"},
+        },
+    }
+
+
+def test_policy_manifest_verifies_checkpoint_directory(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    payload = b"native weights"
+    (checkpoint / "model.pt").write_bytes(payload)
+    write_policy_manifest(checkpoint, _manifest(sha256(payload).hexdigest()))
+
+    manifest = load_policy_manifest(checkpoint)
+
+    assert manifest.task.task_mode == "insert_only"
+    assert manifest.contracts.observation.state_dim == 14
+    assert manifest.contracts.action.action_dim == 7
+
+
+def test_policy_manifest_rejects_tampered_weight(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    (checkpoint / "model.pt").write_bytes(b"before")
+    write_policy_manifest(
+        checkpoint,
+        _manifest(sha256(b"before").hexdigest()),
+    )
+    (checkpoint / "model.pt").write_bytes(b"after")
+
+    with pytest.raises(ValueError, match="hash mismatch"):
+        load_policy_manifest(checkpoint)
+
+
+def test_policy_manifest_verifies_non_weight_artifacts(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    weight = checkpoint / "model.pt"
+    weight.write_bytes(b"native weights")
+    artifact = checkpoint / "assets" / "norm.json"
+    artifact.parent.mkdir()
+    artifact.write_text('{"mean": 0.0}\n', encoding="utf-8")
+    manifest = _manifest(file_sha256(weight))
+    manifest["artifacts"] = [
+        {
+            "path": "assets/norm.json",
+            "sha256": file_sha256(artifact),
+        }
+    ]
+    write_policy_manifest(checkpoint, manifest)
+    load_policy_manifest(checkpoint)
+
+    artifact.write_text('{"mean": 1.0}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="artifact hash mismatch"):
+        load_policy_manifest(checkpoint)

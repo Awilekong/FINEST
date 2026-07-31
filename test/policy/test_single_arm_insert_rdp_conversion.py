@@ -9,9 +9,7 @@ import zarr
 
 from benchmark.common import canonical_hash
 from benchmark.contract import (
-    BENCHMARK_DATASET_CONTRACT_V1,
-    BENCHMARK_DATASET_CONTRACT_V2,
-    SINGLE_ARM_DELTA_POSE_6D,
+    BENCHMARK_DATASET_CONTRACT_V3,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
 from benchmark.storage import ZarrEpisodeStore
@@ -75,13 +73,9 @@ def _write_episode(
     store.append_episode(arrays, compressors="disk")
     meta = {
         "schema_name": "insertjoco.raw_episode",
-        "schema_version": 1 if task_mode == "insert_only" else 2,
+        "schema_version": 3,
         "demonstration_mode": task_mode,
-        "action_spec_id": (
-            "single_arm_delta_pose_6d"
-            if task_mode == "insert_only"
-            else "single_arm_delta_pose_gripper_7d"
-        ),
+        "action_spec_id": "single_arm_delta_pose_gripper_7d",
         "attempt_index": episode_index + 1,
         "seed": 1000 + episode_index,
         "steps": steps,
@@ -145,8 +139,8 @@ def test_rdp_conversion_uses_next_state_without_crossing_episodes(
         "safety_profile": "tail_safe",
     }
     source_dataset_meta = {
-        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V1.to_metadata(),
-        "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V3.to_metadata(),
+        "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
         "demonstration_mode": "insert_only",
         "environment_identity": {
             "task_id": "charger_insert",
@@ -257,7 +251,7 @@ def test_rdp_grasp_conversion_preserves_real_gripper_state_and_command(
         "safety_profile": "tail_safe",
     }
     source_dataset_meta = {
-        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V2.to_metadata(),
+        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V3.to_metadata(),
         "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
         "demonstration_mode": "grasp_then_insert",
         "environment_identity": {
@@ -293,7 +287,7 @@ def test_rdp_grasp_conversion_preserves_real_gripper_state_and_command(
     )
 
     assert summary["task_mode"] == "grasp_then_insert"
-    assert summary["rdp_contract"]["schema_version"] == 2
+    assert summary["rdp_contract"]["schema_version"] == 3
     root = zarr.open_group(str(output / "replay_buffer.zarr"), mode="r")
     np.testing.assert_allclose(
         root["data/left_robot_gripper_width"][:].reshape(-1),

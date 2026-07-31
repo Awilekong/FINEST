@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+# ruff: noqa: E402
+
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import torch
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
 from envs.rl.mjlab.task_geometry import ChargerTaskGeometry, GearTaskGeometry
+from envs.rl.mjlab.task_geometry import gear_assembly_success
 
 
 def test_gear_gpu_geometry_uses_front_and_recess_bottom_sites() -> None:
@@ -43,6 +51,24 @@ def test_gear_gpu_geometry_uses_front_and_recess_bottom_sites() -> None:
     assert torch.isclose(
         geometry.keypoint_distance()[0], torch.tensor(0.001)
     )
+
+
+def test_gear_assembly_gpu_success_rejects_overtravel_and_tilt() -> None:
+    success = gear_assembly_success(
+        xy_dist=torch.tensor([0.0007, 0.0007, 0.0007, 0.0008]),
+        axial_error=torch.tensor([0.0014, -0.0017, 0.0, 0.0]),
+        peg_tilt_deg=torch.tensor([1.9, 0.0, 2.1, 0.0]),
+        parameters={
+            "success_bottom_error_m": 0.0015,
+            "bottom_overtravel_m": 0.0016,
+            "success_tilt_deg": 2.0,
+        },
+        insertion_depth_m=0.0375,
+        fraction=0.04,
+        xy_threshold=0.00075,
+        success_fraction=0.04,
+    )
+    assert success.tolist() == [True, False, False, False]
 
 
 def test_charger_gpu_geometry_supports_normal_and_swapped_blade_matching() -> None:

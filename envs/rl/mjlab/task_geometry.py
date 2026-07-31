@@ -7,6 +7,33 @@ from typing import Any, Mapping
 import torch
 
 
+def gear_assembly_success(
+    *,
+    xy_dist: torch.Tensor,
+    axial_error: torch.Tensor,
+    peg_tilt_deg: torch.Tensor,
+    parameters: Mapping[str, Any],
+    insertion_depth_m: float,
+    fraction: float,
+    xy_threshold: float,
+    success_fraction: float,
+) -> torch.Tensor:
+    final_success = math.isclose(float(fraction), float(success_fraction))
+    upper_axial_error = (
+        float(parameters["success_bottom_error_m"])
+        if final_success
+        else float(insertion_depth_m) * float(fraction)
+    )
+    success = (
+        (xy_dist < float(xy_threshold))
+        & (axial_error >= -float(parameters["bottom_overtravel_m"]))
+        & (axial_error < upper_axial_error)
+    )
+    if final_success:
+        success &= peg_tilt_deg <= float(parameters["success_tilt_deg"])
+    return success
+
+
 @dataclass(frozen=True)
 class GearTaskGeometry:
     data: Any
@@ -236,4 +263,8 @@ class ChargerTaskGeometry:
         }
 
 
-__all__ = ["ChargerTaskGeometry", "GearTaskGeometry"]
+__all__ = [
+    "ChargerTaskGeometry",
+    "GearTaskGeometry",
+    "gear_assembly_success",
+]

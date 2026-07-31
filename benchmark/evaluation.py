@@ -14,17 +14,14 @@ import numpy as np
 
 from envs.assets import load_insert_asset
 
-from .action_execution import make_action_chunk_executor
 from .common import EventCallback
 from .common import atomic_write_json
 from .common import atomic_write_yaml
 from .common import canonical_hash
 from .common import emit_event
 from .common import jsonable
-from .common import load_yaml
 from .common import repo_path
 from .config import resolve_grasp_planning_config
-from .contract import action_spec_for_task
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from .contract import benchmark_observation
 from .evaluation_metrics import EVALUATION_METRICS_SCHEMA
@@ -93,12 +90,14 @@ def _load_completed(
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    previous_seed = seed_start - 1
     for index, episode in enumerate(episodes):
-        if (
-            int(episode["episode_index"]) != index
-            or int(episode["seed"]) != seed_start + index
-        ):
-            raise ValueError("Evaluation resume output is not contiguous")
+        seed = int(episode["seed"])
+        if int(episode["episode_index"]) != index or seed <= previous_seed:
+            raise ValueError("Evaluation resume output is not ordered")
+        if seed < seed_start:
+            raise ValueError("Evaluation resume seed precedes seed_start")
+        previous_seed = seed
         if (
             expected_metrics_schema is not None
             and episode.get("metrics_schema_version") != expected_metrics_schema
@@ -176,58 +175,129 @@ def _control_dt_s(env: Any) -> float:
     return value
 
 
+_PROFILE_SHIFT_KEYS = frozenset(
+    {
+        "cameras",
+        "observation_noise",
+        "randomization",
+    }
+)
+
+
+def _mapping_diff(
+    training: Any,
+    evaluation: Any,
+    *,
+    prefix: str = "",
+) -> list[dict[str, Any]]:
+    if isinstance(training, dict) and isinstance(evaluation, dict):
+        result: list[dict[str, Any]] = []
+        for key in sorted(set(training) | set(evaluation)):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key not in training or key not in evaluation:
+                result.append(
+                    {
+                        "path": path,
+                        "training": training.get(key),
+                        "evaluation": evaluation.get(key),
+                    }
+                )
+            else:
+                result.extend(
+                    _mapping_diff(training[key], evaluation[key], prefix=path)
+                )
+        return result
+    if training != evaluation:
+        return [{"path": prefix, "training": training, "evaluation": evaluation}]
+    return []
+
+
+def _profile_compatibility(
+    config: dict[str, Any],
+    metadata: dict[str, Any],
+    environment: dict[str, Any],
+) -> dict[str, Any]:
+    benchmark = config["benchmark"]
+    policy_backend = str(metadata.get("backend") or "")
+    evaluation_backend = str(benchmark["backend"])
+    if not policy_backend:
+        raise ValueError("Policy metadata must declare its training backend")
+    if policy_backend != evaluation_backend:
+        raise ValueError(
+            f"Cross-backend evaluation is forbidden: policy={policy_backend!r}, "
+            f"evaluation={evaluation_backend!r}"
+        )
+    policy_mode = str(metadata.get("task_mode") or "")
+    evaluation_mode = str(environment.get("task_mode") or "")
+    if policy_mode != evaluation_mode:
+        raise ValueError(
+            f"Policy task_mode={policy_mode!r} does not match "
+            f"evaluation task_mode={evaluation_mode!r}"
+        )
+    training_environment = metadata.get("environment_config")
+    if not isinstance(training_environment, dict):
+        raise ValueError("Policy metadata must include its resolved training environment")
+    comparable_training = dict(training_environment)
+    comparable_evaluation = dict(environment)
+    comparable_training.pop("task_mode", None)
+    comparable_evaluation.pop("task_mode", None)
+    differences = _mapping_diff(comparable_training, comparable_evaluation)
+    forbidden = [
+        item
+        for item in differences
+        if item["path"].split(".", 1)[0] not in _PROFILE_SHIFT_KEYS
+    ]
+    if forbidden:
+        raise ValueError(
+            "Evaluation profile changes immutable training fields: "
+            f"{[item['path'] for item in forbidden]}"
+        )
+    return {
+        "classification": "same_profile" if not differences else "profile_shift",
+        "training_profile": metadata.get("training_profile"),
+        "evaluation_profile": benchmark["profile"],
+        "differences": differences,
+    }
+
+
+def _seed_eligibility(env: Any, seed: int) -> tuple[bool, str | None]:
+    hook = getattr(env, "evaluation_seed_eligibility", None)
+    if hook is None:
+        return True, None
+    result = hook(int(seed))
+    if isinstance(result, bool):
+        return result, None if result else "task_rejected_seed"
+    if (
+        isinstance(result, tuple)
+        and len(result) == 2
+        and isinstance(result[0], bool)
+    ):
+        return result[0], None if result[1] is None else str(result[1])
+    if isinstance(result, dict) and isinstance(result.get("eligible"), bool):
+        reason = result.get("reason")
+        return bool(result["eligible"]), None if reason is None else str(reason)
+    raise TypeError(
+        "evaluation_seed_eligibility() must return bool, (bool, reason), "
+        "or {'eligible': bool, 'reason': ...}"
+    )
+
+
 def _resolve_environment(
     config: dict[str, Any], metadata: dict[str, Any]
 ) -> tuple[str, dict]:
     benchmark = config["benchmark"]
-    backend = str(benchmark.get("backend", "cpu_sb3"))
     environment = benchmark.get("environment_config")
-    environment_path = benchmark.get("environment_config_path")
-    if environment is not None and environment_path is not None:
-        raise ValueError(
-            "Only one of benchmark.environment_config and "
-            "benchmark.environment_config_path may be set"
-        )
-    if environment_path is not None:
-        selected_path = repo_path(environment_path)
-        try:
-            from omegaconf import OmegaConf
-
-            from envs.rl.common.profile import compose_profile
-            from envs.tasks import BackendId
-
-            profile, source = compose_profile(
-                selected_path, expected_mode="environment"
-            )
-            expected_backend = BackendId(backend)
-            if profile.backend_id is not expected_backend:
-                raise ValueError(
-                    f"Evaluation backend={backend!r} does not match "
-                    f"environment profile backend={profile.backend_name!r}"
-                )
-            resolved = OmegaConf.to_container(source, resolve=True)
-            if not isinstance(resolved, dict):
-                raise TypeError("Environment profile did not resolve to a mapping")
-            environment = resolved.get("environment")
-            if expected_backend is BackendId.MJLAB:
-                from envs.rl.mjlab.config import canonical_environment
-
-                environment = canonical_environment(environment)
-        except ValueError:
-            raise
-        except Exception:
-            loaded = load_yaml(selected_path)
-            environment = loaded.get("environment", loaded)
     if not isinstance(environment, dict):
-        raise ValueError(
-            "The evaluator must own its environment through "
-            "benchmark.environment_config or benchmark.environment_config_path"
-        )
-    task_id = str(benchmark.get("task_id") or environment.get("task_id") or "")
+        raise ValueError("benchmark.environment_config must be a resolved task profile")
+    task_id = str(environment.get("task_id") or "")
     if not task_id:
         raise ValueError("benchmark.task_id is required")
     environment = dict(environment)
     environment["task_id"] = task_id
+    if task_id == "bimanual_assembly":
+        raise ValueError(
+            "The canonical IL evaluator currently supports single-arm tasks only"
+        )
 
     identity = metadata.get("environment_identity")
     if not isinstance(identity, dict):
@@ -237,12 +307,6 @@ def _resolve_environment(
         raise ValueError(
             f"Policy expects environment task {policy_task_id!r}, "
             f"but evaluation selected {task_id!r}"
-        )
-    environment_hash = canonical_hash(environment)
-    if str(identity.get("environment_sha256") or "") != environment_hash:
-        raise ValueError(
-            "Evaluation environment does not match the policy checkpoint "
-            "environment identity"
         )
     asset_id = environment.get("asset_id")
     expected_asset_id = identity.get("asset_id")
@@ -265,22 +329,13 @@ def _resolve_environment(
                 "Evaluation asset contents do not match the policy checkpoint "
                 "asset fingerprint"
             )
-    advertised_environment = metadata.get("environment_config")
-    if advertised_environment is not None and canonical_hash(
-        advertised_environment
-    ) != canonical_hash(environment):
-        raise ValueError(
-            "Policy environment metadata differs from the evaluator-owned config"
-        )
     return task_id, environment
 
 
 def _resolve_task_setup(
     config: dict[str, Any],
 ) -> tuple[str, dict[str, Any] | None]:
-    task_mode = str(
-        config["evaluation"].get("task_mode", "grasp_then_insert")
-    )
+    task_mode = str(config["benchmark"]["environment_config"].get("task_mode") or "")
     if task_mode == "insert_only":
         return task_mode, None
     if task_mode != "grasp_then_insert":
@@ -315,21 +370,8 @@ def _make_environment(
     device: str,
     include_grasp_fixture: bool = False,
 ) -> Any:
-    if task_id == "bimanual_assembly":
-        if backend != "cpu_sb3":
-            raise ValueError("bimanual_assembly evaluation only supports cpu_sb3")
-        from envs.tasks import create_bimanual_environment
-
-        kwargs = dict(environment.get("kwargs", {}))
-        wrapped = create_bimanual_environment(
-            render_mode="rgb_array",
-            randomize=bool(environment.get("randomize", False)),
-            seed=seed,
-            camera_keys=camera_keys,
-            **kwargs,
-        )
-        return _unwrap_env(wrapped)
-
+    environment = dict(environment)
+    environment.pop("task_mode", None)
     if backend == "mjlab":
         from benchmark.mjlab_runtime import make_mjlab_benchmark_environment
         from envs.rl.mjlab.config import task_config
@@ -357,6 +399,35 @@ def _make_environment(
     return _unwrap_env(eval_env)
 
 
+def _policy_output_directory(
+    base_directory: str | Path,
+    metadata: dict[str, Any],
+) -> Path:
+    manifest = metadata.get("manifest")
+    weights = manifest.get("weights") if isinstance(manifest, dict) else None
+    if (
+        not isinstance(weights, list)
+        or not weights
+        or not isinstance(weights[0], dict)
+        or not isinstance(weights[0].get("sha256"), str)
+    ):
+        raise ValueError(
+            "Policy metadata must expose manifest weight identity when "
+            "namespace_by_policy is enabled"
+        )
+    weight_sha256 = str(weights[0]["sha256"])
+    try:
+        valid_digest = len(weight_sha256) == 64 and int(weight_sha256, 16) >= 0
+    except ValueError:
+        valid_digest = False
+    if not valid_digest:
+        raise ValueError("Manifest primary weight SHA-256 is invalid")
+    policy_name = str(metadata["policy_name"])
+    if not policy_name.replace("_", "").replace("-", "").isalnum():
+        raise ValueError("Policy name is not safe for an output directory")
+    return repo_path(base_directory) / policy_name / weight_sha256[:16]
+
+
 def evaluate_policy(
     config: dict[str, Any],
     *,
@@ -364,13 +435,6 @@ def evaluate_policy(
 ) -> dict[str, Any]:
     os.environ.setdefault("MUJOCO_GL", "egl")
     evaluation = config["evaluation"]
-    output = repo_path(evaluation["output_dir"])
-    resume = bool(evaluation["resume"])
-    has_existing_output = output.exists() and any(output.iterdir())
-    if has_existing_output and not resume:
-        raise FileExistsError(f"Evaluation output is not empty: {output}")
-    output.mkdir(parents=True, exist_ok=True)
-
     policy_endpoint = config.get("policy_endpoint") or config.get("server")
     if not isinstance(policy_endpoint, dict):
         raise ValueError("policy_endpoint is required")
@@ -378,36 +442,44 @@ def evaluate_policy(
         policy_endpoint["host"],
         int(policy_endpoint["port"]),
         connect_timeout_s=float(policy_endpoint["connect_timeout_s"]),
+        request_timeout_s=float(policy_endpoint["request_timeout_s"]),
+        inference_timeout_s=float(policy_endpoint["inference_timeout_s"]),
     )
     try:
         metadata = client.metadata
+        output = repo_path(evaluation["output_dir"])
+        if bool(evaluation.get("namespace_by_policy", False)):
+            output = _policy_output_directory(evaluation["output_dir"], metadata)
+        resume = bool(evaluation["resume"])
+        has_existing_output = output.exists() and any(output.iterdir())
+        if has_existing_output and not resume:
+            raise FileExistsError(f"Evaluation output is not empty: {output}")
+        output.mkdir(parents=True, exist_ok=True)
         task_id, environment = _resolve_environment(config, metadata)
         if task_id not in metadata["supported_task_ids"]:
             raise ValueError(
                 f"Policy {metadata['policy_name']!r} does not support {task_id!r}"
             )
-        task_spec = action_spec_for_task(task_id)
         policy_spec = action_spec_from_metadata(metadata)
         task_mode, grasp_planning = _resolve_task_setup(config)
+        profile_compatibility = _profile_compatibility(
+            config,
+            metadata,
+            environment,
+        )
         grasp_then_insert = task_mode == "grasp_then_insert"
         insertion_metrics_enabled = task_id in INSERTION_TASK_IDS
         grasp_fixture = _grasp_fixture_provenance(
             environment,
             enabled=grasp_then_insert,
         )
-        expected_policy_spec = (
-            SINGLE_ARM_DELTA_POSE_GRIPPER_7D if grasp_then_insert else task_spec
-        )
+        expected_policy_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
         if policy_spec != expected_policy_spec:
             raise ValueError(
                 f"Policy action spec {policy_spec.spec_id!r} does not match "
                 f"expected {expected_policy_spec.spec_id!r}"
             )
-        selected_action_execution = make_action_chunk_executor(
-            evaluation,
-            metadata,
-            policy_spec,
-        ).strategy
+        selected_action_execution = str(metadata["execution"]["strategy"])
         camera_keys = tuple(str(key) for key in config["benchmark"]["camera_keys"])
         eval_env = _make_environment(
             task_id,
@@ -483,8 +555,33 @@ def evaluate_policy(
             resumed=resume,
         )
         started = time.time()
-        for episode_index in range(len(completed), requested):
-            seed = seed_start + episode_index
+        skipped_seed_path = output / "skipped_seeds.jsonl"
+        skipped_seed_count = (
+            len(skipped_seed_path.read_text(encoding="utf-8").splitlines())
+            if resume and skipped_seed_path.is_file()
+            else 0
+        )
+        candidate_index = len(completed) + skipped_seed_count
+        max_candidate_seeds = int(evaluation["max_candidate_seeds"])
+        while len(completed) < requested:
+            if candidate_index >= max_candidate_seeds:
+                raise RuntimeError(
+                    "Evaluation exhausted max_candidate_seeds before completing "
+                    f"{requested} eligible episodes"
+                )
+            episode_index = len(completed)
+            seed = seed_start + candidate_index
+            candidate_index += 1
+            eligible, ineligible_reason = _seed_eligibility(eval_env, seed)
+            if not eligible:
+                skipped_seed_count += 1
+                skipped = {
+                    "seed": seed,
+                    "reason": ineligible_reason or "task_rejected_seed",
+                }
+                _append_jsonl(skipped_seed_path, skipped)
+                emit_event(event_callback, "evaluation_seed_skipped", **skipped)
+                continue
             remove_uncommitted_episode_videos(output, episode_index)
             observation, _ = eval_env.reset(seed=seed)
             grasp_adapter = None
@@ -506,14 +603,9 @@ def evaluate_policy(
                     )
                 grasp_adapter.stage_for_policy(seed)
                 observation = grasp_adapter.raw_observation()
-            client.reset(
+            client.start_session(
                 session_id=f"{metadata['policy_name']}-eval-{seed}",
                 context={"task_id": task_id, "seed": seed},
-            )
-            action_executor = make_action_chunk_executor(
-                evaluation,
-                metadata,
-                policy_spec,
             )
             video_recorder = EpisodeVideoRecorder(
                 eval_env,
@@ -549,22 +641,21 @@ def evaluate_policy(
                     insertion_sample = insertion_active
                     raw_observation = benchmark_observation(eval_env, observation)
                     video_recorder.write(raw_observation["images"])
-                    execution_step = action_executor.next_action(
-                        raw_observation,
-                        client.infer,
+                    response = client.infer(raw_observation)
+                    action = response["data"]["action"]
+                    transport_ms = float(response["transport"]["round_trip_ms"])
+                    server_inference_ms = float(
+                        response["data"]["server_inference_ms"]
                     )
-                    action = execution_step.action
-                    if execution_step.queried:
-                        latencies.append(execution_step.network_round_trip_ms)
+                    latencies.append(transport_ms)
                     before = (
                         eval_env.rollout_snapshot().applied_action.copy()
                         if hasattr(eval_env, "rollout_snapshot")
                         else None
                     )
-                    environment_action = action
+                    environment_action = action[:6]
                     if grasp_adapter is not None:
                         grasp_adapter.apply_policy_gripper(float(action[6]))
-                        environment_action = action[:6]
                     observation, reward, terminated, truncated, info = (
                         eval_env.step_imitation_action(environment_action)
                     )
@@ -633,18 +724,21 @@ def evaluate_policy(
                             ),
                             "policy_action": action,
                             "previous_action": before,
-                            "queried": execution_step.queried,
-                            "buffered_actions_remaining": (
-                                execution_step.buffered_actions_remaining
+                            "queried": bool(
+                                response["data"]["diagnostics"].get(
+                                    "queried_model",
+                                    True,
+                                )
                             ),
+                            "buffered_actions_remaining": response["data"][
+                                "diagnostics"
+                            ].get("buffered_actions_remaining"),
                             "reward": reward_value,
                             "success": step_success,
                             "success_streak": success.streak,
-                            "server_inference_ms": (execution_step.server_inference_ms),
-                            "network_round_trip_ms": (
-                                execution_step.network_round_trip_ms
-                            ),
-                            "action_execution": execution_step.diagnostics,
+                            "server_inference_ms": server_inference_ms,
+                            "network_round_trip_ms": transport_ms,
+                            "action_execution": response["data"]["diagnostics"],
                             "diagnostics": info,
                             **(
                                 {"benchmark_metrics": step_metrics}
@@ -685,6 +779,7 @@ def evaluate_policy(
                 stable_success=stable_success,
                 invalid_physics=invalid_physics,
             )
+            client.end_session()
             episode_result = {
                 "episode_index": episode_index,
                 "seed": seed,
@@ -700,8 +795,7 @@ def evaluate_policy(
                 "grasp_success": grasp_success if grasp_then_insert else None,
                 "handoff_success": insertion_active if grasp_then_insert else None,
                 "handoff_step": handoff_step,
-                "discarded_chunk_actions": action_executor.pending_action_count,
-                "action_execution": action_executor.strategy,
+                "action_execution": selected_action_execution,
                 "videos": videos,
                 "video_capture": {
                     "enabled": video_recorder.capture_enabled,
@@ -752,6 +846,8 @@ def evaluate_policy(
                 canonical_hash(grasp_planning) if grasp_planning is not None else None
             ),
             "episodes": len(completed),
+            "candidate_seeds_considered": candidate_index,
+            "skipped_seed_count": skipped_seed_count,
             "stable_success_count": successes,
             "stable_success_rate": successes / len(completed) if completed else 0.0,
             "stable_success_wilson_95": _wilson(successes, len(completed)),
@@ -762,8 +858,8 @@ def evaluate_policy(
             else 0.0,
             "evaluation_wall_time_s": time.time() - started,
             "action_execution": selected_action_execution,
-            "action_execution_config": evaluation.get("action_execution")
-            or {"strategy": "sequential_non_overlapping"},
+            "action_execution_owner": "policy_server",
+            "profile_compatibility": profile_compatibility,
             "action_clipping": False,
             "action_ema": False,
             "action_ensemble": bool(selected_action_execution == "temporal_ensemble"),

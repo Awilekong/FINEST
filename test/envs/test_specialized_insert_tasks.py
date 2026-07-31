@@ -33,7 +33,7 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: 
 
 
 def _specialized_config(name: str) -> dict:
-    config_dir = ROOT / "task_config" / f"{name}_insert" / "sb3" / "default"
+    config_dir = ROOT / "config" / f"{name}_insert" / "sb3" / "default"
     _, source = compose_profile(config_dir / "train.yaml")
     return resolved_config(structure_single_arm_config("train", source))
 
@@ -286,7 +286,7 @@ def test_specialized_environment_rejects_a_different_asset() -> None:
 
 @pytest.mark.parametrize("profile", ["charger", "gear"])
 def test_specialized_mjlab_configs_resolve(profile: str) -> None:
-    config_dir = ROOT / "task_config" / f"{profile}_insert" / "mjlab" / "default"
+    config_dir = ROOT / "config" / f"{profile}_insert" / "mjlab" / "default"
     _, source = compose_profile(config_dir / "train.yaml")
     config = resolved_mjlab_config(source, mode="train")
     assert config["environment"]["task_id"] == f"{profile}_insert"

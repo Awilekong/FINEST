@@ -14,7 +14,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D  # noqa: E402
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D  # noqa: E402
 from benchmark.contract import action_spec_for_task  # noqa: E402
 from benchmark.contract import (  # noqa: E402
@@ -24,6 +23,7 @@ from benchmark.common import REPO_ROOT  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from benchmark.common import repo_path  # noqa: E402
 from benchmark.evaluation import evaluate_policy  # noqa: E402
+from benchmark.evaluation import _policy_output_directory  # noqa: E402
 from benchmark.evaluation import _resolve_task_setup  # noqa: E402
 from benchmark.evaluation import _resolve_environment  # noqa: E402
 from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
@@ -34,6 +34,7 @@ from benchmark.protocol import WebSocketPolicyServer  # noqa: E402
 from benchmark.video_artifacts import _capture_enabled  # noqa: E402
 from benchmark.video_artifacts import _keep_capture  # noqa: E402
 from benchmark.video_artifacts import validate_completed_videos  # noqa: E402
+from envs.assets import load_insert_asset  # noqa: E402
 from envs.tasks import list_rl_tasks  # noqa: E402
 
 
@@ -67,19 +68,23 @@ def test_evaluator_owns_environment_and_rejects_policy_mismatch() -> None:
         environment,
     )
     config["benchmark"]["environment_config"] = None
-    with pytest.raises(ValueError, match="evaluator must own"):
+    with pytest.raises(ValueError, match="resolved task profile"):
         _resolve_environment(config, metadata)
     config["benchmark"]["environment_config"] = {
         "task_id": "regular_insert",
         "randomize": True,
     }
-    with pytest.raises(ValueError, match="does not match"):
-        _resolve_environment(config, metadata)
+    assert _resolve_environment(config, metadata)[0] == "regular_insert"
 
 
-def test_evaluation_task_mode_and_planning_are_evaluator_owned() -> None:
+def test_evaluation_task_mode_is_owned_by_task_profile() -> None:
     config = {
-        "evaluation": {"task_mode": "grasp_then_insert"},
+        "benchmark": {
+            "environment_config": {
+                "task_id": "regular_insert",
+                "task_mode": "grasp_then_insert",
+            }
+        },
         "grasp_planning": {"max_planning_steps": 37},
     }
     mode, planning = _resolve_task_setup(config)
@@ -88,8 +93,23 @@ def test_evaluation_task_mode_and_planning_are_evaluator_owned() -> None:
     assert planning["max_planning_steps"] == 37
     assert len(planning) > 1
 
-    config["evaluation"]["task_mode"] = "insert_only"
+    config["benchmark"]["environment_config"]["task_mode"] = "insert_only"
     assert _resolve_task_setup(config) == ("insert_only", None)
+
+
+def test_public_evaluation_output_is_namespaced_by_policy_checkpoint() -> None:
+    output = _policy_output_directory(
+        "eval_result/regular_insert/sb3/default/insert_only",
+        {
+            "policy_name": "act",
+            "manifest": {"weights": [{"sha256": "a" * 64}]},
+        },
+    )
+
+    assert output.relative_to(ROOT).as_posix().endswith(
+        "eval_result/regular_insert/sb3/default/insert_only/act/"
+        "aaaaaaaaaaaaaaaa"
+    )
 
 
 @pytest.mark.parametrize(
@@ -128,50 +148,78 @@ def _available_port() -> int:
 
 
 class _ChunkPolicy:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        task_id: str = "regular_insert",
+        asset_id: str | None = None,
+    ) -> None:
         self.predict_count = 0
-        environment = {"task_id": "regular_insert"}
+        self.action_step = 0
+        self.task_id = task_id
+        environment = {"task_id": task_id}
+        if asset_id is not None:
+            environment["asset_id"] = asset_id
+        asset_sha256 = (
+            None if asset_id is None else load_insert_asset(asset_id).sha256
+        )
         self.metadata = {
             "protocol": PROTOCOL_VERSION,
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "chunk-test",
-            "supported_task_ids": ["regular_insert"],
-            "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
-            "action_chunk_size": 3,
-            "chunk_execution": "sequential_non_overlapping",
-            "temporal_aggregation": False,
+            "policy_revision": "test",
+            "task_mode": "insert_only",
+            "backend": "cpu_sb3",
+            "training_profile": "test",
+            "supported_task_ids": [task_id],
+            "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+            "execution": {
+                "strategy": "sequential_non_overlapping",
+                "prediction_horizon": 3,
+                "response_horizon": 1,
+            },
             "capabilities": {
                 "observation_contract": BENCHMARK_OBSERVATION_CONTRACT_ID,
                 "preprocessing_owner": "policy_server",
                 "action_normalization": "server_denormalized",
                 "session_reset": "required",
-                "action_execution_owner": "evaluation",
-                "supported_action_execution": [
-                    "sequential_non_overlapping",
-                    "temporal_ensemble",
-                ],
+                "action_execution_owner": "policy_server",
+                "requires_observation_every_step": True,
             },
             "checkpoint_path": "fake.ckpt",
             "checkpoint_sha256": "1" * 64,
             "environment_config": environment,
             "environment_identity": {
-                "task_id": "regular_insert",
+                "task_id": task_id,
+                "asset_id": asset_id,
+                "asset_sha256": asset_sha256,
                 "environment_sha256": canonical_hash(environment),
             },
         }
 
     def reset(self, episode_context):
-        assert episode_context["task_id"] == "regular_insert"
+        assert episode_context["task_id"] == self.task_id
+        self.action_step = 0
         return {"reset": True}
 
     def predict(self, observation):
-        assert observation["task"]["task_id"] == "regular_insert"
-        offset = self.predict_count * 10.0
-        self.predict_count += 1
-        actions = np.stack(
-            [np.full(6, offset + index + 2.0, dtype=np.float32) for index in range(3)]
+        assert observation["task"]["task_id"] == self.task_id
+        queried = self.action_step % 3 == 0
+        if queried:
+            self.predict_count += 1
+        offset = ((self.action_step // 3) * 10.0) + (self.action_step % 3) + 2.0
+        self.action_step += 1
+        action = np.concatenate(
+            (
+                np.full(6, offset, dtype=np.float32),
+                np.asarray([0.0], dtype=np.float32),
+            )
         )
-        return PolicyPrediction(actions, SINGLE_ARM_DELTA_POSE_6D.spec_id)
+        return PolicyPrediction(
+            action,
+            SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
+            {"queried_model": queried, "buffered_actions_remaining": (3 - self.action_step % 3) % 3},
+        )
 
 
 class _BlockingPolicy(_ChunkPolicy):
@@ -218,7 +266,7 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
 
     def reset_second() -> None:
         try:
-            second.reset(
+            second.start_session(
                 session_id="second",
                 context={"task_id": "regular_insert"},
             )
@@ -226,7 +274,7 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
             errors.append(error)
 
     try:
-        first.reset(
+        first.start_session(
             session_id="first",
             context={"task_id": "regular_insert"},
         )
@@ -243,10 +291,10 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
         reset_thread.join(timeout=5.0)
         assert not infer_thread.is_alive()
         assert not reset_thread.is_alive()
-        assert policy.second_reset_entered.is_set()
-        assert not errors
-        with pytest.raises(RuntimeError, match="superseded"):
-            first.infer({"task": {"task_id": "regular_insert"}})
+        assert not policy.second_reset_entered.is_set()
+        assert len(errors) == 1
+        assert getattr(errors[0], "code", None) == "BUSY"
+        first.infer({"task": {"task_id": "regular_insert"}})
     finally:
         first.close()
         second.close()
@@ -259,7 +307,7 @@ def test_policy_reset_cannot_clear_state_during_inference() -> None:
 class _Snapshot:
     task_id: str
     task_variant: str
-    asset_id: None
+    asset_id: str | None
     applied_action: np.ndarray
 
 
@@ -269,7 +317,14 @@ class _FakeEnvironment:
     camera_keys = ("front", "wrist")
     metadata = {"render_fps": 20}
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        task_id: str = "regular_insert",
+        asset_id: str | None = None,
+    ) -> None:
+        self.TASK_ID = task_id
+        self.asset_id = asset_id
         self.env_step = 0
         self.applied_action = np.zeros(6, dtype=np.float32)
         self.executed: list[np.ndarray] = []
@@ -284,7 +339,7 @@ class _FakeEnvironment:
         return _Snapshot(
             task_id=self.TASK_ID,
             task_variant=self.TASK_VARIANT,
-            asset_id=None,
+            asset_id=self.asset_id,
             applied_action=self.applied_action.copy(),
         )
 
@@ -327,17 +382,29 @@ class _FakeEnvironment:
 
 
 class _GraspChunkPolicy(_ChunkPolicy):
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        *,
+        task_id: str = "regular_insert",
+        asset_id: str | None = None,
+    ) -> None:
+        super().__init__(task_id=task_id, asset_id=asset_id)
+        self.metadata["task_mode"] = "grasp_then_insert"
         self.metadata["action_spec"] = SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata()
 
     def predict(self, observation):
-        self.predict_count += 1
-        actions = np.zeros((3, 7), dtype=np.float32)
-        actions[:, :6] = float(self.predict_count)
-        actions[:, 6] = np.asarray([0.04, 0.02, 0.0], dtype=np.float32)
+        index = self.action_step % 3
+        queried = index == 0
+        if queried:
+            self.predict_count += 1
+        self.action_step += 1
+        action = np.zeros(7, dtype=np.float32)
+        action[:6] = float(self.predict_count)
+        action[6] = (0.04, 0.02, 0.0)[index]
         return PolicyPrediction(
-            actions, SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id
+            action,
+            SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
+            {"queried_model": queried},
         )
 
 
@@ -369,12 +436,21 @@ class _FakeGraspAdapter:
         return True
 
 
+@pytest.mark.parametrize(
+    ("task_id", "asset_id"),
+    [
+        ("regular_insert", None),
+        ("gear_assembly", "factory_gear_assembly_v1"),
+    ],
+)
 def test_common_evaluation_executes_chunks_sequentially_without_modification(
+    task_id: str,
+    asset_id: str | None,
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    policy = _ChunkPolicy()
-    environment = _FakeEnvironment()
+    policy = _ChunkPolicy(task_id=task_id, asset_id=asset_id)
+    environment = _FakeEnvironment(task_id=task_id, asset_id=asset_id)
     monkeypatch.setattr(
         "benchmark.evaluation._make_environment",
         lambda *args, **kwargs: environment,
@@ -391,16 +467,22 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
                     "host": "127.0.0.1",
                     "port": port,
                     "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
                 },
                 "benchmark": {
-                    "task_id": "regular_insert",
-                    "environment_config": {"task_id": "regular_insert"},
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": dict(
+                        policy.metadata["environment_config"],
+                        task_mode="insert_only",
+                    ),
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
-                    "task_mode": "insert_only",
                     "seed_start": 100,
                     "episodes": 1,
+                    "max_candidate_seeds": 10,
                     "max_steps": 5,
                     "stable_success_steps": 2,
                     "stop_on_stable_success": True,
@@ -450,7 +532,6 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
         .read_text(encoding="utf-8")
         .splitlines()
     ]
-    assert episodes[0]["discarded_chunk_actions"] == 1
     assert episodes[0]["max_wrist_force_n"] == pytest.approx(5.0)
     assert episodes[0]["max_wrist_torque_nm"] == pytest.approx(0.5)
     assert episodes[0]["execution_time_s"] == pytest.approx(0.25)
@@ -473,12 +554,21 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
     assert (tmp_path / "evaluation" / "metric_distributions.png").is_file()
 
 
+@pytest.mark.parametrize(
+    ("task_id", "asset_id"),
+    [
+        ("regular_insert", None),
+        ("gear_assembly", "factory_gear_assembly_v1"),
+    ],
+)
 def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
+    task_id: str,
+    asset_id: str | None,
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    policy = _GraspChunkPolicy()
-    environment = _FakeEnvironment()
+    policy = _GraspChunkPolicy(task_id=task_id, asset_id=asset_id)
+    environment = _FakeEnvironment(task_id=task_id, asset_id=asset_id)
     monkeypatch.setattr(
         "benchmark.evaluation._make_environment",
         lambda *args, **kwargs: environment,
@@ -498,16 +588,22 @@ def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
                     "host": "127.0.0.1",
                     "port": port,
                     "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
                 },
                 "benchmark": {
-                    "task_id": "regular_insert",
-                    "environment_config": {"task_id": "regular_insert"},
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": dict(
+                        policy.metadata["environment_config"],
+                        task_mode="grasp_then_insert",
+                    ),
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
-                    "task_mode": "grasp_then_insert",
                     "seed_start": 500,
                     "episodes": 1,
+                    "max_candidate_seeds": 10,
                     "max_steps": 2,
                     "stable_success_steps": 2,
                     "stop_on_stable_success": True,
@@ -556,16 +652,22 @@ def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
                     "host": "127.0.0.1",
                     "port": port,
                     "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
                 },
                 "benchmark": {
-                    "task_id": "regular_insert",
-                    "environment_config": {"task_id": "regular_insert"},
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": {
+                        "task_id": "regular_insert",
+                        "task_mode": "insert_only",
+                    },
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
-                    "task_mode": "insert_only",
                     "seed_start": 300,
                     "episodes": 1,
+                    "max_candidate_seeds": 10,
                     "max_steps": 2,
                     "stable_success_steps": 2,
                     "stop_on_stable_success": True,
@@ -574,11 +676,6 @@ def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
                     "video_every_n": 1,
                     "save_terminal_frame": True,
                     "video_crf": 23,
-                    "action_execution": {
-                        "strategy": "sequential_non_overlapping",
-                        "temporal_ensemble_decay": 0.25,
-                        "query_interval": 1,
-                    },
                     "output_dir": str(output),
                     "resume": False,
                 },

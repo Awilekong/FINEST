@@ -22,6 +22,7 @@ from benchmark.common import (
 from benchmark.contract import (
     BENCHMARK_DATASET_CONTRACT_V1,
     BENCHMARK_DATASET_CONTRACT_V2,
+    BENCHMARK_DATASET_CONTRACT_V3,
     SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
@@ -608,11 +609,11 @@ def convert_dataset(
             "RDP conversion requires collection-level dataset_meta.json"
         )
     source_dataset_meta = _read_json(source_dataset_meta_path)
-    raw_contract = (
-        BENCHMARK_DATASET_CONTRACT_V1
-        if contract.raw_schema_version == 1
-        else BENCHMARK_DATASET_CONTRACT_V2
-    )
+    raw_contract = {
+        1: BENCHMARK_DATASET_CONTRACT_V1,
+        2: BENCHMARK_DATASET_CONTRACT_V2,
+        3: BENCHMARK_DATASET_CONTRACT_V3,
+    }[contract.raw_schema_version]
     raw_action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
         if contract.benchmark_action_dim == 6

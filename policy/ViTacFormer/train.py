@@ -18,6 +18,8 @@ from torch.utils.data import DataLoader
 from benchmark.common import atomic_write_json, atomic_write_yaml, repo_path
 from benchmark.console import console
 from benchmark.logging import configure_logging
+from policy.workflow import resolve_il_workflow
+from policy.checkpoint_manifest import package_checkpoint
 
 from .config import load_config, validate_train
 from .contract import vitacformer_contract_for_task_mode
@@ -339,8 +341,37 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int)
     parser.add_argument("--no-pretrained-backbone", action="store_true")
     parser.add_argument("--validate-config", action="store_true")
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
+    parser.add_argument("--seed", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
+    if any(
+        value is not None
+        for value in (args.task, args.profile, args.episodes, args.seed)
+    ):
+        if any(
+            value is None
+            for value in (args.task, args.profile, args.episodes, args.seed)
+        ):
+            parser.error(
+                "--task, --profile, --episodes, and --seed must be provided together"
+            )
+        workflow = resolve_il_workflow(
+            policy_directory="ViTacFormer",
+            task_id=args.task,
+            profile_ref=args.profile,
+            episode_count=args.episodes,
+            seed=args.seed,
+        )
+        config["task_mode"] = workflow.task_mode
+        config["experiment"]["seed"] = args.seed
+        config["experiment"]["name"] = (
+            f"{workflow.task_id}-{workflow.backend}-{workflow.profile}"
+        )
+        config["experiment"]["output_dir"] = str(workflow.training_run)
+        config["dataset"]["directory"] = str(workflow.processed_dataset)
     if args.output_dir is not None:
         config["experiment"]["output_dir"] = str(args.output_dir)
     if args.max_optimizer_steps is not None:
@@ -364,6 +395,24 @@ def main() -> None:
         console.print("ViTacFormer training configuration is valid", style="success")
         return
     summary = train(config)
+    dataset_metadata = json.loads(
+        (
+            repo_path(config["dataset"]["directory"]) / "dataset_meta.json"
+        ).read_text(encoding="utf-8")
+    )
+    package_checkpoint(
+        policy_name="vitacformer",
+        native_weight=summary["checkpoint"],
+        run_directory=config["experiment"]["output_dir"],
+        training_config=config,
+        dataset_metadata=dataset_metadata,
+        prediction_horizon=100,
+        model_input_mapping={
+            "state": "canonical_14d",
+            "images": ["front", "wrist"],
+            "force_enabled": bool(config["model"]["use_force"]),
+        },
+    )
     console.print(
         f"ViTacFormer training complete: {summary['optimizer_steps']} steps -> "
         f"{summary['checkpoint']}",

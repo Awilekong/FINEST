@@ -479,7 +479,7 @@ bash policy/RDP/eval_rdp.sh \
 
 `--environment-config-path` must point to a fully resolved YAML such as the
 expert run's `params.yaml`, containing the complete `environment:` mapping.
-Do not pass an uncomposed Hydra profile from `task_config/.../environment.yaml`.
+Do not pass an uncomposed Hydra profile from `config/.../environment.yaml`.
 The command refuses task, variant, asset, environment hash, dataset, relative
 action, control rate, or action-contract mismatches.
 

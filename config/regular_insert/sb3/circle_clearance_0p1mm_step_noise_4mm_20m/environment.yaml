@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/regular_insert@_global_
+- /_shared/sb3/environment@_global_
+- _self_
+environment:
+  asset_id: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2

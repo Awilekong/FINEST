@@ -1,5 +1,0 @@
-# @package _global_
-defaults:
-- /_shared/v2/mjlab/train@_global_
-- environment@_global_
-- _self_

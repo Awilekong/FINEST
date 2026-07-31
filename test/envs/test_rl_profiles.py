@@ -33,7 +33,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles) == 26
+    assert baseline["profile_count"] == len(profiles) == 28
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -51,12 +51,13 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     assert actual == baseline["hashes"]
 
 
-def test_profiles_compose_through_the_immutable_v2_recipes() -> None:
-    shared = ROOT / "task_config" / "_shared" / "v2"
-    assert {
+def test_profiles_compose_through_the_shared_recipes() -> None:
+    shared = ROOT / "config" / "_shared"
+    shared_files = {
         path.relative_to(shared).as_posix()
         for path in shared.rglob("*.yaml")
-    } == {
+    }
+    assert {
         "environment.yaml",
         "mjlab/environment.yaml",
         "mjlab/eval.yaml",
@@ -64,6 +65,7 @@ def test_profiles_compose_through_the_immutable_v2_recipes() -> None:
         "sb3/environment.yaml",
         "sb3/eval.yaml",
         "sb3/train.yaml",
+        "rewards/default.yaml",
         "rewards/charger_insert.yaml",
         "rewards/connector_insert.yaml",
         "rewards/gear_assembly.yaml",
@@ -73,8 +75,15 @@ def test_profiles_compose_through_the_immutable_v2_recipes() -> None:
         "tasks/gear_assembly.yaml",
         "tasks/gear_insert.yaml",
         "tasks/regular_insert.yaml",
+    } <= shared_files
+    reward_recipes = {
+        path.name
+        for path in (shared / "reward_recipes" / "mjlab").glob("*.yaml")
     }
+    assert "factory_v1.yaml" in reward_recipes
+    assert "factory_force_insert_tactile_progress_v1.yaml" in reward_recipes
+    assert len(reward_recipes) == 33
     for profile in list_profiles():
         for name in ("environment.yaml", "train.yaml", "eval.yaml"):
             text = (profile.directory / name).read_text(encoding="utf-8")
-            assert "/_shared/v2/" in text
+            assert "/_shared/v" not in text
