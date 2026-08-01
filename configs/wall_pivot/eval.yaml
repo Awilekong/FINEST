@@ -1,0 +1,15 @@
+defaults:
+  - environment
+  - _self_
+
+eval:
+  run_dir: null
+  checkpoint: null
+  episodes: 20
+  max_steps: 500
+  seed: 100000
+  device: cpu
+  cameras: [pivot_front, front]
+  video_width: 640
+  video_height: 480
+  deterministic: true

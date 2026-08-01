@@ -1,0 +1,30 @@
+defaults:
+  - environment
+  - _self_
+
+experiment:
+  name: wall_pivot_mjlab
+run:
+  log_root: logs
+  resume_checkpoint: null
+runtime:
+  seed: 0
+  gpu_ids: [0]
+  num_envs: 256
+training:
+  total_timesteps: 5000000
+evaluation:
+  # No eval/video pipeline exists yet for wall_pivot on MJLab (out of scope
+  # for this first port -- see docs/mjlab_gpu_migration.md-equivalent notes).
+  enabled: false
+  evaluations_per_training: 5
+video:
+  enabled: false
+logging:
+  mode: offline
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${run.log_root}/${experiment.name}/${now:%Y-%m-%d_%H-%M-%S}

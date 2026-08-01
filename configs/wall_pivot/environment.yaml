@@ -1,0 +1,51 @@
+environment:
+  time_limit: 10.0
+  control_dt: 0.02
+  physics_dt: 0.002
+  physics:
+    box_mass_scale: 0.6
+    box_friction: 0.7
+    finger_friction: 1.2
+    support_friction: 0.15
+    finger_contact_solref: [0.004, 1.0]
+    finger_contact_solimp: [0.95, 0.99, 0.001]
+    gripper_max_opening: 0.0001
+    lock_gripper: true
+    lock_orientation: true    # 3D position action; ee orientation fixed at reset pose (peer E29A)
+  reward:
+    success_bonus: 100.0
+    success_theta_deg: 5.0
+    success_require_table_contact: true
+    # First version: do not require wall contact for success (box settles
+    # slightly off the wall). Enable later to tighten the target.
+    success_require_wall_contact: false
+    delta_theta_scale: 20.0
+    delta_theta_discount: 0.99
+    effective_contact_bonus: 0.02
+    effective_contact_force_min_n: 2.0
+    effective_contact_force_max_n: 60.0
+    effective_contact_min_delta_theta_deg: 0.01
+    wall_gap_penalty_weight: 2.0
+    contact_edge_margin: 0.008
+    contact_edge_penalty_weight: 0.1
+    reach_shaping_weight: 0.1
+    reach_shaping_scale: 0.05
+    roll_yaw_smooth_rate_weight: 0.05   # penalize step-to-step change of roll/yaw
+    roll_yaw_smooth_mag_weight: 0.01    # penalize roll/yaw magnitude
+    failure_penalty: 20.0               # terminal penalty for hand-shovel / box-off-table
+    force_limit_threshold_n: 60.0       # penalize finger-contact force above this
+    force_limit_penalty_weight: 0.01    # linear penalty per N of excess
+    force_limit_cap_n: 400.0            # ignore force beyond this (solver-spike guard)
+  randomization:
+    box_wall_gap: {enabled: true, low: 0.0, high: 0.008}   # start (nearly) flush against the wall
+    box_y: {enabled: true, low: -0.08, high: 0.08}
+    box_yaw: {enabled: true, low: -0.087, high: 0.087}
+    hand_position: {enabled: true, low: [-0.02, -0.02, -0.01], high: [0.02, 0.02, 0.01]}
+    hand_yaw: {enabled: true, low: -0.26, high: 0.26}
+  observation_noise:
+    enabled: true
+    position_step_std: 0.002
+    wrist_wrench_step_std: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  wrist_wrench:
+    tare_enabled: true
+    ema_alpha: 0.25

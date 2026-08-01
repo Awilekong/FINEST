@@ -1,0 +1,126 @@
+environment:
+  physics:
+    box_mass_scale: 0.6
+    box_friction: 0.7
+    finger_friction: 1.2
+    support_friction: 0.15
+    finger_contact_solref: [0.004, 1.0]
+    finger_contact_solimp: [0.95, 0.99, 0.001]
+    gripper_max_opening: 0.0001
+    lock_gripper: true
+    # Orientation locked: the wrist holds its reset pose for the whole episode,
+    # only x/y/z position is commanded. This is the config the DR-success chain
+    # (stage1 -> stage2 -> stage3/DR, ending at the model_2200 checkpoint in
+    # this branch) was trained under. An RPY-unlock variant was explored in a
+    # later experiment but never reached parity with this locked baseline, so
+    # it is not part of this branch -- see docs/wall_pivot_mjlab_gpu.md.
+    lock_orientation: true
+  reward:
+    success_bonus: 100.0
+    # theta convention: 0 deg = lying flat, 90 deg = upright against the wall.
+    # success = theta within success_theta_deg of 90 (i.e. theta in 85~95).
+    success_theta_deg: 5.0
+    success_require_table_contact: true
+    # First version: do not require wall contact for success (box settles
+    # slightly off the wall). Enable later to tighten the target.
+    success_require_wall_contact: false
+    delta_theta_scale: 20.0
+    delta_theta_discount: 0.99
+    # Milestone bonuses (GPU-port addition, not in the CPU env): one-shot
+    # reward the first time the box tilt (deg up from flat) crosses each
+    # threshold, to give denser signal across the flat->vertical horizon
+    # without a reset-tilt curriculum. See wall_pivot_state.py reward().
+    stage_bonus_thresholds_deg: [30.0, 50.0, 65.0, 75.0]
+    stage_bonus_value: 10.0
+    effective_contact_bonus: 0.02
+    effective_contact_force_min_n: 2.0
+    effective_contact_force_max_n: 60.0
+    effective_contact_min_delta_theta_deg: 0.01
+    wall_gap_penalty_weight: 2.0
+    # reach was the dominant reward (parked the fingertip at the box far-face
+    # center and farmed ~+27/episode without ever tilting the box, because
+    # lifting moves the fingertip off the center and LOWERS reach). Cut it now
+    # that reset starts in contact; keep a little to discourage total drift-off.
+    reach_shaping_weight: 0.03
+    reach_shaping_scale: 0.05
+    # Height-agnostic bonus for the fingers touching the box far face. Keeps the
+    # gripper on the box (reach alone, cut to 0.03, let an early policy drift off
+    # and lose contact) without pinning its height, so the tilt reward can drive
+    # lifting. Small enough that tilting still dominates a flat contact-hold.
+    finger_contact_hold_weight: 0.05
+    # Dense absolute tilt-progress reward: weight * progress, where
+    # progress = theta on the real pivot path (0 = flat, pi/2 = upright),
+    # decaying 2x past vertical so the ladder-lean mirror (135 deg) earns
+    # ZERO -- only the episode_003 flip direction is shaped. Positive from
+    # the very first degree of lift. Fills the flat->30deg dead zone
+    # (delta_theta is 0 at rest, stage bonus only starts at 30deg) so any
+    # lift immediately beats reach-parking.
+    tilt_progress_weight: 1.0
+    # Roll/yaw smoothness. With lock_orientation true these action components
+    # are ignored by the controller, so this penalty mostly discourages the
+    # policy from wasting exploration on outputs that do nothing.
+    roll_yaw_smooth_rate_weight: 0.05   # step-to-step change of roll/yaw
+    roll_yaw_smooth_mag_weight: 0.01    # roll/yaw magnitude
+    failure_penalty: 20.0               # one-shot hit at first palm touch / invalid physics
+    # Fingers-only enforcement. Only the gripper FINGERS may move the box; a
+    # palm (panda_hand) touch is shovelling. On first touch the episode is
+    # latched as disqualified: all positive reward terms are zeroed for the
+    # rest of the episode and success can no longer be claimed (see
+    # wall_pivot_state.reward). This per-step cost adds the gradient to
+    # withdraw straight away. Measured before this rule: 67% of episodes
+    # touched the palm and 56% of successes were shovelled; palm-free episodes
+    # already succeeded 86% of the time, so fingers-only is clearly feasible.
+    palm_contact_step_penalty: 1.0
+    force_limit_threshold_n: 60.0       # penalize wrist-wrench force above this (proxy for finger contact force)
+    force_limit_penalty_weight: 0.01    # linear penalty per N of excess
+    force_limit_cap_n: 400.0            # ignore force beyond this (solver-spike guard)
+  randomization:
+    box_wall_gap: {enabled: true, low: 0.0, high: 0.008}   # start (nearly) flush against the wall
+    # Lateral (left-right) placement of the box along the wall.
+    box_y: {enabled: true, low: -0.15, high: 0.15}
+    # Yaw seen from above (clockwise / counter-clockwise), +/-30 deg. The reset
+    # placement uses the exact |R[k,j]|*half extents, so the box still starts
+    # flush against the wall at any yaw.
+    box_yaw: {enabled: true, low: -0.524, high: 0.524}
+    # ---- dynamics domain randomisation (per environment) ----
+    # Verified to actually drive the Warp physics (measured a = F/m per world,
+    # and 10x sliding-distance change across the friction range). Ranges are
+    # deliberately narrow to start; widen once the policy holds up.
+    # NOTE: box DIMENSIONS cannot be randomised this way -- per-world
+    # `geom_size` is silently ignored by this mujoco-warp version's collision
+    # kernels (verified: doubling half-size produced no contact change).
+    box_mass_scale: {enabled: true, low: 0.45, high: 0.75}      # nominal 0.6
+    box_friction: {enabled: true, low: 0.55, high: 0.85}        # nominal 0.7
+    finger_friction: {enabled: true, low: 1.0, high: 1.4}       # nominal 1.2
+    support_friction: {enabled: true, low: 0.10, high: 0.20}    # nominal 0.15
+    hand_position: {enabled: true, low: [-0.02, -0.02, -0.01], high: [0.02, 0.02, 0.01]}
+    hand_yaw: {enabled: true, low: -0.26, high: 0.26}
+    # Fingertip standoff OUTSIDE the box far face at reset, along -x (toward the
+    # arm). Negative = pressed into the face; 0 = just touching; positive = a
+    # real gap the policy has to close on its own. Disabled/absent reproduces
+    # the legacy fixed -0.015 (pressed in) placement.
+    # Starting always-engaged means the policy never learns to approach, which
+    # matters for later imitation / visual-policy data. With the pivot skill
+    # already learned, randomising the standoff teaches approach without
+    # throwing away that skill.
+    hand_standoff_m: {enabled: true, low: -0.01, high: 0.06}
+    # Initial box pitch distribution in the task tilt convention (0 = flat /
+    # hardest, 90 = upright). Tilted starts are placed ON the real pivot
+    # trajectory: bottom edge at the wall-bottom corner, far (arm-side) end
+    # lifted (the true "45 deg" mid-pivot pose, episode_003 direction) -- NOT
+    # the mirrored ladder lean (top against the wall, theta ~ 135), whose
+    # gravity-basin freebie successes never transferred to flat starts.
+    # This side has NO upright gravity basin: an unsupported tilted start
+    # settles back toward flat during the reset settle, which is fine --
+    # mid-trajectory starts only survive when the fingertip holds them.
+    # This is initial-state randomization, not a staged curriculum.
+    box_initial_tilt_deg: {enabled: true, low: 0.0, high: 70.0}
+  wrist_wrench:
+    tare_enabled: true
+    ema_alpha: 0.25
+  # Per-step sensor noise added to the OBSERVATION only (physics, reward and
+  # success stay exact). Matches the CPU env's noise contract.
+  observation_noise:
+    enabled: true
+    position_step_std: 0.002                                   # 2 mm on ee/box position
+    wrist_wrench_step_std: [0.2, 0.2, 0.2, 0.02, 0.02, 0.02]   # N / Nm

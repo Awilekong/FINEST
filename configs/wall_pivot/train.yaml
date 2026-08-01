@@ -1,0 +1,40 @@
+defaults:
+  - environment
+  - _self_
+
+experiment:
+  name: wall_pivot_sb3
+run:
+  log_root: logs
+  seed: 0
+  device: cpu
+  # ~14 usable cores on the platform; keep parallel envs modest.
+  num_envs: 12
+training:
+  total_timesteps: 5000000
+  checkpoint_freq_steps: 250000
+algorithm:
+  policy: MlpPolicy
+  net_arch: [512, 128, 64]
+  learning_rate: 1.0e-4
+  n_steps: 128
+  batch_size: 512
+  n_epochs: 4
+  gamma: 0.995
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.0
+  vf_coef: 2.0
+  max_grad_norm: 1.0
+  target_kl: 0.02
+normalization:
+  norm_obs: true
+  norm_reward: true
+  clip_obs: 10.0
+curriculum:
+  enabled: false            # peer's plan first: train from flat, add curriculum only after it works
+  min_tilt_deg: 15.0        # always keep some near-upright resets (deg from vertical)
+  start_max_tilt_deg: 32.0  # begin just past the upright basin
+  end_max_tilt_deg: 90.0    # anneal toward lying flat
+  step_deg: 6.0             # widen per advancement
+  advance_success_rate: 0.6 # advance when recent success rate clears this

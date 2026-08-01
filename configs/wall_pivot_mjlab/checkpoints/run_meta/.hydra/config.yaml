@@ -1,0 +1,128 @@
+environment:
+  physics:
+    box_mass_scale: 0.6
+    box_friction: 0.7
+    finger_friction: 1.2
+    support_friction: 0.15
+    finger_contact_solref:
+    - 0.004
+    - 1.0
+    finger_contact_solimp:
+    - 0.95
+    - 0.99
+    - 0.001
+    gripper_max_opening: 0.0001
+    lock_gripper: true
+    lock_orientation: true
+  reward:
+    success_bonus: 100.0
+    success_theta_deg: 5.0
+    success_require_table_contact: true
+    success_require_wall_contact: false
+    delta_theta_scale: 20.0
+    delta_theta_discount: 0.99
+    stage_bonus_thresholds_deg:
+    - 30.0
+    - 50.0
+    - 65.0
+    - 75.0
+    stage_bonus_value: 10.0
+    effective_contact_bonus: 0.02
+    effective_contact_force_min_n: 2.0
+    effective_contact_force_max_n: 60.0
+    effective_contact_min_delta_theta_deg: 0.01
+    wall_gap_penalty_weight: 2.0
+    reach_shaping_weight: 0.03
+    reach_shaping_scale: 0.05
+    finger_contact_hold_weight: 0.05
+    tilt_progress_weight: 1.0
+    roll_yaw_smooth_rate_weight: 0.05
+    roll_yaw_smooth_mag_weight: 0.01
+    failure_penalty: 20.0
+    palm_contact_step_penalty: 1.0
+    force_limit_threshold_n: 60.0
+    force_limit_penalty_weight: 0.01
+    force_limit_cap_n: 400.0
+  randomization:
+    box_wall_gap:
+      enabled: true
+      low: 0.0
+      high: 0.008
+    box_y:
+      enabled: true
+      low: -0.15
+      high: 0.15
+    box_yaw:
+      enabled: true
+      low: -0.524
+      high: 0.524
+    box_mass_scale:
+      enabled: true
+      low: 0.45
+      high: 0.75
+    box_friction:
+      enabled: true
+      low: 0.55
+      high: 0.85
+    finger_friction:
+      enabled: true
+      low: 1.0
+      high: 1.4
+    support_friction:
+      enabled: true
+      low: 0.1
+      high: 0.2
+    hand_position:
+      enabled: true
+      low:
+      - -0.02
+      - -0.02
+      - -0.01
+      high:
+      - 0.02
+      - 0.02
+      - 0.01
+    hand_yaw:
+      enabled: true
+      low: -0.26
+      high: 0.26
+    hand_standoff_m:
+      enabled: true
+      low: -0.01
+      high: 0.06
+    box_initial_tilt_deg:
+      enabled: true
+      low: 0.0
+      high: 70.0
+  wrist_wrench:
+    tare_enabled: true
+    ema_alpha: 0.25
+  observation_noise:
+    enabled: true
+    position_step_std: 0.002
+    wrist_wrench_step_std:
+    - 0.2
+    - 0.2
+    - 0.2
+    - 0.02
+    - 0.02
+    - 0.02
+experiment:
+  name: wall_pivot_mjlab
+run:
+  log_root: /tmp/insertjoco_wallpivot_10h/20260725_153645
+  resume_checkpoint: /tmp/insertjoco_wallpivot_10h/20260725_105757/wall_pivot_mjlab/run/checkpoints/model_1700.pt
+runtime:
+  seed: 0
+  gpu_ids:
+  - 0
+  num_envs: 256
+training:
+  total_timesteps: 10000000000
+evaluation:
+  enabled: false
+  evaluations_per_training: 5
+video:
+  enabled: false
+logging:
+  mode: disabled
