@@ -6,7 +6,6 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
-
 UNIVERSAL_POLICY_KEY = "universal_policy"
 ONE_HOT_ENCODING = "one_hot"
 

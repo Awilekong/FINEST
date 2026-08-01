@@ -15,7 +15,6 @@ from omegaconf import DictConfig, OmegaConf
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
-
 RUN_MANIFEST_SCHEMA = "insertjoco.rl_run.v1"
 RUN_MANIFEST_NAME = "run_manifest.json"
 

@@ -30,7 +30,6 @@ from envs.rl.mjlab.universal import (
 from envs.tasks import BackendId
 from script.rl.train_universal import build_phase_plan
 
-
 PROFILE = (
     ROOT
     / "task_config/regular_insert/mjlab/universal_circle_square_hex/train.yaml"

@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 ACT_POLICY = ROOT / "policy" / "ACT"
 LAUNCHERS = {

@@ -22,7 +22,6 @@ from envs.rl.mjlab.config import (
 from envs.rl.mjlab.layout import latest_checkpoint
 from envs.rl.mjlab.universal import shape_condition, universal_asset_ids
 
-
 DEFAULT_CONFIG = Path(
     "task_config/regular_insert/mjlab/universal_circle_square_hex/train.yaml"
 )
@@ -263,4 +262,3 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-
