@@ -27,6 +27,7 @@ from envs.rl.mjlab.math import (
     quat_from_rotvec,
     rotation_error,
 )
+from envs.rl.mjlab.universal import shape_condition
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1 as CONTRACT
 
 _PREFIX = "task/"
@@ -82,6 +83,11 @@ class SingleArmInsertState:
         )
         self.asset_metadata = self.asset.metadata if self.asset else None
         self.asset_names = self.asset.names if self.asset else {}
+        self._shape_condition = shape_condition(
+            self.cfg,
+            num_envs=self.num_envs,
+            device=self.device,
+        )
         self.model = env.sim.mj_model
         self.data = env.sim.data
         self.gpu_model = env.sim.model
@@ -1289,6 +1295,8 @@ class SingleArmInsertState:
         fields.append(
             (observed_prev + self._noise("previous_action")).clamp(-1.0, 1.0)
         )
+        if self._shape_condition is not None:
+            fields.append(self._shape_condition)
         return torch.cat(fields, dim=-1).to(dtype=torch.float32)
 
     @staticmethod
@@ -1365,7 +1373,10 @@ class SingleArmInsertState:
         order = self.config["policy"]["asymmetric"]["critic_state_order"]
         if not self.cfg["wrist_wrench"]["critic_state_enabled"]:
             order = [name for name in order if name != "wrist_wrench"]
-        return torch.cat([fields[name] for name in order], dim=-1).to(torch.float32)
+        observation = torch.cat([fields[name] for name in order], dim=-1)
+        if self._shape_condition is not None:
+            observation = torch.cat((observation, self._shape_condition), dim=-1)
+        return observation.to(torch.float32)
 
     def root_to_socket_metrics(self) -> tuple[torch.Tensor, torch.Tensor]:
         delta = (

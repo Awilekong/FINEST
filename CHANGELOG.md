@@ -8,6 +8,10 @@
 
 ### 新增
 
+- 新增圆形、方形和六边形共享的 MJLab recurrent PPO 训练策略：固定 shape-to-index
+  映射将 one-hot 条件追加到 actor/critic 观测，循环几何阶段之间完整恢复同一份
+  模型、LSTM、优化器与 VecNormalize 状态；通用评估入口可用 `--asset-id` 选择形状，
+  `train_universal` 的 plan-only 模式可在不启动训练时验证配置、续训指纹与条件张量。
 - 新增与 TacInsert 基准对应的方形、三角形、六边形和 L 形 MJLab 首次评估训练配置；
   六边形和凹 L 形资产加入生成器，其中 L 形插销使用两个凸盒分解，避免 MuJoCo
   将凹碰撞网格错误地替换为凸包。

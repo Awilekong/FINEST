@@ -42,6 +42,11 @@ PROFILES = [
         "mjlab",
         "task_config/connector_insert/mjlab/type_c_mjlab_5m/train.yaml",
     ),
+    (
+        "mjlab",
+        "task_config/regular_insert/mjlab/"
+        "universal_circle_square_hex/train.yaml",
+    ),
 ]
 
 

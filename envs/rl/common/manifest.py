@@ -81,32 +81,61 @@ def build_run_manifest(
         None if asset_id is None else str(asset_id),
         backend,
     )
+    universal = environment.get("universal_policy")
+    universal_enabled = isinstance(universal, Mapping) and bool(
+        universal.get("enabled", False)
+    )
     if backend is BackendId.CPU_SB3:
         seed = int(value["training"]["seed"])
     else:
         seed = int(value["runtime"]["seed"])
     experiment = str(value.get("experiment", {}).get("name", "default"))
-    return {
+    task = {
+        "task_id": resolved.task_id,
+        "task_variant": resolved.spec.task_variant,
+        "family": resolved.spec.family.value,
+        "asset_id": resolved.asset_id,
+    }
+    observation_contract = {
+        "contract_id": INSERTION_CONTRACT_V1.contract_id,
+        "policy_order": list(INSERTION_CONTRACT_V1.policy_observation_order),
+        "critic_state_order": list(INSERTION_CONTRACT_V1.critic_state_order),
+    }
+    if universal_enabled:
+        assert isinstance(universal, Mapping)
+        asset_ids = [str(item) for item in universal["asset_ids"]]
+        for candidate in asset_ids:
+            candidate_task = resolve_task(task_id, candidate, backend)
+            if (
+                candidate_task.spec.task_variant != resolved.spec.task_variant
+                or candidate_task.spec.family != resolved.spec.family
+            ):
+                raise ValueError(
+                    "Universal-policy assets must share one task family and variant"
+                )
+        task["asset_id"] = None
+        task["asset_ids"] = asset_ids
+        task["shape_ids"] = list(universal["shape_ids"])
+        observation_contract["shape_condition"] = {
+            "encoding": universal["encoding"],
+            "order": list(universal["shape_ids"]),
+            "dimension": int(universal["condition_dim"]),
+        }
+    manifest = {
         "schema": RUN_MANIFEST_SCHEMA,
         "created_at": datetime.now(UTC).isoformat(),
-        "task": {
-            "task_id": resolved.task_id,
-            "task_variant": resolved.spec.task_variant,
-            "family": resolved.spec.family.value,
-            "asset_id": resolved.asset_id,
-        },
+        "task": task,
         "backend": backend.value,
         "seed": seed,
         "experiment": experiment,
         "config_fingerprint": _config_fingerprint(value),
         "action_contract": resolved.spec.action_spec.to_metadata(),
-        "observation_contract": {
-            "contract_id": INSERTION_CONTRACT_V1.contract_id,
-            "policy_order": list(INSERTION_CONTRACT_V1.policy_observation_order),
-            "critic_state_order": list(INSERTION_CONTRACT_V1.critic_state_order),
-        },
+        "observation_contract": observation_contract,
         "code": _git_version(),
     }
+    if universal_enabled:
+        manifest["phase_asset_id"] = resolved.asset_id
+    return manifest
 
 
 def write_run_manifest(

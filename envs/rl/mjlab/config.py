@@ -7,7 +7,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from omegaconf import DictConfig, OmegaConf
@@ -126,9 +126,24 @@ class _ObservationNoise(_ConfigModel):
     socket_position_m: _SocketPositionNoise
 
 
+class _UniversalPolicyInput(_ConfigModel):
+    enabled: StrictBool
+    encoding: Literal["one_hot"]
+    asset_ids: list[str] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def _unique_assets(self) -> "_UniversalPolicyInput":
+        if any(not asset_id.strip() for asset_id in self.asset_ids):
+            raise ValueError("asset_ids must contain non-empty strings")
+        if len(self.asset_ids) != len(set(self.asset_ids)):
+            raise ValueError("asset_ids must be unique")
+        return self
+
+
 class _EnvironmentInput(_ConfigModel):
     task_id: str
     asset_id: str | None = None
+    universal_policy: _UniversalPolicyInput | None = None
     reset_randomization: _ResetRandomization
     observation_noise: _ObservationNoise
 
@@ -488,12 +503,32 @@ def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fingerprint_task_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    environment = config["environment"]
+    universal = environment.get("universal_policy")
+    if not isinstance(universal, Mapping) or not bool(universal.get("enabled")):
+        return task_config(config)
+
+    compact = _compact_environment_from_resolved(environment)
+    contracts: dict[str, dict[str, Any]] = {}
+    for asset_id in universal["asset_ids"]:
+        phase = copy.deepcopy(compact)
+        phase["asset_id"] = str(asset_id)
+        contracts[str(asset_id)] = _expand_environment(phase)
+    return {
+        "contract_version": TASK_CONTRACT_VERSION,
+        "universal_policy": copy.deepcopy(dict(universal)),
+        "asset_contracts": contracts,
+        "policy": copy.deepcopy(POLICY_CONTRACT),
+    }
+
+
 def _fingerprint_contract(
     config: Mapping[str, Any], *, world_size: int
 ) -> dict[str, Any]:
     plan = derive_training_plan(config, world_size=world_size)
     return {
-        "task": task_config(config),
+        "task": _fingerprint_task_config(config),
         "agent": task_calibrated_agent_contract(plan),
         # Keep topology in the fingerprint because it changes the recurrent
         # minibatch layout even though total environments are user-configurable.
@@ -734,6 +769,35 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     expanded["task_id"] = task_id
     expanded["asset_id"] = asset_id
     asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
+    universal = parsed.universal_policy
+    if universal is not None and universal.enabled:
+        if asset_id is None:
+            raise ValueError("A universal policy requires a non-null active asset_id")
+        if asset_id not in universal.asset_ids:
+            raise ValueError(
+                "environment.asset_id must be present in "
+                "universal_policy.asset_ids"
+            )
+        shapes: list[str] = []
+        for candidate in universal.asset_ids:
+            resolve_task(task_id, candidate, BackendId.MJLAB)
+            candidate_asset = insert_assets.load_insert_asset(candidate)
+            shapes.append(candidate_asset.shape)
+        if len(shapes) != len(set(shapes)):
+            raise ValueError(
+                "universal_policy.asset_ids must map to distinct shape names"
+            )
+        expanded["universal_policy"] = {
+            "enabled": True,
+            "encoding": universal.encoding,
+            "asset_ids": list(universal.asset_ids),
+            "shape_ids": shapes,
+            "condition_dim": len(universal.asset_ids),
+        }
+        # Every phase must expose the same actor width.  Round assets do not
+        # need yaw reward, but their raw relative quaternion is still a valid
+        # orientation feature and keeps the shared checkpoint shape stable.
+        expanded["tacinsert_observation"]["relative_quaternion_enabled"] = True
     polygon_contract = (
         _TACINSERT_POLYGON_CONTRACTS.get(asset.shape) if asset else None
     )
@@ -821,7 +885,7 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
         raise ValueError(
             "Stored socket position observation noise is outside the current contract"
         )
-    return {
+    compact = {
         "task_id": value["task_id"],
         "asset_id": value.get("asset_id"),
         "reset_randomization": {
@@ -857,6 +921,14 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             }
         },
     }
+    universal = value.get("universal_policy")
+    if isinstance(universal, Mapping) and bool(universal.get("enabled")):
+        compact["universal_policy"] = {
+            "enabled": True,
+            "encoding": universal["encoding"],
+            "asset_ids": list(universal["asset_ids"]),
+        }
+    return compact
 
 
 def _canonical_environment(value: Any) -> dict[str, Any]:
@@ -867,7 +939,8 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
         "observation_noise",
     }
     keys = {str(key) for key in mapping}
-    if keys in (minimal_keys, minimal_keys | {"asset_id"}):
+    optional_keys = ({"asset_id"}, {"universal_policy"}, {"asset_id", "universal_policy"})
+    if keys == minimal_keys or any(keys == minimal_keys | extra for extra in optional_keys):
         minimal = copy.deepcopy(dict(mapping))
         minimal.setdefault("asset_id", None)
         return _expand_environment(minimal)
@@ -886,6 +959,27 @@ def canonical_environment(value: Any) -> dict[str, Any]:
     """Resolve the backend-specific environment profile to the task contract."""
 
     return _canonical_environment(value)
+
+
+def config_for_universal_asset(
+    config: Mapping[str, Any], asset_id: str
+) -> dict[str, Any]:
+    """Return one active-geometry phase of a shape-conditioned policy run."""
+    result = copy.deepcopy(dict(config))
+    environment = _canonical_environment(result.get("environment"))
+    universal = environment.get("universal_policy")
+    if not isinstance(universal, Mapping) or not bool(universal.get("enabled")):
+        raise ValueError("The MJLab run is not a universal-policy run")
+    if asset_id not in universal["asset_ids"]:
+        raise ValueError(
+            f"Unknown universal-policy asset {asset_id!r}; "
+            f"expected one of {list(universal['asset_ids'])!r}"
+        )
+    compact = _compact_environment_from_resolved(environment)
+    compact["asset_id"] = asset_id
+    result["environment"] = _expand_environment(compact)
+    _validate_train(result)
+    return result
 
 
 def _validate_train(value: Mapping[str, Any]) -> None:

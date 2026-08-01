@@ -33,7 +33,8 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v1"
     assert baseline["source_version"] == "98d0f29ee1684a577491e37665d1edb8101aceb5"
-    assert baseline["profile_count"] == len(profiles) == 22
+    assert baseline["profile_count"] == 22
+    assert len(profiles) >= baseline["profile_count"]
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -48,7 +49,21 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
             actual[key] = _fingerprint(
                 OmegaConf.to_container(config, resolve=False)
             )
-    assert actual == baseline["hashes"]
+    assert {
+        key: actual[key] for key in baseline["hashes"]
+    } == baseline["hashes"]
+
+
+def test_universal_shape_profile_is_an_explicit_addition_to_the_baseline() -> None:
+    profiles = {
+        (profile.task_id, profile.backend_name, profile.profile)
+        for profile in list_profiles()
+    }
+    assert (
+        "regular_insert",
+        "mjlab",
+        "universal_circle_square_hex",
+    ) in profiles
 
 
 def test_profiles_compose_through_the_immutable_v1_recipes() -> None:

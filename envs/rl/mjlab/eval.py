@@ -23,6 +23,7 @@ from envs.rl.mjlab.config import (
     EVAL_NUM_ENVS,
     EVAL_SEED,
     TASK_EPISODE_STEPS,
+    config_for_universal_asset,
     load_run_config,
     task_config,
 )
@@ -210,9 +211,12 @@ def evaluate_checkpoint(
     deployment_guard: DeploymentGuardLimits | StagedGuardLimits | None = None,
     honest_prev_action: bool = False,
     max_steps_override: int | None = None,
+    asset_id: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
+    if asset_id is not None:
+        params = config_for_universal_asset(params, asset_id)
     checkpoint_step = _checkpoint_step(checkpoint, params)
     if max_steps_override is not None:
         if max_steps_override <= 0:
@@ -524,6 +528,7 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         deployment_guard=options.get("deployment_guard"),
         honest_prev_action=bool(options.get("honest_prev_action", False)),
         max_steps_override=options.get("max_steps"),
+        asset_id=options.get("asset_id"),
     )
 
 
@@ -535,6 +540,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--episodes", type=int, required=True)
+    parser.add_argument(
+        "--asset-id",
+        default=None,
+        help=(
+            "Evaluate a universal checkpoint on this configured asset. "
+            "Single-asset runs reject the override."
+        ),
+    )
     parser.add_argument(
         "--deployment-guard",
         action="store_true",
@@ -693,6 +706,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "deployment_guard": _guard_from_args(args),
                 "honest_prev_action": bool(args.honest_prev_action),
                 "max_steps": args.max_steps,
+                "asset_id": args.asset_id,
             },
         }
     )

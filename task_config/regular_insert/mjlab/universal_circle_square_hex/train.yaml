@@ -1,0 +1,16 @@
+# @package _global_
+defaults:
+- /_shared/v1/mjlab/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: universal_circle_square_hex_mjlab_seed0_75m
+training:
+  # Shared across all phases: approximately 25M samples per shape.
+  total_timesteps: 75000000
+evaluation:
+  enabled: false
+  evaluations_per_training: 15
+video:
+  enabled: false
+
