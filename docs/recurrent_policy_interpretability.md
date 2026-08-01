@@ -109,3 +109,29 @@ Remote evidence is retained at:
 ```text
 /vepfs-danny1/insertjoco/logs/interpretability/model120_lstm_probe_v1/
 ```
+
+## Causal memory interventions
+
+`eval_mjlab_lstm_memory_interventions.py` follows the representation probe with
+paired rollouts that keep the checkpoint, simulator seed, initial state, and
+physical state fixed while changing only the actor LSTM state immediately before
+an action. The default matrix contains phase-specific zero resets, last-1/8/32/64
+observation history truncation, a nearest-physical-state cross-episode swap, and
+a self-swap negative control.
+
+```bash
+python -m script.interpretability.eval_mjlab_lstm_memory_interventions \
+  --run-dir /path/to/source/run \
+  --checkpoint model_120.pt \
+  --output-dir /path/to/memory_interventions \
+  --episodes 256 --num-envs 256 --seed 100000
+```
+
+The three intervention points are first force contact above 1 N, half engagement
+at 55% of insertion depth, and engagement at 90%. Outcomes are paired by episode
+and include success, return, maximum force, and final root XY/Z, with paired
+episode-bootstrap intervals. The evaluator also reports trigger coverage,
+pre-trigger action equality, first-action divergence, insufficient history, and
+donor availability. A causal interpretation is allowed only when pre-trigger
+actions match numerically, the self-swap is inert, and the intervention changes
+the first post-trigger action or downstream outcome.
