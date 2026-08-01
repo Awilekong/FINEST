@@ -26,7 +26,7 @@ from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v4"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v5"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
@@ -433,7 +433,7 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
 }
 
 
-_TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, float]] = {
+_TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, Any]] = {
     "square": {
         "z_dist_scale": 2.0,
         "milestone_threshold_deg": math.degrees(0.05),
@@ -444,6 +444,15 @@ _TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, float]] = {
     },
     "hexagon": {
         "z_dist_scale": 2.5,
+        # The 20 um radial-clearance task otherwise converges to a stable
+        # hover above the socket: XY/yaw are solved, but [20, 4] changes too
+        # little over the remaining descent to overcome the local optimum.
+        # Reuse TacInsert's sharper near-insertion curve and amplify the rare
+        # valid descent milestones without changing the success predicate.
+        "z_dist_coef": [50.0, 1.0],
+        "engage_scale": 2.0,
+        "engage_half_scale": 4.0,
+        "success_scale": 8.0,
         "milestone_threshold_deg": math.degrees(0.005),
     },
 }
@@ -731,7 +740,15 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     if polygon_contract is not None:
         expanded["tacinsert_observation"]["relative_quaternion_enabled"] = True
         reward = expanded["reward"]["tacinsert"]
-        reward["z_dist_scale"] = polygon_contract["z_dist_scale"]
+        for key in (
+            "z_dist_scale",
+            "z_dist_coef",
+            "engage_scale",
+            "engage_half_scale",
+            "success_scale",
+        ):
+            if key in polygon_contract:
+                reward[key] = copy.deepcopy(polygon_contract[key])
         reward["action_penalty_scale"] = 0.03
         reward["action_gradient_penalty_scale"] = 0.1
         reward["yaw_alignment"].update(

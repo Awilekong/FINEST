@@ -125,6 +125,39 @@ def test_default_circle_profile_keeps_orientation_contract_disabled() -> None:
     assert reward["action_gradient_penalty_scale"] == pytest.approx(0.6)
 
 
+def test_hexagon_profile_strengthens_only_the_descent_curriculum() -> None:
+    hexagon_reward = _profile_config(
+        "hexagon_clearance_0p02mm_tacinsert_overnight"
+    )["environment"]["reward"]["tacinsert"]
+    triangle_reward = _profile_config(
+        "triangle_clearance_0p02mm_tacinsert_overnight"
+    )["environment"]["reward"]["tacinsert"]
+
+    assert hexagon_reward["z_dist_coef"] == [50.0, 1.0]
+    assert hexagon_reward["engage_scale"] == pytest.approx(2.0)
+    assert hexagon_reward["engage_half_scale"] == pytest.approx(4.0)
+    assert hexagon_reward["success_scale"] == pytest.approx(8.0)
+
+    assert triangle_reward["z_dist_coef"] == [20.0, 4.0]
+    assert triangle_reward["engage_scale"] == pytest.approx(1.0)
+    assert triangle_reward["engage_half_scale"] == pytest.approx(1.0)
+    assert triangle_reward["success_scale"] == pytest.approx(1.0)
+
+    def descent_gain(reward: dict[str, object]) -> torch.Tensor:
+        scale = float(reward["z_dist_scale"])
+        coef = reward["z_dist_coef"]
+        assert isinstance(coef, list)
+        upper = SingleArmInsertState._squash(
+            torch.tensor(0.040), *coef, clip=False
+        )
+        lower = SingleArmInsertState._squash(
+            torch.tensor(0.030), *coef, clip=False
+        )
+        return scale * (lower - upper)
+
+    assert descent_gain(hexagon_reward) > 4.0 * descent_gain(triangle_reward)
+
+
 def test_mjlab_polygon_yaw_error_is_symmetry_aware_and_gates_success() -> None:
     state = object.__new__(SingleArmInsertState)
     state.device = torch.device("cpu")
