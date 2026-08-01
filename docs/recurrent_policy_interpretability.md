@@ -135,3 +135,26 @@ pre-trigger action equality, first-action divergence, insufficient history, and
 donor availability. A causal interpretation is allowed only when pre-trigger
 actions match numerically, the self-swap is inert, and the intervention changes
 the first post-trigger action or downstream outcome.
+
+## Phase-conditioned observation interventions
+
+The 25-dimensional model-120 actor observation is audited by its fixed feature
+blocks: position `0:3`, WXYZ quaternion `3:7`, linear velocity `7:10`, angular
+velocity `10:13`, wrench `13:19`, and previous action `19:25`. The evaluator
+changes exactly one block for a fixed window after entering a physical phase.
+
+```bash
+python -m script.interpretability.eval_mjlab_phase_feature_interventions \
+  --run-dir /path/to/source/run \
+  --checkpoint model_120.pt \
+  --output-dir /path/to/phase_feature_interventions \
+  --episodes 256 --num-envs 256 --seed 100000 --window-steps 20
+```
+
+The default matrix covers position bias during approach; velocity delay before
+contact; wrench zero, delay, and freeze at contact/engagement; previous-action
+delay and freeze; and a valid unit-quaternion yaw rotation. An identity
+intervention is the negative control. Phase detection uses simulator truth, but
+the actor receives only the modified observation. Outcomes and diagnostics use
+the same episode-paired contract as memory intervention, so sensitivity can be
+localized to a feature and task phase rather than averaged over the rollout.
