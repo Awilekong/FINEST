@@ -344,10 +344,9 @@ def _run_condition(
 
                 selected = crossings.get(spec.phase, torch.zeros_like(active)) & ~triggered
                 applied = selected.clone()
+                replacement: tuple[torch.Tensor, torch.Tensor] | None = None
                 if bool(selected.any()) and spec.kind != "baseline":
-                    if spec.kind == "reset":
-                        _zero_selected(_rnn(policy), selected)
-                    elif spec.kind == "truncate":
+                    if spec.kind == "truncate":
                         required = int(spec.history_steps or 0)
                         if len(history) < required:
                             insufficient_history += int(selected.sum().item())
@@ -358,10 +357,11 @@ def _run_condition(
                                 normalized_observation=normalized,
                                 history=list(history)[-required:],
                             )
-                            _patch_selected(
-                                _rnn(policy), selected, (replayed[0][:, selected], replayed[1][:, selected])
+                            replacement = (
+                                replayed[0][:, selected],
+                                replayed[1][:, selected],
                             )
-                    elif spec.kind in {"matched_swap", "self_swap"}:
+                    elif spec.kind == "matched_swap":
                         local_ids = torch.nonzero(selected, as_tuple=False).squeeze(-1)
                         episode_ids = [episode_offset + int(value) for value in local_ids.cpu()]
                         replacement = _replacement_from_bank(
@@ -369,21 +369,56 @@ def _run_condition(
                             donor_maps=donor_maps,
                             phase=spec.phase,
                             episode_ids=episode_ids,
-                            self_swap=spec.kind == "self_swap",
+                            self_swap=False,
                             device=torch_device,
                         )
                         if replacement is None:
                             unavailable_donor += len(episode_ids)
                             applied[:] = False
-                        else:
-                            _patch_selected(_rnn(policy), selected, replacement)
-                    else:
+                    elif spec.kind not in {"reset", "self_swap"}:
                         raise ValueError(f"unsupported intervention kind {spec.kind}")
+                if bool(applied.any()) and spec.kind != "baseline":
+                    recurrent = _rnn(policy)
+                    pre_state = _clone_state(recurrent)
+                    if pre_state is None:
+                        raise RuntimeError("intervention requires an initialized LSTM state")
+                    with torch.inference_mode():
+                        control_actions = policy.model(normalized)
+                    control_post = _clone_state(recurrent)
+                    if control_post is None:
+                        raise RuntimeError("control forward did not produce an LSTM state")
+                    _set_state(recurrent, pre_state)
+                    if spec.kind == "reset":
+                        _zero_selected(recurrent, applied)
+                    elif spec.kind == "self_swap":
+                        _patch_selected(
+                            recurrent,
+                            applied,
+                            (pre_state[0][:, applied], pre_state[1][:, applied]),
+                        )
+                    elif replacement is not None:
+                        _patch_selected(recurrent, applied, replacement)
+                    with torch.inference_mode():
+                        intervention_actions = policy.model(normalized)
+                    intervention_post = _clone_state(recurrent)
+                    if intervention_post is None:
+                        raise RuntimeError("intervention forward did not produce an LSTM state")
+                    actions = control_actions.clone()
+                    actions[applied] = intervention_actions[applied]
+                    merged_hidden = control_post[0]
+                    merged_cell = control_post[1]
+                    merged_hidden[:, applied] = intervention_post[0][:, applied]
+                    merged_cell[:, applied] = intervention_post[1][:, applied]
+                    _set_state(recurrent, (merged_hidden, merged_cell))
+                    internal_delta = torch.linalg.vector_norm(
+                        intervention_actions[applied] - control_actions[applied], dim=-1
+                    )
+                    trigger_action_l2.extend(internal_delta.detach().cpu().tolist())
                     triggered |= applied
                     triggered_total += int(applied.sum().item())
-
-                with torch.inference_mode():
-                    actions = policy.model(normalized)
+                else:
+                    with torch.inference_mode():
+                        actions = policy.model(normalized)
                 host_actions = actions.detach().cpu().numpy()
                 for local in torch.nonzero(active, as_tuple=False).squeeze(-1).cpu().tolist():
                     episode = episode_offset + int(local)
@@ -391,9 +426,7 @@ def _run_condition(
                     action_reference[key] = host_actions[local].copy()
                     if baseline_actions is not None and key in baseline_actions:
                         difference = host_actions[local] - baseline_actions[key]
-                        if bool(applied[local]):
-                            trigger_action_l2.append(float(np.linalg.norm(difference)))
-                        elif not bool(triggered[local]):
+                        if not bool(triggered[local]):
                             pretrigger_comparisons += 1
                             pretrigger_max_abs = max(
                                 pretrigger_max_abs, float(np.max(np.abs(difference)))
@@ -591,6 +624,11 @@ def evaluate_memory_interventions(
         "max_steps": max_steps,
         "seed": seed,
         "device": device,
+        "action_effect_pairing": "same_observation_same_pre_lstm_state_counterfactual",
+        "outcome_effect_interpretation": (
+            "exploratory between-rollout effect; MuJoCo Warp is not bitwise "
+            "deterministic, so causal claims rely on the within-state action effect"
+        ),
         "phase_contract": {
             "first_contact": "wrist force > 1 N and peg tip not below socket site",
             "half_engage": "root z < 0.55 insertion depth and root xy < 2.5 mm",

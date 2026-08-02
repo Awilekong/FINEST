@@ -35,7 +35,10 @@ from envs.rl.mjlab.env import (
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from script.interpretability.eval_mjlab_lstm_memory_interventions import (
+    _clone_state,
     _resolve_checkpoint,
+    _rnn,
+    _set_state,
     _sha256,
 )
 
@@ -233,10 +236,40 @@ def _run_condition(
                 )
                 policy_observations = observations.clone()
                 policy_observations["actor"] = actor_observation
-                actions = policy.predict_tensor(
-                    policy_observations,
-                    episode_start=episode_start,
-                )
+                with torch.inference_mode():
+                    policy.model.reset(episode_start)
+                    normalized_control = policy.runner.env.normalize_observations(
+                        observations
+                    )
+                    recurrent = _rnn(policy)
+                    pre_state = _clone_state(recurrent)
+                    control_actions = policy.model(normalized_control)
+                    control_post = _clone_state(recurrent)
+                if pre_state is None or control_post is None:
+                    raise RuntimeError("feature intervention requires an LSTM state")
+                if bool(selected.any()) and spec.operation != "baseline":
+                    _set_state(recurrent, pre_state)
+                    normalized_intervention = policy.runner.env.normalize_observations(
+                        policy_observations
+                    )
+                    with torch.inference_mode():
+                        intervention_actions = policy.model(normalized_intervention)
+                    intervention_post = _clone_state(recurrent)
+                    if intervention_post is None:
+                        raise RuntimeError("feature intervention forward lost LSTM state")
+                    actions = control_actions.clone()
+                    actions[selected] = intervention_actions[selected]
+                    merged_hidden = control_post[0]
+                    merged_cell = control_post[1]
+                    merged_hidden[:, selected] = intervention_post[0][:, selected]
+                    merged_cell[:, selected] = intervention_post[1][:, selected]
+                    _set_state(recurrent, (merged_hidden, merged_cell))
+                    internal_delta = torch.linalg.vector_norm(
+                        intervention_actions[selected] - control_actions[selected], dim=-1
+                    )
+                    active_action_l2.extend(internal_delta.detach().cpu().tolist())
+                else:
+                    actions = control_actions
                 host_actions = actions.detach().cpu().numpy()
                 for local in torch.nonzero(active, as_tuple=False).squeeze(-1).cpu().tolist():
                     episode = episode_offset + int(local)
@@ -244,9 +277,7 @@ def _run_condition(
                     reference[key] = host_actions[local].copy()
                     if baseline_actions is not None and key in baseline_actions:
                         difference = host_actions[local] - baseline_actions[key]
-                        if bool(selected[local]):
-                            active_action_l2.append(float(np.linalg.norm(difference)))
-                        elif not bool(triggered[local]):
+                        if not bool(triggered[local]):
                             pretrigger_max_abs = max(
                                 pretrigger_max_abs, float(np.max(np.abs(difference)))
                             )
@@ -415,6 +446,11 @@ def evaluate_phase_feature_interventions(
         "max_steps": max_steps,
         "window_steps": window_steps,
         "seed": seed,
+        "action_effect_pairing": "same_observation_same_pre_lstm_state_counterfactual",
+        "outcome_effect_interpretation": (
+            "exploratory between-rollout effect; MuJoCo Warp is not bitwise "
+            "deterministic, so causal claims rely on the within-state action effect"
+        ),
         "paired_effects": paired,
         "diagnostics": diagnostics,
         "elapsed_seconds": time.perf_counter() - started,

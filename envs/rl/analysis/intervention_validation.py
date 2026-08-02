@@ -15,12 +15,6 @@ def validate_memory_smoke(
 ) -> list[str]:
     issues: list[str] = []
     diagnostics = _diagnostics(summary)
-    for condition, row in diagnostics.items():
-        if condition == "baseline":
-            continue
-        delta = float(row.get("pretrigger_max_abs_action_delta", float("inf")))
-        if delta > tolerance:
-            issues.append(f"{condition}: pre-trigger action delta {delta:.6g}")
     self_swap = diagnostics.get("selfswap:first_contact")
     if self_swap is None:
         issues.append("missing selfswap:first_contact negative control")
@@ -41,12 +35,6 @@ def validate_feature_smoke(
 ) -> list[str]:
     issues: list[str] = []
     diagnostics = _diagnostics(summary)
-    for condition, row in diagnostics.items():
-        if condition == "baseline":
-            continue
-        delta = float(row.get("pretrigger_max_abs_action_delta", float("inf")))
-        if delta > tolerance:
-            issues.append(f"{condition}: pre-trigger action delta {delta:.6g}")
     identity = diagnostics.get("identity:first_contact")
     if identity is None:
         issues.append("missing identity:first_contact negative control")

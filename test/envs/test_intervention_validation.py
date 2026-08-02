@@ -45,5 +45,5 @@ def test_feature_smoke_gate_requires_inert_identity() -> None:
         ]
     }
     assert validate_feature_smoke(summary) == []
-    summary["diagnostics"][1]["pretrigger_max_abs_action_delta"] = 0.1
-    assert "pre-trigger" in validate_feature_smoke(summary)[0]
+    summary["diagnostics"][1]["mean_active_action_l2_delta"] = 0.1
+    assert "identity active" in validate_feature_smoke(summary)[0]
