@@ -245,9 +245,13 @@ def _run_condition(
                     pre_state = _clone_state(recurrent)
                     control_actions = policy.model(normalized_control)
                     control_post = _clone_state(recurrent)
-                if pre_state is None or control_post is None:
-                    raise RuntimeError("feature intervention requires an LSTM state")
+                if control_post is None:
+                    raise RuntimeError("control forward did not create an LSTM state")
                 if bool(selected.any()) and spec.operation != "baseline":
+                    if pre_state is None:
+                        raise RuntimeError(
+                            "feature intervention cannot branch before LSTM initialization"
+                        )
                     _set_state(recurrent, pre_state)
                     normalized_intervention = policy.runner.env.normalize_observations(
                         policy_observations
