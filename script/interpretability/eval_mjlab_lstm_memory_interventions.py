@@ -261,7 +261,6 @@ def _run_condition(
         task_config(params),
         num_envs=vector_width,
         seed=seed,
-        episode_length_s=max_steps * 0.02,
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=cfg, device=device)
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
