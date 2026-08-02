@@ -64,7 +64,7 @@ def _phase_masks(
     *,
     root_z_history: deque[torch.Tensor],
 ) -> dict[str, torch.Tensor]:
-    root_xy, root_z = state.root_to_socket_metrics()
+    _, root_z = state.root_to_socket_metrics()
     _, tip_z = state.tip_to_socket_metrics()
     force = torch.linalg.vector_norm(state.processed_wrist_wrench[:, :3], dim=-1)
     success = state.success()

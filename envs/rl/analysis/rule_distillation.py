@@ -47,8 +47,8 @@ class TreeNode:
     class_counts: tuple[int, ...]
     feature: int | None = None
     threshold: float | None = None
-    left: "TreeNode | None" = None
-    right: "TreeNode | None" = None
+    left: TreeNode | None = None
+    right: TreeNode | None = None
 
     @property
     def is_leaf(self) -> bool:
