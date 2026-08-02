@@ -214,5 +214,23 @@ class Sb3VecNormalizeWrapper:
         self.ret_rms.load_state_dict(state["ret_rms"])
         self.returns.zero_()
 
+    def load_observation_normalization_state_dict(
+        self, state: dict[str, Any]
+    ) -> None:
+        """Restore observation moments while keeping reward moments fresh."""
+        for key in ("norm_obs", "clip_obs", "epsilon"):
+            expected = getattr(self, key)
+            actual = state[key]
+            if actual != expected:
+                raise ValueError(
+                    f"VecNormalize checkpoint mismatch for {key}: "
+                    f"checkpoint={actual!r}, runtime={expected!r}"
+                )
+        if set(state["obs_rms"]) != set(self.obs_rms):
+            raise ValueError("VecNormalize observation groups do not match")
+        for key, normalizer in self.obs_rms.items():
+            normalizer.load_state_dict(state["obs_rms"][key])
+        self.returns.zero_()
+
     def close(self) -> None:
         self.env.close()

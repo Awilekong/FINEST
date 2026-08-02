@@ -26,7 +26,7 @@ from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
-TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v5"
+TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V1.contract_id}.mjlab.v6"
 TRAINING_RECIPE_VERSION = "mjlab_factory_ppo_v1"
 TOTAL_TIMESTEPS = 20_000_000
 NUM_STEPS_PER_ENV = 128
@@ -155,11 +155,22 @@ class _Experiment(_ConfigModel):
 class _TrainRun(_ConfigModel):
     log_root: str = Field(min_length=1)
     resume_checkpoint: str | None
+    warm_start_actor_checkpoint: str | None = None
 
     @model_validator(mode="after")
     def _non_empty_checkpoint(self) -> "_TrainRun":
-        if self.resume_checkpoint is not None and not self.resume_checkpoint.strip():
-            raise ValueError("resume_checkpoint must be null or a non-empty path")
+        for name in ("resume_checkpoint", "warm_start_actor_checkpoint"):
+            checkpoint = getattr(self, name)
+            if checkpoint is not None and not checkpoint.strip():
+                raise ValueError(f"{name} must be null or a non-empty path")
+        if (
+            self.resume_checkpoint is not None
+            and self.warm_start_actor_checkpoint is not None
+        ):
+            raise ValueError(
+                "resume_checkpoint and warm_start_actor_checkpoint are mutually "
+                "exclusive"
+            )
         return self
 
 
@@ -448,6 +459,19 @@ _FROZEN_ENVIRONMENT_CONTRACT: dict[str, Any] = {
 }
 
 
+_TIGHT_CLEARANCE_DESCENT_CONTRACT: dict[str, Any] = {
+    # The 20 um radial-clearance tasks otherwise converge to a stable hover
+    # above the socket: XY/yaw are solved, but [20, 4] changes too little over
+    # the remaining descent to overcome the local optimum. Reuse TacInsert's
+    # sharper near-insertion curve and amplify rare valid descent milestones
+    # without changing the success predicate.
+    "z_dist_coef": [50.0, 1.0],
+    "engage_scale": 2.0,
+    "engage_half_scale": 4.0,
+    "success_scale": 8.0,
+}
+
+
 _TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, Any]] = {
     "square": {
         "z_dist_scale": 2.0,
@@ -455,19 +479,12 @@ _TACINSERT_POLYGON_CONTRACTS: dict[str, dict[str, Any]] = {
     },
     "triangle_upright": {
         "z_dist_scale": 2.5,
+        **_TIGHT_CLEARANCE_DESCENT_CONTRACT,
         "milestone_threshold_deg": math.degrees(0.005),
     },
     "hexagon": {
         "z_dist_scale": 2.5,
-        # The 20 um radial-clearance task otherwise converges to a stable
-        # hover above the socket: XY/yaw are solved, but [20, 4] changes too
-        # little over the remaining descent to overcome the local optimum.
-        # Reuse TacInsert's sharper near-insertion curve and amplify the rare
-        # valid descent milestones without changing the success predicate.
-        "z_dist_coef": [50.0, 1.0],
-        "engage_scale": 2.0,
-        "engage_half_scale": 4.0,
-        "success_scale": 8.0,
+        **_TIGHT_CLEARANCE_DESCENT_CONTRACT,
         "milestone_threshold_deg": math.degrees(0.005),
     },
 }
@@ -619,6 +636,9 @@ def wandb_product_config(
     policy = copy.deepcopy(POLICY_CONTRACT)
     policy.update({"log_std_init": 0.0, "use_sde": False})
     resume_checkpoint = config["run"].get("resume_checkpoint")
+    warm_start_actor_checkpoint = config["run"].get(
+        "warm_start_actor_checkpoint"
+    )
     return {
         "backend": "mjlab_gpu",
         "logging_contract_version": WANDB_LOGGING_CONTRACT_VERSION,
@@ -627,6 +647,7 @@ def wandb_product_config(
             "dir": "",
             "resume": resume_checkpoint is not None,
             "resume_checkpoint": resume_checkpoint,
+            "warm_start_actor_checkpoint": warm_start_actor_checkpoint,
         },
         "training": {
             "recipe_version": TRAINING_RECIPE_VERSION,

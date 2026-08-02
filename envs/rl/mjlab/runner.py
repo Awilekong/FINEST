@@ -104,8 +104,16 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         resume_checkpoint = self.forcebench_config.get("run", {}).get(
             "resume_checkpoint"
         )
+        warm_start_actor_checkpoint = self.forcebench_config.get("run", {}).get(
+            "warm_start_actor_checkpoint"
+        )
         if self._run_dir is not None and resume_checkpoint:
             self.load(str(Path(str(resume_checkpoint)).expanduser().resolve()))
+        elif self._run_dir is not None and warm_start_actor_checkpoint:
+            self.warm_start_actor(
+                str(Path(str(warm_start_actor_checkpoint)).expanduser().resolve()),
+                map_location=self.device,
+            )
 
     def load(
         self,
@@ -122,6 +130,33 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             )
         self.env.load_normalization_state_dict(infos["vecnormalize"])
         self.current_learning_iteration += 1
+        return infos
+
+    def warm_start_actor(
+        self,
+        path: str,
+        *,
+        strict: bool = True,
+        map_location: str | None = None,
+    ) -> dict:
+        """Load actor/LSTM and observation moments into a fresh PPO run."""
+        iteration = self.current_learning_iteration
+        common_step_counter = getattr(self.env.unwrapped, "common_step_counter", None)
+        infos = super().load(
+            path,
+            load_cfg={"actor": True},
+            strict=strict,
+            map_location=map_location,
+        )
+        if not isinstance(infos, dict) or "vecnormalize" not in infos:
+            raise ValueError(
+                "MJLab actor warm-start checkpoint is missing observation "
+                "normalization state"
+            )
+        self.env.load_observation_normalization_state_dict(infos["vecnormalize"])
+        self.current_learning_iteration = iteration
+        if common_step_counter is not None:
+            self.env.unwrapped.common_step_counter = common_step_counter
         return infos
 
     def _log_raw_environment_rewards(self) -> None:

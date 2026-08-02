@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 # ruff: noqa: E402
-
 import sys
 from pathlib import Path
 
 import pytest
 import torch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -97,6 +95,36 @@ def test_vecnormalize_tracks_discounted_returns_and_preserves_raw_reward() -> No
     )
     restored.load_normalization_state_dict(state)
     assert torch.equal(restored.ret_rms.var, env.ret_rms.var)
+
+
+def test_actor_warm_start_restores_only_observation_normalization() -> None:
+    source = Sb3VecNormalizeWrapper(
+        _FakeEnv(),
+        norm_obs=True,
+        norm_reward=True,
+        clip_obs=5.0,
+        clip_reward=float("inf"),
+        gamma=0.5,
+    )
+    source.get_observations()
+    source.step(torch.zeros(2, 1))
+    state = source.normalization_state_dict()
+
+    restored = Sb3VecNormalizeWrapper(
+        _FakeEnv(),
+        norm_obs=True,
+        norm_reward=True,
+        clip_obs=5.0,
+        clip_reward=float("inf"),
+        gamma=0.5,
+    )
+    initial_reward_count = restored.ret_rms.count.clone()
+    restored.load_observation_normalization_state_dict(state)
+
+    assert torch.equal(restored.obs_rms["actor"].mean, source.obs_rms["actor"].mean)
+    assert torch.equal(restored.obs_rms["critic"].var, source.obs_rms["critic"].var)
+    assert torch.equal(restored.ret_rms.count, initial_reward_count)
+    assert torch.equal(restored.returns, torch.zeros_like(restored.returns))
 
 
 def test_gpu_native_kl_schedule_obeys_rsl_rl_bounds() -> None:

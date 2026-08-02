@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-# ruff: noqa: E402
+import json
 
+# ruff: noqa: E402
 import os
 import sys
-import json
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +26,6 @@ from omegaconf import DictConfig
 from benchmark.console import console
 from benchmark.logging import configure_logging
 from envs.rl.common.manifest import write_run_manifest
-from envs.tasks import BackendId
 from envs.rl.mjlab.config import (
     config_fingerprint,
     derive_training_plan,
@@ -34,6 +33,7 @@ from envs.rl.mjlab.config import (
 )
 from envs.rl.mjlab.layout import run_dir_from_checkpoint
 from envs.rl.mjlab.task import register_task, run_registered_training
+from envs.tasks import BackendId
 
 
 def _configure_logging(config: dict) -> None:
@@ -112,6 +112,13 @@ def _launch_training(
                 "Resume checkpoint does not match the MJLab task contract, "
                 "total environment allocation, or GPU world size"
             )
+    warm_start_actor_checkpoint = config["run"].get(
+        "warm_start_actor_checkpoint"
+    )
+    if warm_start_actor_checkpoint:
+        checkpoint = Path(str(warm_start_actor_checkpoint)).expanduser().resolve()
+        if not checkpoint.is_file():
+            raise FileNotFoundError(checkpoint)
     write_run_manifest(
         log_dir,
         config,
@@ -193,6 +200,13 @@ def train_from_config(source: DictConfig) -> None:
         if not checkpoint.is_file():
             raise FileNotFoundError(checkpoint)
         agent.resume = False
+    warm_start_actor_checkpoint = config["run"].get(
+        "warm_start_actor_checkpoint"
+    )
+    if warm_start_actor_checkpoint:
+        checkpoint = Path(str(warm_start_actor_checkpoint)).expanduser().resolve()
+        if not checkpoint.is_file():
+            raise FileNotFoundError(checkpoint)
     args = replace(
         args,
         log_root=str(config["run"]["log_root"]),

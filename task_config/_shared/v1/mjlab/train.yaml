@@ -4,6 +4,7 @@ experiment:
 run:
   log_root: logs/rl/mjlab/${environment.task_id}
   resume_checkpoint: null
+  warm_start_actor_checkpoint: null
 runtime:
   seed: 0
   gpu_ids:

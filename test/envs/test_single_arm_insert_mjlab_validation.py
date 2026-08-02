@@ -125,7 +125,7 @@ def test_default_circle_profile_keeps_orientation_contract_disabled() -> None:
     assert reward["action_gradient_penalty_scale"] == pytest.approx(0.6)
 
 
-def test_hexagon_profile_strengthens_only_the_descent_curriculum() -> None:
+def test_tight_polygon_profiles_strengthen_the_descent_curriculum() -> None:
     hexagon_reward = _profile_config(
         "hexagon_clearance_0p02mm_tacinsert_overnight"
     )["environment"]["reward"]["tacinsert"]
@@ -138,10 +138,10 @@ def test_hexagon_profile_strengthens_only_the_descent_curriculum() -> None:
     assert hexagon_reward["engage_half_scale"] == pytest.approx(4.0)
     assert hexagon_reward["success_scale"] == pytest.approx(8.0)
 
-    assert triangle_reward["z_dist_coef"] == [20.0, 4.0]
-    assert triangle_reward["engage_scale"] == pytest.approx(1.0)
-    assert triangle_reward["engage_half_scale"] == pytest.approx(1.0)
-    assert triangle_reward["success_scale"] == pytest.approx(1.0)
+    assert triangle_reward["z_dist_coef"] == [50.0, 1.0]
+    assert triangle_reward["engage_scale"] == pytest.approx(2.0)
+    assert triangle_reward["engage_half_scale"] == pytest.approx(4.0)
+    assert triangle_reward["success_scale"] == pytest.approx(8.0)
 
     def descent_gain(reward: dict[str, object]) -> torch.Tensor:
         scale = float(reward["z_dist_scale"])
@@ -155,7 +155,20 @@ def test_hexagon_profile_strengthens_only_the_descent_curriculum() -> None:
         )
         return scale * (lower - upper)
 
-    assert descent_gain(hexagon_reward) > 4.0 * descent_gain(triangle_reward)
+    assert descent_gain(hexagon_reward) == pytest.approx(
+        descent_gain(triangle_reward)
+    )
+
+
+def test_actor_warm_start_is_mutually_exclusive_with_resume() -> None:
+    _, source = compose_profile(
+        ROOT
+        / "task_config/regular_insert/mjlab/triangle_clearance_0p02mm_tacinsert_overnight/train.yaml"
+    )
+    source.run.resume_checkpoint = "resume.pt"
+    source.run.warm_start_actor_checkpoint = "actor.pt"
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        resolved_config(source, mode="train")
 
 
 def test_mjlab_polygon_yaw_error_is_symmetry_aware_and_gates_success() -> None:
@@ -626,6 +639,42 @@ def test_nested_checkpoint_resume_uses_run_root_and_custom_loader(
     runner_cfg = make_runner_cfg(config, world_size=4, max_iterations=10)
     assert runner_cfg.resume is False
     assert runner_cfg.logger["resume_from"] == str(run_dir.resolve())
+
+
+def test_actor_warm_start_loads_only_actor_and_observation_moments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mjlab.rl import MjlabOnPolicyRunner
+
+    captured: dict[str, object] = {}
+    unwrapped = SimpleNamespace(common_step_counter=7)
+
+    def fake_load(self, path, load_cfg, strict, map_location):
+        captured.update(
+            path=path,
+            load_cfg=load_cfg,
+            strict=strict,
+            map_location=map_location,
+        )
+        self.env.unwrapped.common_step_counter = 99
+        return {"vecnormalize": {"obs_rms": "source"}}
+
+    monkeypatch.setattr(MjlabOnPolicyRunner, "load", fake_load)
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.current_learning_iteration = 0
+    runner.env = SimpleNamespace(
+        unwrapped=unwrapped,
+        load_observation_normalization_state_dict=lambda state: captured.update(
+            normalization=state
+        ),
+    )
+
+    runner.warm_start_actor("actor.pt", map_location="cuda:0")
+
+    assert captured["load_cfg"] == {"actor": True}
+    assert captured["normalization"] == {"obs_rms": "source"}
+    assert runner.current_learning_iteration == 0
+    assert runner.env.unwrapped.common_step_counter == 7
 
 
 def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:

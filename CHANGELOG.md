@@ -71,6 +71,10 @@
 
 ### 修复
 
+- 修复 0.02 mm 三角形在已完成 XY/yaw 对准后仍悬停于孔口的问题：三角形改用
+  与六边形一致的陡峭 Z 课程和递进下插里程碑；MJLab 新增 actor-only warm-start，
+  只继承 actor/LSTM 与观测归一化，明确重置 critic、优化器、奖励归一化、课程计数
+  和训练迭代。
 - 修复 MJLab 训练里程碑调用了无命令行入口的内部评估模块、导致首次 GPU 评估未生成
   `summary.json` 并中止训练的问题；内部 evaluator 现在提供显式 CLI，训练器与回归测试共同校验参数合同。
   同时修正 GPU 视频入口的 Hydra 搜索根目录，使 profile 可以解析共享 MJLab eval 配置。
