@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import os
+import random
 import sys
 import time
 from collections import deque
@@ -256,6 +257,10 @@ def _run_condition(
     donor_maps: Mapping[str, Mapping[int, int]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any], dict[tuple[int, int], np.ndarray]]:
     torch_device = torch.device(device)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
     vector_width = min(episodes, num_envs)
     cfg = make_single_arm_insert_env_cfg(
         task_config(params),
