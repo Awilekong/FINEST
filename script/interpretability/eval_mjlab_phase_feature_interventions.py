@@ -241,10 +241,11 @@ def _run_condition(
                     normalized_control = policy.runner.env.normalize_observations(
                         observations
                     )
-                    recurrent = _rnn(policy)
-                    pre_state = _clone_state(recurrent)
+                recurrent = _rnn(policy)
+                pre_state = _clone_state(recurrent)
+                with torch.inference_mode():
                     control_actions = policy.model(normalized_control)
-                    control_post = _clone_state(recurrent)
+                control_post = _clone_state(recurrent)
                 if control_post is None:
                     raise RuntimeError("control forward did not create an LSTM state")
                 if bool(selected.any()) and spec.operation != "baseline":
