@@ -27,11 +27,16 @@ from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.viewer import ViewerConfig
 
 from envs import assets as insert_assets
+from envs.rl.mjlab import wall_pivot_config
 from envs.rl.mjlab.state import SingleArmInsertState
+from envs.rl.mjlab.wall_pivot_state import WallPivotState
 from envs.tasks import BackendId, resolve_task
 
 
 _XML_PATH = insert_assets.SINGLE_XML_PATH
+_WALL_PIVOT_XML_PATH = (
+    insert_assets.SINGLE_XML_PATH.parent / "wall_pivot" / "arena_wall_pivot.xml"
+)
 
 FORCEBENCH_STEP_METRICS_KEY = "forcebench_step_metrics"
 FORCEBENCH_DIAGNOSTIC_METRICS_KEY = "forcebench_diagnostic_metrics"
@@ -177,6 +182,70 @@ class SingleArmInsertAction(ActionTerm):
         self._raw_action[env_ids] = 0.0
 
 
+def _wall_pivot_spec() -> mujoco.MjSpec:
+    spec = mujoco.MjSpec.from_file(str(_WALL_PIVOT_XML_PATH))
+    spec.add_key(
+        name="home",
+        qpos=[
+            *insert_assets.PANDA_HOME,
+            0.0,
+            0.0,
+            0.1,
+            0.0,
+            1.0,
+            0.7071067811865476,
+            0.0,
+            0.7071067811865476,
+            0.0,
+        ],
+    )
+    spec.option.noslip_iterations = 0
+    spec.option.noslip_tolerance = 1.0e-6
+    return spec
+
+
+@dataclass(kw_only=True)
+class WallPivotActionCfg(ActionTermCfg):
+    task_config: Mapping[str, Any]
+
+    def build(self, env: Any) -> "WallPivotAction":
+        return WallPivotAction(self, env)
+
+
+class WallPivotAction(ActionTerm):
+    cfg: WallPivotActionCfg
+
+    def __init__(self, cfg: WallPivotActionCfg, env: Any):
+        super().__init__(cfg, env)
+        self._forcebench_env = env
+        if hasattr(env, "forcebench_state"):
+            raise RuntimeError("ForceBench MJLab state was initialized more than once")
+        env.forcebench_state = WallPivotState(env, cfg.task_config)
+        self.state: WallPivotState = env.forcebench_state
+        self._raw_action = torch.zeros(env.num_envs, 6, device=env.device)
+
+    @property
+    def action_dim(self) -> int:
+        return 6
+
+    @property
+    def raw_action(self) -> torch.Tensor:
+        return self._raw_action
+
+    def process_actions(self, actions: torch.Tensor) -> None:
+        self._raw_action[:] = actions
+        if bool(getattr(self._forcebench_env, "_forcebench_imitation_action", False)):
+            self.state.process_imitation_action(actions)
+        else:
+            self.state.process_action(actions)
+
+    def apply_actions(self) -> None:
+        self.state.apply_control(reset_controller=False)
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        self._raw_action[env_ids] = 0.0
+
+
 @requires_model_fields(
     "body_mass",
     "body_inertia",
@@ -190,6 +259,22 @@ class SingleArmInsertAction(ActionTerm):
     recompute=RecomputeLevel.set_const,
 )
 def reset_single_arm_insert(env: Any, env_ids: torch.Tensor) -> None:
+    env.forcebench_state.reset(env_ids)
+
+
+@requires_model_fields(
+    "body_mass",
+    "body_inertia",
+    "geom_size",
+    "geom_solref",
+    "geom_solimp",
+    "geom_friction",
+    "actuator_gainprm",
+    "actuator_biasprm",
+    "actuator_forcerange",
+    recompute=RecomputeLevel.set_const,
+)
+def reset_wall_pivot(env: Any, env_ids: torch.Tensor) -> None:
     env.forcebench_state.reset(env_ids)
 
 
@@ -248,6 +333,22 @@ def reward_component_metric(env: Any, key: str) -> torch.Tensor:
     )
 
 
+def _reward_component_keys(env: Any) -> tuple[str, ...]:
+    if isinstance(getattr(env, "forcebench_state", None), WallPivotState):
+        return wall_pivot_config.REWARD_COMPONENT_KEYS
+    return REWARD_COMPONENT_KEYS
+
+
+def _invalid_reason_metric_keys(env: Any) -> tuple[str, ...]:
+    if isinstance(getattr(env, "forcebench_state", None), WallPivotState):
+        return (
+            "invalid_non_finite_state",
+            "invalid_non_finite_reward",
+            "invalid_box_fallen_or_hand_contact",
+        )
+    return INVALID_REASON_METRIC_KEYS
+
+
 class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
     """MJLab environment with terminal metrics and named-camera rendering."""
 
@@ -281,6 +382,9 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_tip_to_socket_z_m",
             "terminal_peg_tilt_deg",
             "terminal_wrist_force_n",
+            "terminal_wall_pivot_theta_rad",
+            "terminal_wall_pivot_gap_m",
+            "terminal_wall_pivot_box_y_m",
             "terminal_invalid_physics",
             "terminal_invalid_reason_code",
         ):
@@ -293,7 +397,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 key,
                 torch.zeros(self.num_envs, device=self.device),
             )
-            for key in REWARD_COMPONENT_KEYS
+            for key in _reward_component_keys(self)
         }
         terminal_invalid = self.extras.get("terminal_invalid_physics")
         if terminal_invalid is None:
@@ -313,17 +417,16 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 torch.zeros((), device=self.device),
             )
         terminal_reason = self.extras.get("terminal_invalid_reason_code")
+        reason_keys = _invalid_reason_metric_keys(self)
         if terminal_reason is None:
-            invalid_reason_counts = torch.zeros(
-                len(INVALID_REASON_METRIC_KEYS), device=self.device
-            )
+            invalid_reason_counts = torch.zeros(len(reason_keys), device=self.device)
         else:
             invalid_reason_counts = torch.stack(
                 [
                     torch.count_nonzero(terminal_reason == code).to(
                         torch.float32
                     )
-                    for code in range(1, len(INVALID_REASON_METRIC_KEYS) + 1)
+                    for code in range(1, len(reason_keys) + 1)
                 ]
             )
         self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
@@ -332,11 +435,16 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "peer_truncations": peer_truncations,
             "reset_invariant_violations": (
                 self.forcebench_state.consume_reset_invariant_violations()
+                if hasattr(
+                    self.forcebench_state,
+                    "consume_reset_invariant_violations",
+                )
+                else torch.zeros((), device=self.device)
             ),
             **{
                 key: count
                 for key, count in zip(
-                    INVALID_REASON_METRIC_KEYS,
+                    reason_keys,
                     invalid_reason_counts,
                     strict=True,
                 )
@@ -392,42 +500,62 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             self.extras["terminal_success"] = (
                 self.forcebench_state.success()[env_ids].clone()
             )
-            self.extras["terminal_strict_success"] = (
-                self.forcebench_state.strict_success()[env_ids].clone()
-            )
-            root_xy, root_z = self.forcebench_state.root_to_socket_metrics()
-            tip_xy, tip_z = self.forcebench_state.tip_to_socket_metrics()
-            terminal_metrics = {
-                "terminal_phase_error_rad": (
-                    self.forcebench_state.symmetry_yaw_error_rad()
-                ),
-                # Retained as a compatibility alias for existing connector
-                # evaluation artifacts.
-                "terminal_connector_yaw_error_rad": (
-                    self.forcebench_state.connector_yaw_error_rad()
-                ),
-                "terminal_peg_socket_penetration_m": (
-                    self.forcebench_state.peg_socket_penetration_m()
-                ),
-                "terminal_root_to_socket_xy_m": root_xy,
-                "terminal_root_to_socket_z_m": root_z,
-                "terminal_tip_to_socket_xy_m": tip_xy,
-                "terminal_tip_to_socket_z_m": tip_z,
-                "terminal_peg_tilt_deg": self.forcebench_state.peg_tilt_deg(),
-                "terminal_wrist_force_n": torch.linalg.vector_norm(
-                    self.forcebench_state.processed_wrist_wrench[:, :3], dim=-1
-                ),
-            }
+            if isinstance(self.forcebench_state, WallPivotState):
+                terminal_metrics = {
+                    "terminal_wall_pivot_theta_rad": (
+                        self.forcebench_state.box_vertical_angle()
+                    ),
+                    "terminal_wall_pivot_gap_m": (
+                        self.forcebench_state.box_wall_gap()
+                    ),
+                    "terminal_wall_pivot_box_y_m": (
+                        self.forcebench_state.data.xpos[
+                            :, self.forcebench_state.box_body_id, 1
+                        ].abs()
+                    ),
+                    "terminal_wrist_force_n": torch.linalg.vector_norm(
+                        self.forcebench_state.processed_wrist_wrench[:, :3],
+                        dim=-1,
+                    ),
+                }
+            else:
+                self.extras["terminal_strict_success"] = (
+                    self.forcebench_state.strict_success()[env_ids].clone()
+                )
+                root_xy, root_z = self.forcebench_state.root_to_socket_metrics()
+                tip_xy, tip_z = self.forcebench_state.tip_to_socket_metrics()
+                terminal_metrics = {
+                    "terminal_phase_error_rad": (
+                        self.forcebench_state.symmetry_yaw_error_rad()
+                    ),
+                    # Retained as a compatibility alias for existing connector
+                    # evaluation artifacts.
+                    "terminal_connector_yaw_error_rad": (
+                        self.forcebench_state.connector_yaw_error_rad()
+                    ),
+                    "terminal_peg_socket_penetration_m": (
+                        self.forcebench_state.peg_socket_penetration_m()
+                    ),
+                    "terminal_root_to_socket_xy_m": root_xy,
+                    "terminal_root_to_socket_z_m": root_z,
+                    "terminal_tip_to_socket_xy_m": tip_xy,
+                    "terminal_tip_to_socket_z_m": tip_z,
+                    "terminal_peg_tilt_deg": self.forcebench_state.peg_tilt_deg(),
+                    "terminal_wrist_force_n": torch.linalg.vector_norm(
+                        self.forcebench_state.processed_wrist_wrench[:, :3], dim=-1
+                    ),
+                }
             self.extras.update(
                 {
                     key: value[env_ids].clone()
                     for key, value in terminal_metrics.items()
                 }
             )
-            self.extras["terminal_task_diagnostics"] = {
-                key: value[env_ids].clone()
-                for key, value in self.forcebench_state.task_diagnostics().items()
-            }
+            if not isinstance(self.forcebench_state, WallPivotState):
+                self.extras["terminal_task_diagnostics"] = {
+                    key: value[env_ids].clone()
+                    for key, value in self.forcebench_state.task_diagnostics().items()
+                }
             self.extras["terminal_invalid_physics"] = (
                 self.forcebench_state.invalid_physics()[env_ids].clone()
             )
@@ -561,6 +689,101 @@ def make_single_arm_insert_env_cfg(
             ),
         ),
         episode_length_s=10.0,
+        is_finite_horizon=False,
+        auto_reset=True,
+        scale_rewards_by_dt=False,
+        seed=seed,
+    )
+
+
+def make_wall_pivot_env_cfg(
+    config: Mapping[str, Any],
+    *,
+    num_envs: int,
+    seed: int,
+) -> ManagerBasedRlEnvCfg:
+    actor_group = ObservationGroupCfg(
+        {"policy": ObservationTermCfg(func=actor_observation)},
+        enable_corruption=False,
+    )
+    critic_group = ObservationGroupCfg(
+        {"state": ObservationTermCfg(func=critic_observation)},
+        enable_corruption=False,
+    )
+    max_steps = int(config["environment"].get("max_episode_steps", 900))
+    return ManagerBasedRlEnvCfg(
+        decimation=10,
+        scene=SceneCfg(
+            num_envs=num_envs,
+            env_spacing=2.0,
+            entities={
+                "task": EntityCfg(
+                    spec_fn=_wall_pivot_spec,
+                    init_state=EntityCfg.InitialStateCfg(
+                        pos=(-0.8, 0.0, 0.924),
+                        joint_pos=None,
+                    ),
+                )
+            },
+        ),
+        observations={"actor": actor_group, "critic": critic_group},
+        actions={
+            "cartesian_delta": WallPivotActionCfg(
+                entity_name="task", task_config=config
+            )
+        },
+        events={"reset_task": EventTermCfg(func=reset_wall_pivot, mode="reset")},
+        rewards={"task": RewardTermCfg(func=task_reward, weight=1.0)},
+        terminations={
+            "invalid_physics": TerminationTermCfg(
+                func=invalid_physics,
+                time_out=False,
+            ),
+            "peer_invalid_time_out": TerminationTermCfg(
+                func=peer_invalid_time_out,
+                time_out=True,
+            ),
+            "time_out": TerminationTermCfg(
+                func=synchronized_time_out,
+                time_out=True,
+            ),
+        },
+        metrics={
+            "success": MetricsTermCfg(func=success_metric),
+            "wrist_force": MetricsTermCfg(func=wrist_force_metric),
+            "invalid_physics": MetricsTermCfg(func=invalid_metric),
+            **{
+                key: MetricsTermCfg(
+                    func=reward_component_metric,
+                    params={"key": key},
+                )
+                for key in wall_pivot_config.REWARD_COMPONENT_KEYS
+            },
+        },
+        viewer=ViewerConfig(
+            origin_type=ViewerConfig.OriginType.WORLD,
+            distance=1.5,
+            elevation=-20.0,
+            azimuth=135.0,
+        ),
+        sim=SimulationCfg(
+            nconmax=256,
+            njmax=2048,
+            mujoco=MujocoCfg(
+                timestep=0.002,
+                integrator="euler",
+                impratio=1.0,
+                cone="pyramidal",
+                jacobian="auto",
+                solver="newton",
+                iterations=100,
+                tolerance=1.0e-8,
+                ls_iterations=50,
+                ls_tolerance=0.01,
+                ccd_iterations=50,
+            ),
+        ),
+        episode_length_s=max_steps * 0.02,
         is_finite_horizon=False,
         auto_reset=True,
         scale_rewards_by_dt=False,

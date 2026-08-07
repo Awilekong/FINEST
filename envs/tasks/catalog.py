@@ -17,6 +17,7 @@ from .insertion import (
     RegularInsertionEnv,
     SingleArmInsertionEnv,
 )
+from .wall_pivot import PandaWallPivotRLEnv
 
 
 class BackendId(StrEnum):
@@ -29,6 +30,7 @@ class TaskFamily(StrEnum):
     CONNECTOR = "connector"
     CHARGER = "charger"
     GEAR = "gear"
+    WALL_PIVOT = "wall_pivot"
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,17 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             accepted_asset_shapes=frozenset({"gear_assembly"}),
             default_asset_id="factory_gear_assembly_v1",
             asset_required=True,
+        ),
+        "wall_pivot": TaskSpec(
+            task_id="wall_pivot",
+            task_variant="wall_pivot_v1",
+            family=TaskFamily.WALL_PIVOT,
+            environment_class=PandaWallPivotRLEnv,
+            action_spec=SINGLE_ARM_DELTA_POSE_6D,
+            supported_backends=frozenset(
+                {BackendId.CPU_SB3, BackendId.MJLAB}
+            ),
+            accepted_asset_families=frozenset(),
         ),
     }
 )

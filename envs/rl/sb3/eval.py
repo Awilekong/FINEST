@@ -284,6 +284,7 @@ def _metric_row(
     action_values = (
         np.asarray(action).reshape(-1) if action is not None else np.asarray([])
     )
+    success = bool(info.get("succeed", info.get("success", False)))
     row = {
         "policy": policy,
         "episode": episode,
@@ -292,8 +293,8 @@ def _metric_row(
         "task_variant": info.get("task_variant", ""),
         "asset_id": info.get("asset_id", ""),
         "reward": float(reward),
-        "succeed": bool(info.get("succeed", False)),
-        "is_success": bool(info.get("is_success", info.get("succeed", False))),
+        "succeed": success,
+        "is_success": bool(info.get("is_success", success)),
         "keypoint_dist": float(info.get("keypoint_dist", np.nan)),
         "tip_to_socket_xy": float(info.get("tip_to_socket_xy", np.nan)),
         "tip_to_socket_z": float(info.get("tip_to_socket_z", np.nan)),

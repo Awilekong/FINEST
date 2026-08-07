@@ -43,6 +43,7 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
+from envs.rl.mjlab import wall_pivot_config
 from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.layout import checkpoints_dir
 
@@ -74,14 +75,29 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         super().__init__(env, train_cfg, log_dir, device)
         self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
         self._evaluated_checkpoints: set[Path] = set()
+        task_name = str(self.forcebench_config.get("environment", {}).get("task_id", ""))
+        if task_name == "wall_pivot":
+            self._reward_component_keys = wall_pivot_config.REWARD_COMPONENT_KEYS
+            self._diagnostic_metric_keys = (
+                "actual_invalid_envs",
+                "batch_emergency_resets",
+                "peer_truncations",
+                "reset_invariant_violations",
+                "invalid_non_finite_state",
+                "invalid_non_finite_reward",
+                "invalid_box_fallen_or_hand_contact",
+            )
+        else:
+            self._reward_component_keys = REWARD_COMPONENT_KEYS
+            self._diagnostic_metric_keys = DIAGNOSTIC_METRIC_KEYS
         self._rollout_metric_sums = torch.zeros(
-            len(REWARD_COMPONENT_KEYS),
+            len(self._reward_component_keys),
             device=self.device,
             dtype=torch.float64,
         )
         self._rollout_metric_count = 0
         self._diagnostic_metric_sums = torch.zeros(
-            len(DIAGNOSTIC_METRIC_KEYS),
+            len(self._diagnostic_metric_keys),
             device=self.device,
             dtype=torch.float64,
         )
@@ -147,7 +163,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             step_metrics = extras.get(FORCEBENCH_STEP_METRICS_KEY, {})
             if step_metrics:
                 values = torch.stack(
-                    [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
+                    [step_metrics[key].detach() for key in self._reward_component_keys]
                 )
                 self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
                 self._rollout_metric_count += int(values.shape[1])
@@ -158,7 +174,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                         diagnostic_metrics[key]
                         .detach()
                         .to(device=self.device, dtype=torch.float64)
-                        for key in DIAGNOSTIC_METRIC_KEYS
+                        for key in self._diagnostic_metric_keys
                     ]
                 )
 
@@ -317,7 +333,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             diagnostic_totals = {
                 key: float(value.item())
                 for key, value in zip(
-                    DIAGNOSTIC_METRIC_KEYS,
+                    self._diagnostic_metric_keys,
                     self._diagnostic_metric_sums,
                     strict=True,
                 )
@@ -327,12 +343,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     {
                         **{
                             f"ForceBench_Rollout/{key}": totals[index] / count
-                            for index, key in enumerate(REWARD_COMPONENT_KEYS)
+                            for index, key in enumerate(self._reward_component_keys)
                         },
                         **{
                             f"ForceBench_Rollout/{key}": value.clone()
                             for key, value in zip(
-                                DIAGNOSTIC_METRIC_KEYS,
+                                self._diagnostic_metric_keys,
                                 self._diagnostic_metric_sums,
                                 strict=True,
                             )
@@ -502,8 +518,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             self.forcebench_config,
             world_size=self.gpu_world_size,
         )
+        environment_cfg = dict(self.forcebench_config.get("environment") or {})
+        task_name = str(environment_cfg.get("task_id", "single_arm_insert"))
         metadata = {
-            "task": "Mjlab-Manipulation-SingleArmInsert-Panda",
+            "task": task_name,
             "training_recipe_version": training_recipe(
                 self.forcebench_config
             ).name,
@@ -542,7 +560,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         }
         unwrapped = getattr(self.env, "unwrapped", None)
         state = getattr(unwrapped, "forcebench_state", None)
-        if state is not None:
+        if state is not None and hasattr(state, "insertion_depth_m"):
             insertion_depth_m = float(state.insertion_depth_m)
             reward_cfg = state.cfg["reward"]["tacinsert"]
             metadata.update(
@@ -553,6 +571,28 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                         name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
                         for name in ("engage_half", "engage", "success")
                     },
+                }
+            )
+        if state is not None and task_name == "wall_pivot":
+            metadata.update(
+                {
+                    "box_half_size_m": list(environment_cfg.get("box_half_size", [])),
+                    "box_mass_scale": environment_cfg.get("box_mass_scale"),
+                    "initial_box_angle_range_deg": environment_cfg.get(
+                        "initial_box_angle_range_deg"
+                    ),
+                    "initial_box_yaw_range_deg": environment_cfg.get(
+                        "initial_box_yaw_range_deg"
+                    ),
+                    "initial_box_wall_gap_range_m": environment_cfg.get(
+                        "initial_box_wall_gap_range"
+                    ),
+                    "position_action_scale_m": environment_cfg.get(
+                        "position_action_scale"
+                    ),
+                    "rotation_action_limit_deg": environment_cfg.get(
+                        "rotation_action_limit_deg"
+                    ),
                 }
             )
         if metadata_path.is_file():
@@ -803,9 +843,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "strict_success_rate",
             "mean_episode_return",
             "invalid_physics_rate",
-            *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
+            *(f"{name}_mean" for name in self._reward_component_keys),
         ):
-            writer.add_scalar(f"EvalGPU/{key}", float(summary[key]), iteration)
+            if key in summary:
+                writer.add_scalar(f"EvalGPU/{key}", float(summary[key]), iteration)
 
     def _promote_best(
         self,

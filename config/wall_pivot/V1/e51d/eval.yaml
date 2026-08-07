@@ -1,0 +1,30 @@
+﻿# @package _global_
+defaults:
+- /_shared/sb3/eval@_global_
+- environment@_global_
+- _self_
+eval:
+  run_dir: logs/wall_pivot_curriculum/exp_e51d_fast_xz055_slow_y030_force24_from_e51b_500k
+  output_dir: logs/wall_pivot_curriculum/exp_e51d_fast_xz055_slow_y030_force24_from_e51b_500k/eval_videos
+  episodes: 10
+  max_steps: 300
+  cameras:
+  - front
+  seed: 1000
+  device: cpu
+  compare_random: false
+  overlay_enabled: true
+matrix_eval:
+  run_dir: logs/wall_pivot_curriculum/exp_e51d_fast_xz055_slow_y030_force24_from_e51b_500k
+  output_dir: logs/wall_pivot_curriculum/exp_e51d_fast_xz055_slow_y030_force24_from_e51b_500k/matrix_eval
+  episodes: 9
+  rows: 3
+  cols: 3
+  max_steps: 300
+  cameras:
+  - front
+  device: cpu
+sweep:
+  output_dir: logs/wall_pivot/e51d/controller_sweep
+diagnostics:
+  output_dir: logs/wall_pivot/e51d/diagnostics

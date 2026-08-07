@@ -24,6 +24,7 @@ from envs.rl.mjlab.config import (
 from envs.rl.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
+    make_wall_pivot_env_cfg,
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.eval import (
@@ -82,8 +83,12 @@ def render_checkpoint(
         os.environ["MUJOCO_EGL_DEVICE_ID"] = str(torch_device.index)
     configure_torch_backends()
 
-    env_cfg = make_single_arm_insert_env_cfg(
-        task_config(params), num_envs=1, seed=int(seed)
+    task_name = str(params["environment"].get("task_id", "regular_insert"))
+    contract = task_config(params)
+    env_cfg = (
+        make_wall_pivot_env_cfg(contract, num_envs=1, seed=int(seed))
+        if task_name == "wall_pivot"
+        else make_single_arm_insert_env_cfg(contract, num_envs=1, seed=int(seed))
     )
     env_cfg.viewer.width = int(width)
     env_cfg.viewer.height = int(height)

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#44546A"/>
+    </marker>
+    <style>
+      .title{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:42px;font-weight:700;fill:#1F2D3D}
+      .subtitle{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:24px;fill:#536271}
+      .h{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:28px;font-weight:700;fill:#1F2D3D}
+      .t{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:23px;fill:#263645}
+      .small{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:20px;fill:#536271}
+      .note{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:18px;fill:#6B7785}
+      .box{fill:#FFFFFF;stroke:#B8C4D6;stroke-width:2.2;rx:22;ry:22}
+      .blue{fill:#EAF3FF;stroke:#5B9BD5}
+      .green{fill:#EAF7EF;stroke:#70AD47}
+      .orange{fill:#FFF3E5;stroke:#ED7D31}
+      .red{fill:#FFF1F1;stroke:#D9534F}
+      .purple{fill:#F1ECFF;stroke:#8064A2}
+      .gray{fill:#F6F8FB;stroke:#AAB4C4}
+      .pill{fill:#FFFFFF;stroke:#AAB4C4;stroke-width:1.6;rx:16;ry:16}
+      .line{stroke:#44546A;stroke-width:3;fill:none;marker-end:url(#arrow)}
+      .dash{stroke:#8795A8;stroke-width:2.4;fill:none;stroke-dasharray:8 8;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+  <text x="800" y="72" text-anchor="middle" class="title">面向 ACT / GUR + Force 的数据流</text>
+  <text x="800" y="112" text-anchor="middle" class="subtitle">强化学习策略生成接触驱动 demonstration，仿真特权信息只用于筛选与标注</text>
+  <rect x="90" y="170" width="370" height="235" class="box blue"/>
+  <text x="275" y="214" text-anchor="middle" class="h">RL Policy Rollout</text>
+  <text x="275" y="254" text-anchor="middle" class="t">PPO 教师策略</text>
+  <rect x="135" y="282" width="280" height="46" class="pill"/>
+  <text x="275" y="312" text-anchor="middle" class="small">action: 末端 xyz / yaw</text>
+  <rect x="135" y="342" width="280" height="46" class="pill"/>
+  <text x="275" y="372" text-anchor="middle" class="small">OSC 执行低层控制</text>
+  <rect x="90" y="495" width="370" height="160" class="box green"/>
+  <text x="275" y="538" text-anchor="middle" class="h">MuJoCo 环境</text>
+  <text x="275" y="579" text-anchor="middle" class="t">Wall Pivot / Gear Mesh</text>
+  <text x="275" y="619" text-anchor="middle" class="small">真实接触、摩擦、墙面/shaft 约束</text>
+  <path d="M275 405 L275 495" class="line"/>
+  <path d="M460 575 C535 575 545 455 610 455" class="line"/>
+  <rect x="610" y="160" width="410" height="590" class="box gray"/>
+  <text x="815" y="204" text-anchor="middle" class="h">记录与整理的数据</text>
+  <rect x="650" y="240" width="330" height="210" class="box green"/>
+  <text x="815" y="280" text-anchor="middle" class="t">部署可用输入</text>
+  <text x="690" y="323" class="small">- 多视角图像 / wrist camera</text>
+  <text x="690" y="358" class="small">- 机器人关节状态</text>
+  <text x="690" y="393" class="small">- 末端位姿</text>
+  <text x="690" y="428" class="small">- wrist force / wrist torque</text>
+  <rect x="650" y="490" width="330" height="205" class="box red"/>
+  <text x="815" y="530" text-anchor="middle" class="t">仅训练后处理使用</text>
+  <text x="690" y="573" class="small">- 物块 / 齿轮真实位姿</text>
+  <text x="690" y="608" class="small">- 接触状态与成功标签</text>
+  <text x="690" y="643" class="small">- 力学指标与失败模式</text>
+  <text x="690" y="678" class="small">- 轨迹质量筛选标签</text>
+  <path d="M1020 345 L1135 345" class="line"/>
+  <path d="M1020 595 C1080 595 1090 520 1135 520" class="dash"/>
+  <rect x="1135" y="230" width="375" height="215" class="box purple"/>
+  <text x="1322" y="275" text-anchor="middle" class="h">模仿学习模型</text>
+  <text x="1322" y="316" text-anchor="middle" class="t">ACT / GUR + Force</text>
+  <rect x="1183" y="350" width="278" height="48" class="pill"/>
+  <text x="1322" y="381" text-anchor="middle" class="small">输入：图像 + 状态 + 腕力</text>
+  <rect x="1135" y="515" width="375" height="200" class="box orange"/>
+  <text x="1322" y="558" text-anchor="middle" class="h">训练目标与筛选</text>
+  <text x="1175" y="603" class="small">- imitation action label</text>
+  <text x="1175" y="637" class="small">- success / failure filtering</text>
+  <text x="1175" y="671" class="small">- contact-rich demo 质量评估</text>
+  <path d="M1322 445 L1322 515" class="line"/>
+  <rect x="310" y="795" width="980" height="62" class="box"/>
+  <text x="800" y="833" text-anchor="middle" class="t">关键原则：特权信息不进入部署输入，只用于离线筛选、标注和诊断</text>
+  <path d="M815 695 L800 795" class="dash"/>
+</svg>

@@ -1,0 +1,19 @@
+﻿# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/sb3/environment@_global_
+- _self_
+environment:
+  task_id: wall_pivot
+  asset_id: null
+  cameras:
+  - front
+  wall_pivot:
+    max_episode_steps: 300
+    position_action_scale: 0.0005
+    rotation_action_scale_deg: 0.5
+    rotation_action_limit_deg:
+    - 15.0
+    - 25.0
+    - 5.0
+    include_object_state: false

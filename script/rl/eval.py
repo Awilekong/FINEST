@@ -8,6 +8,7 @@ from typing import Sequence
 from omegaconf import OmegaConf
 
 from envs.rl.common.profile import compose_profile
+from envs.tasks import BackendId
 
 
 DEFAULT_CONFIG = Path("config/regular_insert/sb3/default/eval.yaml")
@@ -38,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         expected_mode="eval",
     )
 
-    if profile.backend_name == "sb3":
+    if profile.backend_id is BackendId.CPU_SB3:
         from envs.rl.sb3.config import structure_single_arm_config
 
         config = structure_single_arm_config("eval", source)

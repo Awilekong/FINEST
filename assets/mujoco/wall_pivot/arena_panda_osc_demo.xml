@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mujoco model="Arena_Panda_OSC_Demo">
+  <include file="insertjoco_panda_hand.xml"/>
+  <option timestep=".002"/>
+  <statistic center="-0.25 0 0.85" extent="1.05"/>
+  <visual>
+    <headlight diffuse=".4 .4 .4" ambient=".5 .5 .5"/>
+    <global azimuth="155" elevation="-22" offheight="2048" offwidth="2048"/>
+    <quality offsamples="8"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1=".3 .5 .7" rgb2="0 0 0" width="32" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512" rgb1=".12 .16 .20" rgb2=".20 .24 .28"/>
+    <material name="grid" texture="grid" texrepeat="3 3" texuniform="true" reflectance="0.03"/>
+  </asset>
+  <worldbody>
+    <geom name="floor" size="3 3 0.01" type="plane" material="grid"/>
+    <light pos="0 0 3" dir="0 0 -1" diffuse="1 1 1" specular=".3 .3 .3"/>
+    <camera name="osc_demo" pos="0.85 -2.00 1.45" xyaxes="0.819232 0.573462 0.000000  -0.092723 0.132462 0.986842" fovy="58"/>
+    <camera name="osc_demo_side" pos="-1.05 -1.55 1.25" xyaxes="0.951709 -0.307003 0.000000  0.046580 0.144397 0.988423" fovy="60"/>
+    <camera name="osc_demo_front" pos="0.85 0.0 1.35" xyaxes="0 1 0  -0.242536 0 0.970143" fovy="58"/>
+    <body name="target" pos=".15 0 .5" quat="0 1 0 0" mocap="true">
+      <geom name="target" type="box" size=".025 .025 .025" contype="0" conaffinity="0" rgba=".2 .7 1 0"/>
+    </body>
+  </worldbody>
+</mujoco>

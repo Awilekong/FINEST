@@ -25,6 +25,7 @@ from envs.rl.common.schema import (
     PhaseGatingRewardConfig,
     TacInsertRewardConfig,
 )
+from envs.rl.mjlab import wall_pivot_config
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
@@ -806,6 +807,8 @@ def resolved_config(
 
 
 def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    if str(config["environment"].get("task_id")) == "wall_pivot":
+        return wall_pivot_config.task_config(config)
     environment = copy.deepcopy(dict(config["environment"]))
     return {
         "contract_version": TASK_CONTRACT_VERSION,
@@ -940,7 +943,14 @@ def wandb_product_config(
     recipe = training_recipe(config)
     agent = task_calibrated_agent_contract(plan, recipe=recipe)
     algorithm = agent["algorithm"]
-    policy = copy.deepcopy(POLICY_CONTRACT)
+    if str(config["environment"].get("task_id")) == "wall_pivot":
+        policy = copy.deepcopy(wall_pivot_config.POLICY_CONTRACT)
+        wandb_project = wall_pivot_config.WANDB_PROJECT
+        wandb_tags = wall_pivot_config.WANDB_TAGS
+    else:
+        policy = copy.deepcopy(POLICY_CONTRACT)
+        wandb_project = WANDB_PROJECT
+        wandb_tags = WANDB_TAGS
     policy.update({"log_std_init": 0.0, "use_sde": False})
     resume_checkpoint = config["run"].get("resume_checkpoint")
     warm_start_checkpoint = config["run"].get("warm_start_checkpoint")
@@ -1025,11 +1035,11 @@ def wandb_product_config(
         },
         "wandb": {
             "mode": str(config["logging"]["mode"]),
-            "project": WANDB_PROJECT,
+            "project": wandb_project,
             "entity": None,
             "name": None,
             "group": None,
-            "tags": list(WANDB_TAGS),
+            "tags": list(wandb_tags),
             "dir": None,
         },
     }
@@ -1228,6 +1238,9 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
 
 def _canonical_environment(value: Any) -> dict[str, Any]:
     mapping = _require_mapping(value, "environment")
+    if str(mapping.get("task_id")) == "wall_pivot":
+        resolve_task("wall_pivot", None, BackendId.MJLAB)
+        return wall_pivot_config.canonical_environment(mapping)
     minimal_keys = {
         "task_id",
         "reset_randomization",

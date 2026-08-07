@@ -69,6 +69,16 @@ def make_single_arm_environment(
             raise ValueError(
                 f"Grasp fixture {fixture.fixture_id!r} does not support cpu_sb3"
             )
+    if resolved_task.task_id == "wall_pivot":
+        wall_pivot_options = _as_mapping(environment.get("wall_pivot"))
+        return create_cpu_environment(
+            resolved_task,
+            policy_mode=True,
+            render_mode=render_mode,
+            seed=seed,
+            camera_keys=tuple(camera_keys),
+            **wall_pivot_options,
+        )
     asymmetric = _as_mapping(policy.get("asymmetric"))
     return create_cpu_environment(
         resolved_task,

@@ -1,0 +1,16 @@
+﻿# @package _global_
+defaults:
+- /_shared/mjlab/eval@_global_
+- _self_
+run:
+  dir: logs/rl/mjlab/wall_pivot/wall_pivot_mjlab_e53a_like
+  checkpoint: best_model.pt
+  output_dir: logs/rl/mjlab/wall_pivot/wall_pivot_mjlab_e53a_like/eval
+evaluation:
+  episodes: 256
+video:
+  cameras:
+  - front
+  - wrist
+  width: 320
+  height: 240

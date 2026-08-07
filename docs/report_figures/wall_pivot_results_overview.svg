@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#44546A"/>
+    </marker>
+    <style>
+      .title{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:42px;font-weight:700;fill:#1F2D3D}
+      .subtitle{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:24px;fill:#536271}
+      .h{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:28px;font-weight:700;fill:#1F2D3D}
+      .t{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:23px;fill:#263645}
+      .small{font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;font-size:20px;fill:#536271}
+      .box{fill:#FFFFFF;stroke:#B8C4D6;stroke-width:2.2;rx:22;ry:22}
+      .blue{fill:#EAF3FF;stroke:#5B9BD5}
+      .green{fill:#EAF7EF;stroke:#70AD47}
+      .orange{fill:#FFF3E5;stroke:#ED7D31}
+      .purple{fill:#F1ECFF;stroke:#8064A2}
+      .gray{fill:#F6F8FB;stroke:#AAB4C4}
+      .pill{fill:#FFFFFF;stroke:#9FB3C8;stroke-width:1.8;rx:18;ry:18}
+      .line{stroke:#44546A;stroke-width:3;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+  <text x="800" y="72" text-anchor="middle" class="title">项目成果总览</text>
+  <text x="800" y="112" text-anchor="middle" class="subtitle">以接触丰富任务为载体，构建强化学习示教生成与后续模仿学习接口</text>
+  <rect x="530" y="145" width="540" height="92" class="box gray"/>
+  <text x="800" y="183" text-anchor="middle" class="h">InsertJoco 接触丰富操作任务</text>
+  <text x="800" y="218" text-anchor="middle" class="small">持续接触 / 力觉反馈 / 局部修正 / 失败恢复</text>
+  <path d="M760 237 C680 275 570 300 470 328" class="line"/>
+  <path d="M840 237 C920 275 1030 300 1130 328" class="line"/>
+  <rect x="130" y="325" width="540" height="195" class="box green"/>
+  <text x="400" y="369" text-anchor="middle" class="h">齿轮啮合实验</text>
+  <text x="400" y="409" text-anchor="middle" class="t">精密插入 / 小公差对准 / 接触后相位修正</text>
+  <text x="180" y="454" class="small">- 齿轮凸碰撞体分解，保留中心孔</text>
+  <text x="180" y="487" class="small">- XY 粗对准 + 精对准，Z 下降门控</text>
+  <rect x="930" y="325" width="540" height="195" class="box blue"/>
+  <text x="1200" y="369" text-anchor="middle" class="h">Wall Pivot 实验</text>
+  <text x="1200" y="409" text-anchor="middle" class="t">非预抓取翻转 / 作用点选择 / 墙面约束利用</text>
+  <text x="980" y="454" class="small">- Panda + OSC + wrist wrench 强化学习环境</text>
+  <text x="980" y="487" class="small">- 接触方向、墙缝、横漂、力约束联合评估</text>
+  <path d="M400 520 C470 550 570 573 675 590" class="line"/>
+  <path d="M1200 520 C1130 550 1030 573 925 590" class="line"/>
+  <rect x="520" y="570" width="560" height="146" class="box purple"/>
+  <text x="800" y="612" text-anchor="middle" class="h">共同方法成果：接触驱动 RL 建模</text>
+  <rect x="565" y="641" width="145" height="46" class="pill"/>
+  <text x="638" y="671" text-anchor="middle" class="small">MuJoCo 动力学</text>
+  <rect x="728" y="641" width="145" height="46" class="pill"/>
+  <text x="800" y="671" text-anchor="middle" class="small">OSC 低层控制</text>
+  <rect x="890" y="641" width="145" height="46" class="pill"/>
+  <text x="962" y="671" text-anchor="middle" class="small">腕部六维力觉</text>
+  <path d="M800 716 L800 764" class="line"/>
+  <rect x="170" y="765" width="360" height="78" class="box orange"/>
+  <text x="350" y="798" text-anchor="middle" class="t">精密插入建模经验</text>
+  <text x="350" y="827" text-anchor="middle" class="small">先对准，再接触下降与局部修正</text>
+  <rect x="620" y="765" width="360" height="78" class="box orange"/>
+  <text x="800" y="798" text-anchor="middle" class="t">非预抓取翻转策略</text>
+  <text x="800" y="827" text-anchor="middle" class="small">低层控制复用，高层学习接触策略</text>
+  <rect x="1070" y="765" width="360" height="78" class="box orange"/>
+  <text x="1250" y="798" text-anchor="middle" class="t">模仿学习数据接口</text>
+  <text x="1250" y="827" text-anchor="middle" class="small">图像、状态、腕力、动作与质量标注</text>
+  <path d="M800 716 C700 750 515 758 350 765" class="line"/>
+  <path d="M800 716 C900 750 1085 758 1250 765" class="line"/>
+</svg>

@@ -200,6 +200,7 @@ class EnvironmentConfig(ConfigModel):
         default_factory=PhaseObservationConfig
     )
     reward: RewardConfig = Field(default_factory=RewardConfig)
+    wall_pivot: dict[str, object] = Field(default_factory=dict)
 
 
 __all__ = [

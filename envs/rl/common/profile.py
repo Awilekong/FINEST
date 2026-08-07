@@ -18,6 +18,8 @@ _PROFILE_FILES = ("environment.yaml", "train.yaml", "eval.yaml")
 _BACKEND_DIRECTORIES = {
     "sb3": BackendId.CPU_SB3,
     "mjlab": BackendId.MJLAB,
+    "V1": BackendId.CPU_SB3,
+    "V2": BackendId.MJLAB,
 }
 
 

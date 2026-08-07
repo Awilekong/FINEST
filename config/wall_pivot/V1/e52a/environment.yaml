@@ -1,0 +1,101 @@
+﻿# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/sb3/environment@_global_
+- _self_
+environment:
+  task_id: wall_pivot
+  asset_id: null
+  cameras:
+  - front
+  wall_pivot:
+    max_episode_steps: 900
+    position_action_scale:
+    - 0.00055
+    - 0.0003
+    - 0.00055
+    position_action_min:
+    - -0.15
+    - -0.005
+    - -0.04
+    position_action_max:
+    - 0.22
+    - 0.005
+    - 0.2
+    position_workspace_min_z: 1.0
+    rotation_action_scale_deg: 0.5
+    rotation_action_limit_deg:
+    - 0.0
+    - 0.0
+    - 0.0
+    include_object_state: true
+    object_position_noise_std: 0.004
+    object_position_noise_clip: 0.012
+    object_position_noise_mode: step
+    box_mass_scale: 0.6
+    box_half_size:
+    - 0.06
+    - 0.04
+    - 0.11
+    finger_friction: 1.2
+    finger_contact_solref:
+    - 0.004
+    - 1.0
+    finger_contact_solimp:
+    - 0.95
+    - 0.99
+    - 0.001
+    support_friction: 0.08
+    gripper_kp: 2000.0
+    gripper_force_limit: 100.0
+    gripper_max_opening: 0.0001
+    lock_gripper: true
+    planar_action: false
+    initial_distance_range:
+    - 0.136
+    - 0.162
+    initial_height_offset: 0.065
+    initial_lateral_offset: 0.0
+    initial_lateral_offset_range:
+    - -0.003
+    - 0.003
+    initial_pitch_offset_deg: 20.0
+    initial_height_offset_range:
+    - 0.06
+    - 0.07
+    initial_box_angle_range_deg:
+    - 89.0
+    - 90.0
+    initial_box_yaw_range_deg:
+    - -15.0
+    - 15.0
+    initial_box_wall_gap_range:
+    - 0.0
+    - 0.01
+    curriculum_reset_probability: 1.0
+    curriculum_distance_range:
+    - 0.136
+    - 0.162
+    curriculum_height_offset_range:
+    - 0.06
+    - 0.07
+    curriculum_lateral_offset: 0.0
+    curriculum_lateral_offset_range:
+    - -0.003
+    - 0.003
+    curriculum_pitch_offset_deg: 20.0
+    fail_on_hand_box_contact: true
+    wall_gap_penalty_weight: 6.0
+    box_y_penalty_weight: 3.0
+    box_y_penalty_deadband: 0.015
+    force_penalty_limit: 24.0
+    force_penalty_weight: 0.14
+    contact_edge_margin: 0.016
+    contact_edge_penalty_weight: 0.6
+    contact_direction_reward_weight: 0.05
+    contact_direction_penalty_weight: 0.03
+    reach_reward_weight: 3.0
+    reach_reward_min_theta_deg: 80.0
+    progress_linear_weight: 0.0
+    progress_quadratic_weight: 0.0
+    success_reward: 100.0

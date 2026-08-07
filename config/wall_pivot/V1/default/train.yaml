@@ -1,0 +1,84 @@
+﻿# @package _global_
+defaults:
+- /_shared/sb3/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: default
+run:
+  dir: logs/wall_pivot_ppo_robot_only_front_face_tip_v5
+  resume: false
+  resume_checkpoint: null
+training:
+  total_timesteps: 1000000
+  max_total_timesteps: 1000000
+  num_envs: 12
+  vec_env: subproc
+  seed: 0
+  device: cpu
+  progress_bar: false
+algorithm:
+  n_steps: 384
+  batch_size: 256
+  n_epochs: 10
+  learning_rate: 0.0003
+  gamma: 0.9
+  gae_lambda: 0.95
+  clip_range: 0.2
+  clip_range_vf: null
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  target_kl: null
+  lr_schedule:
+    type: constant
+    kl_threshold: 0.008
+    factor: 1.5
+    min_learning_rate: 1.0e-05
+    max_learning_rate: 0.0003
+policy:
+  activation: tanh
+  actor_layers:
+  - 128
+  - 128
+  critic_layers:
+  - 128
+  - 128
+  log_std_init: 0.0
+  use_sde: false
+  recurrent:
+    enabled: false
+    hidden_size: 1024
+    num_layers: 2
+    layer_norm: true
+  asymmetric:
+    enabled: false
+normalization:
+  norm_obs: true
+  norm_reward: true
+  clip_obs: 10.0
+  clip_reward: .inf
+checkpoint:
+  every_timesteps: 25000
+eval_video:
+  enabled: false
+  evaluations_per_training: 5
+  episodes: 1
+  max_steps: 300
+  cameras:
+  - front
+  seed: 100000
+  device: cpu
+  compare_random: false
+  overlay_enabled: true
+wandb:
+  mode: offline
+  project: insertjoco-wall-pivot
+  entity: null
+  name: null
+  group: null
+  tags:
+  - wall_pivot
+  - ppo
+  - default
+  dir: null

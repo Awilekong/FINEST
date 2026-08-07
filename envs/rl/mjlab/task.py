@@ -20,7 +20,11 @@ from envs.rl.mjlab.config import (
     training_recipe,
     wandb_product_config,
 )
-from envs.rl.mjlab.env import make_single_arm_insert_env_cfg
+from envs.rl.mjlab import wall_pivot_config
+from envs.rl.mjlab.env import (
+    make_single_arm_insert_env_cfg,
+    make_wall_pivot_env_cfg,
+)
 from envs.rl.mjlab.layout import run_dir_from_checkpoint
 
 
@@ -55,14 +59,24 @@ def make_runner_cfg(
             )
         }
     else:
+        project = (
+            wall_pivot_config.WANDB_PROJECT
+            if str(config["environment"].get("task_id")) == "wall_pivot"
+            else WANDB_PROJECT
+        )
+        tags = (
+            wall_pivot_config.WANDB_TAGS
+            if str(config["environment"].get("task_id")) == "wall_pivot"
+            else WANDB_TAGS
+        )
         logger = {
             "class_name": (
                 "envs.rl.mjlab.wandb_logging:"
                 "ForceBenchWandbLogWriter"
             ),
-            "project_name": WANDB_PROJECT,
+            "project_name": project,
             "run_name": str(config["experiment"]["name"]),
-            "tags": WANDB_TAGS,
+            "tags": tags,
             "global_steps_per_iteration": plan.global_batch_size,
             "num_learning_epochs": plan.num_learning_epochs,
             "product_config": wandb_product_config(config, plan),
@@ -144,18 +158,27 @@ def register_task(
     world_size: int = 1,
     max_iterations: int | None = None,
 ) -> str:
-    if TASK_ID in list_tasks():
-        return TASK_ID
+    task_id = (
+        wall_pivot_config.TASK_ID
+        if str(config["environment"].get("task_id")) == "wall_pivot"
+        else TASK_ID
+    )
+    if task_id in list_tasks():
+        return task_id
     plan = derive_training_plan(config, world_size=world_size)
     num_envs = plan.num_envs_per_gpu
     seed = int(config["runtime"]["seed"])
     contract = task_config(config)
-    env_cfg = make_single_arm_insert_env_cfg(contract, num_envs=num_envs, seed=seed)
-    play_cfg = make_single_arm_insert_env_cfg(contract, num_envs=1, seed=seed)
+    if str(config["environment"].get("task_id")) == "wall_pivot":
+        env_cfg = make_wall_pivot_env_cfg(contract, num_envs=num_envs, seed=seed)
+        play_cfg = make_wall_pivot_env_cfg(contract, num_envs=1, seed=seed)
+    else:
+        env_cfg = make_single_arm_insert_env_cfg(contract, num_envs=num_envs, seed=seed)
+        play_cfg = make_single_arm_insert_env_cfg(contract, num_envs=1, seed=seed)
     from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner
 
     register_mjlab_task(
-        task_id=TASK_ID,
+        task_id=task_id,
         env_cfg=env_cfg,
         play_env_cfg=play_cfg,
         rl_cfg=make_runner_cfg(
@@ -165,7 +188,7 @@ def register_task(
         ),
         runner_cls=ForceBenchOnPolicyRunner,
     )
-    return TASK_ID
+    return task_id
 
 
 def run_registered_training(
