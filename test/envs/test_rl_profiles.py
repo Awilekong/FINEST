@@ -33,7 +33,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles) == 28
+    assert baseline["profile_count"] == len(profiles) == 29
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -70,11 +70,13 @@ def test_profiles_compose_through_the_shared_recipes() -> None:
         "rewards/connector_insert.yaml",
         "rewards/gear_assembly.yaml",
         "rewards/gear_insert.yaml",
+        "rewards/surface_finishing.yaml",
         "tasks/charger_insert.yaml",
         "tasks/connector_insert.yaml",
         "tasks/gear_assembly.yaml",
         "tasks/gear_insert.yaml",
         "tasks/regular_insert.yaml",
+        "tasks/surface_finishing.yaml",
     } <= shared_files
     reward_recipes = {
         path.name

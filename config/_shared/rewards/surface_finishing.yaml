@@ -1,0 +1,11 @@
+# @package _global_
+# Task-specific force, coverage, and safety rewards live in versioned asset metadata.
+environment:
+  reward:
+    tacinsert:
+      orientation:
+        enabled: false
+        mode: none
+      phase_gating:
+        z_gate_enabled: false
+        milestone_gate_enabled: false

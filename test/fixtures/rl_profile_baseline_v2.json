@@ -83,9 +83,12 @@
     "regular_insert/sb3/square_clearance_2mm_step_noise_4mm_20m/train": "a6d7e7de44fa5d48376323863fe70f498768fc04033bd1f559eb7caa1052638c",
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/environment": "85cef3db086e39f88adb9b2186ce84caf1b46e595f6d380860b672256dacdf31",
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/eval": "7289f677fc9ae353d1de67966c41c30a20a4c4475a390c6f72d6a4da19dad89c",
-    "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/train": "61543eaa7653cabeaa5e5c1a51ee7fca2a24cebf069748ebbd4f5c27ac89113e"
+    "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/train": "61543eaa7653cabeaa5e5c1a51ee7fca2a24cebf069748ebbd4f5c27ac89113e",
+    "surface_finishing/mjlab/default/environment": "0af983314031961a4380ddeb82fae395bc24c6f401ac8d8f06ccd7fe5c4683a0",
+    "surface_finishing/mjlab/default/eval": "03d3f2c67c0a4d8e6c45a298d281adec0dbfac0d0b0ced48f1f50ce0bc1b692f",
+    "surface_finishing/mjlab/default/train": "5d577b6829df4239dcbc5f3ef2ad96a0a499c8bae718a9b277cf45e6b0a2917f"
   },
-  "profile_count": 28,
+  "profile_count": 29,
   "schema": "insertjoco.rl_profile_baseline.v2",
   "source_version": "single_arm_insertion.v2"
 }

@@ -14,6 +14,7 @@ from .insertion import (
     ConnectorInsertionEnv,
     GearAssemblyEnv,
     GearInsertionEnv,
+    IndustrialSurfaceFinishingEnv,
     RegularInsertionEnv,
     SingleArmInsertionEnv,
 )
@@ -29,6 +30,7 @@ class TaskFamily(StrEnum):
     CONNECTOR = "connector"
     CHARGER = "charger"
     GEAR = "gear"
+    FORCE_SURFACE = "force_surface"
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,18 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             accepted_asset_families=frozenset({"specialized_insertion"}),
             accepted_asset_shapes=frozenset({"gear_assembly"}),
             default_asset_id="factory_gear_assembly_v1",
+            asset_required=True,
+        ),
+        "surface_finishing": TaskSpec(
+            task_id="surface_finishing",
+            task_variant="industrial_panel_sanding_v1",
+            family=TaskFamily.FORCE_SURFACE,
+            environment_class=IndustrialSurfaceFinishingEnv,
+            action_spec=SINGLE_ARM_DELTA_POSE_6D,
+            supported_backends=frozenset({BackendId.MJLAB}),
+            accepted_asset_families=frozenset({"force_surface"}),
+            accepted_asset_shapes=frozenset({"industrial_sanding"}),
+            default_asset_id="industrial_panel_sanding_v1",
             asset_required=True,
         ),
     }

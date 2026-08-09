@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.contract import action_spec_for_task
+from envs.assets import load_insert_asset
 from envs.tasks import (
     BackendId,
     TaskFamily,
@@ -27,7 +28,7 @@ from envs.tasks.insertion import RegularInsertionEnv
 ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
 
-def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
+def test_catalog_has_six_tasks_across_all_rl_task_families() -> None:
     specs = list_rl_tasks()
     assert tuple(spec.task_id for spec in specs) == (
         "regular_insert",
@@ -35,6 +36,7 @@ def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
         "charger_insert",
         "gear_insert",
         "gear_assembly",
+        "surface_finishing",
     )
     assert tuple(dict.fromkeys(spec.family for spec in specs)) == tuple(TaskFamily)
     assert len({spec.task_variant for spec in specs}) == len(specs)
@@ -75,11 +77,23 @@ def test_specialized_tasks_resolve_on_both_backends(task_id: str) -> None:
         assert resolved.spec.family in {TaskFamily.CHARGER, TaskFamily.GEAR}
 
 
+def test_surface_finishing_resolves_only_on_mjlab() -> None:
+    resolved = resolve_task("surface_finishing", None, BackendId.MJLAB)
+    assert resolved.spec.family is TaskFamily.FORCE_SURFACE
+    with pytest.raises(ValueError, match="does not support backend"):
+        resolve_task("surface_finishing", None, BackendId.CPU_SB3)
+
+
 def test_every_asset_resolves_through_the_single_catalog() -> None:
     asset_ids = sorted(path.parent.name for path in ASSET_ROOT.glob("*/metadata.yaml"))
-    assert len(asset_ids) == 40
+    assert len(asset_ids) == 41
     resolved = [
-        resolve_task_for_asset(asset_id, BackendId.CPU_SB3)
+        resolve_task_for_asset(
+            asset_id,
+            BackendId.CPU_SB3
+            if load_insert_asset(asset_id).supports_backend("cpu_sb3")
+            else BackendId.MJLAB,
+        )
         for asset_id in asset_ids
     ]
     assert {item.spec.family for item in resolved} == set(TaskFamily)

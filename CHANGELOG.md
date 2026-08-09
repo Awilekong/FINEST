@@ -8,6 +8,9 @@
 
 ### 新增
 
+- 新增现实原型驱动的 `surface_finishing` MJLab 任务：Panda 物理夹持轴向顺应砂磨工具，
+  在夹具固定钣金面板上完成受控法向力、平贴姿态和全路径覆盖；同时提供工业语义资产、
+  三文件 profile、严格安全/成功诊断、物理 smoke、里程碑可视化和回归测试。
 - IL 公共交付边界统一为具名结构化 raw v3 / 7D action、严格
   `policy_manifest.json`、单 session WebSocket v2 协议和策略服务端动作执行；
   ACT、DP、RDP、ViTacFormer 与 π0.5 共用 profile 驱动的 process/train/serve
@@ -44,6 +47,9 @@
 
 ### 变更
 
+- MJLab checkpoint 评估入口增加显式 seed、环境数量、最大步数和设备参数，支持对
+  `surface_finishing` 等任务执行互不重叠、可复现的多批资格评估，并统一报告覆盖、
+  力带、横向偏差、接触倾角和 yaw 失败原因。
 - 公共 observation 升级为 `benchmark_observation.v3`，checkpoint manifest 升级为
   v2，服务 metadata 升级为 v4；移除平台级 14D state 与未执行的
   `model_input_mapping`，改由每个策略声明并由协议实际校验具名

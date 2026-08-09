@@ -24,6 +24,10 @@ _EXPORTS = {
         "envs.tasks.insertion.gear_assembly",
         "GearAssemblyEnv",
     ),
+    "IndustrialSurfaceFinishingEnv": (
+        "envs.tasks.insertion.surface_finishing",
+        "IndustrialSurfaceFinishingEnv",
+    ),
 }
 
 __all__ = list(_EXPORTS)

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mujocoinclude>
+  <asset>
+    <material name="finish_tool_grip_mat" rgba="0.10 0.14 0.19 1" specular="0.25" shininess="0.35" />
+    <material name="finish_tool_housing_mat" rgba="0.95 0.58 0.10 1" specular="0.30" shininess="0.35" />
+    <material name="finish_abrasive_mat" rgba="0.16 0.42 0.58 1" specular="0.05" shininess="0.08" />
+    <material name="finish_fixture_mat" rgba="0.16 0.19 0.23 1" specular="0.30" shininess="0.45" />
+    <material name="finish_panel_mat" rgba="0.64 0.69 0.73 1" specular="0.55" shininess="0.70" />
+    <material name="finish_target_mat" rgba="0.38 0.43 0.47 1" specular="0.25" shininess="0.25" />
+    <material name="finish_clamp_mat" rgba="0.95 0.43 0.08 1" specular="0.25" shininess="0.35" />
+    <material name="finish_rubber_mat" rgba="0.06 0.07 0.08 1" specular="0.05" shininess="0.10" />
+  </asset>
+  <worldbody>
+    <camera name="surface_finish_overview" mode="targetbody" target="surface_finish_fixture" pos="0.25 -0.27 1.18" fovy="34" />
+    <camera name="surface_finish_side" mode="targetbody" target="surface_finish_fixture" pos="-0.10 -0.31 1.05" fovy="37" />
+
+    <!-- A compact, hand-held finishing block with realistic axial pad compliance. -->
+    <body name="surface_finish_tool" pos="-0.10 -0.16 1.01">
+      <freejoint name="surface_finish_tool_joint" />
+      <inertial pos="0 0 -0.026" mass="0.095" diaginertia="0.000038 0.000038 0.000014" />
+      <geom name="surface_finish_tool_grip_collision" type="box" size="0.011 0.014 0.028" pos="0 0 -0.016" friction="2.0 0.08 0.025" condim="6" rgba="0.10 0.14 0.19 0" />
+      <geom name="surface_finish_tool_grip_visual" type="box" size="0.011 0.014 0.028" pos="0 0 -0.016" contype="0" conaffinity="0" group="1" material="finish_tool_grip_mat" />
+      <geom name="surface_finish_tool_guard_collision" type="box" size="0.019 0.018 0.004" pos="0 0 -0.030" friction="1.4 0.06 0.02" condim="6" rgba="0.95 0.58 0.10 0" />
+      <geom name="surface_finish_tool_guard_visual" type="box" size="0.019 0.018 0.004" pos="0 0 -0.030" contype="0" conaffinity="0" group="1" material="finish_tool_housing_mat" />
+      <geom name="surface_finish_tool_lower_housing_visual" type="box" size="0.018 0.021 0.006" pos="0 0 -0.044" contype="0" conaffinity="0" group="1" material="finish_tool_housing_mat" />
+      <geom name="surface_finish_tool_compliance_visual" type="cylinder" size="0.007 0.006" pos="0 0 -0.054" contype="0" conaffinity="0" group="1" material="finish_tool_housing_mat" />
+      <site name="surface_finish_grasp_site" pos="0 0 0" size="0.003" rgba="0 0 0 0" />
+
+      <body name="surface_finish_pad_body" pos="0 0 -0.054">
+        <joint name="surface_finish_pad_compliance_joint" type="slide" axis="0 0 1" range="-0.001 0.007" stiffness="1650" damping="16" springref="0" />
+        <geom name="surface_finish_pad_collision" type="box" size="0.021 0.026 0.004" pos="0 0 -0.008" friction="0.50 0.01 0.001" solref="0.004 1" solimp="0.92 0.99 0.002 0.5 2" rgba="0.16 0.42 0.58 0" />
+        <geom name="surface_finish_pad_visual" type="box" size="0.021 0.026 0.004" pos="0 0 -0.008" contype="0" conaffinity="0" group="1" material="finish_abrasive_mat" />
+        <site name="surface_finish_tip_site" pos="0 0 -0.012" size="0.003" rgba="0.12 0.72 0.95 0.75" />
+      </body>
+    </body>
+
+    <!-- A sheet-metal enclosure panel located in a conventional low-profile fixture. -->
+    <body name="surface_finish_fixture" pos="-0.10 0.16 0.92">
+      <geom name="surface_finish_fixture_base_collision" type="box" size="0.092 0.066 0.006" pos="0 0 0.006" friction="1.0 0.01 0.001" rgba="0.16 0.19 0.23 0" />
+      <geom name="surface_finish_fixture_base_visual" type="box" size="0.092 0.066 0.006" pos="0 0 0.006" contype="0" conaffinity="0" group="1" material="finish_fixture_mat" />
+      <geom name="surface_finish_panel_support_visual" type="box" size="0.079 0.049 0.002" pos="0 0 0.014" contype="0" conaffinity="0" group="1" material="finish_rubber_mat" />
+      <geom name="surface_finish_panel_collision" type="box" size="0.075 0.045 0.003" pos="0 0 0.019" friction="0.58 0.01 0.001" solref="0.0035 1" solimp="0.94 0.99 0.0015 0.5 2" rgba="0.64 0.69 0.73 0" />
+      <geom name="surface_finish_panel_visual" type="box" size="0.075 0.045 0.003" pos="0 0 0.019" contype="0" conaffinity="0" group="1" material="finish_panel_mat" />
+
+      <!-- The darker primer/scuff band is visual-only; removal is represented by force-valid coverage. -->
+      <geom name="surface_finish_target_band_visual" type="box" size="0.060 0.019 0.00025" pos="0 0 0.02225" contype="0" conaffinity="0" group="1" material="finish_target_mat" />
+      <geom name="surface_finish_scuff_0_visual" type="capsule" fromto="-0.045 -0.014 0.0226 -0.035 0.014 0.0226" size="0.00055" contype="0" conaffinity="0" group="1" rgba="0.24 0.27 0.29 0.75" />
+      <geom name="surface_finish_scuff_1_visual" type="capsule" fromto="-0.020 -0.014 0.0226 -0.010 0.014 0.0226" size="0.00055" contype="0" conaffinity="0" group="1" rgba="0.24 0.27 0.29 0.75" />
+      <geom name="surface_finish_scuff_2_visual" type="capsule" fromto="0.005 -0.014 0.0226 0.015 0.014 0.0226" size="0.00055" contype="0" conaffinity="0" group="1" rgba="0.24 0.27 0.29 0.75" />
+      <geom name="surface_finish_scuff_3_visual" type="capsule" fromto="0.030 -0.014 0.0226 0.040 0.014 0.0226" size="0.00055" contype="0" conaffinity="0" group="1" rgba="0.24 0.27 0.29 0.75" />
+
+      <!-- Four recognizable fixture clamps remain outside the finishing path. -->
+      <geom name="surface_finish_clamp_fl_visual" type="box" size="0.010 0.007 0.006" pos="-0.071 0.054 0.020" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+      <geom name="surface_finish_clamp_fr_visual" type="box" size="0.010 0.007 0.006" pos="0.071 0.054 0.020" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+      <geom name="surface_finish_clamp_bl_visual" type="box" size="0.010 0.007 0.006" pos="-0.071 -0.054 0.020" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+      <geom name="surface_finish_clamp_br_visual" type="box" size="0.010 0.007 0.006" pos="0.071 -0.054 0.020" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+      <geom name="surface_finish_clamp_arm_l_visual" type="box" size="0.010 0.012 0.0025" pos="-0.071 0.041 0.025" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+      <geom name="surface_finish_clamp_arm_r_visual" type="box" size="0.010 0.012 0.0025" pos="0.071 0.041 0.025" contype="0" conaffinity="0" group="1" material="finish_clamp_mat" />
+
+      <site name="surface_finish_start_site" pos="-0.052 0 0.0225" size="0.004" rgba="0.10 0.90 0.30 0.80" />
+      <site name="surface_finish_goal_site" pos="0.052 0 0.0225" size="0.004" rgba="0.95 0.16 0.14 0.80" />
+    </body>
+  </worldbody>
+</mujocoinclude>

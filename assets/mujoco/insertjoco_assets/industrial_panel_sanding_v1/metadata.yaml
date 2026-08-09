@@ -1,0 +1,88 @@
+schema_version: "0.3"
+asset_id: industrial_panel_sanding_v1
+shape: industrial_sanding
+family: force_surface
+task_variant: industrial_panel_sanding_v1
+supported_backends: [mjlab]
+supported_arm_modes: [single]
+yaw_symmetry_order: 2
+phase_tolerance_deg: 12.0
+socket_fixed_body: true
+rl_insertion_depth_m: 0.104
+peg_grip_width_m: 0.028
+initial_pose:
+  peg_position: [-0.10, -0.16, 1.01]
+  peg_quaternion: [1.0, 0.0, 0.0, 0.0]
+  socket_position: [-0.10, 0.16, 0.92]
+  socket_quaternion: [1.0, 0.0, 0.0, 0.0]
+rl_calibration:
+  hand_initial_offset: [0.0, 0.0, 0.084]
+  pregrasp_width_m: 0.032
+  hand_yaw_offset_rad: 0.0
+  held_mass_kg: 0.095
+  held_gravcomp: 1.0
+  settle_time_s: 0.25
+task_parameters:
+  real_world_operation: force_controlled_sanding_of_fixture_held_sheet_metal
+  surface_height_m: 0.0225
+  start_x_m: -0.052
+  goal_x_m: 0.052
+  goal_tolerance_m: 0.008
+  lateral_tolerance_m: 0.018
+  target_force_n: 10.0
+  force_band_min_n: 5.0
+  force_band_max_n: 16.0
+  safe_force_n: 30.0
+  maximum_contact_tilt_deg: 12.0
+  force_sigma_n: 3.5
+  coverage_bin_count: 5
+  minimum_bin_contact_steps: 3
+  minimum_total_contact_steps: 20
+  approach_reward_scale: 0.0
+  approach_reward_sharpness: 45.0
+  approach_progress_reward_scale: 120.0
+  first_contact_reward_scale: 2.0
+  path_reward_scale: 0.20
+  progress_reward_scale: 45.0
+  new_bin_reward_scale: 2.0
+  force_reward_scale: 0.35
+  force_band_reward_scale: 0.18
+  contact_pressure_reward_scale: 1.0
+  force_progress_reward_scale: 2.0
+  orientation_reward_scale: 0.12
+  orientation_sigma_rad: 0.14
+  tilt_reward_scale: 0.12
+  tilt_sigma_rad: 0.18
+  lateral_penalty_scale: 25.0
+  off_contact_penalty_scale: 0.05
+  action_penalty_scale: 0.006
+  action_gradient_penalty_scale: 0.012
+  excess_force_penalty_scale: 0.018
+  success_reward_scale: 12.0
+  position_action_threshold_m: [0.010, 0.004, 0.005]
+  position_action_bounds_m: [0.120, 0.040, 0.080]
+  action_ema_factor: 0.16
+  orientation_gains: [110.0, 110.0, 110.0]
+  gripper_force_limit_n: 140.0
+xml_path: assets/mujoco/insertjoco_assets/industrial_panel_sanding_v1/industrial_panel_sanding_v1.xml
+names:
+  peg_body: surface_finish_tool
+  socket_body: surface_finish_fixture
+  peg_joint: surface_finish_tool_joint
+  peg_collision_geom: surface_finish_pad_collision
+  socket_bottom_contact_geom: surface_finish_panel_collision
+  grasp_site: surface_finish_grasp_site
+  tip_site: surface_finish_tip_site
+  socket_entry_site: surface_finish_start_site
+  socket_bottom_site: surface_finish_goal_site
+  peg_collision_geoms:
+    - surface_finish_tool_grip_collision
+    - surface_finish_tool_guard_collision
+    - surface_finish_pad_collision
+  peg_profile_geoms:
+    - surface_finish_pad_collision
+  socket_wall_geoms: &panel_geoms
+    - surface_finish_panel_collision
+  socket_profile_geoms: *panel_geoms
+  surface_panel_geom: surface_finish_panel_collision
+  pad_compliance_joint: surface_finish_pad_compliance_joint

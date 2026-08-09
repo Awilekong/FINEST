@@ -314,6 +314,49 @@ class MjlabBenchmarkEnvironment:
                     <= float(parameters["success_tilt_deg"])
                 ),
             }
+        elif task_id == "surface_finishing":
+            parameters = state.task_parameters
+            alignment_error = float(
+                diagnostics["finish_lateral_error_m"][index].item()
+            )
+            remaining_depth = float(
+                diagnostics["finish_remaining_distance_m"][index].item()
+            )
+            progress = float(
+                diagnostics["finish_progress_fraction"][index].item()
+            )
+            coverage_complete = bool(
+                diagnostics["finish_coverage_fraction"][index].item() >= 1.0
+            )
+            force_duration_met = bool(
+                state.valid_contact_steps[index].item()
+                >= float(parameters["minimum_total_contact_steps"])
+            )
+            force_safe = bool(
+                diagnostics["finish_max_normal_force_n"][index].item()
+                <= float(parameters["safe_force_n"])
+            )
+            pad_flat = bool(
+                diagnostics["finish_max_contact_tilt_deg"][index].item()
+                <= float(parameters["maximum_contact_tilt_deg"])
+            )
+            xy_aligned = alignment_error <= float(
+                parameters["lateral_tolerance_m"]
+            )
+            path_length = (
+                float(parameters["goal_x_m"])
+                - float(parameters["start_x_m"])
+            )
+            required_progress = 1.0 - float(
+                parameters["goal_tolerance_m"]
+            ) / path_length
+            depth_reached = progress >= required_progress
+            extra_conditions = {
+                "coverage_complete": coverage_complete,
+                "force_duration_met": force_duration_met,
+                "force_safe": force_safe,
+                "pad_flat": pad_flat,
+            }
         yaw_error_deg = (
             None
             if state.asset is None or state.asset.yaw_symmetry_order == 0

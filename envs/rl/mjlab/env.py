@@ -111,7 +111,7 @@ def _task_spec(
         # round asset includes. Once the socket is represented as a GPU-safe
         # mocap body, the qpos layout matches the round baseline again. Restore
         # the same 7 arm + 2 finger + 7 peg-pose home state required by MJLab.
-        if asset.shape == "gear_assembly":
+        if asset.shape in {"gear_assembly", "industrial_sanding"}:
             spec.add_key(name="home", qpos=spec.compile().qpos0.tolist())
         else:
             spec.add_key(
@@ -473,6 +473,12 @@ def make_single_arm_insert_env_cfg(
         njmax = int(parameters["mjlab_njmax"])
         impratio = float(parameters["mjlab_impratio"])
         cone = str(parameters["mjlab_cone"])
+    elif resolved_task.task_id == "surface_finishing":
+        from envs.rl.mjlab.surface_finishing import SurfaceFinishingState
+
+        state_cls = SurfaceFinishingState
+        nconmax = 512
+        njmax = 4096
     return ManagerBasedRlEnvCfg(
         decimation=10,
         scene=SceneCfg(

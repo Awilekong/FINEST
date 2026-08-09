@@ -24,8 +24,8 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
         for asset_id in asset_ids
         if insert_assets.load_insert_asset(asset_id).schema_version == "0.3"
     ]
-    assert len(asset_ids) == 40
-    assert len(generic_asset_ids) == 37
+    assert len(asset_ids) == 41
+    assert len(generic_asset_ids) == 38
     for asset_id in generic_asset_ids:
         asset = insert_assets.load_insert_asset(asset_id)
         assert asset.schema_version == "0.3"

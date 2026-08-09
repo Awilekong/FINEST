@@ -19,6 +19,7 @@ INSERTION_TASK_IDS = frozenset(
         "charger_insert",
         "gear_insert",
         "gear_assembly",
+        "surface_finishing",
     }
 )
 

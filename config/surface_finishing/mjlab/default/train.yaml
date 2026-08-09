@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_force_insert_stable_v1
+- _self_
+experiment:
+  name: surface_finishing_mjlab_v1
+runtime:
+  # The compliant pad uses six-dimensional grasp contacts; 256 worlds is the
+  # measured stable capacity on the current MJWarp backend.
+  num_envs: 256
+training:
+  total_timesteps: 20000000
+  recipe: factory_force_insert_stable_v1

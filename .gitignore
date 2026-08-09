@@ -16,6 +16,9 @@ __pycache__/
 /_replay_test/
 /test_headless_videos/
 /logs/
+/artifacts/
+/policy/ACT/checkpoints/
+/policy/ACT/processed_data/
 /render_insertjoco_env/
 /docs/pics/generated_insert_assets/
 /docs/reports/**/runs/

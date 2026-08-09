@@ -8,7 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -118,6 +118,11 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     strict_success = torch.tensor(
         [row["strict_success"] for row in rows], dtype=torch.float64
     )
+    task_diagnostic_keys = sorted(
+        key.removeprefix("final_")
+        for key in rows[0]
+        if key.startswith("final_finish_")
+    )
     return {
         "episodes": len(rows),
         "successes": int(success.sum().item()),
@@ -154,6 +159,14 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             max(row["max_peg_socket_penetration_m"] for row in rows)
         ),
         "max_wrist_force_n": float(max(row["max_wrist_force_n"] for row in rows)),
+        **{
+            f"mean_final_{key}": float(
+                torch.tensor(
+                    [row[f"final_{key}"] for row in rows], dtype=torch.float64
+                ).mean().item()
+            )
+            for key in task_diagnostic_keys
+        },
     }
 
 
@@ -180,6 +193,40 @@ def _failure_reason(
         return "xy_not_aligned"
     if final_root_z_m >= 0.0015:
         return "not_fully_inserted"
+    return "other_failure"
+
+
+def _surface_finishing_failure_reason(
+    row: dict[str, Any],
+    *,
+    phase_tolerance_rad: float,
+    parameters: Mapping[str, Any],
+) -> str:
+    if row["strict_success"]:
+        return "success"
+    if row["invalid_physics"]:
+        return "invalid_physics"
+    path_length = abs(float(parameters["goal_x_m"]) - float(parameters["start_x_m"]))
+    goal_progress = 1.0 - float(parameters["goal_tolerance_m"]) / path_length
+    if row["final_finish_progress_fraction"] < goal_progress:
+        return "incomplete_traverse"
+    if row["final_finish_lateral_error_m"] > float(
+        parameters["lateral_tolerance_m"]
+    ):
+        return "lateral_out_of_bounds"
+    if row["final_finish_coverage_fraction"] < 1.0:
+        return "insufficient_force_valid_coverage"
+    valid_force_steps = row["final_finish_force_in_band_fraction"] * row["length"]
+    if valid_force_steps < float(parameters["minimum_total_contact_steps"]):
+        return "insufficient_force_duration"
+    if row["final_finish_max_normal_force_n"] > float(parameters["safe_force_n"]):
+        return "unsafe_force"
+    if row["final_finish_max_contact_tilt_deg"] > float(
+        parameters["maximum_contact_tilt_deg"]
+    ):
+        return "pad_not_flat"
+    if row["final_yaw_error_rad"] > phase_tolerance_rad:
+        return "pad_yaw_misaligned"
     return "other_failure"
 
 
@@ -225,6 +272,10 @@ def evaluate_checkpoint(
         seed=int(seed),
     )
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
+    task_id = str(params["environment"]["task_id"])
+    task_diagnostic_keys = tuple(
+        environment.forcebench_state.task_diagnostics()
+    )
     phase_tolerance_deg = environment.forcebench_state.asset.phase_tolerance_deg
     phase_tolerance_rad = (
         math.inf
@@ -274,6 +325,10 @@ def evaluate_checkpoint(
                     "peg_tilt_deg",
                     "wrist_force_n",
                 )
+            }
+            final_task_diagnostics = {
+                key: torch.zeros_like(max_penetration)
+                for key in task_diagnostic_keys
             }
             episode_components = {
                 key: torch.zeros(
@@ -329,6 +384,12 @@ def evaluate_checkpoint(
                         dim=-1,
                     ),
                 }
+                step_task_diagnostics = {
+                    key: value.clone()
+                    for key, value in (
+                        environment.forcebench_state.task_diagnostics().items()
+                    )
+                }
                 terminal_ids = extras.get("terminal_env_ids")
                 if terminal_ids is not None:
                     terminal_ids = terminal_ids.to(torch_device, dtype=torch.long)
@@ -345,6 +406,14 @@ def evaluate_checkpoint(
                         step_metrics[key][terminal_ids] = extras[terminal_key].to(
                             torch_device
                         )
+                    terminal_task_diagnostics = extras.get(
+                        "terminal_task_diagnostics", {}
+                    )
+                    for key in task_diagnostic_keys:
+                        if key in terminal_task_diagnostics:
+                            step_task_diagnostics[key][terminal_ids] = (
+                                terminal_task_diagnostics[key].to(torch_device)
+                            )
                 episode_success |= active & step_success
                 episode_strict_success |= active & step_strict_success
                 invalid_physics |= active & step_invalid
@@ -358,6 +427,8 @@ def evaluate_checkpoint(
                 )
                 for key, value in step_metrics.items():
                     final_metrics[key][active] = value[active]
+                for key, value in step_task_diagnostics.items():
+                    final_task_diagnostics[key][active] = value[active]
                 finished |= active & dones
                 episode_start = dones
 
@@ -375,6 +446,10 @@ def evaluate_checkpoint(
             host_final_metrics = {
                 key: values[:batch_size].cpu().tolist()
                 for key, values in final_metrics.items()
+            }
+            host_final_task_diagnostics = {
+                key: values[:batch_size].cpu().tolist()
+                for key, values in final_task_diagnostics.items()
             }
             host_max_penetration = max_penetration[:batch_size].cpu().tolist()
             host_max_wrist_force = max_wrist_force[:batch_size].cpu().tolist()
@@ -396,6 +471,10 @@ def evaluate_checkpoint(
                         f"final_{key}": float(values[local_index])
                         for key, values in host_final_metrics.items()
                     },
+                    **{
+                        f"final_{key}": float(values[local_index])
+                        for key, values in host_final_task_diagnostics.items()
+                    },
                     "max_peg_socket_penetration_m": float(
                         host_max_penetration[local_index]
                     ),
@@ -411,6 +490,12 @@ def evaluate_checkpoint(
                     max_penetration_m=row["max_peg_socket_penetration_m"],
                     invalid_physics=row["invalid_physics"],
                 )
+                if task_id == "surface_finishing":
+                    row["failure_reason"] = _surface_finishing_failure_reason(
+                        row,
+                        phase_tolerance_rad=phase_tolerance_rad,
+                        parameters=environment.forcebench_state.task_parameters,
+                    )
                 rows.append(row)
             episode_offset += batch_size
             batch_index += 1
@@ -419,15 +504,43 @@ def evaluate_checkpoint(
                 f"checkpoint_step={checkpoint_step} "
                 f"episodes={episode_offset}/{episodes} batches={batch_index}"
             )
-        connector_applicable = bool(
-            environment.forcebench_state.connector_diagnostics_applicable
-        )
-        insertion_depth_m = float(environment.forcebench_state.insertion_depth_m)
-        reward_cfg = environment.forcebench_state.cfg["reward"]["tacinsert"]
-        milestone_thresholds_m = {
-            name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
-            for name in ("engage_half", "engage", "success")
-        }
+        if task_id == "surface_finishing":
+            parameters = environment.forcebench_state.task_parameters
+            task_contract = {
+                "task_id": task_id,
+                "real_world_operation": parameters["real_world_operation"],
+                "target_force_n": float(parameters["target_force_n"]),
+                "force_band_min_n": float(parameters["force_band_min_n"]),
+                "force_band_max_n": float(parameters["force_band_max_n"]),
+                "safe_force_n": float(parameters["safe_force_n"]),
+                "maximum_contact_tilt_deg": float(
+                    parameters["maximum_contact_tilt_deg"]
+                ),
+                "coverage_bin_count": int(parameters["coverage_bin_count"]),
+            }
+        else:
+            connector_applicable = bool(
+                environment.forcebench_state.connector_diagnostics_applicable
+            )
+            insertion_depth_m = float(environment.forcebench_state.insertion_depth_m)
+            reward_cfg = environment.forcebench_state.cfg["reward"]["tacinsert"]
+            milestone_thresholds_m = {
+                name: insertion_depth_m * float(reward_cfg[f"{name}_fraction"])
+                for name in ("engage_half", "engage", "success")
+            }
+            task_contract = {
+                "task_id": task_id,
+                "strict_connector_applicable": connector_applicable,
+                "insertion_depth_m": insertion_depth_m,
+                "engage_half_root_z_threshold_m": milestone_thresholds_m[
+                    "engage_half"
+                ],
+                "engage_root_z_threshold_m": milestone_thresholds_m["engage"],
+                "success_root_z_threshold_m": milestone_thresholds_m["success"],
+                "strict_penetration_threshold_m": (
+                    CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
+                ),
+            }
     finally:
         env.close()
 
@@ -441,13 +554,8 @@ def evaluate_checkpoint(
         "seed": int(seed),
         "max_steps": int(max_steps),
         "asset_id": params["environment"].get("asset_id"),
-        "strict_connector_applicable": connector_applicable,
-        "insertion_depth_m": insertion_depth_m,
-        "engage_half_root_z_threshold_m": milestone_thresholds_m["engage_half"],
-        "engage_root_z_threshold_m": milestone_thresholds_m["engage"],
-        "success_root_z_threshold_m": milestone_thresholds_m["success"],
         "phase_tolerance_deg": phase_tolerance_deg,
-        "strict_penetration_threshold_m": CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
+        **task_contract,
         "elapsed_seconds": elapsed,
         "simulated_steps_per_second": (
             sum(row["length"] for row in rows) / elapsed if elapsed > 0.0 else 0.0
@@ -509,16 +617,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--episodes", type=int, default=TRAIN_EVAL_EPISODES)
+    parser.add_argument("--num-envs", type=int, default=EVAL_NUM_ENVS)
+    parser.add_argument("--max-steps", type=int, default=TASK_EPISODE_STEPS)
+    parser.add_argument("--seed", type=int, default=EVAL_SEED)
+    parser.add_argument("--device", default=EVAL_DEVICE)
     args = parser.parse_args(argv)
-    evaluate_from_config(
-        {
-            "run": {
-                "dir": str(args.run_dir),
-                "checkpoint": str(args.checkpoint),
-                "output_dir": str(args.output_dir),
-            },
-            "evaluation": {"episodes": int(args.episodes)},
-        }
+    run_dir = args.run_dir.expanduser().resolve()
+    checkpoint = _resolve_checkpoint(run_dir, str(args.checkpoint))
+    evaluate_checkpoint(
+        run_dir=run_dir,
+        checkpoint=checkpoint,
+        output_dir=args.output_dir.expanduser().resolve(),
+        episodes=int(args.episodes),
+        num_envs=int(args.num_envs),
+        max_steps=int(args.max_steps),
+        seed=int(args.seed),
+        device=str(args.device),
     )
 
 

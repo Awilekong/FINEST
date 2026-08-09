@@ -1,0 +1,4 @@
+# @package _global_
+environment:
+  task_id: surface_finishing
+  asset_id: industrial_panel_sanding_v1
