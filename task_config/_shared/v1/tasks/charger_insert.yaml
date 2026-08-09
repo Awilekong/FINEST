@@ -1,4 +1,0 @@
-# @package _global_
-environment:
-  task_id: charger_insert
-  asset_id: charger_z_v1

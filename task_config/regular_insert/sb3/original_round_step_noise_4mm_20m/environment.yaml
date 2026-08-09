@@ -1,6 +1,0 @@
-# @package _global_
-defaults:
-- /_shared/v1/environment@_global_
-- /_shared/v1/tasks/regular_insert@_global_
-- /_shared/v1/sb3/environment@_global_
-- _self_

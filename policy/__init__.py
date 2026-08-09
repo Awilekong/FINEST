@@ -1,2 +1,0 @@
-"""Imitation-learning policy implementations."""
-

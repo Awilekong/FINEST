@@ -1,102 +1,97 @@
-# InsertJoco
+# InsertJoco Sim2Real 核心参考实现
 
-InsertJoco 是一个采用 RoboTwin 风格根平台布局的 MuJoCo 插入任务基准。仿真环境、
-RL expert、模仿学习策略、benchmark 协议、配置和资产各自位于独立顶层目录；项目不再
-作为单一 Python wheel 安装，也没有 `src/` 包装层。
+本分支是从实验室完整开发分支 `yyd` 派生的独立参考分支。分支顶端仅保留
+InsertJoco 从 MJLab recurrent PPO 策略到 xArm 7 真机部署所需的 21 个核心
+源码/配置文件，以及本说明文件；训练、评估、commissioning 和可解释性工作的
+完整提交过程仍保留在 Git 历史中。
 
-## 目录
+本分支用于代码审阅、复现实验设计和工作量追溯，不应直接合并到 `main`。
+
+## 闭环结构
 
 ```text
-assets/                     MuJoCo 资产、标定、资产规格与生成缓存
-benchmark/                  策略无关的数据采集、评测、协议与存储
-data/                       本地数据输出边界（内容默认忽略）
-envs/                       环境、任务注册、控制器与 RL expert
-  tasks/catalog.py          四类 RL 任务与资产/后端支持的唯一注册表
-  tasks/insertion/          单臂插入环境继承体系与版本化公共契约
-  rl/common/                公共配置 schema、profile loader 与 run manifest
-  rl/sb3/                   CPU/SB3 训练和评测
-  rl/mjlab/                 GPU/MJLab 训练和评测
-policy/ACT/                 ACT 处理、训练、部署和评测
-policy/Your_Policy/         新模仿学习策略的接入边界
-script/                     资产、诊断、回放、可视化和 smoke 命令
-task_config/<task>/<backend>/<profile>/
-                             environment/train/eval 三件套
-task_config/_shared/v1/     不可变的任务与后端共享配方
-test/                       按 benchmark/envs/policy/script 分类的测试
-docs/                       设计和工作流文档
+TorchScript recurrent policy
+        ↓
+25D observation (pose, velocity, 6D wrench, previous action)
+        ↓
+action clip + EMA + workspace/step guards
+        ↓
+xArm Mode 7 native F/T admittance at 50 Hz
+        ↓
+force/torque stop → Mode 0 direct +Z retreat
 ```
 
-运行时生成的 arena 写入 `assets/generated/arenas/`；可离线复现所需的 XML、mesh、
-texture 和元数据完整保存在 `assets/mujoco/`。
+一键入口依次完成：策略起点定位、三台 RealSense 720P 录像、接触插入、
+安全停止和 100 mm 直接撤离。
 
-## 环境
+## 保留文件
 
-各组件独立管理环境，不执行 `pip install -e .`：
+### `sim2real/`
+
+- `contract.py`：冻结 50 Hz、25D observation 和 6D action 合同。
+- `transforms.py`：WXYZ 四元数和 API/TCP/策略点位姿变换。
+- `config.py`：部署配置、标定状态和安全约束校验。
+- `observation.py`：真机 actor observation 重建。
+- `wrench.py`：六维力传感器 tare、坐标映射、EMA 和硬限位。
+- `action.py`：动作裁剪、EMA、尺度和工作空间保护。
+- `admittance.py`：xArm 原生导纳参数合同。
+- `contact.py`：方向性接触监督和紧急停止状态机。
+- `policy_artifact.py`：TorchScript recurrent policy 及元数据加载。
+- `xarm.py`：xArm SDK 状态、Mode 1/7 控制和 fail-closed 清理。
+- `configs/xarm7_lab_model120.yaml`：实验室已验证部署配置。
+
+### `script/sim2real/`
+
+- `run_xarm_policy.py`：read-only、shadow 和 execute 主循环。
+- `commission_xarm_policy_contact.py`：接触阶段包装和自动撤离。
+- `position_xarm_for_policy.py`：分段定位到策略起点。
+- `retreat_xarm_direct.py`：退出导纳后的 Mode 0 直接撤离。
+- `retreat_xarm_z.py`：撤离预检及共享运动状态工具。
+- `capture_realsense.py`：三相机角色和序列号定义。
+- `record_realsense_triplet.py`：三台 RealSense 并发 720P 录像。
+- `run_xarm_full_trial.py`：复位、录像、策略和撤离的一键编排。
+
+两个 `__init__.py` 用于保留 Python 包边界。
+
+## 依赖与策略制品
+
+主要运行依赖为 Python 3.10、NumPy、PyYAML、PyTorch、xArm Python SDK、
+OpenCV 和 `pyrealsense2`。策略 checkpoint、TorchScript/NumPy 制品、训练日志、
+WandB 数据和视频均未包含在本分支顶端。
+
+实际运行前，应将经过校验的 TorchScript 文件放到配置指定的位置，并更新
+`policy_artifact_sha256`。没有策略制品时仍可阅读、审计和执行静态检查，但不能进行
+策略推理。
+
+## 运行入口
+
+只读硬件探针：
 
 ```bash
-conda env create -f envs/environment.yml
-conda env create -f envs/rl/mjlab/environment.yml
-conda env create -f policy/ACT/environment.yml
+python -m script.sim2real.run_xarm_policy \
+  --config sim2real/configs/xarm7_lab_model120.yaml \
+  --mode read-only
 ```
 
-所有命令从仓库根目录执行，Python 入口使用 `python -m` 导入根平台模块。
-
-## 训练与评测
+一键流程：
 
 ```bash
-# SB3 expert
-python -m script.rl.train \
-  --config task_config/regular_insert/sb3/default/train.yaml
-python -m script.rl.eval \
-  --config task_config/regular_insert/sb3/default/eval.yaml
-
-# MJLab expert
-python -m script.rl.train \
-  --config task_config/regular_insert/mjlab/default/train.yaml
-python -m script.rl.eval \
-  --config task_config/regular_insert/mjlab/default/eval.yaml
-
-# 只解析和校验，不启动训练
-python -m script.rl.train \
-  --config task_config/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml \
-  --resolve
-
-# benchmark 与 ACT
-bash collect_data.sh \
-  --config task_config/benchmark/collect.yaml \
-  --checkpoint /path/to/rl/checkpoint
-bash policy/ACT/process_data.sh
-bash policy/ACT/train.sh
-bash policy/ACT/deploy_policy.sh
-bash policy/ACT/eval.sh --check-server
-
-# GPU/MJLab IL eval（另一个终端先启动 policy server）
-bash eval_policy_gpu.sh
-
-# 默认评测完整抓取插入场景；也可显式选择 insert_only
-bash eval_policy.sh --task-mode grasp_then_insert
+python -m script.sim2real.run_xarm_full_trial \
+  --config sim2real/configs/xarm7_lab_model120.yaml
 ```
 
-`collect_data.sh` 会读取 RL run 的 manifest：SB3 `.zip` 自动进入 `forcejoco`
-CPU 环境，MJLab `.pt` 自动进入 `forcejoco-mjlab` GPU 环境，不做跨后端策略适配。
+执行模式包含配置 SHA、显式动作开关、确认字符串、机器人身份、姿态、命令队列、
+力/力矩和控制器状态等多重门禁。不要绕过这些检查。
 
-同一 backend 的所有任务都使用统一 launcher，只需传入对应 profile 的
-`train.yaml` 或 `eval.yaml`。四类任务是 `regular_insert`、`connector_insert`、
-`charger_insert` 和 `gear_insert`；Connector 同时包含 USB-A 与 Type-C。任务、
-资产类别、动作合同和后端支持都只在 `envs/tasks/catalog.py` 定义。
+## 重新部署要求
 
-完整组织逻辑见 [`docs/multi_task_rl_architecture.md`](docs/multi_task_rl_architecture.md)，
-新增任务流程见 [`docs/adding_rl_task.md`](docs/adding_rl_task.md)。
+配置中的机器人序列号、相机序列号、TCP、socket 坐标、六维力坐标映射和导纳参数
+均对应特定实验室硬件。换用机械臂、夹具、插销、孔位或传感器后，必须重新标定并从
+read-only、shadow、无接触运动到受监督接触逐级验收，不能直接复用 `verified: true`。
 
-## 验证
+## 历史中的训练工作
 
-```bash
-MUJOCO_GL=egl pytest -q
-MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env
-ruff check benchmark envs policy script test
-git diff --check
-```
-
-新运行统一写入 `logs/rl/<backend>/<task_id>/<experiment>/<timestamp>/`，并包含
-`run_manifest.json`。训练与评测只接受当前任务 ID、当前配置结构和当前契约生成的
-checkpoint；旧 checkpoint、旧 fingerprint、旧配置路径和旧任务 ID 均不兼容。
+本分支继承 `yyd` 的完整开发历史。MJLab checkpoint 训练、PPO/循环网络、
+VecNormalize、checkpoint resume、部署 guard、多形状训练和可解释性代码虽然不在
+分支顶端，但仍可通过 GitHub 的提交列表或 `git show <commit>` 查看。最终裁剪提交
+只改变最新源码树，不会压缩或重写此前提交。

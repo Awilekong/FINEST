@@ -1,4 +1,0 @@
-# @package _global_
-environment:
-  task_id: connector_insert
-  asset_id: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
