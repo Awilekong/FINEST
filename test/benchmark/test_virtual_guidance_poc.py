@@ -1,0 +1,222 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from benchmark.virtual_guidance_poc import (
+    DAMPING,
+    MASS,
+    POLICY_SUBSTEPS,
+    PHYSICS_DT_S,
+    RecordedChunkPolicy,
+    RecordedGuidancePolicy,
+    SCHEMA_NAME,
+    SCHEMA_VERSION,
+    build_demonstration_trajectory,
+    contact_wrench_to_tcp_world,
+    construct_guidance_labels,
+    free_space_noninferiority,
+    load_zarr,
+    pose_finite_difference_twist,
+    write_zarr,
+)
+
+
+def test_contact_wrench_is_environment_on_tool_and_transported_to_tcp() -> None:
+    frame_rows_world = np.eye(3)
+    local_wrench_on_geom2 = np.array([2.0, 3.0, 4.0, 0.1, 0.2, 0.3])
+
+    result = contact_wrench_to_tcp_world(
+        contact_wrench=local_wrench_on_geom2,
+        contact_frame_world=frame_rows_world,
+        contact_position_world=np.array([0.0, 0.1, 0.0]),
+        tcp_position_world=np.zeros(3),
+        tool_is_geom1=True,
+    )
+
+    np.testing.assert_allclose(result[:3], [-2.0, -3.0, -4.0])
+    np.testing.assert_allclose(result[3:], [-0.5, -0.2, -0.1])
+
+
+def test_pose_finite_difference_uses_world_rotation_increment() -> None:
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.001, 0.0, 0.0],
+            [0.003, 0.0, 0.0],
+        ]
+    )
+    rotations = Rotation.from_rotvec(
+        [[0.0, 0.0, angle] for angle in (0.0, 0.1, 0.3)]
+    ).as_quat(scalar_first=True)
+
+    twist = pose_finite_difference_twist(
+        positions,
+        rotations,
+        dt=0.01,
+    )
+
+    np.testing.assert_allclose(twist[:, 0], [0.0, 0.1, 0.2])
+    np.testing.assert_allclose(twist[:, 5], [0.0, 10.0, 20.0])
+
+
+def test_experiment_zarr_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "trace.zarr"
+    arrays = {
+        "position": np.arange(12, dtype=np.float64).reshape(4, 3),
+        "contact": np.array([False, False, True, True]),
+    }
+    metadata = {
+        "schema_name": SCHEMA_NAME,
+        "schema_version": SCHEMA_VERSION,
+        "physics_dt_s": PHYSICS_DT_S,
+    }
+
+    write_zarr(path, arrays, metadata=metadata)
+    restored, restored_metadata = load_zarr(path)
+
+    np.testing.assert_array_equal(restored["position"], arrays["position"])
+    np.testing.assert_array_equal(restored["contact"], arrays["contact"])
+    assert restored_metadata == metadata
+
+
+def test_frozen_demonstration_is_policy_aligned_and_returns_home() -> None:
+    position = np.array([0.1, -0.2, 0.9])
+    quaternion = np.array([1.0, 0.0, 0.0, 0.0])
+
+    trajectory = build_demonstration_trajectory(
+        start_position=position,
+        start_quaternion_wxyz=quaternion,
+        contact_delta_z_m=-0.05,
+    )
+    targets = np.asarray(trajectory["target_position"])
+
+    assert targets.shape[0] % POLICY_SUBSTEPS == 0
+    np.testing.assert_allclose(targets[-1], position)
+    assert float(np.max(targets[:, 0] - position[0])) == 0.015
+    np.testing.assert_allclose(np.min(targets[:, 2] - position[2]), -0.05)
+
+
+def test_guidance_label_forward_identity() -> None:
+    steps = 20
+    time = np.arange(steps + 1, dtype=np.float64) * PHYSICS_DT_S
+    position = np.zeros((steps + 1, 3), dtype=np.float64)
+    position[:, 0] = 0.01 * time**2
+    quaternion = np.repeat(
+        np.array([[1.0, 0.0, 0.0, 0.0]]),
+        steps + 1,
+        axis=0,
+    )
+    twist = pose_finite_difference_twist(position, quaternion, dt=PHYSICS_DT_S)
+    external = np.zeros((steps, 6), dtype=np.float64)
+    phase = np.zeros((steps,), dtype=np.int8)
+
+    labels, metrics = construct_guidance_labels(
+        {
+            "actual_position": position,
+            "actual_quaternion_wxyz": quaternion,
+            "actual_twist_fd": twist,
+            "external_wrench": external,
+            "phase": phase,
+        }
+    )
+
+    assert labels["guidance_wrench_500hz"].shape == (steps, 6)
+    assert labels["guidance_wrench_50hz"].shape == (steps // POLICY_SUBSTEPS, 6)
+    np.testing.assert_allclose(
+        labels["guidance_wrench_50hz"],
+        labels["guidance_wrench_500hz"].reshape(-1, POLICY_SUBSTEPS, 6).mean(
+            axis=1
+        ),
+    )
+    assert labels["motion_pose_500hz"].shape == (steps, 7)
+    assert labels["motion_pose_50hz"].shape == (
+        steps // POLICY_SUBSTEPS,
+        7,
+    )
+    np.testing.assert_allclose(labels["motion_pose_500hz"][:, :3], position[1:])
+    np.testing.assert_allclose(
+        labels["motion_pose_50hz"][:, :3],
+        position[POLICY_SUBSTEPS::POLICY_SUBSTEPS],
+    )
+    assert metrics["forward_twist_max_abs_error"] < 1.0e-12
+    assert metrics["forward_position_rmse_m"] < 1.0e-12
+    np.testing.assert_allclose(MASS[:3], 5.0)
+    np.testing.assert_allclose(DAMPING[:3], 100.0)
+
+
+def test_recorded_policy_replans_every_execute_horizon_without_skipping() -> None:
+    actions = np.arange(60, dtype=np.float64).reshape(10, 6)
+    policy = RecordedGuidancePolicy(
+        actions,
+        prediction_horizon=7,
+        execute_horizon=3,
+    )
+
+    replayed = np.stack([policy.action(index) for index in range(10)])
+
+    np.testing.assert_array_equal(replayed, actions)
+    assert policy.query_indices == [0, 3, 6, 9]
+
+
+def test_recorded_chunk_policy_accepts_pose_actions() -> None:
+    actions = np.arange(70, dtype=np.float64).reshape(10, 7)
+    policy = RecordedChunkPolicy(
+        actions,
+        prediction_horizon=5,
+        execute_horizon=2,
+    )
+
+    replayed = np.stack([policy.action(index) for index in range(10)])
+
+    np.testing.assert_array_equal(replayed, actions)
+    assert policy.query_indices == [0, 2, 4, 6, 8]
+
+
+def test_free_space_noninferiority_uses_rate_matched_motion_floor() -> None:
+    motion = {
+        "complete": True,
+        "safe_render_pass": True,
+        "position_rmse_m": 0.0014,
+        "position_p95_m": 0.0022,
+        "position_max_m": 0.0024,
+        "position_final_m": 0.0007,
+        "orientation_rmse_deg": 0.2,
+    }
+    guidance = {
+        **motion,
+        "position_rmse_m": 0.0016,
+        "position_p95_m": 0.0026,
+        "position_max_m": 0.0028,
+        "position_final_m": 0.0009,
+        "orientation_rmse_deg": 0.25,
+    }
+
+    result = free_space_noninferiority(motion=motion, guidance=guidance)
+
+    assert result["pass"]
+    assert result["guidance_minus_motion"]["position_rmse_m"] == pytest.approx(
+        0.0002
+    )
+
+
+def test_free_space_noninferiority_rejects_excess_guidance_error() -> None:
+    motion = {
+        "complete": True,
+        "safe_render_pass": True,
+        "position_rmse_m": 0.0010,
+        "position_p95_m": 0.0015,
+        "position_max_m": 0.0020,
+        "position_final_m": 0.0005,
+        "orientation_rmse_deg": 0.2,
+    }
+    guidance = {
+        **motion,
+        "position_rmse_m": 0.0014,
+    }
+
+    result = free_space_noninferiority(motion=motion, guidance=guidance)
+
+    assert not result["pass"]
+    assert not result["checks"]["position_rmse_m"]

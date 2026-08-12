@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import time
 from copy import deepcopy
-from typing import Any, Dict, Tuple, final
+from typing import Any, Callable, Dict, Tuple, final
 
 import mujoco
 import numpy as np
@@ -1653,6 +1653,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         target_quat: np.ndarray,
         *,
         step_start: float,
+        high_rate_reference: Callable[
+            [int], tuple[np.ndarray, np.ndarray]
+        ]
+        | None = None,
+        high_rate_observer: Callable[[int], None] | None = None,
     ) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
         """Advance control, physics, sensors, reward, and observations.
 
@@ -1664,12 +1669,37 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._data.mocap_quat[self._mocap_ids["single"]] = target_quat
         self._set_gripper_width("single", self._gripper_hold_width)
 
-        for _ in range(self._n_substeps):
+        for substep_index in range(self._n_substeps):
+            if high_rate_reference is not None:
+                substep_pos, substep_quat = high_rate_reference(substep_index)
+                substep_pos = np.asarray(substep_pos, dtype=np.float64)
+                substep_quat = np.asarray(substep_quat, dtype=np.float64)
+                if (
+                    substep_pos.shape != (3,)
+                    or substep_quat.shape != (4,)
+                    or not np.isfinite(substep_pos).all()
+                    or not np.isfinite(substep_quat).all()
+                ):
+                    raise ValueError(
+                        "high_rate_reference must return finite position (3,) "
+                        "and quaternion (4,)"
+                    )
+                quat_norm = float(np.linalg.norm(substep_quat))
+                if quat_norm <= 1.0e-12:
+                    raise ValueError(
+                        "high_rate_reference quaternion must have non-zero norm"
+                    )
+                self._data.mocap_pos[self._mocap_ids["single"]] = substep_pos
+                self._data.mocap_quat[self._mocap_ids["single"]] = (
+                    substep_quat / quat_norm
+                )
             tau = self._compute_arm_torque(reset_controller=False)
             self._last_arm_tau = tau.copy()
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
             self._apply_peg_gravity_compensation()
             mujoco.mj_step(self._model, self._data)
+            if high_rate_observer is not None:
+                high_rate_observer(substep_index)
 
         self.env_step += 1
         self._update_ee_velocity(self.control_dt)
