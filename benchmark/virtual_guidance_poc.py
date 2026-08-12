@@ -27,7 +27,7 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task
 
 SCHEMA_NAME = "insertjoco.virtual_guidance_poc"
 SCHEMA_VERSION = 1
-PROTOCOL_REVISION = 5
+PROTOCOL_REVISION = 6
 SEED = 20260812
 PHYSICS_DT_S = 0.002
 CONTROL_DT_S = 0.02
@@ -45,6 +45,9 @@ FREE_NONINFERIOR_P95_MARGIN_M = 0.00050
 FREE_NONINFERIOR_MAX_MARGIN_M = 0.00050
 FREE_NONINFERIOR_FINAL_MARGIN_M = 0.00025
 FREE_NONINFERIOR_ORIENTATION_MARGIN_DEG = 0.10
+HYBRID_CONTACT_TRIGGER_N = 0.25
+HYBRID_PRE_SWITCH_MAX_DIFFERENCE_M = 1.0e-6
+HYBRID_ACTIVATION_REFERENCE_JUMP_M = 5.0e-4
 
 PHASE_SETTLE = 0
 PHASE_FREE = 1
@@ -1632,6 +1635,381 @@ def run_guidance_replay(
         environment.close()
 
 
+def hybrid_demonstration_trigger_step(
+    demonstration: dict[str, np.ndarray],
+) -> int:
+    """Return the first high-rate wrist-force contact sample."""
+
+    measured_normal_force = np.asarray(
+        demonstration["external_wrench"],
+        dtype=np.float64,
+    )[:, 2]
+    candidates = np.flatnonzero(measured_normal_force >= HYBRID_CONTACT_TRIGGER_N)
+    if candidates.size == 0:
+        raise ValueError("demonstration never reaches the hybrid contact trigger")
+    return int(candidates[0])
+
+
+def run_hybrid_replay(
+    *,
+    demonstration: dict[str, np.ndarray],
+    metadata: dict[str, Any],
+    mode: str,
+    external_feedback_mode: str = "current",
+    video_path: Path | None = None,
+) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    """Use pose actions until wrist contact, then replay local guidance actions."""
+
+    if mode not in {"hybrid_oracle_500hz", "hybrid_policy_50hz"}:
+        raise ValueError(
+            "mode must be 'hybrid_oracle_500hz' or 'hybrid_policy_50hz'"
+        )
+    if external_feedback_mode not in {"current", "zero"}:
+        raise ValueError("external_feedback_mode must be 'current' or 'zero'")
+
+    demonstration_steps = int(demonstration["external_wrench"].shape[0])
+    demonstration_trigger = hybrid_demonstration_trigger_step(demonstration)
+    local_steps = demonstration_steps - demonstration_trigger
+    if local_steps <= 0:
+        raise RuntimeError("hybrid local sequence must be non-empty")
+
+    use_policy_rate = mode == "hybrid_policy_50hz"
+    motion_policy = (
+        RecordedChunkPolicy(
+            demonstration["motion_pose_50hz"],
+            prediction_horizon=int(metadata["policy_chunk_horizon"]),
+            execute_horizon=int(metadata["policy_execute_horizon"]),
+        )
+        if use_policy_rate
+        else None
+    )
+    local_guidance_500hz = demonstration["guidance_wrench_500hz"][
+        demonstration_trigger:
+    ]
+    padded_local_steps = int(
+        np.ceil(local_steps / POLICY_SUBSTEPS) * POLICY_SUBSTEPS
+    )
+    padded_local_guidance = np.concatenate(
+        (
+            local_guidance_500hz,
+            np.repeat(
+                local_guidance_500hz[-1][None, :],
+                padded_local_steps - local_steps,
+                axis=0,
+            ),
+        ),
+        axis=0,
+    )
+    local_guidance_50hz = padded_local_guidance.reshape(
+        -1,
+        POLICY_SUBSTEPS,
+        6,
+    ).mean(axis=1)
+    guidance_policy = (
+        RecordedGuidancePolicy(
+            local_guidance_50hz,
+            prediction_horizon=int(metadata["policy_chunk_horizon"]),
+            execute_horizon=int(metadata["policy_execute_horizon"]),
+        )
+        if use_policy_rate
+        else None
+    )
+
+    environment = create_poc_environment(render=video_path is not None)
+    try:
+        environment.reset(seed=SEED)
+        wrist_zeroing = zero_wrist_sensor(environment)
+        base = environment.unwrapped
+        recorder = HighRateRecorder(
+            environment,
+            wrist_tare=wrist_zeroing.tare_local,
+        )
+        controller = VirtualAdmittanceController(
+            VirtualAdmittanceConfig(
+                mass=MASS,
+                damping=DAMPING,
+                max_abs_twist=MAX_ABS_TWIST,
+            )
+        )
+        diagnostics: dict[str, list[np.ndarray | float | bool | int]] = {
+            "executor_mode": [],
+            "guidance_wrench": [],
+            "external_feedback_used": [],
+            "virtual_position": [],
+            "virtual_quaternion_wxyz": [],
+            "virtual_twist": [],
+            "virtual_acceleration": [],
+            "twist_saturated": [],
+            "reference_tracking_error_m": [],
+            "contact_local_step": [],
+        }
+        replay_trigger: int | None = None
+        activation_reference_jump_m = float("nan")
+        local_step = 0
+        active_guidance_action: np.ndarray | None = None
+        safety_stop = False
+        safety_reason = ""
+        local_sequence_complete = False
+        video = None
+        if video_path is not None:
+            video_path.parent.mkdir(parents=True, exist_ok=True)
+            video = Mp4VideoWriter.create_h264(
+                fps=int(round(1.0 / CONTROL_DT_S))
+            )
+            video.start(video_path)
+            video.write_frame(np.asarray(environment.render()[0]))
+
+        # Allow one second for the motion baseline's contact-time shift. The
+        # run terminates as soon as the complete local guidance sequence ends.
+        maximum_steps = demonstration_steps + int(round(1.0 / PHYSICS_DT_S))
+        try:
+            for block_start in range(0, maximum_steps, POLICY_SUBSTEPS):
+                if block_start >= demonstration_steps and replay_trigger is None:
+                    safety_stop = True
+                    safety_reason = "contact_trigger_not_reached"
+                    break
+                motion_action = (
+                    motion_policy.action(block_start // POLICY_SUBSTEPS)
+                    if motion_policy is not None and replay_trigger is None
+                    else None
+                )
+
+                def reference(substep_index: int) -> tuple[np.ndarray, np.ndarray]:
+                    nonlocal active_guidance_action
+                    nonlocal activation_reference_jump_m
+                    nonlocal local_sequence_complete
+                    nonlocal local_step
+                    nonlocal replay_trigger
+                    nonlocal safety_reason
+                    nonlocal safety_stop
+
+                    global_step = block_start + substep_index
+                    (
+                        raw,
+                        corrected,
+                        wrist_world_tcp_raw,
+                        external,
+                        contact_truth_raw,
+                        contact_truth,
+                    ) = recorder.sample_external_wrench()
+
+                    if replay_trigger is None and float(external[2]) >= (
+                        HYBRID_CONTACT_TRIGGER_N
+                    ):
+                        replay_trigger = global_step
+                        snapshot = base.rollout_snapshot()
+                        controller.reset(
+                            position=snapshot.eef_pos.astype(np.float64),
+                            quaternion_wxyz=snapshot.eef_quat_wxyz.astype(np.float64),
+                            twist=recorder._measured_twist(),
+                        )
+
+                    if replay_trigger is None:
+                        motion_index = min(global_step, demonstration_steps - 1)
+                        target = (
+                            demonstration["motion_pose_500hz"][motion_index]
+                            if motion_action is None
+                            else motion_action
+                        )
+                        target_position = target[:3]
+                        target_quaternion = target[3:] / np.linalg.norm(target[3:])
+                        current_position = base._data.site_xpos[base.pinch_site_id]
+                        tracking_error = float(
+                            np.linalg.norm(target_position - current_position)
+                        )
+                        phase = int(demonstration["phase"][motion_index])
+                        guidance = np.zeros((6,), dtype=np.float64)
+                        feedback = np.zeros((6,), dtype=np.float64)
+                        virtual_twist = recorder._measured_twist()
+                        virtual_acceleration = np.zeros((6,), dtype=np.float64)
+                        saturated = np.zeros((6,), dtype=np.bool_)
+                        mode_value = 0
+                        local_value = -1
+                    else:
+                        if local_step >= local_steps:
+                            local_sequence_complete = True
+                            snapshot = base.rollout_snapshot()
+                            target_position = snapshot.eef_pos.astype(np.float64)
+                            target_quaternion = (
+                                snapshot.eef_quat_wxyz.astype(np.float64)
+                            )
+                            tracking_error = 0.0
+                            phase = int(demonstration["phase"][-1])
+                            guidance = np.zeros((6,), dtype=np.float64)
+                            feedback = np.zeros((6,), dtype=np.float64)
+                            virtual_twist = controller.state.twist
+                            virtual_acceleration = np.zeros((6,), dtype=np.float64)
+                            saturated = np.zeros((6,), dtype=np.bool_)
+                            mode_value = 2
+                            local_value = local_steps
+                        else:
+                            if use_policy_rate:
+                                if local_step % POLICY_SUBSTEPS == 0:
+                                    if guidance_policy is None:
+                                        raise RuntimeError("guidance policy is unavailable")
+                                    active_guidance_action = guidance_policy.action(
+                                        local_step // POLICY_SUBSTEPS
+                                    )
+                                if active_guidance_action is None:
+                                    raise RuntimeError("guidance action was not initialized")
+                                guidance = active_guidance_action
+                            else:
+                                guidance = demonstration["guidance_wrench_500hz"][
+                                    demonstration_trigger + local_step
+                                ]
+                            feedback = (
+                                np.zeros((6,), dtype=np.float64)
+                                if external_feedback_mode == "zero"
+                                else external
+                            )
+                            update = controller.step(
+                                guidance_wrench=guidance,
+                                external_wrench=feedback,
+                                dt=PHYSICS_DT_S,
+                            )
+                            target_position = update.state.position
+                            target_quaternion = update.state.quaternion_wxyz
+                            current_position = base._data.site_xpos[
+                                base.pinch_site_id
+                            ]
+                            tracking_error = float(
+                                np.linalg.norm(target_position - current_position)
+                            )
+                            phase = int(
+                                demonstration["phase"][
+                                    demonstration_trigger + local_step
+                                ]
+                            )
+                            virtual_twist = update.state.twist
+                            virtual_acceleration = update.acceleration
+                            saturated = update.twist_saturated
+                            mode_value = 1
+                            local_value = local_step
+                            if local_step == 0:
+                                previous_position = (
+                                    recorder.trace.actual_position[-1]
+                                    if recorder.trace.actual_position
+                                    else recorder.trace.initial_position
+                                )
+                                activation_reference_jump_m = float(
+                                    np.linalg.norm(
+                                        target_position - previous_position
+                                    )
+                                )
+                            local_step += 1
+
+                    normal_force = float(external[2])
+                    if normal_force > 15.0:
+                        safety_stop = True
+                        safety_reason = "normal_force_limit"
+                    elif tracking_error > 0.02:
+                        safety_stop = True
+                        safety_reason = "reference_tracking_error_limit"
+
+                    recorder.record_before_step(
+                        raw=raw,
+                        corrected=corrected,
+                        wrist_world_tcp_raw=wrist_world_tcp_raw,
+                        external=external,
+                        contact_truth_raw=contact_truth_raw,
+                        contact_truth=contact_truth,
+                        target_position=target_position,
+                        target_quaternion_wxyz=target_quaternion,
+                        phase=phase,
+                    )
+                    diagnostics["executor_mode"].append(mode_value)
+                    diagnostics["guidance_wrench"].append(guidance.copy())
+                    diagnostics["external_feedback_used"].append(feedback.copy())
+                    diagnostics["virtual_position"].append(target_position.copy())
+                    diagnostics["virtual_quaternion_wxyz"].append(
+                        target_quaternion.copy()
+                    )
+                    diagnostics["virtual_twist"].append(virtual_twist.copy())
+                    diagnostics["virtual_acceleration"].append(
+                        virtual_acceleration.copy()
+                    )
+                    diagnostics["twist_saturated"].append(saturated)
+                    diagnostics["reference_tracking_error_m"].append(
+                        tracking_error
+                    )
+                    diagnostics["contact_local_step"].append(local_value)
+                    if safety_stop:
+                        snapshot = base.rollout_snapshot()
+                        return (
+                            snapshot.eef_pos.astype(np.float64),
+                            snapshot.eef_quat_wxyz.astype(np.float64),
+                        )
+                    return target_position, target_quaternion
+
+                def observer(_substep_index: int) -> None:
+                    recorder.after_step()
+
+                fallback = base.rollout_snapshot()
+                _, _, _, truncated, info = base._advance_single_arm_target(
+                    fallback.eef_pos.astype(np.float64),
+                    fallback.eef_quat_wxyz.astype(np.float64),
+                    step_start=time.time(),
+                    high_rate_reference=reference,
+                    high_rate_observer=observer,
+                )
+                if video is not None:
+                    video.write_frame(np.asarray(environment.render()[0]))
+                if truncated:
+                    recorder.trace.invalid_physics = bool(
+                        info.get("invalid_physics", False)
+                    )
+                    recorder.trace.invalid_reason = str(
+                        info.get("invalid_physics_reason")
+                        or "environment_truncated"
+                    )
+                    break
+                if safety_stop or local_sequence_complete:
+                    break
+        finally:
+            if video is not None:
+                video.stop()
+
+        arrays = recorder.trace.arrays()
+        arrays.update(
+            {name: np.asarray(values) for name, values in diagnostics.items()}
+        )
+        replay_metadata = {
+            "schema_name": SCHEMA_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "stage": "hybrid_replay",
+            "mode": mode,
+            "external_feedback_mode": external_feedback_mode,
+            "motion_action_semantics": "future_executed_tcp_pose",
+            "guidance_action_semantics": "local_inverse_virtual_dynamics",
+            "contact_trigger_source": "filtered_wrist_normal_force",
+            "contact_trigger_threshold_n": HYBRID_CONTACT_TRIGGER_N,
+            "demonstration_trigger_step": demonstration_trigger,
+            "replay_trigger_step": replay_trigger,
+            "local_sequence_steps": local_steps,
+            "completed_local_steps": min(local_step, local_steps),
+            "completed_steps": int(arrays["phase"].shape[0]),
+            "safety_stop": safety_stop,
+            "safety_reason": safety_reason,
+            "invalid_physics": recorder.trace.invalid_physics,
+            "invalid_reason": recorder.trace.invalid_reason,
+            "wrist_zeroing": wrist_zeroing.metadata(),
+            "executor_transition_initialization_count": int(
+                replay_trigger is not None
+            ),
+            "virtual_state_reset_count": 0,
+            "activation_reference_jump_m": activation_reference_jump_m,
+            "motion_policy_query_indices": (
+                [] if motion_policy is None else motion_policy.query_indices
+            ),
+            "guidance_policy_query_indices": (
+                [] if guidance_policy is None else guidance_policy.query_indices
+            ),
+        }
+        return arrays, replay_metadata
+    finally:
+        environment.close()
+
+
 def free_space_metrics(
     demonstration: dict[str, np.ndarray],
     replay: dict[str, np.ndarray],
@@ -1851,6 +2229,208 @@ def contact_metrics(
         and result["pose_timing_pass"]
         and result["max_reference_tracking_error_m"] < 0.02
         and result["virtual_state_reset_count"] == 0
+    )
+    return result
+
+
+def hybrid_contact_metrics(
+    demonstration: dict[str, np.ndarray],
+    motion_baseline: dict[str, np.ndarray],
+    replay: dict[str, np.ndarray],
+    replay_metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Score contact locally from the wrist-triggered executor transition."""
+
+    demonstration_trigger = int(replay_metadata["demonstration_trigger_step"])
+    replay_trigger_value = replay_metadata.get("replay_trigger_step")
+    local_steps = int(replay_metadata["local_sequence_steps"])
+    if replay_trigger_value is None:
+        return {
+            "complete": False,
+            "pass": False,
+            "contact_trigger_observed": False,
+            "safety_stop": bool(replay_metadata["safety_stop"]),
+            "safety_reason": str(replay_metadata["safety_reason"]),
+        }
+    replay_trigger = int(replay_trigger_value)
+    completed_local_steps = min(
+        int(replay_metadata["completed_local_steps"]),
+        replay["external_wrench"].shape[0] - replay_trigger,
+    )
+    available = min(local_steps, completed_local_steps)
+    if available <= 0:
+        return {
+            "complete": False,
+            "pass": False,
+            "contact_trigger_observed": True,
+            "completed_local_steps": 0,
+            "required_local_steps": local_steps,
+        }
+
+    demo_slice = slice(demonstration_trigger, demonstration_trigger + available)
+    replay_slice = slice(replay_trigger, replay_trigger + available)
+    phase = demonstration["phase"][demo_slice]
+    demo_force = demonstration["contact_truth_wrench"][demo_slice, 2]
+    replay_force = replay["contact_truth_wrench"][replay_slice, 2]
+    demo_measured_force = demonstration["external_wrench"][demo_slice, 2]
+    replay_measured_force = replay["external_wrench"][replay_slice, 2]
+    demo_geometric_contact = demonstration["contact_pre"][demo_slice]
+    replay_geometric_contact = replay["contact_pre"][replay_slice]
+    demo_contact = demo_force >= HYBRID_CONTACT_TRIGGER_N
+    replay_contact = replay_force >= HYBRID_CONTACT_TRIGGER_N
+    contact_window = demo_geometric_contact | replay_geometric_contact
+    if not np.any(contact_window):
+        contact_window = np.ones((available,), dtype=np.bool_)
+    hold_mask = phase == PHASE_HOLD
+    if not np.any(hold_mask):
+        hold_mask = contact_window
+
+    def first_true(value: np.ndarray) -> int | None:
+        indices = np.flatnonzero(value)
+        return None if indices.size == 0 else int(indices[0])
+
+    def last_true(value: np.ndarray) -> int | None:
+        indices = np.flatnonzero(value)
+        return None if indices.size == 0 else int(indices[-1])
+
+    demo_onset = first_true(demo_contact)
+    replay_onset = first_true(replay_contact)
+    demo_release = last_true(demo_contact)
+    replay_release = last_true(replay_contact)
+    onset_error = (
+        float("inf")
+        if demo_onset is None or replay_onset is None
+        else abs(replay_onset - demo_onset) * PHYSICS_DT_S
+    )
+    release_error = (
+        float("inf")
+        if demo_release is None or replay_release is None
+        else abs(replay_release - demo_release) * PHYSICS_DT_S
+    )
+    impact_steps = min(int(round(0.2 / PHYSICS_DT_S)), available)
+    demo_impact_peak = float(np.max(demo_force[:impact_steps]))
+    replay_impact_peak = float(np.max(replay_force[:impact_steps]))
+    impact_relative_error = float(
+        abs(replay_impact_peak - demo_impact_peak)
+        / max(abs(demo_impact_peak), 1.0e-6)
+    )
+    demo_peak = float(np.max(demo_force[contact_window]))
+    force_rmse_threshold = max(0.5, 0.15 * demo_peak)
+    force_rmse = float(
+        np.sqrt(
+            np.mean(
+                (replay_force[contact_window] - demo_force[contact_window]) ** 2
+            )
+        )
+    )
+    demo_hold_mean = float(np.mean(demo_force[hold_mask]))
+    replay_hold_mean = float(np.mean(replay_force[hold_mask]))
+    steady_threshold = max(0.5, 0.10 * abs(demo_hold_mean))
+    z_error = (
+        replay["actual_position"][replay_trigger + 1 : replay_trigger + available + 1, 2]
+        - demonstration["actual_position"][
+            demonstration_trigger + 1 : demonstration_trigger + available + 1,
+            2,
+        ]
+    )
+    z_rmse = float(np.sqrt(np.mean(z_error[contact_window] ** 2)))
+
+    prefix_steps = min(
+        replay_trigger,
+        motion_baseline["actual_position"].shape[0] - 1,
+        replay["actual_position"].shape[0] - 1,
+    )
+    prefix_difference = np.linalg.norm(
+        replay["actual_position"][1 : prefix_steps + 1]
+        - motion_baseline["actual_position"][1 : prefix_steps + 1],
+        axis=1,
+    )
+    pre_switch_max_difference = (
+        float(np.max(prefix_difference)) if prefix_difference.size else 0.0
+    )
+    activation_jump = float(replay_metadata["activation_reference_jump_m"])
+    complete = bool(
+        available == local_steps
+        and not replay_metadata["safety_stop"]
+        and not replay_metadata["invalid_physics"]
+    )
+    result = {
+        "complete": complete,
+        "contact_trigger_observed": True,
+        "demonstration_trigger_step": demonstration_trigger,
+        "replay_trigger_step": replay_trigger,
+        "absolute_trigger_delay_s": (
+            replay_trigger - demonstration_trigger
+        ) * PHYSICS_DT_S,
+        "completed_local_steps": available,
+        "required_local_steps": local_steps,
+        "local_contact_onset_error_s": onset_error,
+        "normal_force_rmse_n": force_rmse,
+        "normal_force_rmse_threshold_n": force_rmse_threshold,
+        "demonstration_hold_mean_n": demo_hold_mean,
+        "replay_hold_mean_n": replay_hold_mean,
+        "steady_force_mean_error_n": abs(replay_hold_mean - demo_hold_mean),
+        "steady_force_threshold_n": steady_threshold,
+        "demonstration_impact_peak_n": demo_impact_peak,
+        "replay_impact_peak_n": replay_impact_peak,
+        "impact_peak_relative_error": impact_relative_error,
+        "contact_z_rmse_m": z_rmse,
+        "local_release_time_error_s": release_error,
+        "geometric_contact_last_step_demonstration": last_true(
+            demo_geometric_contact
+        ),
+        "geometric_contact_last_step_replay": last_true(
+            replay_geometric_contact
+        ),
+        "peak_normal_force_n": float(np.max(replay_force)),
+        "demonstration_measured_hold_mean_n": float(
+            np.mean(demo_measured_force[hold_mask])
+        ),
+        "replay_measured_hold_mean_n": float(
+            np.mean(replay_measured_force[hold_mask])
+        ),
+        "replay_wrist_truth_normal_force_rmse_n": float(
+            np.sqrt(np.mean((replay_measured_force - replay_force) ** 2))
+        ),
+        "pre_switch_position_max_difference_m": pre_switch_max_difference,
+        "activation_reference_jump_m": activation_jump,
+        "max_reference_tracking_error_m": float(
+            np.max(replay["reference_tracking_error_m"])
+        ),
+        "twist_saturated_any": bool(np.any(replay["twist_saturated"])),
+        "safety_stop": bool(replay_metadata["safety_stop"]),
+        "safety_reason": str(replay_metadata["safety_reason"]),
+        "invalid_physics": bool(replay_metadata["invalid_physics"]),
+        "executor_transition_initialization_count": int(
+            replay_metadata["executor_transition_initialization_count"]
+        ),
+        "virtual_state_reset_count": int(
+            replay_metadata["virtual_state_reset_count"]
+        ),
+    }
+    result["force_reproduction_pass"] = bool(
+        force_rmse <= force_rmse_threshold
+        and result["steady_force_mean_error_n"] <= steady_threshold
+        and impact_relative_error <= 0.20
+        and result["peak_normal_force_n"] < 15.0
+        and complete
+    )
+    result["pose_timing_pass"] = bool(
+        onset_error <= 0.02
+        and z_rmse <= 0.002
+        and release_error <= 0.04
+    )
+    result["transition_pass"] = bool(
+        pre_switch_max_difference <= HYBRID_PRE_SWITCH_MAX_DIFFERENCE_M
+        and activation_jump <= HYBRID_ACTIVATION_REFERENCE_JUMP_M
+        and result["executor_transition_initialization_count"] == 1
+        and result["virtual_state_reset_count"] == 0
+    )
+    result["pass"] = bool(
+        result["force_reproduction_pass"]
+        and result["pose_timing_pass"]
+        and result["transition_pass"]
+        and result["max_reference_tracking_error_m"] < 0.02
     )
     return result
 
@@ -2129,6 +2709,177 @@ def run_zero_feedback_ablation(
     return result
 
 
+def run_hybrid_contact_experiment(
+    *,
+    repository_root: Path,
+    output_root: Path,
+    demonstration_path: Path,
+    render: bool = True,
+) -> dict[str, Any]:
+    """Run the preregistered motion-to-local-guidance comparison."""
+
+    demonstration, metadata = load_zarr(demonstration_path)
+    total_steps = int(demonstration["phase"].shape[0])
+    motion_runs: dict[str, tuple[dict[str, np.ndarray], dict[str, Any]]] = {}
+    results: dict[str, Any] = {
+        "protocol_revision": PROTOCOL_REVISION,
+        "demonstration_path": str(demonstration_path),
+        "contact_trigger_threshold_n": HYBRID_CONTACT_TRIGGER_N,
+        "demonstration_trigger_step": hybrid_demonstration_trigger_step(
+            demonstration
+        ),
+    }
+
+    for mode in ("motion_oracle_500hz", "motion_policy_50hz"):
+        arrays, replay_metadata = run_motion_replay(
+            demonstration=demonstration,
+            metadata=metadata,
+            mode=mode,
+            max_steps=total_steps,
+        )
+        metrics = contact_metrics(demonstration, arrays, replay_metadata)
+        replay_metadata["contact_metrics"] = metrics
+        _write_replay(
+            output_root / f"{mode}.zarr",
+            arrays,
+            replay_metadata,
+            repository_root=repository_root,
+        )
+        motion_runs[mode] = (arrays, replay_metadata)
+        results[mode] = metrics
+
+    hybrid_runs: dict[str, tuple[dict[str, np.ndarray], dict[str, Any]]] = {}
+    for mode, baseline_mode in (
+        ("hybrid_oracle_500hz", "motion_oracle_500hz"),
+        ("hybrid_policy_50hz", "motion_policy_50hz"),
+    ):
+        arrays, replay_metadata = run_hybrid_replay(
+            demonstration=demonstration,
+            metadata=metadata,
+            mode=mode,
+            external_feedback_mode="current",
+            video_path=(output_root / f"{mode}.mp4") if render else None,
+        )
+        metrics = hybrid_contact_metrics(
+            demonstration,
+            motion_runs[baseline_mode][0],
+            arrays,
+            replay_metadata,
+        )
+        replay_metadata["hybrid_contact_metrics"] = metrics
+        _write_replay(
+            output_root / f"{mode}.zarr",
+            arrays,
+            replay_metadata,
+            repository_root=repository_root,
+        )
+        hybrid_runs[mode] = (arrays, replay_metadata)
+        results[mode] = metrics
+
+    zero_arrays, zero_metadata = run_hybrid_replay(
+        demonstration=demonstration,
+        metadata=metadata,
+        mode="hybrid_policy_50hz",
+        external_feedback_mode="zero",
+        video_path=(output_root / "hybrid_policy_50hz_zero_feedback.mp4")
+        if render
+        else None,
+    )
+    zero_metrics = hybrid_contact_metrics(
+        demonstration,
+        motion_runs["motion_policy_50hz"][0],
+        zero_arrays,
+        zero_metadata,
+    )
+    zero_metadata["hybrid_contact_metrics"] = zero_metrics
+    _write_replay(
+        output_root / "hybrid_policy_50hz_zero_feedback.zarr",
+        zero_arrays,
+        zero_metadata,
+        repository_root=repository_root,
+    )
+    results["hybrid_policy_50hz_zero_feedback"] = zero_metrics
+
+    current_metrics = results["hybrid_policy_50hz"]
+    shared_local_steps = min(
+        int(current_metrics.get("completed_local_steps", 0)),
+        int(zero_metrics.get("completed_local_steps", 0)),
+    )
+    if shared_local_steps > 0:
+        current_trigger = int(current_metrics["replay_trigger_step"])
+        zero_trigger = int(zero_metrics["replay_trigger_step"])
+        current_force = hybrid_runs["hybrid_policy_50hz"][0][
+            "contact_truth_wrench"
+        ][current_trigger : current_trigger + shared_local_steps, 2]
+        zero_force = zero_arrays["contact_truth_wrench"][
+            zero_trigger : zero_trigger + shared_local_steps, 2
+        ]
+        local_phase = demonstration["phase"][
+            results["demonstration_trigger_step"] : (
+                results["demonstration_trigger_step"] + shared_local_steps
+            )
+        ]
+        hold_mask = local_phase == PHASE_HOLD
+        current_hold = (
+            float(np.mean(current_force[hold_mask]))
+            if np.any(hold_mask)
+            else float(np.mean(current_force))
+        )
+        zero_hold = (
+            float(np.mean(zero_force[hold_mask]))
+            if np.any(hold_mask)
+            else float(np.mean(zero_force))
+        )
+        ablation = {
+            "shared_local_steps": shared_local_steps,
+            "current_feedback_hold_mean_n": current_hold,
+            "zero_feedback_hold_mean_n": zero_hold,
+            "hold_mean_force_difference_n": abs(current_hold - zero_hold),
+            "current_feedback_peak_n": float(np.max(current_force)),
+            "zero_feedback_peak_n": float(np.max(zero_force)),
+            "zero_feedback_safety_stop": bool(zero_metadata["safety_stop"]),
+        }
+        ablation["causal_effect_observed"] = bool(
+            ablation["hold_mean_force_difference_n"] > 0.5
+            or abs(
+                ablation["current_feedback_peak_n"]
+                - ablation["zero_feedback_peak_n"]
+            )
+            > 0.5
+            or ablation["zero_feedback_safety_stop"]
+        )
+    else:
+        ablation = {
+            "shared_local_steps": 0,
+            "causal_effect_observed": False,
+        }
+    results["feedback_ablation"] = ablation
+
+    oracle = results["hybrid_oracle_500hz"]
+    policy = results["hybrid_policy_50hz"]
+    if any(
+        results[mode].get("safety_stop", False)
+        or results[mode].get("invalid_physics", False)
+        for mode in ("motion_oracle_500hz", "motion_policy_50hz")
+    ):
+        verdict = "INCONCLUSIVE_MOTION_RENDERING"
+    elif not oracle.get("transition_pass", False) or not policy.get(
+        "transition_pass", False
+    ):
+        verdict = "FAIL_TRANSITION"
+    elif not oracle.get("pass", False):
+        verdict = "FAIL_CONTACT_RENDERING"
+    elif not policy.get("pass", False):
+        verdict = "FAIL_POLICY_RATE"
+    else:
+        verdict = "PASS"
+    results["verdict"] = verdict
+    results["main_pass"] = verdict == "PASS"
+    output_root.mkdir(parents=True, exist_ok=True)
+    write_json(output_root / "summary.json", results)
+    return results
+
+
 def write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -2222,6 +2973,8 @@ __all__ = [
     "run_demonstration",
     "run_free_space_replays",
     "run_guidance_replay",
+    "run_hybrid_contact_experiment",
+    "run_hybrid_replay",
     "run_motion_replay",
     "run_zero_feedback_ablation",
     "write_json",

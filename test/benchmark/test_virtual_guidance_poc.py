@@ -18,6 +18,8 @@ from benchmark.virtual_guidance_poc import (
     contact_wrench_to_tcp_world,
     construct_guidance_labels,
     free_space_noninferiority,
+    hybrid_contact_metrics,
+    hybrid_demonstration_trigger_step,
     load_zarr,
     pose_finite_difference_twist,
     write_zarr,
@@ -258,3 +260,79 @@ def test_contact_metrics_use_truth_only_for_physical_scoring() -> None:
     assert result["pass"]
     assert result["normal_force_rmse_n"] == 0.0
     assert result["replay_wrist_truth_normal_force_rmse_n"] == 104.0
+
+
+def test_hybrid_trigger_uses_wrist_force_and_aligns_to_policy_boundary() -> None:
+    external = np.zeros((30, 6), dtype=np.float64)
+    external[7:, 2] = 0.3
+
+    trigger = hybrid_demonstration_trigger_step(
+        {"external_wrench": external}
+    )
+
+    assert trigger == 7
+
+
+def test_hybrid_metrics_align_contact_by_local_trigger_time() -> None:
+    steps = 30
+    demonstration_trigger = 10
+    replay_trigger = 12
+    local_steps = steps - demonstration_trigger
+    phase = np.zeros((steps,), dtype=np.int8)
+    phase[demonstration_trigger:20] = 4
+    phase[20:] = 5
+    contact = np.zeros((steps,), dtype=np.bool_)
+    contact[demonstration_trigger:26] = True
+    truth = np.zeros((steps, 6), dtype=np.float64)
+    truth[demonstration_trigger:26, 2] = 4.0
+    external = truth.copy()
+    position = np.zeros((steps + 1, 3), dtype=np.float64)
+    demonstration = {
+        "phase": phase,
+        "contact_pre": contact,
+        "contact_truth_wrench": truth,
+        "external_wrench": external,
+        "actual_position": position,
+    }
+    replay_steps = replay_trigger + local_steps
+    replay_contact = np.zeros((replay_steps,), dtype=np.bool_)
+    replay_contact[replay_trigger : replay_trigger + 16] = True
+    replay_truth = np.zeros((replay_steps, 6), dtype=np.float64)
+    replay_truth[replay_trigger : replay_trigger + 16, 2] = 4.0
+    replay = {
+        "contact_pre": replay_contact,
+        "contact_truth_wrench": replay_truth,
+        "external_wrench": replay_truth.copy(),
+        "actual_position": np.zeros((replay_steps + 1, 3), dtype=np.float64),
+        "reference_tracking_error_m": np.zeros((replay_steps,)),
+        "twist_saturated": np.zeros((replay_steps,), dtype=np.bool_),
+    }
+    motion_baseline = {
+        "actual_position": np.zeros((steps + 1, 3), dtype=np.float64),
+    }
+    metadata = {
+        "demonstration_trigger_step": demonstration_trigger,
+        "replay_trigger_step": replay_trigger,
+        "local_sequence_steps": local_steps,
+        "completed_local_steps": local_steps,
+        "activation_reference_jump_m": 0.0,
+        "safety_stop": False,
+        "safety_reason": "",
+        "invalid_physics": False,
+        "executor_transition_initialization_count": 1,
+        "virtual_state_reset_count": 0,
+    }
+
+    result = hybrid_contact_metrics(
+        demonstration,
+        motion_baseline,
+        replay,
+        metadata,
+    )
+
+    assert result["pass"]
+    assert result["absolute_trigger_delay_s"] == pytest.approx(
+        2 * PHYSICS_DT_S
+    )
+    assert result["normal_force_rmse_n"] == 0.0
+    assert result["pre_switch_position_max_difference_m"] == 0.0

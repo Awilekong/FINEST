@@ -1053,6 +1053,266 @@ def make_final_scorecard(
     return _save(fig, output_stem, final=True)
 
 
+def make_hybrid_contact_figure(
+    demonstration_path: Path,
+    replay_root: Path,
+    output_stem: Path,
+) -> list[Path]:
+    """Show the preregistered motion-to-local-guidance experiment."""
+
+    demonstration, _ = load_zarr(demonstration_path)
+    motion, _ = load_zarr(replay_root / "motion_policy_50hz.zarr")
+    hybrid, hybrid_metadata = load_zarr(
+        replay_root / "hybrid_policy_50hz.zarr"
+    )
+    zero, zero_metadata = load_zarr(
+        replay_root / "hybrid_policy_50hz_zero_feedback.zarr"
+    )
+    summary = json.loads((replay_root / "summary.json").read_text())
+    metrics = summary["hybrid_policy_50hz"]
+    demo_trigger = int(metrics["demonstration_trigger_step"])
+    replay_trigger = int(metrics["replay_trigger_step"])
+    local_steps = int(metrics["completed_local_steps"])
+    local_time = np.arange(local_steps) * PHYSICS_DT_S
+    demo_phase = demonstration["phase"][
+        demo_trigger : demo_trigger + local_steps
+    ]
+
+    motion_trigger_candidates = np.flatnonzero(
+        motion["external_wrench"][:, 2] >= 0.25
+    )
+    motion_trigger = int(motion_trigger_candidates[0])
+    motion_available = min(
+        local_steps,
+        motion["external_wrench"].shape[0] - motion_trigger,
+    )
+
+    _style()
+    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.45))
+
+    local_duration = local_time[-1]
+    axes[0, 0].barh(
+        0,
+        1.0,
+        left=-1.0,
+        color=PALETTE["teal"],
+        height=0.42,
+        label="Motion pose chunks",
+    )
+    axes[0, 0].barh(
+        0,
+        local_duration,
+        left=0.0,
+        color=PALETTE["force"],
+        height=0.42,
+        label="Guidance-wrench chunks",
+    )
+    axes[0, 0].axvline(0.0, color=PALETTE["accent"], ls="--", lw=1.0)
+    axes[0, 0].text(
+        0.04,
+        0.16,
+        "wrist $F_z$ = 0.25 N",
+        color=PALETTE["accent"],
+        fontsize=6,
+    )
+    axes[0, 0].set(
+        xlim=(-1.0, local_duration),
+        ylim=(-0.45, 0.45),
+        xlabel="Time from local trigger (s)",
+        title="One coarse switch; no axis mask",
+    )
+    axes[0, 0].set_yticks([0], ["50 Hz policy"])
+    axes[0, 0].legend(loc="lower right", fontsize=6)
+
+    prefix = replay_trigger
+    prefix_time = (np.arange(prefix) - prefix) * PHYSICS_DT_S
+    prefix_error_um = np.linalg.norm(
+        hybrid["actual_position"][1 : prefix + 1]
+        - motion["actual_position"][1 : prefix + 1],
+        axis=1,
+    ) * 1.0e6
+    show_prefix = prefix_time >= -1.0
+    axes[0, 1].plot(
+        prefix_time[show_prefix],
+        prefix_error_um[show_prefix],
+        color=PALETTE["teal"],
+        lw=1.2,
+    )
+    axes[0, 1].scatter(
+        [0.0],
+        [float(metrics["activation_reference_jump_m"]) * 1.0e6],
+        color=PALETTE["accent"],
+        s=18,
+        zorder=3,
+        label="Activation reference step",
+    )
+    axes[0, 1].set(
+        xlabel="Time from local trigger (s)",
+        ylabel="Difference / step (µm)",
+        title="Motion prefix is unchanged",
+    )
+    axes[0, 1].legend(loc="upper left", fontsize=6)
+    axes[0, 1].text(
+        0.04,
+        0.16,
+        f"max prefix {float(metrics['pre_switch_position_max_difference_m']) * 1e6:.1f} µm",
+        transform=axes[0, 1].transAxes,
+        color=PALETTE["teal"],
+    )
+
+    demo_force = demonstration["contact_truth_wrench"][
+        demo_trigger : demo_trigger + local_steps,
+        2,
+    ]
+    hybrid_force = hybrid["contact_truth_wrench"][
+        replay_trigger : replay_trigger + local_steps,
+        2,
+    ]
+    axes[0, 2].plot(
+        local_time,
+        demo_force,
+        color=PALETTE["neutral"],
+        lw=1.2,
+        label="Demonstration",
+    )
+    axes[0, 2].plot(
+        local_time[:motion_available],
+        motion["contact_truth_wrench"][
+            motion_trigger : motion_trigger + motion_available,
+            2,
+        ],
+        color=PALETTE["teal"],
+        lw=1.0,
+        label="Motion only",
+    )
+    axes[0, 2].plot(
+        local_time,
+        hybrid_force,
+        color=PALETTE["force"],
+        lw=1.2,
+        label="Hybrid 50 Hz",
+    )
+    axes[0, 2].set(
+        xlabel="Local contact time (s)",
+        ylabel="Physical normal force (N)",
+        title="Hybrid recovers the 4 N hold",
+    )
+    axes[0, 2].legend(loc="upper right", fontsize=6)
+
+    z_error_mm = (
+        hybrid["actual_position"][
+            replay_trigger + 1 : replay_trigger + local_steps + 1,
+            2,
+        ]
+        - demonstration["actual_position"][
+            demo_trigger + 1 : demo_trigger + local_steps + 1,
+            2,
+        ]
+    ) * 1_000.0
+    axes[1, 0].plot(
+        local_time,
+        z_error_mm,
+        color=PALETTE["actual"],
+        lw=1.1,
+        label="z error",
+    )
+    axes[1, 0].axhline(2.0, color=PALETTE["accent"], ls="--", lw=0.8)
+    axes[1, 0].axhline(-2.0, color=PALETTE["accent"], ls="--", lw=0.8)
+    hold_indices = np.flatnonzero(demo_phase == 4)
+    release_indices = np.flatnonzero(demo_phase == 5)
+    if hold_indices.size:
+        axes[1, 0].axvspan(
+            local_time[hold_indices[0]],
+            local_time[hold_indices[-1]],
+            color=PALETTE["contact"],
+            alpha=0.45,
+            label="Hold",
+        )
+    if release_indices.size:
+        axes[1, 0].axvline(
+            local_time[release_indices[0]],
+            color=PALETTE["neutral"],
+            ls=":",
+            lw=0.9,
+            label="Release intent",
+        )
+    axes[1, 0].set(
+        xlabel="Local contact time (s)",
+        ylabel="TCP z error (mm)",
+        title="Residual is concentrated in release",
+    )
+    axes[1, 0].legend(loc="lower left", fontsize=6)
+
+    zero_trigger = int(zero_metadata["replay_trigger_step"])
+    zero_steps = int(zero_metadata["completed_local_steps"])
+    causal_steps = min(zero_steps, local_steps)
+    causal_time = np.arange(causal_steps) * PHYSICS_DT_S
+    axes[1, 1].plot(
+        causal_time,
+        hybrid_force[:causal_steps],
+        color=PALETTE["force"],
+        lw=1.2,
+        label="Current wrist feedback",
+    )
+    axes[1, 1].plot(
+        causal_time,
+        zero["contact_truth_wrench"][
+            zero_trigger : zero_trigger + causal_steps,
+            2,
+        ],
+        color=PALETTE["accent"],
+        lw=1.2,
+        label="Feedback forced to zero",
+    )
+    axes[1, 1].axhline(15.0, color=PALETTE["accent"], ls="--", lw=0.8)
+    axes[1, 1].set(
+        xlabel="Local contact time (s)",
+        ylabel="Physical normal force (N)",
+        title="Live wrench closes the contact loop",
+    )
+    axes[1, 1].legend(loc="upper left", fontsize=6)
+
+    score_labels = ("Force\nRMSE", "Hold\nmean", "Impact\npeak", "Contact\nz", "Release", "Switch\nstep")
+    score_values = np.asarray(
+        [
+            float(metrics["normal_force_rmse_n"])
+            / float(metrics["normal_force_rmse_threshold_n"]),
+            float(metrics["steady_force_mean_error_n"])
+            / float(metrics["steady_force_threshold_n"]),
+            float(metrics["impact_peak_relative_error"]) / 0.20,
+            float(metrics["contact_z_rmse_m"]) / 0.002,
+            float(metrics["local_release_time_error_s"]) / 0.04,
+            float(metrics["activation_reference_jump_m"]) / 0.0005,
+        ]
+    )
+    score_colors = [
+        "#AADCA9" if value <= 1.0 else "#E9A6A1" for value in score_values
+    ]
+    axes[1, 2].bar(np.arange(score_values.size), score_values, color=score_colors)
+    axes[1, 2].axhline(1.0, color=PALETTE["accent"], ls="--", lw=0.9)
+    axes[1, 2].set_xticks(
+        np.arange(score_values.size),
+        score_labels,
+        rotation=18,
+        ha="right",
+    )
+    axes[1, 2].set(
+        ylabel="Error / frozen limit",
+        title="Steady contact passes; transients fail",
+    )
+
+    for label, axis in zip(("a", "b", "c", "d", "e", "f"), axes.flat):
+        _panel_label(axis, label)
+        axis.grid(axis="y", color="#E6E6E6", lw=0.6)
+    fig.suptitle(
+        "Hybrid motion--guidance replay isolates a viable steady-contact controller",
+        y=1.01,
+        fontsize=8,
+    )
+    fig.tight_layout(pad=1.2)
+    return _save(fig, output_stem, final=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -1065,6 +1325,7 @@ def main() -> None:
             "contact_replay",
             "ablation",
             "final",
+            "hybrid_contact",
         ),
         required=True,
     )
@@ -1104,10 +1365,18 @@ def main() -> None:
             args.replay_root / "ablation",
             args.output_stem,
         )
-    else:
+    elif args.stage == "final":
         if args.replay_root is None:
             parser.error("--replay-root must be the experiment root for final")
         outputs = make_final_scorecard(
+            args.input,
+            args.replay_root,
+            args.output_stem,
+        )
+    else:
+        if args.replay_root is None:
+            parser.error("--replay-root is required for hybrid_contact")
+        outputs = make_hybrid_contact_figure(
             args.input,
             args.replay_root,
             args.output_stem,
