@@ -1,5 +1,9 @@
 # Virtual Guidance Wrench minimal proof of concept
 
+> Follow-up: revision 5 replaces privileged contact wrench with a causally
+> processed wrist sensor and finds a sensing-coupled contact failure. See
+> `virtual_guidance_wrench_wrist_report.md` for the current result.
+
 ## Executive result
 
 The experiment supports the core force-control mechanism but does not satisfy the

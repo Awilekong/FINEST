@@ -70,7 +70,7 @@ def _save(fig: plt.Figure, stem: Path, *, final: bool = False) -> list[Path]:
 
 
 def make_calibration_figure(input_path: Path, output_stem: Path) -> list[Path]:
-    """Show sign correctness, contact onset, and force authority."""
+    """Show wrist zeroing, sign correctness, and force authority."""
 
     arrays, metadata = load_zarr(input_path)
     time_s = arrays["timestamp"]
@@ -81,35 +81,73 @@ def make_calibration_figure(input_path: Path, output_stem: Path) -> list[Path]:
         arrays["actual_position"][1:, 2] - arrays["actual_position"][0, 2]
     ) * 1_000.0
     force_z = arrays["external_wrench"][:, 2]
+    truth_force_z = arrays["contact_truth_wrench"][:, 2]
     contact = arrays["contact_pre"]
     onset = int(metadata["contact_onset_step"])
     threshold = int(metadata["threshold_step"])
 
     _style()
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.3))
-    axes[0].plot(time_s, target_z_mm, color=PALETTE["target"], lw=1.3, label="Target")
-    axes[0].plot(time_s, actual_z_mm, color=PALETTE["actual"], lw=1.3, label="Actual")
-    axes[0].axvline(time_s[onset], color=PALETTE["accent"], ls="--", lw=0.9)
-    axes[0].set(xlabel="Time (s)", ylabel="TCP z displacement (mm)")
-    axes[0].set_title("Safe Cartesian probe")
-    axes[0].legend(loc="lower left")
+    fig, axes = plt.subplots(2, 2, figsize=(7.2, 4.3))
+    zeroing = arrays["zeroing_sensor_wrench_raw"]
+    zeroing_time = np.arange(zeroing.shape[0]) * PHYSICS_DT_S
+    for index, (name, color) in enumerate(
+        zip(("Fx", "Fy", "Fz"), (PALETTE["teal"], PALETTE["target"], PALETTE["force"]))
+    ):
+        axes[0, 0].plot(
+            zeroing_time,
+            zeroing[:, index],
+            color=color,
+            lw=0.9,
+            label=name,
+        )
+    axes[0, 0].axvspan(
+        zeroing_time[-1] - float(metadata["wrist_zeroing"]["averaging_s"]),
+        zeroing_time[-1],
+        color=PALETTE["contact"],
+        alpha=0.55,
+        label="Tare window",
+    )
+    axes[0, 0].set(xlabel="Time (s)", ylabel="Local wrist force (N)")
+    axes[0, 0].set_title("No-contact run-specific zeroing")
+    axes[0, 0].legend(loc="best", ncol=2)
 
-    axes[1].fill_between(
+    axes[0, 1].plot(time_s, target_z_mm, color=PALETTE["target"], lw=1.3, label="Target")
+    axes[0, 1].plot(time_s, actual_z_mm, color=PALETTE["actual"], lw=1.3, label="Actual")
+    axes[0, 1].axvline(time_s[onset], color=PALETTE["accent"], ls="--", lw=0.9)
+    axes[0, 1].set(xlabel="Time (s)", ylabel="TCP z displacement (mm)")
+    axes[0, 1].set_title("Safe Cartesian probe")
+    axes[0, 1].legend(loc="lower left")
+
+    axes[1, 0].fill_between(
         time_s,
         0.0,
         1.0,
         where=contact,
-        transform=axes[1].get_xaxis_transform(),
+        transform=axes[1, 0].get_xaxis_transform(),
         color=PALETTE["contact"],
         alpha=0.7,
         label="Peg--socket contact",
     )
-    axes[1].plot(time_s, force_z, color=PALETTE["force"], lw=1.4)
-    axes[1].axhline(5.0, color=PALETTE["accent"], ls="--", lw=0.9)
-    axes[1].axvline(time_s[threshold], color=PALETTE["neutral"], ls=":", lw=0.9)
-    axes[1].set(xlabel="Time (s)", ylabel="World normal force (N)")
-    axes[1].set_title("Frame/sign validation")
-    axes[1].legend(loc="upper left")
+    axes[1, 0].plot(
+        time_s,
+        truth_force_z,
+        color=PALETTE["neutral"],
+        lw=1.0,
+        label="Contact truth (evaluation)",
+    )
+    axes[1, 0].plot(
+        time_s,
+        force_z,
+        color=PALETTE["force"],
+        lw=1.3,
+        ls="--",
+        label="Wrist estimate (used)",
+    )
+    axes[1, 0].axhline(5.0, color=PALETTE["accent"], ls="--", lw=0.9)
+    axes[1, 0].axvline(time_s[threshold], color=PALETTE["neutral"], ls=":", lw=0.9)
+    axes[1, 0].set(xlabel="Time (s)", ylabel="World normal force (N)")
+    axes[1, 0].set_title("Wrist sign/frame validation")
+    axes[1, 0].legend(loc="upper left", fontsize=6)
 
     target_penetration_mm = np.maximum(
         arrays["target_position"][onset, 2]
@@ -120,7 +158,7 @@ def make_calibration_figure(input_path: Path, output_stem: Path) -> list[Path]:
     slope = float(metadata["target_force_authority_n_per_m"]) / 1_000.0
     intercept = float(metadata["target_force_intercept_n"])
     x_line = np.linspace(0.0, max(float(target_penetration_mm.max()), 0.1), 100)
-    axes[2].scatter(
+    axes[1, 1].scatter(
         target_penetration_mm,
         force_fit,
         s=5,
@@ -128,23 +166,23 @@ def make_calibration_figure(input_path: Path, output_stem: Path) -> list[Path]:
         color=PALETTE["teal"],
         edgecolors="none",
     )
-    axes[2].plot(
+    axes[1, 1].plot(
         x_line,
         slope * x_line + intercept,
         color=PALETTE["actual"],
         lw=1.4,
         label=fr"{float(metadata['target_force_authority_n_per_m']) / 1_000.0:.2f} N mm$^{{-1}}$",
     )
-    axes[2].set(xlabel="Target penetration after onset (mm)", ylabel="Normal force (N)")
-    axes[2].set_title("Rendered force authority")
-    axes[2].legend(loc="upper left")
+    axes[1, 1].set(xlabel="Target penetration after onset (mm)", ylabel="Normal force (N)")
+    axes[1, 1].set_title("Measured force authority")
+    axes[1, 1].legend(loc="upper left")
 
-    for label, axis in zip(("a", "b", "c"), axes):
+    for label, axis in zip(("a", "b", "c", "d"), axes.flat):
         _panel_label(axis, label)
         axis.grid(axis="y", color="#E6E6E6", lw=0.6)
     fig.suptitle(
-        "Calibration freezes a safe 5 N contact trajectory before replay",
-        y=1.02,
+        "Wrist-only calibration precedes the frozen 5 N contact trajectory",
+        y=1.01,
         fontsize=8,
     )
     fig.tight_layout(pad=1.2)
@@ -181,7 +219,8 @@ def make_demonstration_figure(input_path: Path, output_stem: Path) -> list[Path]
     actual = arrays["actual_position"][1:]
     target = arrays["target_position"]
     origin = arrays["actual_position"][0]
-    force_z = arrays["external_wrench"][:, 2]
+    force_z = arrays["contact_truth_wrench"][:, 2]
+    measured_force_z = arrays["external_wrench"][:, 2]
     contact = arrays["contact_pre"]
 
     _style()
@@ -262,7 +301,21 @@ def make_demonstration_figure(input_path: Path, output_stem: Path) -> list[Path]
         color=PALETTE["contact"],
         alpha=0.7,
     )
-    force_axis.plot(time_s, force_z, color=PALETTE["force"], lw=1.3)
+    force_axis.plot(
+        time_s,
+        force_z,
+        color=PALETTE["neutral"],
+        lw=1.0,
+        label="Contact truth (evaluation)",
+    )
+    force_axis.plot(
+        time_s,
+        measured_force_z,
+        color=PALETTE["force"],
+        lw=1.2,
+        ls="--",
+        label="Wrist estimate (labels)",
+    )
     force_axis.axhline(5.0, color=PALETTE["accent"], ls="--", lw=0.9)
     force_axis.text(
         time_s[-1] * 0.73,
@@ -272,6 +325,7 @@ def make_demonstration_figure(input_path: Path, output_stem: Path) -> list[Path]
     )
     force_axis.set(xlabel="Time (s)", ylabel="World normal force (N)")
     force_axis.set_title("Contact establishment, hold and release")
+    force_axis.legend(loc="upper left")
 
     for label, axis in zip(("a", "b", "c"), (path_axis, position_axis, force_axis)):
         _panel_label(axis, label)
@@ -392,7 +446,7 @@ def make_free_replay_figure(
     demo_position = demonstration["actual_position"][1 : free_end + 1]
 
     _style()
-    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.5))
+    fig, axes = plt.subplots(2, 3, figsize=(8.6, 4.8))
     for axis, motion, guidance, title in zip(
         axes[0, :2],
         (motion_500, motion_50),
@@ -478,7 +532,13 @@ def make_free_replay_figure(
     axes[1, 0].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
     axes[1, 0].set_xticks(x, metric_names, rotation=18, ha="right")
     axes[1, 0].set(xlabel="Rate-matched metric", ylabel="Extra error / margin")
-    axes[1, 0].set_title("Noninferiority gate: PASS")
+    noninferiority_pass = bool(
+        summary["oracle_noninferiority"]["pass"]
+        and summary["policy_noninferiority"]["pass"]
+    )
+    axes[1, 0].set_title(
+        f"Noninferiority gate: {'PASS' if noninferiority_pass else 'MISS'}"
+    )
     axes[1, 0].legend(loc="upper right")
 
     decomposition = []
@@ -514,11 +574,11 @@ def make_free_replay_figure(
     axes[1, 1].legend(loc="upper left")
 
     wrist_force = np.linalg.norm(
-        demonstration["sensor_wrench_world_tcp_filtered"][:free_end, :3],
+        demonstration["external_wrench"][:free_end, :3],
         axis=1,
     )
     environment_force = np.linalg.norm(
-        demonstration["external_wrench"][:free_end, :3],
+        demonstration["contact_truth_wrench"][:free_end, :3],
         axis=1,
     )
     axes[1, 2].plot(
@@ -526,24 +586,24 @@ def make_free_replay_figure(
         wrist_force,
         color=PALETTE["neutral"],
         lw=1.0,
-        label="Tared wrist channel",
+        label="Wrist estimate (used)",
     )
     axes[1, 2].plot(
         time_s,
         environment_force,
         color=PALETTE["force"],
         lw=1.2,
-        label="Environment reaction",
+        label="Contact truth (evaluation)",
     )
     axes[1, 2].set(xlabel="Time (s)", ylabel="Force norm (N)")
-    axes[1, 2].set_title("Correct wrench semantics")
+    axes[1, 2].set_title("Residual sensing error in free space")
     axes[1, 2].legend(loc="upper right")
 
     for label, axis in zip(("a", "b", "c", "d", "e", "f"), axes.flat):
         _panel_label(axis, label)
         axis.grid(axis="y", color="#E6E6E6", lw=0.6)
     fig.suptitle(
-        "Fair rate-matched free-space replay passes at 500 Hz and 50 Hz",
+        "Wrist-only free replay isolates a small sensor-coupled endpoint drift",
         y=1.01,
         fontsize=8,
     )
@@ -556,7 +616,7 @@ def make_contact_replay_figure(
     replay_root: Path,
     output_stem: Path,
 ) -> list[Path]:
-    """Show force success and the remaining absolute timing/pose failures."""
+    """Show wrist-only contact replay, including partial safety-stopped runs."""
 
     demonstration, _ = load_zarr(demonstration_path)
     motion_50, _ = load_zarr(replay_root / "motion_policy_50hz.zarr")
@@ -564,124 +624,158 @@ def make_contact_replay_figure(
     guidance_50, _ = load_zarr(replay_root / "policy_50hz.zarr")
     summary = json.loads((replay_root / "summary.json").read_text(encoding="utf-8"))
     time_s = demonstration["timestamp"]
-    phase = demonstration["phase"]
     origin_z = demonstration["actual_position"][0, 2]
 
     _style()
-    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.5))
-    for axis in axes.flat[:2]:
-        _phase_spans(axis, time_s, phase)
+    fig, axes = plt.subplots(2, 3, figsize=(8.6, 4.8))
+    _phase_spans(axes[0, 0], time_s, demonstration["phase"])
+    _phase_spans(axes[0, 1], time_s, demonstration["phase"])
 
-    for name, arrays, color, style in (
+    traces = (
         ("Demo", demonstration, PALETTE["neutral"], "-"),
         ("Motion 50", motion_50, PALETTE["teal"], "-"),
+        ("Guidance 500", guidance_500, PALETTE["target"], "--"),
         ("Guidance 50", guidance_50, PALETTE["force"], "--"),
-    ):
-        z_mm = (arrays["actual_position"][1:, 2] - origin_z) * 1_000.0
-        axes[0, 0].plot(time_s, z_mm, color=color, ls=style, lw=1.1, label=name)
-        axes[0, 1].plot(
-            time_s,
-            arrays["external_wrench"][:, 2],
+    )
+    for name, arrays, color, style in traces:
+        completed = arrays["phase"].shape[0]
+        trace_time = time_s[:completed]
+        z_mm = (
+            arrays["actual_position"][1 : completed + 1, 2] - origin_z
+        ) * 1_000.0
+        axes[0, 0].plot(
+            trace_time,
+            z_mm,
             color=color,
             ls=style,
-            lw=1.1,
+            lw=1.0,
+            label=name,
+        )
+        axes[0, 1].plot(
+            trace_time,
+            arrays["contact_truth_wrench"][:completed, 2],
+            color=color,
+            ls=style,
+            lw=1.0,
             label=name,
         )
     axes[0, 0].set(xlabel="Time (s)", ylabel="TCP z displacement (mm)")
-    axes[0, 0].set_title("Actual pose replay remains delayed")
-    axes[0, 0].legend(loc="lower left")
+    axes[0, 0].set_title("Early side contact changes the path")
+    axes[0, 0].legend(loc="lower left", fontsize=5.8, ncol=2)
     axes[0, 1].set(xlabel="Time (s)", ylabel="Normal force (N)")
-    axes[0, 1].set_title("Guidance restores the contact force")
-    axes[0, 1].legend(loc="upper left")
+    axes[0, 1].set_title("Desired 4 N hold is not recovered")
+    axes[0, 1].legend(loc="upper left", fontsize=5.8, ncol=2)
 
-    approach = phase >= 3
-    contact_time = time_s[approach]
-    axes[0, 2].plot(
-        contact_time,
-        demonstration["external_wrench"][approach, 2],
-        color=PALETTE["neutral"],
-        lw=1.1,
-        label="Demo",
-    )
-    axes[0, 2].plot(
-        contact_time,
-        guidance_500["external_wrench"][approach, 2],
-        color=PALETTE["target"],
-        lw=1.0,
-        label="Guidance 500",
-    )
-    axes[0, 2].plot(
-        contact_time,
-        guidance_50["external_wrench"][approach, 2],
-        color=PALETTE["force"],
-        lw=1.0,
-        ls="--",
-        label="Guidance 50",
-    )
+    for name, arrays, color in (
+        ("500 truth", guidance_500, PALETTE["target"]),
+        ("500 wrist", guidance_500, PALETTE["teal"]),
+        ("50 truth", guidance_50, PALETTE["force"]),
+        ("50 wrist", guidance_50, PALETTE["accent"]),
+    ):
+        completed = arrays["phase"].shape[0]
+        source = (
+            arrays["external_wrench"]
+            if "wrist" in name
+            else arrays["contact_truth_wrench"]
+        )
+        axes[0, 2].plot(
+            time_s[:completed],
+            source[:completed, 2],
+            color=color,
+            lw=0.9,
+            ls="--" if "wrist" in name else "-",
+            label=name,
+        )
+    axes[0, 2].axhline(15.0, color=PALETTE["accent"], ls=":", lw=0.9)
     axes[0, 2].set(xlabel="Time (s)", ylabel="Normal force (N)")
-    axes[0, 2].set_title("500 and 50 Hz guidance agree")
-    axes[0, 2].legend(loc="upper right")
+    axes[0, 2].set_title("Wrist feedback and physical truth")
+    axes[0, 2].legend(loc="upper left", fontsize=5.8, ncol=2)
 
-    guidance_metrics = summary["policy_50hz"]
-    force_names = ("Force RMSE", "Hold mean", "Impact", "Peak safety")
-    force_ratios = (
-        guidance_metrics["normal_force_rmse_n"]
-        / guidance_metrics["normal_force_rmse_threshold_n"],
-        guidance_metrics["steady_force_mean_error_n"]
-        / guidance_metrics["steady_force_threshold_n"],
-        guidance_metrics["impact_peak_relative_error"] / 0.20,
-        guidance_metrics["peak_normal_force_n"] / 15.0,
+    hold_values = []
+    hold_labels = []
+    hold_colors = []
+    for name, arrays, color, _style_name in traces:
+        phase = arrays["phase"]
+        hold = phase == 4
+        if np.any(hold):
+            hold_values.append(float(np.mean(arrays["contact_truth_wrench"][hold, 2])))
+            hold_labels.append(name)
+            hold_colors.append(color)
+    axes[1, 0].bar(np.arange(len(hold_values)), hold_values, color=hold_colors)
+    axes[1, 0].axhline(
+        float(np.mean(demonstration["contact_truth_wrench"][demonstration["phase"] == 4, 2])),
+        color=PALETTE["accent"],
+        ls="--",
+        lw=0.9,
     )
-    axes[1, 0].bar(
-        np.arange(4),
-        force_ratios,
-        color=("#AADCA9", "#AADCA9", "#AADCA9", "#AADCA9"),
-    )
-    axes[1, 0].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
-    axes[1, 0].set_xticks(np.arange(4), force_names, rotation=20, ha="right")
-    axes[1, 0].set(ylabel="Observed / threshold")
-    axes[1, 0].set_title("Force and safety gates: PASS")
-
-    timing_names = ("Onset", "Contact z", "Release")
-    timing_ratios = (
-        guidance_metrics["contact_onset_error_s"] / 0.02,
-        guidance_metrics["contact_z_rmse_m"] / 0.002,
-        guidance_metrics["release_time_error_s"] / 0.04,
-    )
-    axes[1, 1].bar(
-        np.arange(3),
-        timing_ratios,
-        color="#E9A6A1",
-    )
-    axes[1, 1].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
-    axes[1, 1].set_xticks(np.arange(3), timing_names)
-    axes[1, 1].set(ylabel="Observed / threshold")
-    axes[1, 1].set_title("Absolute pose/timing gates: FAIL")
-
-    hold_means = (
-        guidance_metrics["demonstration_hold_mean_n"],
-        summary["motion_policy_50hz"]["replay_hold_mean_n"],
-        guidance_metrics["replay_hold_mean_n"],
-    )
-    axes[1, 2].bar(
-        np.arange(3),
-        hold_means,
-        color=(PALETTE["neutral"], PALETTE["teal"], PALETTE["force"]),
-    )
-    axes[1, 2].set_xticks(
-        np.arange(3),
-        ("Demo", "Motion 50", "Guidance 50"),
-        rotation=15,
+    axes[1, 0].set_xticks(
+        np.arange(len(hold_values)),
+        hold_labels,
+        rotation=18,
         ha="right",
     )
-    axes[1, 2].set(ylabel="Hold normal force (N)")
-    axes[1, 2].set_title("Unified action recovers force authority")
+    axes[1, 0].set(ylabel="Physical hold force (N)")
+    axes[1, 0].set_title("Hold-force score")
+
+    phase_500 = guidance_500["phase"]
+    regions = (
+        ("Free", phase_500 <= 2),
+        ("Approach", phase_500 == 3),
+        ("Hold", phase_500 == 4),
+    )
+    residual_rms = [
+        float(
+            np.sqrt(
+                np.mean(
+                    np.linalg.norm(
+                        guidance_500["external_wrench"][mask, :3]
+                        - guidance_500["contact_truth_wrench"][mask, :3],
+                        axis=1,
+                    )
+                    ** 2
+                )
+            )
+        )
+        for _name, mask in regions
+    ]
+    axes[1, 1].bar(
+        np.arange(3),
+        residual_rms,
+        color=(PALETTE["teal"], "#E5B46A", PALETTE["force"]),
+    )
+    axes[1, 1].set_xticks(np.arange(3), [name for name, _mask in regions])
+    axes[1, 1].set(ylabel="Wrist–contact truth RMS (N)")
+    axes[1, 1].set_title("Nuisance grows after contact changes")
+
+    axes[1, 2].axis("off")
+    oracle = summary["oracle_500hz"]
+    policy = summary["policy_50hz"]
+    lines = (
+        f"Verdict: {summary['verdict']}",
+        f"500 Hz onset error: {oracle['contact_onset_error_s']:.3f} s",
+        f"500 Hz hold: {oracle['replay_hold_mean_n']:.2f} N / "
+        f"{oracle['demonstration_hold_mean_n']:.2f} N",
+        f"500 Hz physical peak: {oracle['peak_normal_force_n']:.2f} N",
+        f"50 Hz completed: {policy['completed_steps']} / {policy['required_steps']}",
+        f"50 Hz stop: {policy['safety_reason']}",
+        "Contact run is diagnostic after the free-space sensing miss.",
+    )
+    axes[1, 2].text(
+        0.02,
+        0.95,
+        "\n".join(lines),
+        transform=axes[1, 2].transAxes,
+        va="top",
+        linespacing=1.5,
+        fontsize=7,
+    )
+    axes[1, 2].set_title("Failure attribution")
 
     for label, axis in zip(("a", "b", "c", "d", "e", "f"), axes.flat):
         _panel_label(axis, label)
         axis.grid(axis="y", color="#E6E6E6", lw=0.6)
     fig.suptitle(
-        "Contact replay reproduces force but misses strict absolute timing",
+        "Wrist-only replay fails after small free drift changes contact geometry",
         y=1.01,
         fontsize=8,
     )
@@ -719,18 +813,18 @@ def make_ablation_figure(
         lw=1.2,
     )
     axes[0].set(xlabel="Time (s)", ylabel="Current vs zero difference (mm)")
-    axes[0].set_title("Free space is unchanged")
+    axes[0].set_title("Wrist residual also acts in free space")
 
     axes[1].plot(
         time_s,
-        current["external_wrench"][:completed, 2],
+        current["contact_truth_wrench"][:completed, 2],
         color=PALETTE["force"],
         lw=1.1,
         label="Current feedback",
     )
     axes[1].plot(
         time_s,
-        zero["external_wrench"][:completed, 2],
+        zero["contact_truth_wrench"][:completed, 2],
         color=PALETTE["accent"],
         lw=1.1,
         label="Feedback forced to zero",
@@ -757,13 +851,13 @@ def make_ablation_figure(
         ("Hold\ncurrent", "Hold\nzero", "Peak\ncurrent", "Peak\nzero"),
     )
     axes[2].set(ylabel="Normal force (N)")
-    axes[2].set_title("Safety stop proves causal feedback")
+    axes[2].set_title("Zero feedback causes force runaway")
 
     for label, axis in zip(("a", "b", "c"), axes):
         _panel_label(axis, label)
         axis.grid(axis="y", color="#E6E6E6", lw=0.6)
     fig.suptitle(
-        "Real-time environment wrench is causally necessary in contact",
+        "Current wrist feedback limits force, but its nuisance also changes motion",
         y=1.02,
         fontsize=8,
     )
@@ -776,16 +870,11 @@ def make_final_scorecard(
     experiment_root: Path,
     output_stem: Path,
 ) -> list[Path]:
-    """Summarize the strict decision and the supported core hypotheses."""
+    """Summarize the wrist-only decision and failure attribution."""
 
-    demonstration, _ = load_zarr(demonstration_path)
+    demonstration, demonstration_metadata = load_zarr(demonstration_path)
     free_summary = json.loads(
         (experiment_root / "free_replay" / "summary.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    contact_summary = json.loads(
-        (experiment_root / "contact_replay" / "summary.json").read_text(
             encoding="utf-8"
         )
     )
@@ -794,9 +883,15 @@ def make_final_scorecard(
             encoding="utf-8"
         )
     )
+    guidance_500, _ = load_zarr(
+        experiment_root / "contact_replay" / "oracle_500hz.zarr"
+    )
+    guidance_50, _ = load_zarr(
+        experiment_root / "contact_replay" / "policy_50hz.zarr"
+    )
 
     _style()
-    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.55))
+    fig, axes = plt.subplots(2, 3, figsize=(8.6, 4.8))
 
     stages = (
         "Wrench calibration",
@@ -804,13 +899,13 @@ def make_final_scorecard(
         "Inverse/forward identity",
         "500 Hz free replay",
         "50 Hz free replay",
-        "Contact force replay",
-        "Contact pose/timing",
+        "500 Hz contact force",
+        "50 Hz complete replay",
         "Feedback ablation",
     )
-    states = (1, 1, 1, 1, 1, 1, -1, 1)
-    state_colors = {1: "#AADCA9", -1: "#E9A6A1"}
-    state_labels = {1: "PASS", -1: "FAIL"}
+    states = (1, 1, 1, 0, 0, -1, -1, 1)
+    state_colors = {1: "#AADCA9", 0: "#E5B46A", -1: "#E9A6A1"}
+    state_labels = {1: "PASS", 0: "MISS", -1: "FAIL"}
     y = np.arange(len(stages))[::-1]
     for yi, state in zip(y, states):
         axes[0, 0].barh(yi, 1.0, color=state_colors[state], edgecolor="white")
@@ -847,58 +942,85 @@ def make_final_scorecard(
             for key in keys
         ]
     ) / margins
-    axes[0, 1].bar(x, free_ratio, color="#AADCA9")
+    axes[0, 1].bar(x, free_ratio, color="#E5B46A")
     axes[0, 1].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
     axes[0, 1].set_xticks(x, metric_names, rotation=18, ha="right")
     axes[0, 1].set(ylabel="Extra error / margin")
-    axes[0, 1].set_title("50 Hz free motion: PASS")
+    axes[0, 1].set_title("50 Hz free noninferiority: MISS")
 
-    guidance = contact_summary["policy_50hz"]
-    force_names = ("RMSE", "Hold", "Impact", "Peak")
-    force_ratios = (
-        guidance["normal_force_rmse_n"]
-        / guidance["normal_force_rmse_threshold_n"],
-        guidance["steady_force_mean_error_n"]
-        / guidance["steady_force_threshold_n"],
-        guidance["impact_peak_relative_error"] / 0.20,
-        guidance["peak_normal_force_n"] / 15.0,
-    )
-    axes[0, 2].bar(np.arange(4), force_ratios, color="#AADCA9")
-    axes[0, 2].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
-    axes[0, 2].set_xticks(np.arange(4), force_names)
-    axes[0, 2].set(ylabel="Observed / threshold")
-    axes[0, 2].set_title("50 Hz contact force: PASS")
-
-    timing_names = ("Onset", "Contact z", "Release")
-    timing_ratios = (
-        guidance["contact_onset_error_s"] / 0.02,
-        guidance["contact_z_rmse_m"] / 0.002,
-        guidance["release_time_error_s"] / 0.04,
-    )
-    axes[1, 0].bar(np.arange(3), timing_ratios, color="#E9A6A1")
-    axes[1, 0].axhline(1.0, color=PALETTE["accent"], ls="--", lw=1.0)
-    axes[1, 0].set_xticks(np.arange(3), timing_names)
-    axes[1, 0].set(ylabel="Observed / threshold")
-    axes[1, 0].set_title("Contact pose/timing: FAIL")
-
-    hold_values = (
-        guidance["demonstration_hold_mean_n"],
-        contact_summary["motion_policy_50hz"]["replay_hold_mean_n"],
-        guidance["replay_hold_mean_n"],
-    )
-    axes[1, 1].bar(
+    free_rms = np.asarray(demonstration_metadata["free_wrist_wrench_rms"])[:3]
+    axes[0, 2].bar(
         np.arange(3),
+        free_rms,
+        color=(PALETTE["teal"], PALETTE["target"], PALETTE["force"]),
+    )
+    axes[0, 2].set_xticks(np.arange(3), ("Fx", "Fy", "Fz"))
+    axes[0, 2].set(ylabel="Free-space wrist RMS (N)")
+    axes[0, 2].set_title("Small residual is continuously integrated")
+
+    hold_values = []
+    hold_labels = []
+    for label, arrays in (
+        ("Demo", demonstration),
+        ("Motion 50", load_zarr(
+            experiment_root / "contact_replay" / "motion_policy_50hz.zarr"
+        )[0]),
+        ("Guidance 500", guidance_500),
+        ("Guidance 50", guidance_50),
+    ):
+        hold = arrays["phase"] == 4
+        hold_values.append(
+            float(np.mean(arrays["contact_truth_wrench"][hold, 2]))
+        )
+        hold_labels.append(label)
+    axes[1, 1].bar(
+        np.arange(4),
         hold_values,
-        color=(PALETTE["neutral"], PALETTE["teal"], PALETTE["force"]),
+        color=(
+            PALETTE["neutral"],
+            PALETTE["teal"],
+            PALETTE["target"],
+            PALETTE["force"],
+        ),
     )
     axes[1, 1].set_xticks(
-        np.arange(3),
-        ("Demo", "Motion 50", "Guidance 50"),
+        np.arange(4),
+        hold_labels,
         rotation=15,
         ha="right",
     )
     axes[1, 1].set(ylabel="Hold normal force (N)")
-    axes[1, 1].set_title("Hold-force recovery")
+    axes[1, 1].set_title("Contact force reproduction: FAIL")
+
+    phase = guidance_500["phase"]
+    regions = (
+        ("Free", phase <= 2),
+        ("Approach", phase == 3),
+        ("Hold", phase == 4),
+    )
+    wrist_truth_rms = [
+        float(
+            np.sqrt(
+                np.mean(
+                    np.linalg.norm(
+                        guidance_500["external_wrench"][mask, :3]
+                        - guidance_500["contact_truth_wrench"][mask, :3],
+                        axis=1,
+                    )
+                    ** 2
+                )
+            )
+        )
+        for _name, mask in regions
+    ]
+    axes[1, 0].bar(
+        np.arange(3),
+        wrist_truth_rms,
+        color=(PALETTE["teal"], "#E5B46A", PALETTE["force"]),
+    )
+    axes[1, 0].set_xticks(np.arange(3), [name for name, _mask in regions])
+    axes[1, 0].set(ylabel="Wrist–truth force RMS (N)")
+    axes[1, 0].set_title("Changed contact breaks nuisance cancellation")
 
     causal_values = (
         ablation_summary["policy_hold_mean_normal_force_n"],
@@ -923,7 +1045,7 @@ def make_final_scorecard(
         _panel_label(axis, label)
         axis.grid(axis="y", color="#E6E6E6", lw=0.6)
     fig.suptitle(
-        "Virtual Guidance Wrench POC: force hypothesis supported; strict timing fails",
+        "Wrist-only Virtual Guidance Wrench POC: sensing-coupled contact failure",
         y=1.01,
         fontsize=8,
     )

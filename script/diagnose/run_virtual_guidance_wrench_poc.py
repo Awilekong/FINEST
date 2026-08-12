@@ -31,7 +31,7 @@ def main() -> None:
     parser.add_argument(
         "--output-root",
         type=Path,
-        default=Path("outputs/virtual_guidance_wrench"),
+        default=Path("outputs/virtual_guidance_wrench_v5_wrist"),
     )
     parser.add_argument("--no-render", action="store_true")
     args = parser.parse_args()

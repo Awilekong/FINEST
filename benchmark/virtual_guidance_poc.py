@@ -27,13 +27,15 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task
 
 SCHEMA_NAME = "insertjoco.virtual_guidance_poc"
 SCHEMA_VERSION = 1
-PROTOCOL_REVISION = 4
+PROTOCOL_REVISION = 5
 SEED = 20260812
 PHYSICS_DT_S = 0.002
 CONTROL_DT_S = 0.02
 POLICY_SUBSTEPS = int(round(CONTROL_DT_S / PHYSICS_DT_S))
 WRENCH_CUTOFF_HZ = 20.0
 WRENCH_SENSOR_TO_ENVIRONMENT_SIGN = -1.0
+WRIST_ZEROING_DURATION_S = 0.6
+WRIST_ZEROING_AVERAGING_S = 0.2
 TARGET_CONTACT_FORCE_N = 5.0
 MASS = np.asarray([5.0, 5.0, 5.0, 0.05, 0.05, 0.05], dtype=np.float64)
 DAMPING = np.asarray([100.0, 100.0, 100.0, 1.0, 1.0, 1.0], dtype=np.float64)
@@ -161,9 +163,12 @@ class HighRateTrace:
     measured_twist: list[np.ndarray]
     sensor_wrench_raw: list[np.ndarray]
     sensor_wrench_corrected: list[np.ndarray]
+    sensor_wrench_world_tcp_raw: list[np.ndarray]
     sensor_wrench_world_tcp_filtered: list[np.ndarray]
     external_wrench_raw: list[np.ndarray]
     external_wrench: list[np.ndarray]
+    contact_truth_wrench_raw: list[np.ndarray]
+    contact_truth_wrench: list[np.ndarray]
     contact_pre: list[bool]
     contact_post: list[bool]
     phase: list[int]
@@ -211,6 +216,10 @@ class HighRateTrace:
                 self.sensor_wrench_corrected,
                 dtype=np.float64,
             ),
+            "sensor_wrench_world_tcp_raw": np.asarray(
+                self.sensor_wrench_world_tcp_raw,
+                dtype=np.float64,
+            ),
             "sensor_wrench_world_tcp_filtered": np.asarray(
                 self.sensor_wrench_world_tcp_filtered,
                 dtype=np.float64,
@@ -220,6 +229,14 @@ class HighRateTrace:
                 dtype=np.float64,
             ),
             "external_wrench": np.asarray(self.external_wrench, dtype=np.float64),
+            "contact_truth_wrench_raw": np.asarray(
+                self.contact_truth_wrench_raw,
+                dtype=np.float64,
+            ),
+            "contact_truth_wrench": np.asarray(
+                self.contact_truth_wrench,
+                dtype=np.float64,
+            ),
             "contact_pre": np.asarray(self.contact_pre, dtype=np.bool_),
             "contact_post": np.asarray(self.contact_post, dtype=np.bool_),
             "phase": np.asarray(self.phase, dtype=np.int8),
@@ -265,10 +282,76 @@ def contact_wrench_to_tcp_world(
     return np.concatenate((force_world, torque_tcp_world))
 
 
-class HighRateRecorder:
-    """Measure wrist diagnostics and true environment reaction at 500 Hz."""
+@dataclass(frozen=True)
+class WristZeroingResult:
+    """Run-specific no-contact force/torque zeroing result."""
 
-    def __init__(self, environment: Any) -> None:
+    tare_local: np.ndarray
+    raw_samples_local: np.ndarray
+    initial_position: np.ndarray
+    terminal_position: np.ndarray
+
+    def metadata(self) -> dict[str, Any]:
+        averaging_steps = int(round(WRIST_ZEROING_AVERAGING_S / PHYSICS_DT_S))
+        tail = self.raw_samples_local[-averaging_steps:]
+        return {
+            "duration_s": WRIST_ZEROING_DURATION_S,
+            "averaging_s": WRIST_ZEROING_AVERAGING_S,
+            "sample_count": int(self.raw_samples_local.shape[0]),
+            "tare_local": self.tare_local.tolist(),
+            "tail_std_local": np.std(tail, axis=0).tolist(),
+            "position_shift_m": float(
+                np.linalg.norm(self.terminal_position - self.initial_position)
+            ),
+        }
+
+
+def zero_wrist_sensor(environment: Any) -> WristZeroingResult:
+    """Hold in free space and estimate a local-frame six-axis tare."""
+
+    base = environment.unwrapped
+    initial = base.rollout_snapshot()
+    target_position = initial.eef_pos.astype(np.float64)
+    target_quaternion = initial.eef_quat_wxyz.astype(np.float64)
+    total_steps = int(round(WRIST_ZEROING_DURATION_S / PHYSICS_DT_S))
+    averaging_steps = int(round(WRIST_ZEROING_AVERAGING_S / PHYSICS_DT_S))
+    if total_steps % POLICY_SUBSTEPS or averaging_steps > total_steps:
+        raise RuntimeError("wrist-zeroing timing is not controller aligned")
+    samples: list[np.ndarray] = []
+    for _block_start in range(0, total_steps, POLICY_SUBSTEPS):
+        def reference(_substep_index: int) -> tuple[np.ndarray, np.ndarray]:
+            samples.append(base._raw_wrist_wrench())
+            return target_position, target_quaternion
+
+        _, _, _, truncated, info = base._advance_single_arm_target(
+            target_position,
+            target_quaternion,
+            step_start=time.time(),
+            high_rate_reference=reference,
+        )
+        if truncated:
+            reason = str(
+                info.get("invalid_physics_reason") or "environment_truncated"
+            )
+            raise RuntimeError(f"wrist zeroing was truncated: {reason}")
+
+    raw_samples = np.asarray(samples, dtype=np.float64)
+    if raw_samples.shape != (total_steps, 6):
+        raise RuntimeError("wrist zeroing did not collect the expected samples")
+    tare = np.mean(raw_samples[-averaging_steps:], axis=0)
+    terminal = base.rollout_snapshot()
+    return WristZeroingResult(
+        tare_local=tare,
+        raw_samples_local=raw_samples,
+        initial_position=target_position,
+        terminal_position=terminal.eef_pos.astype(np.float64),
+    )
+
+
+class HighRateRecorder:
+    """Measure a causal wrist estimate and contact truth at 500 Hz."""
+
+    def __init__(self, environment: Any, *, wrist_tare: np.ndarray) -> None:
         self.environment = environment
         self.base = environment.unwrapped
         self.sensor_site_id = int(self.base._model.site("attachment_site").id)
@@ -276,7 +359,9 @@ class HighRateRecorder:
         self.sensor_filter.reset()
         self.external_filter = FirstOrderLowPass(cutoff_hz=WRENCH_CUTOFF_HZ)
         self.external_filter.reset()
-        self.tare = self.base._wrist_wrench_tare.astype(np.float64, copy=True)
+        self.tare = np.asarray(wrist_tare, dtype=np.float64).copy()
+        if self.tare.shape != (6,) or not np.isfinite(self.tare).all():
+            raise ValueError("wrist_tare must be a finite array with shape (6,)")
         snapshot = self.base.rollout_snapshot()
         self.trace = HighRateTrace(
             initial_position=snapshot.eef_pos.astype(np.float64),
@@ -289,9 +374,12 @@ class HighRateRecorder:
             measured_twist=[],
             sensor_wrench_raw=[],
             sensor_wrench_corrected=[],
+            sensor_wrench_world_tcp_raw=[],
             sensor_wrench_world_tcp_filtered=[],
             external_wrench_raw=[],
             external_wrench=[],
+            contact_truth_wrench_raw=[],
+            contact_truth_wrench=[],
             contact_pre=[],
             contact_post=[],
             phase=[],
@@ -344,10 +432,17 @@ class HighRateRecorder:
 
     def sample_external_wrench(
         self,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+    ]:
         raw = self.base._raw_wrist_wrench()
         corrected = raw - self.tare
-        world_tcp = transform_wrench_to_tcp_world(
+        wrist_world_tcp_raw = transform_wrench_to_tcp_world(
             sensor_wrench=corrected,
             sensor_rotation_world=self.base._data.site_xmat[
                 self.sensor_site_id
@@ -356,13 +451,23 @@ class HighRateRecorder:
             tcp_position_world=self.base._data.site_xpos[self.base.pinch_site_id],
             sign=WRENCH_SENSOR_TO_ENVIRONMENT_SIGN,
         )
-        sensor_filtered = self.sensor_filter.step(world_tcp, dt=PHYSICS_DT_S)
-        external_raw = self._environment_contact_wrench_world_tcp()
-        external_filtered = self.external_filter.step(
-            external_raw,
+        wrist_external = self.sensor_filter.step(
+            wrist_world_tcp_raw,
             dt=PHYSICS_DT_S,
         )
-        return raw, corrected, sensor_filtered, external_raw, external_filtered
+        contact_truth_raw = self._environment_contact_wrench_world_tcp()
+        contact_truth = self.external_filter.step(
+            contact_truth_raw,
+            dt=PHYSICS_DT_S,
+        )
+        return (
+            raw,
+            corrected,
+            wrist_world_tcp_raw,
+            wrist_external,
+            contact_truth_raw,
+            contact_truth,
+        )
 
     def before_step(
         self,
@@ -371,15 +476,23 @@ class HighRateRecorder:
         target_quaternion_wxyz: np.ndarray,
         phase: int,
     ) -> np.ndarray:
-        raw, corrected, sensor_filtered, external_raw, external = (
+        (
+            raw,
+            corrected,
+            wrist_world_tcp_raw,
+            external,
+            contact_truth_raw,
+            contact_truth,
+        ) = (
             self.sample_external_wrench()
         )
         self.record_before_step(
             raw=raw,
             corrected=corrected,
-            sensor_filtered=sensor_filtered,
-            external_raw=external_raw,
+            wrist_world_tcp_raw=wrist_world_tcp_raw,
             external=external,
+            contact_truth_raw=contact_truth_raw,
+            contact_truth=contact_truth,
             target_position=target_position,
             target_quaternion_wxyz=target_quaternion_wxyz,
             phase=phase,
@@ -391,9 +504,10 @@ class HighRateRecorder:
         *,
         raw: np.ndarray,
         corrected: np.ndarray,
-        sensor_filtered: np.ndarray,
-        external_raw: np.ndarray,
+        wrist_world_tcp_raw: np.ndarray,
         external: np.ndarray,
+        contact_truth_raw: np.ndarray,
+        contact_truth: np.ndarray,
         target_position: np.ndarray,
         target_quaternion_wxyz: np.ndarray,
         phase: int,
@@ -404,9 +518,12 @@ class HighRateRecorder:
         )
         self.trace.sensor_wrench_raw.append(raw)
         self.trace.sensor_wrench_corrected.append(corrected)
-        self.trace.sensor_wrench_world_tcp_filtered.append(sensor_filtered)
-        self.trace.external_wrench_raw.append(external_raw)
+        self.trace.sensor_wrench_world_tcp_raw.append(wrist_world_tcp_raw)
+        self.trace.sensor_wrench_world_tcp_filtered.append(external)
+        self.trace.external_wrench_raw.append(wrist_world_tcp_raw)
         self.trace.external_wrench.append(external)
+        self.trace.contact_truth_wrench_raw.append(contact_truth_raw)
+        self.trace.contact_truth_wrench.append(contact_truth)
         self.trace.contact_pre.append(self._contact())
         self.trace.phase.append(int(phase))
 
@@ -423,6 +540,7 @@ class HighRateRecorder:
 def run_cartesian_trajectory(
     environment: Any,
     *,
+    wrist_tare: np.ndarray,
     target_position: np.ndarray,
     target_quaternion_wxyz: np.ndarray,
     phase: np.ndarray,
@@ -442,7 +560,7 @@ def run_cartesian_trajectory(
     if positions.shape[0] % POLICY_SUBSTEPS:
         raise ValueError("trajectory length must be divisible by policy substeps")
 
-    recorder = HighRateRecorder(environment)
+    recorder = HighRateRecorder(environment, wrist_tare=wrist_tare)
     base = environment.unwrapped
     video = None
     if video_path is not None:
@@ -492,6 +610,7 @@ def run_contact_calibration(*, output_root: Path, render: bool = True) -> dict[s
     environment = create_poc_environment(render=render)
     try:
         environment.reset(seed=SEED)
+        wrist_zeroing = zero_wrist_sensor(environment)
         base = environment.unwrapped
         snapshot = base.rollout_snapshot()
         start_position = snapshot.eef_pos.astype(np.float64)
@@ -503,7 +622,10 @@ def run_contact_calibration(*, output_root: Path, render: bool = True) -> dict[s
         maximum_steps = settle_steps + ramp_steps + hold_steps
         descent_speed_m_s = 0.01
         maximum_descent_m = 0.065
-        recorder = HighRateRecorder(environment)
+        recorder = HighRateRecorder(
+            environment,
+            wrist_tare=wrist_zeroing.tare_local,
+        )
         state: dict[str, Any] = {
             "frozen_position": None,
             "threshold_index": None,
@@ -584,6 +706,7 @@ def run_contact_calibration(*, output_root: Path, render: bool = True) -> dict[s
         trace = recorder.trace
         arrays = trace.arrays()
         force_z = arrays["external_wrench"][:, 2]
+        truth_force_z = arrays["contact_truth_wrench"][:, 2]
         if state["threshold_index"] is None or state["frozen_position"] is None:
             raise RuntimeError(
                 "Calibration never reached the preregistered 5 N normal force"
@@ -649,6 +772,7 @@ def run_contact_calibration(*, output_root: Path, render: bool = True) -> dict[s
             "target_contact_force_n": TARGET_CONTACT_FORCE_N,
             "wrench_cutoff_hz": WRENCH_CUTOFF_HZ,
             "wrench_sign": WRENCH_SENSOR_TO_ENVIRONMENT_SIGN,
+            "wrist_zeroing": wrist_zeroing.metadata(),
             "contact_onset_step": onset,
             "threshold_step": threshold_index,
             "target_force_authority_n_per_m": float(target_slope),
@@ -657,14 +781,28 @@ def run_contact_calibration(*, output_root: Path, render: bool = True) -> dict[s
             "contact_damping_n_s_per_m": float(contact_damping),
             "contact_force_intercept_n": float(contact_intercept),
             "observed_steady_force_n": steady_force,
+            "observed_truth_steady_force_n": float(np.mean(
+                truth_force_z[max(threshold_index, safe_end - tail_count):safe_end]
+            )),
             "calibrated_contact_delta_z_m": calibrated_delta_z,
             "maximum_force_n": float(np.max(force_z[:safe_end])),
+            "maximum_truth_force_n": float(np.max(truth_force_z[:safe_end])),
+            "wrist_truth_normal_force_rmse_n": float(
+                np.sqrt(np.mean((force_z - truth_force_z) ** 2))
+            ),
             "sign_check_pass": bool(np.mean(fitted_force[-min(50, fitted_force.size):]) > 0.0),
             "invalid_physics": trace.invalid_physics,
             "invalid_reason": trace.invalid_reason,
         }
         output_root.mkdir(parents=True, exist_ok=True)
-        write_zarr(output_root / "calibration.zarr", arrays, metadata=result)
+        write_zarr(
+            output_root / "calibration.zarr",
+            {
+                **arrays,
+                "zeroing_sensor_wrench_raw": wrist_zeroing.raw_samples_local,
+            },
+            metadata=result,
+        )
         write_json(output_root / "calibration.json", result)
         return result
     finally:
@@ -952,6 +1090,8 @@ def run_demonstration(
     try:
         first.reset(seed=SEED)
         second.reset(seed=SEED)
+        first_zeroing = zero_wrist_sensor(first)
+        second_zeroing = zero_wrist_sensor(second)
         initial = first.unwrapped.rollout_snapshot()
         trajectory = build_demonstration_trajectory(
             start_position=initial.eef_pos.astype(np.float64),
@@ -963,6 +1103,7 @@ def run_demonstration(
         phase = np.asarray(trajectory["phase"])
         demonstration_trace = run_cartesian_trajectory(
             first,
+            wrist_tare=first_zeroing.tare_local,
             target_position=target_position,
             target_quaternion_wxyz=target_quaternion,
             phase=phase,
@@ -970,6 +1111,7 @@ def run_demonstration(
         )
         deterministic_trace = run_cartesian_trajectory(
             second,
+            wrist_tare=second_zeroing.tare_local,
             target_position=target_position,
             target_quaternion_wxyz=target_quaternion,
             phase=phase,
@@ -987,11 +1129,18 @@ def run_demonstration(
             demonstration["external_wrench"][:, 2]
             - deterministic["external_wrench"][:, 2]
         )
+        deterministic_truth_force_error = (
+            demonstration["contact_truth_wrench"][:, 2]
+            - deterministic["contact_truth_wrench"][:, 2]
+        )
         deterministic_position_rmse = float(
             np.sqrt(np.mean(deterministic_position_error**2))
         )
         deterministic_force_rmse = float(
             np.sqrt(np.mean(deterministic_force_error**2))
+        )
+        deterministic_truth_force_rmse = float(
+            np.sqrt(np.mean(deterministic_truth_force_error**2))
         )
         deterministic_pass = bool(
             deterministic_position_rmse <= 1.0e-4
@@ -1005,7 +1154,13 @@ def run_demonstration(
         )
         hold_mask = demonstration["phase"] == PHASE_HOLD
         contact_mask = demonstration["contact_pre"]
-        normal_force = demonstration["external_wrench"][:, 2]
+        normal_force = demonstration["contact_truth_wrench"][:, 2]
+        measured_normal_force = demonstration["external_wrench"][:, 2]
+        free_mask = demonstration["phase"] <= PHASE_FREE_SETTLE
+        wrist_truth_error = (
+            demonstration["external_wrench"]
+            - demonstration["contact_truth_wrench"]
+        )
         metadata = default_metadata(repository_root)
         metadata.update(
             {
@@ -1016,14 +1171,34 @@ def run_demonstration(
                 "trajectory_steps_50hz": int(labels["guidance_wrench_50hz"].shape[0]),
                 "policy_chunk_horizon": 25,
                 "policy_execute_horizon": 5,
+                "wrist_zeroing": first_zeroing.metadata(),
+                "deterministic_repeat_wrist_zeroing": second_zeroing.metadata(),
                 "deterministic_position_rmse_m": deterministic_position_rmse,
                 "deterministic_normal_force_rmse_n": deterministic_force_rmse,
+                "deterministic_truth_normal_force_rmse_n": (
+                    deterministic_truth_force_rmse
+                ),
                 "deterministic_pass": deterministic_pass,
                 "identity": identity,
                 "identity_pass": identity_pass,
                 "demonstration_peak_normal_force_n": float(np.max(normal_force)),
+                "demonstration_measured_peak_normal_force_n": float(
+                    np.max(measured_normal_force)
+                ),
                 "demonstration_hold_mean_normal_force_n": float(
                     np.mean(normal_force[hold_mask])
+                ),
+                "demonstration_measured_hold_mean_normal_force_n": float(
+                    np.mean(measured_normal_force[hold_mask])
+                ),
+                "free_wrist_wrench_rms": np.sqrt(
+                    np.mean(demonstration["external_wrench"][free_mask] ** 2, axis=0)
+                ).tolist(),
+                "free_wrist_wrench_mean": np.mean(
+                    demonstration["external_wrench"][free_mask], axis=0
+                ).tolist(),
+                "wrist_truth_normal_force_rmse_n": float(
+                    np.sqrt(np.mean(wrist_truth_error[:, 2] ** 2))
                 ),
                 "demonstration_contact_fraction": float(np.mean(contact_mask)),
                 "invalid_physics": demonstration_trace.invalid_physics,
@@ -1141,8 +1316,12 @@ def run_motion_replay(
     )
     try:
         environment.reset(seed=SEED)
+        wrist_zeroing = zero_wrist_sensor(environment)
         base = environment.unwrapped
-        recorder = HighRateRecorder(environment)
+        recorder = HighRateRecorder(
+            environment,
+            wrist_tare=wrist_zeroing.tare_local,
+        )
         tracking_error: list[float] = []
         safety_stop = False
         safety_reason = ""
@@ -1241,6 +1420,7 @@ def run_motion_replay(
             "safety_reason": safety_reason,
             "invalid_physics": recorder.trace.invalid_physics,
             "invalid_reason": recorder.trace.invalid_reason,
+            "wrist_zeroing": wrist_zeroing.metadata(),
             "policy_query_indices": [] if policy is None else policy.query_indices,
         }
         return arrays, replay_metadata
@@ -1281,8 +1461,12 @@ def run_guidance_replay(
     )
     try:
         environment.reset(seed=SEED)
+        wrist_zeroing = zero_wrist_sensor(environment)
         base = environment.unwrapped
-        recorder = HighRateRecorder(environment)
+        recorder = HighRateRecorder(
+            environment,
+            wrist_tare=wrist_zeroing.tare_local,
+        )
         controller = VirtualAdmittanceController(
             VirtualAdmittanceConfig(
                 mass=MASS,
@@ -1330,9 +1514,10 @@ def run_guidance_replay(
                     (
                         raw,
                         corrected,
-                        sensor_filtered,
-                        external_raw,
+                        wrist_world_tcp_raw,
                         external,
+                        contact_truth_raw,
+                        contact_truth,
                     ) = recorder.sample_external_wrench()
                     if external_feedback_mode == "zero":
                         feedback = np.zeros((6,), dtype=np.float64)
@@ -1365,9 +1550,10 @@ def run_guidance_replay(
                     recorder.record_before_step(
                         raw=raw,
                         corrected=corrected,
-                        sensor_filtered=sensor_filtered,
-                        external_raw=external_raw,
+                        wrist_world_tcp_raw=wrist_world_tcp_raw,
                         external=external,
+                        contact_truth_raw=contact_truth_raw,
+                        contact_truth=contact_truth,
                         target_position=update.state.position,
                         target_quaternion_wxyz=update.state.quaternion_wxyz,
                         phase=int(demonstration["phase"][index]),
@@ -1437,6 +1623,7 @@ def run_guidance_replay(
             "safety_reason": safety_reason,
             "invalid_physics": recorder.trace.invalid_physics,
             "invalid_reason": recorder.trace.invalid_reason,
+            "wrist_zeroing": wrist_zeroing.metadata(),
             "virtual_state_reset_count": 0,
             "policy_query_indices": [] if policy is None else policy.query_indices,
         }
@@ -1562,8 +1749,10 @@ def contact_metrics(
     demo_contact = demonstration["contact_pre"]
     replay_contact = replay["contact_pre"]
     phase = demonstration["phase"]
-    demo_force = demonstration["external_wrench"][:, 2]
-    replay_force = replay["external_wrench"][:, 2]
+    demo_force = demonstration["contact_truth_wrench"][:, 2]
+    replay_force = replay["contact_truth_wrench"][:, 2]
+    demo_measured_force = demonstration["external_wrench"][:, 2]
+    replay_measured_force = replay["external_wrench"][:, 2]
     demo_onsets = np.flatnonzero(demo_contact)
     replay_onsets = np.flatnonzero(replay_contact)
     demo_releases = np.flatnonzero(demo_contact)
@@ -1623,6 +1812,15 @@ def contact_metrics(
         "contact_z_rmse_m": z_rmse,
         "release_time_error_s": abs(replay_release - demo_release) * PHYSICS_DT_S,
         "peak_normal_force_n": float(np.max(replay_force)),
+        "demonstration_measured_hold_mean_n": float(
+            np.mean(demo_measured_force[hold_mask])
+        ),
+        "replay_measured_hold_mean_n": float(
+            np.mean(replay_measured_force[hold_mask])
+        ),
+        "replay_wrist_truth_normal_force_rmse_n": float(
+            np.sqrt(np.mean((replay_measured_force - replay_force) ** 2))
+        ),
         "max_reference_tracking_error_m": float(
             np.max(replay["reference_tracking_error_m"])
         ),
@@ -1748,6 +1946,10 @@ def run_free_space_replays(
         motion=results["motion_oracle_500hz"],
         guidance=results["oracle_500hz"],
     )
+    results["recorded_wrench_noninferiority"] = free_space_noninferiority(
+        motion=results["motion_oracle_500hz"],
+        guidance=results["oracle_500hz_recorded_wrench"],
+    )
     results["policy_noninferiority"] = free_space_noninferiority(
         motion=results["motion_policy_50hz"],
         guidance=results["policy_50hz"],
@@ -1758,6 +1960,11 @@ def run_free_space_replays(
         and results["oracle_noninferiority"]["pass"]
         and results["policy_noninferiority"]["pass"]
     )
+    results["diagnostic_contact_permitted"] = bool(
+        metadata["deterministic_pass"]
+        and results["oracle_500hz"]["safe_render_pass"]
+        and results["policy_50hz"]["safe_render_pass"]
+    )
     if not metadata["deterministic_pass"]:
         results["verdict"] = "INCONCLUSIVE"
     elif not (
@@ -1765,6 +1972,11 @@ def run_free_space_replays(
         and results["motion_policy_50hz"]["safe_render_pass"]
     ):
         results["verdict"] = "INCONCLUSIVE_MOTION_RENDERING"
+    elif (
+        not results["oracle_noninferiority"]["pass"]
+        and results["recorded_wrench_noninferiority"]["pass"]
+    ):
+        results["verdict"] = "INCONCLUSIVE_WRIST_ESTIMATION"
     elif not results["oracle_noninferiority"]["pass"]:
         results["verdict"] = "FAIL_GUIDANCE_RENDERING"
     elif not results["policy_noninferiority"]["pass"]:
@@ -1785,11 +1997,18 @@ def run_contact_replays(
     render: bool = True,
 ) -> dict[str, Any]:
     free_summary = json.loads(free_summary_path.read_text(encoding="utf-8"))
-    if not bool(free_summary["continue_to_contact"]):
+    diagnostic_continuation = bool(
+        free_summary.get("verdict") == "INCONCLUSIVE_WRIST_ESTIMATION"
+        and free_summary.get("diagnostic_contact_permitted", False)
+    )
+    if not bool(free_summary["continue_to_contact"]) and not diagnostic_continuation:
         raise RuntimeError("Free-space hard gate did not permit contact replay")
     demonstration, metadata = load_zarr(demonstration_path)
     total_steps = demonstration["phase"].shape[0]
     results: dict[str, Any] = {}
+    results["diagnostic_continuation_after_wrist_estimation_miss"] = (
+        diagnostic_continuation
+    )
     for mode in ("motion_oracle_500hz", "motion_policy_50hz"):
         arrays, replay_metadata = run_motion_replay(
             demonstration=demonstration,
@@ -1872,8 +2091,8 @@ def run_zero_feedback_ablation(
     )
     phase = demonstration["phase"][:completed]
     hold_mask = phase == PHASE_HOLD
-    zero_force = arrays["external_wrench"][:completed, 2]
-    policy_force = policy_replay["external_wrench"][:completed, 2]
+    zero_force = arrays["contact_truth_wrench"][:completed, 2]
+    policy_force = policy_replay["contact_truth_wrench"][:completed, 2]
     zero_hold = float(np.mean(zero_force[hold_mask])) if np.any(hold_mask) else 0.0
     policy_hold = float(np.mean(policy_force[hold_mask])) if np.any(hold_mask) else 0.0
     result = {
@@ -1958,8 +2177,11 @@ def default_metadata(repository_root: Path) -> dict[str, Any]:
         "wrench_cutoff_hz": WRENCH_CUTOFF_HZ,
         "wrench_frame": "world_at_tcp",
         "wrench_semantics": "environment_on_tool",
-        "external_wrench_source": "mujoco_peg_socket_contact_ground_truth",
-        "wrist_wrench_role": "diagnostic_only_not_virtual_dynamics_feedback",
+        "external_wrench_source": "tared_filtered_mujoco_wrist_ft_sensor",
+        "wrist_wrench_role": "offline_labels_and_online_virtual_dynamics_feedback",
+        "contact_truth_role": "evaluation_only_never_labels_or_control",
+        "wrist_zeroing_duration_s": WRIST_ZEROING_DURATION_S,
+        "wrist_zeroing_averaging_s": WRIST_ZEROING_AVERAGING_S,
         "guidance_50hz_construction": "boxcar_mean_of_500hz_inverse_labels",
         "wrench_sensor_to_environment_sign": WRENCH_SENSOR_TO_ENVIRONMENT_SIGN,
         "phase_names": {str(key): value for key, value in PHASE_NAMES.items()},

@@ -14,6 +14,7 @@ from benchmark.virtual_guidance_poc import (
     SCHEMA_NAME,
     SCHEMA_VERSION,
     build_demonstration_trajectory,
+    contact_metrics,
     contact_wrench_to_tcp_world,
     construct_guidance_labels,
     free_space_noninferiority,
@@ -220,3 +221,40 @@ def test_free_space_noninferiority_rejects_excess_guidance_error() -> None:
 
     assert not result["pass"]
     assert not result["checks"]["position_rmse_m"]
+
+
+def test_contact_metrics_use_truth_only_for_physical_scoring() -> None:
+    steps = 20
+    phase = np.full((steps,), 4, dtype=np.int8)
+    position = np.zeros((steps + 1, 3), dtype=np.float64)
+    contact = np.ones((steps,), dtype=np.bool_)
+    truth = np.zeros((steps, 6), dtype=np.float64)
+    truth[:, 2] = 4.0
+    demonstration = {
+        "phase": phase,
+        "contact_pre": contact,
+        "contact_truth_wrench": truth,
+        "external_wrench": np.full((steps, 6), 100.0),
+        "actual_position": position,
+    }
+    replay = {
+        "phase": phase,
+        "contact_pre": contact,
+        "contact_truth_wrench": truth.copy(),
+        "external_wrench": np.full((steps, 6), -100.0),
+        "actual_position": position.copy(),
+        "reference_tracking_error_m": np.zeros((steps,), dtype=np.float64),
+        "twist_saturated": np.zeros((steps, 6), dtype=np.bool_),
+    }
+    metadata = {
+        "safety_stop": False,
+        "invalid_physics": False,
+        "virtual_state_reset_count": 0,
+    }
+
+    result = contact_metrics(demonstration, replay, metadata)
+
+    assert result["force_reproduction_pass"]
+    assert result["pass"]
+    assert result["normal_force_rmse_n"] == 0.0
+    assert result["replay_wrist_truth_normal_force_rmse_n"] == 104.0
