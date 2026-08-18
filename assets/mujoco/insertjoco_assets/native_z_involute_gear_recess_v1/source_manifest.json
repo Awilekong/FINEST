@@ -1,0 +1,1020 @@
+{
+  "schema_version": 1,
+  "asset_name": "native_z_involute_gear_recess_v1",
+  "stage": 1,
+  "scope": "native-Z static asset generation and compile validation only; no Panda and no insertion dynamics",
+  "coordinate_semantics": {
+    "native_axis": "local Z",
+    "world_up": "+Z",
+    "insertion_direction": "local/world -Z",
+    "gear_body_root": "center of the leading/front plane",
+    "gear_front_site_local_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gear_grasp_site_local_m": [
+      0.0,
+      0.0,
+      0.034
+    ],
+    "gear_geometry_extension": "gear head, collar, and shaft extend from front toward local +Z",
+    "recess_body_root": "recess entry plane center",
+    "recess_entry_site_local_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "recess_extension": "from entry toward local -Z",
+    "recess_bottom_site_local_m": [
+      0.0,
+      0.0,
+      -0.0105
+    ],
+    "correct_seated_relation": "gear_front_site coincides with recess_bottom_site",
+    "correct_gear_root_in_recess_frame_m": [
+      0.0,
+      0.0,
+      -0.0105
+    ]
+  },
+  "parameters": {
+    "schema_version": 1,
+    "asset_name": "native_z_involute_gear_recess_v1",
+    "gear": {
+      "teeth": 18,
+      "module_m": 0.0025,
+      "pressure_angle_deg": 20.0,
+      "addendum_coeff": 1.0,
+      "dedendum_coeff": 1.25,
+      "backlash_m": 6e-05,
+      "face_width_m": 0.01,
+      "shaft_diameter_m": 0.016,
+      "shaft_length_m": 0.038,
+      "collar_diameter_m": 0.022,
+      "collar_length_m": 0.005,
+      "grasp_site_z_m": 0.034,
+      "front_chamfer_depth_m": 0.0005,
+      "front_chamfer_radial_m": 0.0005,
+      "material_density_kg_m3": 7850.0
+    },
+    "recess": {
+      "seat_depth_m": 0.0105,
+      "guide_depth_m": 0.002,
+      "parallel_fit_depth_m": 0.0085,
+      "bottom_plate_thickness_m": 0.0025,
+      "fit_radial_clearance_m": 0.00035,
+      "fit_tangential_clearance_m": 0.00025,
+      "guide_extra_radial_clearance_m": 0.0007,
+      "guide_extra_tangential_clearance_m": 0.0004,
+      "outer_radius_m": 0.035
+    },
+    "generation": {
+      "visual_flank_samples": 24,
+      "visual_root_arc_samples": 8,
+      "visual_tip_arc_samples": 8,
+      "core_circle_segments": 96,
+      "tooth_collision_flank_samples": 16,
+      "tooth_collision_tip_arc_samples": 8,
+      "recess_outer_arc_subsegments": 4,
+      "recess_blocker_minimax_samples": 2001,
+      "recess_blocker_split_at": "base_radius",
+      "compile_initial_front_clearance_m": 0.02,
+      "collision_error_limit_m": 0.00015
+    }
+  },
+  "derived_dimensions": {
+    "module_m": 0.0025,
+    "pressure_angle_rad": 0.3490658503988659,
+    "pitch_radius_m": 0.0225,
+    "pitch_diameter_m": 0.045,
+    "base_radius_m": 0.021143083967682937,
+    "base_diameter_m": 0.042286167935365875,
+    "tip_radius_m": 0.024999999999999998,
+    "tip_diameter_m": 0.049999999999999996,
+    "root_radius_m": 0.019375,
+    "root_diameter_m": 0.03875,
+    "tooth_pitch_rad": 0.3490658503988659,
+    "tooth_pitch_deg": 20.0,
+    "half_tooth_pitch_rad": 0.17453292519943295,
+    "half_tooth_pitch_deg": 10.0,
+    "shaft_radius_m": 0.008,
+    "collar_radius_m": 0.011,
+    "gear_head_z_min_m": 0.0,
+    "gear_head_z_max_m": 0.01,
+    "collar_z_min_m": 0.01,
+    "collar_z_max_m": 0.015,
+    "shaft_z_min_m": 0.015,
+    "shaft_z_max_m": 0.053
+  },
+  "front_chamfer": {
+    "type": "homothetic physical taper in both visual and collision",
+    "leading_plane_z_m": 0.0,
+    "depth_m": 0.0005,
+    "tip_radial_reduction_m": 0.0005,
+    "front_scale": 0.98,
+    "depth_measurement_point": "gear_front_site at the leading z=0 plane",
+    "nominal_face_width_unchanged_m": 0.01
+  },
+  "recess_dimensions": {
+    "seat_depth_m": 0.0105,
+    "guide_depth_m": 0.002,
+    "parallel_fit_depth_m": 0.0085,
+    "bottom_plate_thickness_m": 0.0025,
+    "outer_radius_m": 0.035,
+    "entry_radial_clearance_m": 0.00105,
+    "entry_tangential_clearance_m": 0.00065,
+    "fit_radial_clearance_m": 0.00035,
+    "fit_tangential_clearance_m": 0.00025,
+    "outer_radius_note": "35 mm is a stage-1 value and still requires future Panda hand-clearance validation",
+    "blocker_split_radius_m": 0.021143083967682937,
+    "blocker_split_semantics": "exact involute base circle; no arbitrary split radius",
+    "blocker_minimax_flank": {
+      "entry": {
+        "minimax_shift_m": 0.00013326443919396165,
+        "minimax_signed_error_min_m": -0.00013326443919396165,
+        "minimax_signed_error_max_m": 0.00013326443919396165,
+        "minimax_max_abs_normal_error_m": 0.00013326443919396165
+      },
+      "fit": {
+        "minimax_shift_m": 0.00013123929263426893,
+        "minimax_signed_error_min_m": -0.00013123929263426893,
+        "minimax_signed_error_max_m": 0.00013123929263426893,
+        "minimax_max_abs_normal_error_m": 0.00013123929263426893
+      }
+    }
+  },
+  "mass_properties": {
+    "method": "native-Z polygon moments plus 80-point Gauss-Legendre axial integration",
+    "density_kg_m3": 7850.0,
+    "components": [
+      {
+        "name": "gear_head_with_front_chamfer",
+        "full_profile_area_m2": 0.0015400235200099,
+        "volume_m3": 1.538493763313357e-05,
+        "mass_kg": 0.12077176042009853,
+        "centroid_m": [
+          -1.1000259882379656e-18,
+          -1.4667013176506209e-18,
+          0.005004805606902856
+        ],
+        "inertia_at_component_com_kg_m2": [
+          1.6481979495590366e-05,
+          1.6481979495590366e-05,
+          3.0954713835106357e-05
+        ],
+        "inertia_at_body_root_kg_m2": [
+          1.950708011123413e-05,
+          1.950708011123413e-05,
+          3.0954713835106357e-05
+        ],
+        "product_inertia_xy_at_root_kg_m2": 3.456340384362022e-22
+      },
+      {
+        "name": "collar",
+        "volume_m3": 1.9006635554218246e-06,
+        "mass_kg": 0.014920208910061324,
+        "centroid_m": [
+          0.0,
+          0.0,
+          0.0125
+        ],
+        "inertia_at_component_com_kg_m2": [
+          4.824200880919828e-07,
+          4.824200880919828e-07,
+          9.0267263905871e-07
+        ],
+        "inertia_at_body_root_kg_m2": [
+          2.8137027302890655e-06,
+          2.8137027302890655e-06,
+          9.0267263905871e-07
+        ]
+      },
+      {
+        "name": "shaft",
+        "volume_m3": 7.640353333530375e-06,
+        "mass_kg": 0.05997677366821345,
+        "centroid_m": [
+          0.0,
+          0.0,
+          0.034
+        ],
+        "inertia_at_component_com_kg_m2": [
+          8.176833476766433e-06,
+          8.176833476766433e-06,
+          1.9192567573828302e-06
+        ],
+        "inertia_at_body_root_kg_m2": [
+          7.750998383722118e-05,
+          7.750998383722118e-05,
+          1.9192567573828302e-06
+        ]
+      }
+    ],
+    "total_volume_m3": 2.492595452208577e-05,
+    "total_mass_kg": 0.1956687429983733,
+    "center_of_mass_m": [
+      0.0,
+      0.0,
+      0.014463996939074677
+    ],
+    "diagonal_inertia_at_com_kg_m2": [
+      5.8895455370106055e-05,
+      5.8895455370106055e-05,
+      3.3776643231547897e-05
+    ],
+    "diagonal_inertia_at_body_root_kg_m2": [
+      9.983076667874437e-05,
+      9.983076667874437e-05,
+      3.3776643231547897e-05
+    ]
+  },
+  "visual_geoms": {
+    "gear": 3,
+    "recess": 2,
+    "total": 5
+  },
+  "collision_geoms": {
+    "gear": 21,
+    "recess": 55,
+    "total": 76,
+    "gear_hard_limit": 39,
+    "recess_hard_limit": 60,
+    "gear_responsibilities": [
+      {
+        "name": "gear_core_collision",
+        "role": "root-circle core and front chamfer",
+        "mesh": "gear_core_collision.obj"
+      },
+      {
+        "name": "gear_tooth_00_collision",
+        "role": "involute tooth 00, including physical front chamfer",
+        "mesh": "gear_tooth_00_collision.obj"
+      },
+      {
+        "name": "gear_tooth_01_collision",
+        "role": "involute tooth 01, including physical front chamfer",
+        "mesh": "gear_tooth_01_collision.obj"
+      },
+      {
+        "name": "gear_tooth_02_collision",
+        "role": "involute tooth 02, including physical front chamfer",
+        "mesh": "gear_tooth_02_collision.obj"
+      },
+      {
+        "name": "gear_tooth_03_collision",
+        "role": "involute tooth 03, including physical front chamfer",
+        "mesh": "gear_tooth_03_collision.obj"
+      },
+      {
+        "name": "gear_tooth_04_collision",
+        "role": "involute tooth 04, including physical front chamfer",
+        "mesh": "gear_tooth_04_collision.obj"
+      },
+      {
+        "name": "gear_tooth_05_collision",
+        "role": "involute tooth 05, including physical front chamfer",
+        "mesh": "gear_tooth_05_collision.obj"
+      },
+      {
+        "name": "gear_tooth_06_collision",
+        "role": "involute tooth 06, including physical front chamfer",
+        "mesh": "gear_tooth_06_collision.obj"
+      },
+      {
+        "name": "gear_tooth_07_collision",
+        "role": "involute tooth 07, including physical front chamfer",
+        "mesh": "gear_tooth_07_collision.obj"
+      },
+      {
+        "name": "gear_tooth_08_collision",
+        "role": "involute tooth 08, including physical front chamfer",
+        "mesh": "gear_tooth_08_collision.obj"
+      },
+      {
+        "name": "gear_tooth_09_collision",
+        "role": "involute tooth 09, including physical front chamfer",
+        "mesh": "gear_tooth_09_collision.obj"
+      },
+      {
+        "name": "gear_tooth_10_collision",
+        "role": "involute tooth 10, including physical front chamfer",
+        "mesh": "gear_tooth_10_collision.obj"
+      },
+      {
+        "name": "gear_tooth_11_collision",
+        "role": "involute tooth 11, including physical front chamfer",
+        "mesh": "gear_tooth_11_collision.obj"
+      },
+      {
+        "name": "gear_tooth_12_collision",
+        "role": "involute tooth 12, including physical front chamfer",
+        "mesh": "gear_tooth_12_collision.obj"
+      },
+      {
+        "name": "gear_tooth_13_collision",
+        "role": "involute tooth 13, including physical front chamfer",
+        "mesh": "gear_tooth_13_collision.obj"
+      },
+      {
+        "name": "gear_tooth_14_collision",
+        "role": "involute tooth 14, including physical front chamfer",
+        "mesh": "gear_tooth_14_collision.obj"
+      },
+      {
+        "name": "gear_tooth_15_collision",
+        "role": "involute tooth 15, including physical front chamfer",
+        "mesh": "gear_tooth_15_collision.obj"
+      },
+      {
+        "name": "gear_tooth_16_collision",
+        "role": "involute tooth 16, including physical front chamfer",
+        "mesh": "gear_tooth_16_collision.obj"
+      },
+      {
+        "name": "gear_tooth_17_collision",
+        "role": "involute tooth 17, including physical front chamfer",
+        "mesh": "gear_tooth_17_collision.obj"
+      },
+      {
+        "name": "gear_collar_collision",
+        "role": "axial shoulder/collar",
+        "primitive": "cylinder"
+      },
+      {
+        "name": "gear_shaft_collision",
+        "role": "long grippable shaft",
+        "primitive": "cylinder"
+      }
+    ],
+    "recess_responsibilities": [
+      {
+        "name": "recess_outer_sector_00_collision",
+        "role": "outer wall around tooth 00; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_00_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_01_collision",
+        "role": "outer wall around tooth 01; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_01_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_02_collision",
+        "role": "outer wall around tooth 02; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_02_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_03_collision",
+        "role": "outer wall around tooth 03; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_03_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_04_collision",
+        "role": "outer wall around tooth 04; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_04_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_05_collision",
+        "role": "outer wall around tooth 05; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_05_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_06_collision",
+        "role": "outer wall around tooth 06; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_06_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_07_collision",
+        "role": "outer wall around tooth 07; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_07_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_08_collision",
+        "role": "outer wall around tooth 08; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_08_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_09_collision",
+        "role": "outer wall around tooth 09; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_09_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_10_collision",
+        "role": "outer wall around tooth 10; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_10_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_11_collision",
+        "role": "outer wall around tooth 11; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_11_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_12_collision",
+        "role": "outer wall around tooth 12; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_12_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_13_collision",
+        "role": "outer wall around tooth 13; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_13_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_14_collision",
+        "role": "outer wall around tooth 14; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_14_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_15_collision",
+        "role": "outer wall around tooth 15; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_15_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_16_collision",
+        "role": "outer wall around tooth 16; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_16_collision.obj"
+      },
+      {
+        "name": "recess_outer_sector_17_collision",
+        "role": "outer wall around tooth 17; tangent inner boundary and guide taper",
+        "mesh": "recess_outer_sector_17_collision.obj"
+      },
+      {
+        "name": "recess_blocker_00_inner_collision",
+        "role": "tooth valley 00 root-to-base connector",
+        "mesh": "recess_blocker_00_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_00_outer_collision",
+        "role": "tooth valley 00 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_00_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_01_inner_collision",
+        "role": "tooth valley 01 root-to-base connector",
+        "mesh": "recess_blocker_01_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_01_outer_collision",
+        "role": "tooth valley 01 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_01_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_02_inner_collision",
+        "role": "tooth valley 02 root-to-base connector",
+        "mesh": "recess_blocker_02_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_02_outer_collision",
+        "role": "tooth valley 02 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_02_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_03_inner_collision",
+        "role": "tooth valley 03 root-to-base connector",
+        "mesh": "recess_blocker_03_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_03_outer_collision",
+        "role": "tooth valley 03 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_03_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_04_inner_collision",
+        "role": "tooth valley 04 root-to-base connector",
+        "mesh": "recess_blocker_04_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_04_outer_collision",
+        "role": "tooth valley 04 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_04_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_05_inner_collision",
+        "role": "tooth valley 05 root-to-base connector",
+        "mesh": "recess_blocker_05_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_05_outer_collision",
+        "role": "tooth valley 05 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_05_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_06_inner_collision",
+        "role": "tooth valley 06 root-to-base connector",
+        "mesh": "recess_blocker_06_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_06_outer_collision",
+        "role": "tooth valley 06 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_06_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_07_inner_collision",
+        "role": "tooth valley 07 root-to-base connector",
+        "mesh": "recess_blocker_07_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_07_outer_collision",
+        "role": "tooth valley 07 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_07_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_08_inner_collision",
+        "role": "tooth valley 08 root-to-base connector",
+        "mesh": "recess_blocker_08_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_08_outer_collision",
+        "role": "tooth valley 08 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_08_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_09_inner_collision",
+        "role": "tooth valley 09 root-to-base connector",
+        "mesh": "recess_blocker_09_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_09_outer_collision",
+        "role": "tooth valley 09 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_09_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_10_inner_collision",
+        "role": "tooth valley 10 root-to-base connector",
+        "mesh": "recess_blocker_10_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_10_outer_collision",
+        "role": "tooth valley 10 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_10_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_11_inner_collision",
+        "role": "tooth valley 11 root-to-base connector",
+        "mesh": "recess_blocker_11_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_11_outer_collision",
+        "role": "tooth valley 11 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_11_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_12_inner_collision",
+        "role": "tooth valley 12 root-to-base connector",
+        "mesh": "recess_blocker_12_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_12_outer_collision",
+        "role": "tooth valley 12 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_12_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_13_inner_collision",
+        "role": "tooth valley 13 root-to-base connector",
+        "mesh": "recess_blocker_13_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_13_outer_collision",
+        "role": "tooth valley 13 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_13_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_14_inner_collision",
+        "role": "tooth valley 14 root-to-base connector",
+        "mesh": "recess_blocker_14_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_14_outer_collision",
+        "role": "tooth valley 14 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_14_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_15_inner_collision",
+        "role": "tooth valley 15 root-to-base connector",
+        "mesh": "recess_blocker_15_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_15_outer_collision",
+        "role": "tooth valley 15 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_15_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_16_inner_collision",
+        "role": "tooth valley 16 root-to-base connector",
+        "mesh": "recess_blocker_16_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_16_outer_collision",
+        "role": "tooth valley 16 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_16_outer_collision.obj"
+      },
+      {
+        "name": "recess_blocker_17_inner_collision",
+        "role": "tooth valley 17 root-to-base connector",
+        "mesh": "recess_blocker_17_inner_collision.obj"
+      },
+      {
+        "name": "recess_blocker_17_outer_collision",
+        "role": "tooth valley 17 base-to-tip minimax involute flank",
+        "mesh": "recess_blocker_17_outer_collision.obj"
+      },
+      {
+        "name": "recess_bottom_collision",
+        "role": "physical seating stop plane",
+        "primitive": "cylinder"
+      }
+    ]
+  },
+  "generated_files": [
+    {
+      "path": "assets/generated/meshes/gear_core_collision.obj",
+      "bytes": 19567,
+      "sha256": "0d9779d441b6b317a3293f1b8203b9b2c610c24a1db9b5f58e24461415dd4b58"
+    },
+    {
+      "path": "assets/generated/meshes/gear_head_visual.obj",
+      "bytes": 244136,
+      "sha256": "368a7427226cbf6cfe1e358449c022d5ce067df7a7da1d8e1e6913f02892e663"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_00_collision.obj",
+      "bytes": 6377,
+      "sha256": "ba9c0f3a756c5ce4e6be45145b5b54f451e170a02b9b7efeb5df8571633d3153"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_01_collision.obj",
+      "bytes": 6360,
+      "sha256": "48a03c0fddce197c4bd2c7462c2ef14ce17ba9453b603ab6903d012115300895"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_02_collision.obj",
+      "bytes": 6267,
+      "sha256": "0ae76d55e2601f17bd9022fda55e9597af38a47ce06ee7978cb4f646dda2d3aa"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_03_collision.obj",
+      "bytes": 6263,
+      "sha256": "79123379ea2fe51b83a294d0d12df501af3430d1bf13086aab2c333bf38ba189"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_04_collision.obj",
+      "bytes": 6355,
+      "sha256": "6ba6fc72f4401d6c09d10bf7128a599696791d6d0653630b43c290ef46c5f592"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_05_collision.obj",
+      "bytes": 6454,
+      "sha256": "93ea16db2f1a2b4f1dfeb8beb399c8aa51c8625b4d1f769c6ec84a22ce9b4c05"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_06_collision.obj",
+      "bytes": 6362,
+      "sha256": "a989abfdf2bbd6481c903980e47355fec35f3e2e04430db396e4137bdbb7abae"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_07_collision.obj",
+      "bytes": 6366,
+      "sha256": "d1efa6c6cb5c0b933be0d2b41224258dc1b994eb48221b3ac499a268e8631f26"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_08_collision.obj",
+      "bytes": 6459,
+      "sha256": "b239628b7cb1b81a658aaf5aeb84c67bacf45d4e6326b092797c5cd8115a9816"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_09_collision.obj",
+      "bytes": 6476,
+      "sha256": "2ef42953814962e08d2564f009187134cd99886fae91f1acea7fbceb2f78fc10"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_10_collision.obj",
+      "bytes": 6558,
+      "sha256": "068e1b7ff3c7d7b6ee90072607071585c82f1cfba3ead9a0b4409512265823ab"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_11_collision.obj",
+      "bytes": 6465,
+      "sha256": "3badcf60105d9cb54bd26c37cead3b172dc7e47817bef729fb173ffad3d1ca3b"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_12_collision.obj",
+      "bytes": 6461,
+      "sha256": "48cbf082f9ec6c82d1062f2aa6f38960e3d412321746c24b57f5071101a2ce91"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_13_collision.obj",
+      "bytes": 6553,
+      "sha256": "d6344ad781b258b4f07bf92b75938b918b9de4973eb89f50c70aaf8965b0b3af"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_14_collision.obj",
+      "bytes": 6454,
+      "sha256": "4103411b039e97ed31e36ff952d8a9d5fb9f34427fb7d8b9dfcf2da5e794ba4f"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_15_collision.obj",
+      "bytes": 6362,
+      "sha256": "d7cedd869bb897fe19cbf5dfcc231e3538b8beb94f6ae45604f3099e7de4a926"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_16_collision.obj",
+      "bytes": 6366,
+      "sha256": "0419424d0212ae23047f95d5d115543255558c4a286f6b1acd52588f601d3e17"
+    },
+    {
+      "path": "assets/generated/meshes/gear_tooth_17_collision.obj",
+      "bytes": 6459,
+      "sha256": "02fc6297ee91c237ded69ee0f6300c3c132a3ae9e24580e80d5e3d7a58c1fdd4"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_00_inner_collision.obj",
+      "bytes": 1101,
+      "sha256": "2279bbe638a93f3a044c2be5ee46f3948d593aac2cfb8106b304b813f673b5c6"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_00_outer_collision.obj",
+      "bytes": 1239,
+      "sha256": "f8fc959b0243871d61cd42e6a63236282f134a425fec7cf4835244432b1570e9"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_01_inner_collision.obj",
+      "bytes": 1094,
+      "sha256": "8a89dad2ec6a07814e78914ddebc93aeb280b2bbd93f676ab4ed2ec5c369f5f6"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_01_outer_collision.obj",
+      "bytes": 1224,
+      "sha256": "a5ff702842ac227200c8b8b76d6f846768b761542599dc9c7fb16f6eb67905e2"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_02_inner_collision.obj",
+      "bytes": 1085,
+      "sha256": "02f1d834c75e108cb54c56e46c4e7b351625a53e69c8f1f3ff1cc35428ca7bb5"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_02_outer_collision.obj",
+      "bytes": 1218,
+      "sha256": "b0202c3e9f51168368d86d4654247ec586dcd86bae32c0e3181423276f24e2ef"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_03_inner_collision.obj",
+      "bytes": 1100,
+      "sha256": "591a36e0779c59bd6769020fda1e305da77c305e25bf2d263c282227936e4d2b"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_03_outer_collision.obj",
+      "bytes": 1230,
+      "sha256": "d9ddb3ebea6a6ba168d67208d282018dffbecf62d9a51bf8298ccfd62d36ca76"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_04_inner_collision.obj",
+      "bytes": 1111,
+      "sha256": "c9c04575e0a06dce208677b36eaf4714aa0b9917214af2b05ca323f9f4bd9083"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_04_outer_collision.obj",
+      "bytes": 1247,
+      "sha256": "09085c9f21dabd82f7ad4ed94da2137fb37832ee3221c5de08b3201429710153"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_05_inner_collision.obj",
+      "bytes": 1113,
+      "sha256": "ac75341d55de888341cdc3ddb51ec71cf9c9a3182352adca6870bae4b7aec8e4"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_05_outer_collision.obj",
+      "bytes": 1248,
+      "sha256": "f15d6c89e0d4e0408d56aa150ba120f34848c31b42ec4fdb0999b3f7cc965a74"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_06_inner_collision.obj",
+      "bytes": 1102,
+      "sha256": "031377421127e42cdf934b689537ca6e36c1b3bcef5e8f9df127858a7980d978"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_06_outer_collision.obj",
+      "bytes": 1236,
+      "sha256": "1686815c0888eb16a8dc4d1891e2bfd9da1363729f06a8d931a0d7c35e929560"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_07_inner_collision.obj",
+      "bytes": 1111,
+      "sha256": "1f2a36c613c5d615843a8a87c19310424858d1e4f17f0c0871d837a9dbe4e181"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_07_outer_collision.obj",
+      "bytes": 1243,
+      "sha256": "291ded9930dee5dd6effb3824dc6c54d7188e3be55d629a02b28e3b422af72cb"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_08_inner_collision.obj",
+      "bytes": 1117,
+      "sha256": "5a23a33f60d43ec633400c9eb17168ac1e6186fe4ae539380d72212bfeba5d21"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_08_outer_collision.obj",
+      "bytes": 1255,
+      "sha256": "a1956edff9f7725bccac39311bed2a7a129e8ee3f418946e86008f7f3128518a"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_09_inner_collision.obj",
+      "bytes": 1134,
+      "sha256": "4d8ef3ccff5939c998907f1a9ac7241dddc07f2d577e4f486470545b98654f25"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_09_outer_collision.obj",
+      "bytes": 1273,
+      "sha256": "741ae2aa3196fbab121e4f680c3bb17b16b981c9ffee68c51d57099dd3cdb61a"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_10_inner_collision.obj",
+      "bytes": 1127,
+      "sha256": "282d0d31ee3056cfd3dfbf30d1effc1b52646e0dbc1a37e3554b3b5990180b7a"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_10_outer_collision.obj",
+      "bytes": 1261,
+      "sha256": "160c249d3f9b33ae056fb78743c481108b8acd3ef7863a63c6733d3057d9cf0b"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_11_inner_collision.obj",
+      "bytes": 1117,
+      "sha256": "0ac1fa190e8e6eae7eb7770b74ee7425824affb14677bc167753daa9bf72bf4a"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_11_outer_collision.obj",
+      "bytes": 1254,
+      "sha256": "195b021eb6955afd61f46e2569394b526ed745df06cc0c74c7a9b707eb2fed1a"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_12_inner_collision.obj",
+      "bytes": 1131,
+      "sha256": "c85469811f8da97fe4fc8ecf243bbd44c2b8bf880f8eac5ca8c0b0fb347a64bd"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_12_outer_collision.obj",
+      "bytes": 1266,
+      "sha256": "a43b42cfe0c30f1e0ab2498c13f0fcf5abcedb5797bd33cedb853cd1d579a040"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_13_inner_collision.obj",
+      "bytes": 1127,
+      "sha256": "db367dbd7d56c1378cb1299fb65c2b7d8e2148f152c13224bc16e35670ef12c8"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_13_outer_collision.obj",
+      "bytes": 1265,
+      "sha256": "357cdb3e63328130af27a6c0d49850192f5bf7b94edd3b3632a7bab9438c60b6"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_14_inner_collision.obj",
+      "bytes": 1114,
+      "sha256": "91b4bffee031b948620c6a10a7959c88f393286825a6fd7b320ce334afa1317b"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_14_outer_collision.obj",
+      "bytes": 1248,
+      "sha256": "ef966ffeeed1ce2ecb0d8c7ba20e0b219e2ea9c3e2fb082ca08a701390b70f52"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_15_inner_collision.obj",
+      "bytes": 1104,
+      "sha256": "f4b5d287e10ccb03ffde761a13508e8cf9b9c9f5be732a68486e7c0e3a739e90"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_15_outer_collision.obj",
+      "bytes": 1236,
+      "sha256": "770a45222c616332d4d3a6bd7cd6a1245e4c2af587acc7455d496479e04dc6dd"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_16_inner_collision.obj",
+      "bytes": 1109,
+      "sha256": "067448504783fbbbcc05da975ef1f699219588f14457386915fc99158bd16ef6"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_16_outer_collision.obj",
+      "bytes": 1240,
+      "sha256": "3476a554cf7229180fce2b45eb8f0c86ca9f49323af210e3a37ce656d948ab83"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_17_inner_collision.obj",
+      "bytes": 1116,
+      "sha256": "2130569ad454dab4c374a5c9133aece92ef0dd56c4bae6e903693179a54e525e"
+    },
+    {
+      "path": "assets/generated/meshes/recess_blocker_17_outer_collision.obj",
+      "bytes": 1254,
+      "sha256": "725fd7519f8526cb42879eb4a33f52b2850c56aaa8326351285ca4aff8b39ff3"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_00_collision.obj",
+      "bytes": 959,
+      "sha256": "f7c39f8e4ddd6065d7cd0d062e5aa5bd2bbe700c3ecc2a998de73a8513fd9b81"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_01_collision.obj",
+      "bytes": 996,
+      "sha256": "e1c5604d795cc24fbeff73a5515762d69857446549ae3f09019863e4700aca35"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_02_collision.obj",
+      "bytes": 1009,
+      "sha256": "befa860295e7246701ae1965be7f5ab421694588b77a44aef3b7f46cbe892431"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_03_collision.obj",
+      "bytes": 1016,
+      "sha256": "e84f46218b84e1822f37688f014401b8865a77856d49d66499e04b80d7b7ce9f"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_04_collision.obj",
+      "bytes": 955,
+      "sha256": "c57d04149b41e4dfe02f4f195cb294ae49f6822309c291cf7e90689611a0f384"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_05_collision.obj",
+      "bytes": 964,
+      "sha256": "e83e959b780707880ca43d5db8d1e3377dda5ae2a3c8938850f7ecd851261e22"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_06_collision.obj",
+      "bytes": 1033,
+      "sha256": "2867ba6e075374343415b34a0ffe4ae4791aa173498a1ad4ef403abcff8158d0"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_07_collision.obj",
+      "bytes": 1033,
+      "sha256": "fd075c3779257a4c55f3780a81aaccd980b613aebabd0f34ee92b52697343f61"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_08_collision.obj",
+      "bytes": 1018,
+      "sha256": "d1285da7f24070443122e1452f0ed54eedaf8b21257ac682604f0228452a0dc9"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_09_collision.obj",
+      "bytes": 975,
+      "sha256": "1e8664a20d07176aa231f67db52a63afdc44848661693c4dccee8eaba01e1156"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_10_collision.obj",
+      "bytes": 1032,
+      "sha256": "50137bcdda4fa4abe2ba2a2089de90a79198a37c58aac712ce1decddd6bef174"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_11_collision.obj",
+      "bytes": 1045,
+      "sha256": "52628ad06c54b3fe9db8528f3d2896537171f628a1e17a00065f0ad08477e176"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_12_collision.obj",
+      "bytes": 1049,
+      "sha256": "90f7fbfba220992837c697cd4095d15caf9b39ced7f8e8806814639d496cdd43"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_13_collision.obj",
+      "bytes": 985,
+      "sha256": "a6b129d4203cbf70b1ea55d73099e14a780f0987b493c1a635fb2ff1fb9390c1"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_14_collision.obj",
+      "bytes": 976,
+      "sha256": "130d110fc3ee1ec95669a42a8e81f31b507c278cea649a7723bf789fbf7b1ddb"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_15_collision.obj",
+      "bytes": 1034,
+      "sha256": "4248a19dfd1b9ebc3d304e3529c123b1e67ff229e1cd48c73e37623138b76605"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_16_collision.obj",
+      "bytes": 1026,
+      "sha256": "d10018a8557794c410a46bd53dbd770541a0e96a8609fbd61521dc6fef943359"
+    },
+    {
+      "path": "assets/generated/meshes/recess_outer_sector_17_collision.obj",
+      "bytes": 1013,
+      "sha256": "7a227027a22ada35587032b79e12721cef84a032f76ad23f2a00f26c195e6c93"
+    },
+    {
+      "path": "assets/generated/meshes/recess_wall_visual.obj",
+      "bytes": 598878,
+      "sha256": "c0684d266d6996434ee55371fb346b16c6ca875bd0ef4e8b535d07df18fa5680"
+    },
+    {
+      "path": "assets/generated/xml/arena_asset_compile.xml",
+      "bytes": 275,
+      "sha256": "9ddbc552b01734eb3a9b765f0f57d1cba92d3210307c34fb50e37c85ec65c7a0"
+    },
+    {
+      "path": "assets/generated/xml/gear_z.xml",
+      "bytes": 6941,
+      "sha256": "24638618f66c9a249621964c627c52fc63973881dc82290b185f522ae70246df"
+    },
+    {
+      "path": "assets/generated/xml/recess_z_fixed.xml",
+      "bytes": 18159,
+      "sha256": "3bb4a6f55f92f30f76faaf790ad9b27be17418e4fb190944a3f66d61d2821d7e"
+    }
+  ]
+}

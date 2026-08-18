@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "asset_id": "factory_gear_assembly_v1",
+  "source_branch": "origin/zsx-dev",
+  "source_commit": "a5053d549a65870f1fc9175822ebacf491a4de97",
+  "source_files": [
+    "dexjoco/dexjoco/sim/envs/xmls/gear_assembly_objects.xml",
+    "dexjoco/dexjoco/sim/envs/xmls/gear_assembly/visual/gear_base.obj",
+    "dexjoco/dexjoco/sim/envs/xmls/gear_assembly/visual/gear_medium.obj",
+    "dexjoco/dexjoco/sim/envs/xmls/gear_assembly/visual/gear_small.obj",
+    "dexjoco/dexjoco/sim/envs/xmls/gear_assembly/visual/gear_large.obj"
+  ],
+  "task_semantics": {
+    "held_object": "medium gear",
+    "target": "center shaft on the gear base",
+    "neighbors": [
+      "small gear",
+      "large gear"
+    ],
+    "goal": "insert the medium gear over the center shaft and mesh it with both neighboring gears"
+  },
+  "integration_transforms": [
+    "removed the legacy arena and Panda dependency by packaging only task objects",
+    "nested the small and large hinge bodies below the randomized gear base",
+    "moved the friction grasp site from local z=0.012 m to the final MJLab calibration z=0.008 m",
+    "added explicit names to source collision proxies and a center-shaft entry site",
+    "recorded the source medium-gear XY pose as the safe grasp-then-insert table anchor"
+  ],
+  "collision_contract": {
+    "held_medium_gear_active_geoms": 88,
+    "small_neighbor_active_geoms": 68,
+    "large_neighbor_active_geoms": 108,
+    "simplified_medium_cylinder_enabled": false
+  }
+}
