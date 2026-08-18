@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: type_c_state_reward_phase_noise_0deg_5m
+training:
+  total_timesteps: 5000000

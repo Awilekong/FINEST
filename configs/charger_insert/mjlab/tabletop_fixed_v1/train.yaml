@@ -1,0 +1,14 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+
+experiment:
+  name: charger_tabletop_fixed_v1_env80_30m
+runtime:
+  num_envs: 80
+training:
+  total_timesteps: 30000000
+  recipe: charger_legacy_parity_v1

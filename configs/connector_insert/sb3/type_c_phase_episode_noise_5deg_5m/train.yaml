@@ -1,0 +1,18 @@
+# @package _global_
+defaults:
+- /_shared/sb3/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: type_c_phase_episode_noise_5deg_5m
+training:
+  total_timesteps: 5000000
+  max_total_timesteps: 5000000
+  num_envs: 24
+checkpoint:
+  every_timesteps: 1000000
+eval_video:
+  enabled: false
+wandb:
+  name: type_c_phase_episode_noise_5deg_5m
+  group: connector_phase_observation_v2

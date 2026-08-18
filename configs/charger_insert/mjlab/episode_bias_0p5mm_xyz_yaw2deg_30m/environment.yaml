@@ -1,0 +1,21 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/charger_insert@_global_
+- /_shared/mjlab/environment@_global_
+- /_shared/rewards/charger_insert@_global_
+- _self_
+environment:
+  observation_noise:
+    relative_yaw_rad:
+      episode_bias_std: 0.03490658503988659
+      step_noise_std: 0.0
+    socket_position_m:
+      episode_bias_std:
+      - 0.0005
+      - 0.0005
+      - 0.0005
+      step_noise_std:
+      - 0.004
+      - 0.004
+      - 0.004

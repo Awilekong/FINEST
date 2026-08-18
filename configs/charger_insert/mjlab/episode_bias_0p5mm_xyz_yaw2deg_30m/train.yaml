@@ -1,0 +1,21 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: charger_tabletop_epbias0p5mm_xyz_yaw2deg_env80_30m
+training:
+  total_timesteps: 30000000
+  recipe: charger_legacy_parity_v1
+runtime:
+  num_envs: 80
+  seed: 0
+run:
+  resume_checkpoint: null
+  warm_start_checkpoint: null
+evaluation:
+  enabled: false
+video:
+  enabled: false
