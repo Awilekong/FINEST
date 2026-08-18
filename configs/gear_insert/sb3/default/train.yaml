@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+- /_shared/sb3/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: gear_source_aligned_v1
+eval_video:
+  evaluations_per_training: 30
+wandb:
+  project: insertjoco-gear-insertion
+  tags:
+  - gear_insert
+  - source_aligned
+  - recurrent_ppo
