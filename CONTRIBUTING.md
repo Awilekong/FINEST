@@ -95,7 +95,7 @@ git push -u origin feature/your-topic
 需要观察策略执行过程中的腕部六维力变化。
 
 验证：
-python scripts/eval_single_arm_insert_matrix_video.py --help
+python -m script.diagnose.eval_single_arm_insert_matrix --help
 ```
 
 ## 合并请求要求

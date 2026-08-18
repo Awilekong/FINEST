@@ -1,155 +1,104 @@
 # InsertJoco
 
-InsertJoco 是基于 MuJoCo 的插接/装配任务仿真仓库。当前仓库来自 DexJoCo 的裁剪和改造版本，但目标已经不是完整复刻原 DexJoCo benchmark，而是围绕 peg-in-hole / assembly 场景保留和整理可运行的仿真环境、任务配置、XML 资产、数据回放和数据转换工具。
+InsertJoco 是一个采用 RoboTwin 风格根平台布局的 MuJoCo 插入任务基准。仿真环境、
+RL expert、模仿学习策略、benchmark 协议、配置和资产各自位于独立顶层目录；项目不再
+作为单一 Python wheel 安装，也没有 `src/` 包装层。
 
-## 当前仓库状态
-
-这个仓库目前是一个整理中的 InsertJoco 快照，代码中仍有一些历史命名没有完全改完：
-
-- Python 包名仍然是 `dexjoco`，导入路径也仍是 `dexjoco.*`。
-- 当前实际注册的任务入口在 `dexjoco/dexjoco/tasks/mappings.py` 中，包含：
-  - `bimanual_assembly`：双臂插接/装配环境
-  - `bimanual_assembly_single`：单臂插接/装配环境
-- `configs/` 下仍保留了一批原 DexJoCo 任务配置文件，但目前核心环境映射只保留上面两个 assembly 任务。
-- `environment-dexjoco.yaml`、`dexjoco/pyproject.toml` 等文件里仍有部分 DexJoCo/OpenPI 历史配置，后续需要继续清理。
-- 这个公开快照不包含 OpenPI 训练/服务代码，也不包含本地渲染预览图片目录。
-
-明确未纳入当前公开仓库的路径包括：
+## 目录
 
 ```text
-openpi/
-render_insertjoco_env/
-dexjoco/dexjoco_openpi_client/
-scripts/evaluate_pi05.bash
-scripts/serve_pi05.bash
+assets/                     MuJoCo 资产、标定、资产规格与生成缓存
+benchmark/                  策略无关的数据采集、评测、协议与存储
+data/                       本地数据输出边界（内容默认忽略）
+envs/                       环境、任务注册、控制器与 RL expert
+  tasks/catalog.py          五个 RL 任务与资产/后端支持的唯一注册表
+  tasks/insertion/          单臂插入环境继承体系与版本化公共契约
+  rl/common/                公共配置 schema、profile loader 与 run manifest
+  rl/sb3/                   CPU/SB3 训练和评测
+  rl/mjlab/                 GPU/MJLab 训练和评测
+policy/ACT/                 ACT 处理、训练、部署和评测
+policy/Your_Policy/         新模仿学习策略的接入边界
+script/                     资产、诊断、回放、可视化和 smoke 命令
+config/<task>/<backend>/<profile>/
+                             environment/train/eval 三件套
+config/_shared/        任务与后端共享配方
+test/                       按 benchmark/envs/policy/script 分类的测试
+docs/                       设计和工作流文档
 ```
 
-因此，README 不再引用原 DexJoCo 的 OpenPI π0.5 训练、服务、评测流程。
+运行时生成的 arena 写入 `assets/generated/arenas/`；可离线复现所需的 XML、mesh、
+texture 和元数据完整保存在 `assets/mujoco/`。
 
-## 目录结构
+## 环境
 
-```text
-.
-├── configs/
-│   ├── multi_task/
-│   ├── rand_full/
-│   └── rand_obj/
-├── dexjoco/
-│   ├── dexjoco/
-│   │   ├── data/
-│   │   ├── sim/
-│   │   │   ├── controllers/
-│   │   │   ├── envs/
-│   │   │   │   └── xmls/
-│   │   │   ├── mujoco_gym_env.py
-│   │   │   └── rendering.py
-│   │   └── tasks/
-│   ├── README.md
-│   └── pyproject.toml
-├── dexjoco-data-converter/
-├── docs/
-├── scripts/
-├── environment-dexjoco.yaml
-├── LICENSE
-└── README.md
-```
-
-### `dexjoco/dexjoco/sim/`
-
-仿真核心代码，包含 MuJoCo Gym 环境基类、渲染封装、控制器和具体环境实现。
-
-重要文件：
-
-- `dexjoco/dexjoco/sim/envs/panda_bimanual_assembly_env.py`：InsertJoco 当前主要环境实现。
-- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_bimanual.xml`：双臂插接场景。
-- `dexjoco/dexjoco/sim/envs/xmls/arena_insertjoco_single.xml`：单臂插接场景。
-- `dexjoco/dexjoco/sim/envs/xmls/insertjoco_panda_hand*.xml`：Panda 机械臂与手爪组合模型。
-- `dexjoco/dexjoco/sim/envs/xmls/industreal_*`：圆柱 peg 和 tray/socket 相关资产。
-
-### `dexjoco/dexjoco/tasks/`
-
-任务层封装，负责把底层 MuJoCo 环境包装成 policy-facing 接口。
-
-重要文件：
-
-- `mappings.py`：当前任务名到配置类的映射。
-- `bimanual_assembly/config.py`：双臂和单臂 assembly 任务配置。
-- `obs_adapters.py`：把原始观测整理为策略接口使用的 `state` 和图像键。
-- `policy_wrappers.py`：把 policy action 转换为环境 action。
-- `state_restorers.py`：回放 demo 时恢复初始状态。
-
-### `configs/`
-
-保留了原项目的配置目录。当前与 InsertJoco 直接相关的是 assembly 相关配置；其他旧任务配置还未系统清理。
-
-目录含义：
-
-- `multi_task/`：多任务配置集合。
-- `rand_obj/`：对象随机化相关配置。
-- `rand_full/`：更完整的随机化配置。
-
-### `scripts/`
-
-当前公开快照保留的脚本：
-
-- `scripts/test_envs.py`：用零动作快速跑当前注册环境。
-- `scripts/test_headless_envs.py`：无头渲染测试，并输出测试视频。
-- `scripts/test_insertjoco_contract.py`：检查 InsertJoco 当前两个任务的 action/state/image contract。
-- `scripts/replay_demos_zarr.py`：回放已有 Zarr demo，并重新保存 Zarr 和 MP4 视频。
-
-### `dexjoco-data-converter/`
-
-数据转换工具，保留了 Zarr / LeRobot 相关转换逻辑和数据一致性检查脚本。
-
-主要内容：
-
-- `src/dexjoco_data_converter/to_zarr/`：转换为 Zarr 数据。
-- `src/dexjoco_data_converter/to_lerobot/`：转换为 LeRobot 数据格式。
-- `scripts/check_dataset_consistency.py`：检查数据集一致性。
-- `configs/`：数据转换相关配置。
-- `src/3rd/diffusion_policy`：以 git submodule 形式保留的第三方引用。
-
-### `docs/`
-
-文档和参考代码目录。当前仍包含部分 DexJoCo 历史材料：
-
-- `docs/custom_policy_integration.md`：自定义策略集成说明，仍有参考价值，但部分内容带有历史上下文。
-- `docs/reference_code/`：旧策略评测/客户端参考代码。
-- `docs/pics/`：原 DexJoCo 图片资源。
-
-## 快速检查
-
-如果已经准备好 MuJoCo、EGL/GLFW 和 Python 依赖，可以在仓库根目录运行：
+各组件独立管理环境，不执行 `pip install -e .`：
 
 ```bash
-python scripts/test_insertjoco_contract.py
+conda env create -f envs/environment.yml
+conda env create -f envs/rl/mjlab/environment.yml
+conda env create -f policy/ACT/environment.yml
 ```
 
-也可以跑一个更直接的环境 smoke test：
+所有命令从仓库根目录执行，Python 入口使用 `python -m` 导入根平台模块。
+
+## 训练与评测
 
 ```bash
-python scripts/test_envs.py
+# SB3 expert
+python -m script.rl.train \
+  --config config/regular_insert/sb3/default/train.yaml
+python -m script.rl.eval \
+  --config config/regular_insert/sb3/default/eval.yaml
+
+# MJLab expert
+python -m script.rl.train \
+  --config config/regular_insert/mjlab/default/train.yaml
+python -m script.rl.eval \
+  --config config/regular_insert/mjlab/default/eval.yaml
+
+# 只解析和校验，不启动训练
+python -m script.rl.train \
+  --config config/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml \
+  --resolve
+
+# 公共 IL 数采、转换与训练
+bash collect_data.sh regular_insert sb3/default 0 \
+  --checkpoint /path/to/rl/checkpoint.zip
+bash policy/ACT/process_data.sh regular_insert sb3/default 300
+bash policy/ACT/train.sh regular_insert sb3/default 300 42 0
+
+# 训练完成后的统一评测（先在另一终端启动 server）
+bash policy/ACT/serve_policy.sh --checkpoint /path/to/checkpoint_dir --gpu-id 0
+bash eval_policy.sh regular_insert sb3/default 200000
+
+# task mode 由 profile 持有，不使用临时 CLI override
+bash eval_policy.sh \
+  regular_insert sb3/default_grasp_then_insert 200000
 ```
 
-无头渲染测试：
+`collect_data.sh` 会读取 RL run 的 manifest：SB3 `.zip` 自动进入 `forcejoco`
+CPU 环境，MJLab `.pt` 自动进入 `forcejoco-mjlab` GPU 环境，不做跨后端策略适配。
+
+同一 backend 的所有任务都使用统一 launcher，只需传入对应 profile 的
+`train.yaml` 或 `eval.yaml`。五个任务是 `regular_insert`、`connector_insert`、
+`charger_insert`、`gear_insert` 和 `gear_assembly`；Connector 同时包含 USB-A
+与 Type-C。任务、资产类别、动作合同和后端支持都只在
+`envs/tasks/catalog.py` 定义。
+
+IL 的公共/私有边界、制品布局和五个 baseline 的统一命令见
+[`docs/il_product_workflow.md`](docs/il_product_workflow.md)。完整 RL 组织逻辑见
+[`docs/multi_task_rl_architecture.md`](docs/multi_task_rl_architecture.md)，
+新增任务流程见 [`docs/adding_rl_task.md`](docs/adding_rl_task.md)。
+
+## 验证
 
 ```bash
-MUJOCO_GL=egl python scripts/test_headless_envs.py
+MUJOCO_GL=egl pytest -q
+MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env
+ruff check benchmark envs policy script test
+git diff --check
 ```
 
-这些脚本会读取 `dexjoco.tasks.mappings.CONFIG_MAPPING`，因此当前只覆盖 `bimanual_assembly` 和 `bimanual_assembly_single`。
-
-单臂 CPU/SB3 PPO 使用 `configs/single_arm_insert/` 和 `scripts/train_single_arm_insert.sh`；独立的 MJLab GPU/RSL-RL 工作流使用 `configs/single_arm_insert_mjlab/` 和 `scripts/train_single_arm_insert_mjlab.sh`。CPU 配置见 [`docs/single_arm_insert_hydra_wandb.md`](docs/single_arm_insert_hydra_wandb.md)，GPU 迁移原则、task-calibrated recipe、动态多卡、评估和视频见 [`docs/mjlab_gpu_migration.md`](docs/mjlab_gpu_migration.md)。
-
-## 后续整理事项
-
-当前仓库已经从原 DexJoCo 中裁剪出 InsertJoco 的核心部分，但还不是完全清理后的发布状态。后续建议继续处理：
-
-- 将包名、项目描述和脚本入口从 `dexjoco` 逐步改成 `insertjoco`。
-- 清理 `environment-dexjoco.yaml` 和 `dexjoco/pyproject.toml` 中对 OpenPI / 旧 client 的引用。
-- 移除或归档 `configs/`、`docs/` 中不再服务于 InsertJoco 的旧任务内容。
-- 补充正式安装说明和最小可复现实验流程。
-
-## License
-
-当前仓库保留原项目的 `LICENSE` 文件。第三方模型、资产或子模块的许可请分别参考对应目录中的 license / README。
+新运行统一写入 `logs/rl/<backend>/<task_id>/<experiment>/<timestamp>/`，并包含
+`run_manifest.json`。训练与评测只接受当前任务 ID、当前配置结构和当前契约生成的
+checkpoint；旧 checkpoint、旧 fingerprint、旧配置路径和旧任务 ID 均不兼容。

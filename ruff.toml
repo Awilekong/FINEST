@@ -1,0 +1,7 @@
+extend-exclude = [
+    "policy/ACT/third_party",
+    "policy/DP/diffusion_policy",
+    "policy/RDP/rdp_training",
+    "policy/ViTacFormer/third_party",
+    "policy/pi05/third_party",
+]
