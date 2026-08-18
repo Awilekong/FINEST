@@ -1,0 +1,19 @@
+policy:
+  checkpoint: policy/DP/checkpoints/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
+  device: cuda:0
+  precision: fp32
+  num_inference_steps: 100
+
+input:
+  state:
+    eef_pos: eef_pos
+    eef_quat_wxyz: eef_quat_wxyz
+    wrist_wrench: wrist_wrench_processed
+    gripper_width: gripper_width
+  images:
+    front: front
+
+server:
+  host: 127.0.0.1
+  port: 10093
+  metadata_output: null
