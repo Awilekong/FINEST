@@ -1,0 +1,95 @@
+schema_version: '0.3'
+asset_id: square_clearance_1mm_rect_fixture_rlscale1p5_v2
+shape: square
+family: regular_polygon
+yaw_symmetry_order: 4
+phase_tolerance_deg: 4.499030296646411
+mujoco_memory: null
+clearance_mm: 1.0
+sim_scale: 1.5
+clearance_scale: 1.0
+peg_nominal_outer_profile_size_mm: 8.0
+peg_exported_outer_profile_size_m: 0.012
+peg_profile_dimensions_mm: null
+peg_exported_profile_dimensions_mm: null
+socket_inner_profile_dimensions_mm: null
+connector_visual_detail: simple
+connector_visual_detail_specs: null
+clearance_exported_m: 0.001
+insertable_length_mm: 30.0
+handle_length_mm: 20.0
+handle_exported_length_m: 0.03
+handle_profile_scale: 1.0
+handle_collision_profile_scale: 1.0
+regular_handle_shape: profile
+total_length_mm: 50.0
+root_to_top_length_mm: 53.0
+peg_root_reference: socket_base_underside
+tip_site_z_mm: 3.0
+grasp_site_z_mm: 43.0
+grasp_site_from_tip_mm: 40.0
+socket_inner_profile_size_mm: 13.0
+socket_outer_style: rectangular_tray
+socket_visual_strategy: base_plate_with_rectangular_fixture_visual
+socket_fixture_visual_size_mm:
+- 28.0
+- 28.0
+socket_base_plate_thickness_mm: 3.0
+socket_wall_height_mm: 25.0
+socket_bottom_contact_thickness_mm: 0.45
+socket_target_total_mass_kg: 0.06
+socket_fixed_body: true
+socket_collision_component_count: 10
+socket_collision_component_mass_kg: 0.006
+socket_fixture_frame_collision_count: 4
+socket_entry_site_z_mm: 28.0
+socket_bottom_site_z_mm: 3.0
+rl_insertion_depth_m: 0.0375
+peg_grip_width_m: 0.012
+peg_collision_strategy: convex_profile_mesh
+socket_collision_strategy: wall_pieces
+xml_path: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/square_clearance_1mm_rect_fixture_rlscale1p5_v2.xml
+preview_scene_path: assets/mujoco/generated_insert_scenes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_preview.xml
+preview_paths:
+  front: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/front.png
+  top: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/top.png
+  top_raw: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/top_raw.png
+  profile: docs/pics/generated_insert_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/profile.png
+mesh_paths:
+  peg_visual: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/meshes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_visual.stl
+  peg_insertable: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/meshes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_insertable.stl
+  peg_handle: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/meshes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_handle.stl
+  socket_visual: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/meshes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_visual.stl
+  socket_bottom_contact: assets/mujoco/insertjoco_assets/square_clearance_1mm_rect_fixture_rlscale1p5_v2/meshes/square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact.stl
+names:
+  peg_body: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg
+  socket_body: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket
+  peg_collision_geom: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+  socket_bottom_contact_geom: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact
+  grasp_site: square_clearance_1mm_rect_fixture_rlscale1p5_v2_grasp_site
+  tip_site: square_clearance_1mm_rect_fixture_rlscale1p5_v2_tip_site
+  socket_entry_site: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_entry_site
+  socket_bottom_site: square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_bottom_site
+  peg_collision_geoms:
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_collision
+  peg_joint: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_joint
+  peg_handle_collision_geom: square_clearance_1mm_rect_fixture_rlscale1p5_v2_peg_handle_collision
+  socket_profile_geoms:
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+  socket_fixture_geoms:
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top
+  socket_wall_geoms:
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_1
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_2
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_3
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_wall_4
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom
+  - square_clearance_1mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top
