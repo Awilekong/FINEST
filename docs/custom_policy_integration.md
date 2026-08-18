@@ -1,145 +1,128 @@
 # Custom Policy Integration
 
-This document describes how to adapt a custom policy to DexJoCo and how to
-evaluate it against the benchmark environments.
+InsertJoco separates benchmark rollout from policy implementation. Raw expert
+collection and evaluation are benchmark features; every imitation-learning
+strategy is a self-contained package under
+`policy/<policy_name>/`.
 
-DexJoCo exposes one environment contract: observations are collected from the
-simulation, passed into a policy, converted into actions, and executed back in
-the simulator. The current OpenPI client in
-[`dexjoco/dexjoco_openpi_client`](../dexjoco/dexjoco_openpi_client) is the
-primary reference for this integration path. The reference code under
-[`docs/reference_code`](reference_code) shows two additional implementation
-patterns: multi-frame observation history and LeRobot `async_inference` reuse.
+## Required policy layout
 
-## Policy Protocol
+Use the ACT package as the maintained example:
 
-### Observation
+```text
+policy/
+└── ACT/
+    ├── configs/            # policy conversion/training/server/input config
+    ├── process_data.sh     # policy-specific conversion entrypoint
+    ├── conversion.py       # benchmark raw data -> ACT training data
+    ├── data.py             # policy-specific dataset reader
+    ├── training.py         # policy-specific training
+    ├── checkpoint.py
+    ├── inference.py
+    ├── deploy_policy.py    # input adapter + policy server
+    ├── serve_policy.sh     # public deployable-checkpoint server entrypoint
+    ├── deploy_policy.yaml  # fixed server/input/execution configuration
+    ├── robotwin_adapter.py
+    └── third_party/        # unmodified upstream model code
+```
 
-A policy should consume the observation fields defined by the task config. The
-core fields are:
+Policy-specific conversion, training, input and server configuration belongs
+inside that policy package. A policy must not copy the benchmark collector,
+generic WebSocket transport or evaluation rollout into its own package.
 
-- camera images mapped through `camera_mapping`
-- `state`
-- `prompt`
+## Benchmark-owned interfaces
 
-For OpenPI-style evaluation, the wrapper converts DexJoCo observations into the
-policy input format expected by the model server. The wrapper also handles image
-resize, image dtype conversion, and camera key remapping.
+The shared implementation is under `benchmark/`:
 
-The `state` field contains both proprioception and privileged environment
-information. Policy inputs should use proprioception only:
+- `collection.py`: records policy-independent raw episodes.
+- `contract.py`: defines task action and raw dataset contracts.
+- `protocol.py`: defines the generic WebSocket transport and adapter interface.
+- `evaluation.py`: owns rollout, videos, metrics and resume; it consumes one
+  server-decided action per control step.
 
-- single-arm: the first 23 dimensions
-- dual-arm: the first 46 dimensions
+The public entrypoints are:
 
-Privileged state includes task-specific environment variables such as object
-poses and table parameters. Those values are useful for replay and reset
-restoration, but they should not be used as policy inputs.
+```bash
+python -m script.collect_data
+python -m script.eval_policy
+```
 
-### Action
+## Policy adapter contract
 
-DexJoCo policy actions use rotation vectors for end-effector orientation:
+A policy server wraps the shared `WebSocketPolicyServer` transport with an adapter that
+implements the `PolicyAdapter` protocol from
+`benchmark.protocol`:
 
-- single-arm policy action: 22 dimensions
-  - `[xyz(3), rotvec(3), hand(16)]`
-- dual-arm policy action: 44 dimensions
-  - `[r_xyz(3), r_rotvec(3), r_hand(16), l_xyz(3), l_rotvec(3), l_hand(16)]`
+- `metadata`: protocol/metadata versions, policy name, supported tasks, action
+  spec, chunk size, environment identity and capability ownership. Capabilities
+  must declare the raw benchmark observation contract, server-side
+  preprocessing/denormalization, required reset sessions, and policy-server-owned
+  action execution. `observation_requirements` lists only the named public state
+  and image fields the adapter actually consumes.
+- `reset(episode_context)`: reset policy-owned episode state.
+- `predict(observation)`: transform a raw benchmark observation into one finite
+  `[7]` action selected by the policy-owned execution strategy.
 
-The simulator executes quaternion pose formats internally:
+Policy-specific image selection, state construction, normalization and model
+inference belong in this adapter. The common evaluator validates task/action
+compatibility and declared observation fields before rollout/inference. Chunk buffering, receding horizon, temporal
+ensemble and reactive state are policy-side behavior. The evaluator neither
+clips actions nor applies environment EMA.
 
-- single-arm environment action: 23 dimensions
-  - `[xyz(3), quat(4), hand(16)]`
-- dual-arm environment action: 46 dimensions
-  - `[r_xyz(3), r_quat(4), l_xyz(3), l_quat(4), r_hand(16), l_hand(16)]`
+## Policy-specific conversion
 
-The conversion boundary is therefore the policy wrapper. The policy should emit
-rotvec actions; the environment wrapper should convert them to quaternions
-before `env.step()`.
+Every policy owns its converter because model training formats differ. A
+converter should accept the versioned `insertjoco.raw_episode` contract and
+publish its own versioned dataset metadata. It must not alter or reinterpret
+the benchmark raw dataset in place.
 
-## Action Chunks
+ACT provides the reference command and implementation:
 
-OpenPI evaluation is the main reference for chunked action execution. The policy
-server returns a horizon of actions, and the DexJoCo client executes the buffer
-while requesting the next plan before the buffer runs dry.
+```bash
+bash policy/ACT/process_data.sh regular_insert sb3/default 300
+```
 
-1. send the latest observation to inference
-2. receive an action chunk
-3. execute the buffered actions in timestamp order
-4. request a new chunk before the buffer is exhausted
+- implementation: `policy/ACT/conversion.py`
+- configuration: `policy/ACT/configs/process_data.yaml`
 
-The OpenPI client under
-[`dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py`](../dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py)
-implements this loop directly.
+## Evaluation
 
-The important parts are:
+Evaluation is intentionally not policy-specific. Start the selected policy
+server, then run the shared evaluator:
 
-- action chunks are aligned to observation timestamps
-- buffered actions are executed before requesting new inference
-- overlapping chunks are blended in the overlap window
-- replan is triggered when the buffered horizon drops below a threshold
+```bash
+bash policy/ACT/serve_policy.sh --checkpoint /path/to/checkpoint_dir --gpu-id 0
+bash eval_policy.sh regular_insert sb3/default 200000
+```
 
-This pattern avoids blocking the control loop on inference latency and gives the
-policy a smoother transition between successive action plans.
+The selected profile chooses CPU/SB3 or MJLab/CUDA simulation. Both use the same
+WebSocket protocol, success accounting, and video artifact implementation.
 
-## Multi-Frame Observation History
+These are deliberately two terminal commands so the model and simulator may
+use independent Conda environments and retain independent logs, exit codes and
+signal handling. The evaluator waits for the endpoint and validates the
+metadata handshake; appending `--check-server` performs only
+the readiness handshake and ping.
 
-Some policies benefit from a short observation window rather than a single
-frame. The reference implementation under
-[`docs/reference_code/dexjoco_dp_eval/dp_dexjoco_env.py`](reference_code/dexjoco_dp_eval/dp_dexjoco_env.py)
-uses a `deque` to maintain a fixed-length history:
+The selected task profile owns the resolved simulator environment.
+Policy metadata advertises the checkpoint's expected environment identity and
+the evaluator rejects incompatible task, asset, backend, task mode or immutable
+environment fields before rollout. `task_mode` is declared by
+`environment.yaml`; changing mode means selecting another complete profile.
 
-- `reset()` seeds the queue with the initial observation
-- `step()` appends the latest observation
-- `get_obs()` stacks the frames along a new history dimension
+The transport classes are named `WebSocketPolicyClient` and
+`WebSocketPolicyServer` to distinguish them from the environment-owning
+evaluation runner. Protocol v2 intentionally has no legacy aliases.
 
-This keeps history management local to the wrapper and leaves the policy code
-focused on model inference. The same approach can be extended to longer windows
-by increasing the deque length and the stack logic.
+Adding a new policy therefore requires a converter, training/inference code,
+checkpoint manifest v2 packaging and one protocol adapter. The manifest and
+server handshake must declare matching `observation_requirements`; there is no
+platform-level flattened state or model-input mapping. A baseline may keep
+its own training-time eval; it must not copy the repository-level post-training
+benchmark rollout.
 
-## Reusing `async_inference`
+## Unsupported policy code
 
-The LeRobot reference under
-[`docs/reference_code/dexjoco_lerobot_client`](reference_code/dexjoco_lerobot_client)
-shows how to reuse LeRobot's built-in `async_inference` support around DexJoCo.
-See the official documentation at
-[https://huggingface.co/docs/lerobot/async](https://huggingface.co/docs/lerobot/async).
-
-The key idea is to separate the control loop from observation transport:
-
-- the simulator wrapper produces observations and actions
-- the `RobotClient` handles chunked action delivery and observation timing
-- a background sender thread keeps observation transport off the critical path
-
-That pattern is useful when a policy already fits the LeRobot-style async
-inference API. DexJoCo also needs a rewritten robot client so the background
-observation sender can run as `self._obs_sender_thread` without blocking the
-control loop.
-
-## Why the DP and LeRobot Reference Code Is Not Open-Sourced Yet
-
-The Diffusion Policy and LeRobot paths are kept as reference code because they
-depend on substantial adaptation work:
-
-- the Diffusion Policy training stack requires large changes to support DexJoCo
-  observation and action layouts
-- the LeRobot path requires source changes and monkey patching before it can be
-  used with the DexJoCo simulator
-
-For that reason, the repository exposes the stable DexJoCo and OpenPI
-integration path directly, while the Diffusion Policy and LeRobot material
-remains as reference code for implementation patterns.
-
-## Evaluation Entry Points
-
-Use the OpenPI client for the current evaluation path:
-
-- [`dexjoco/dexjoco_openpi_client/dexjoco_openpi_env.py`](../dexjoco/dexjoco_openpi_client/dexjoco_openpi_env.py)
-- [`dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py`](../dexjoco/dexjoco_openpi_client/eval_dexjoco_openpi.py)
-- [`configs/rand_obj/*.yaml`](../configs/rand_obj)
-- [`configs/rand_full/*.yaml`](../configs/rand_full)
-
-The reference implementations remain available for studying multi-frame history,
-action chunking, and async inference reuse:
-
-- [`docs/reference_code/dexjoco_dp_eval`](reference_code/dexjoco_dp_eval)
-- [`docs/reference_code/dexjoco_lerobot_client`](reference_code/dexjoco_lerobot_client)
+Only policy implementations under `policy/` are supported. New
+policies must use the common benchmark protocol and must not introduce a second
+project-level client package or a copied evaluation loop.

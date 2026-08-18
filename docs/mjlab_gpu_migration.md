@@ -5,10 +5,10 @@
 CPU 和 GPU 是两套独立训练栈，不在同一个 YAML 中切换后端：
 
 ```text
-configs/single_arm_insert/          scripts/train_single_arm_insert.sh
+config/regular_insert/sb3/default/          envs/rl/sb3/train.sh
 MuJoCo CPU + SB3                    CPU eval / CPU video
 
-configs/single_arm_insert_mjlab/    scripts/train_single_arm_insert_mjlab.sh
+config/regular_insert/mjlab/default/    envs/rl/mjlab/train.sh
 MJLab + MuJoCo Warp + RSL-RL        GPU eval / GPU video
 ```
 
@@ -30,14 +30,15 @@ recipe 为起点，再通过本任务三种子受控实验决定并行规模。
 
 当前原则如下：
 
-1. 冻结任务语义：环境、控制器、6D action、25D actor observation、71D asymmetric
-   critic、reward、randomization，以及 actor/critic 独立的 2×1024 LSTM + LayerNorm。
+1. 固定环境、控制器、6D action、25D actor observation、71D asymmetric critic 与
+   randomization 合同；reward 由 Hydra YAML 显式声明并参与运行指纹。
 2. CPU 只提供任务难度和收敛基线，不规定 GPU optimizer 的 batch 布局。GPU 保留任务需要的
    128-step recurrent/GAE 时间尺度，优化部分采用 MJLab/RSL-RL 的原生 PPO recipe。
 3. 总环境数按“达到目标成功率的样本数和墙钟时间”确定，而不是按纯仿真或端到端峰值
    steps/s 确定。更大的总环境数会同时增大 global rollout，可能因策略刷新变慢而降低样本效率。
-4. recipe 常量留在代码中，YAML 只保留任务域、资源、总步数和运行入口等真实产品决策。
-   研究其他 recipe 时应建立命名明确的实验 profile 和独立证据，不接受临时散落的 override。
+4. `training.recipe` 只包含 PPO、优化器和网络结构参数。reward 的默认值与实验 preset
+   全部位于 `config/_shared/rewards/` 和 `config/_shared/reward_recipes/mjlab/`；研究其他
+   reward 时应选择命名明确的 Hydra 配置组，不在 Python recipe 中隐藏覆盖。
 5. YAML 声明总环境数，GPU 数量只决定如何等分；`derive_training_plan()` 根据完整 recurrent
    sequence 自动派生最接近 512 transitions 的全局 minibatch。产品默认是单卡总计 256 环境，
    选择多卡时 global batch 不会随卡数隐式增长。
@@ -52,21 +53,31 @@ recipe 为起点，再通过本任务三种子受控实验决定并行规模。
 
 | 文件 | 可配置内容 |
 |---|---|
-| `environment.yaml` | reset 随机化范围、socket position observation noise |
-| `train.yaml` | 实验名、输出根目录、恢复 checkpoint、seed、显式 GPU 列表、总环境数、总步数、训练期评估次数，以及是否启用评估/视频、WandB mode |
+| `environment.yaml` | reward、reset 随机化范围、socket position observation noise |
+| `train.yaml` | 实验名、reward recipe、输出根目录、恢复 checkpoint、seed、显式 GPU 列表、总环境数、总步数、训练期评估次数，以及是否启用评估/视频、WandB mode |
 | `eval.yaml` | 共享的 run/checkpoint/output 路径、独立评估 episodes、视频 camera 与分辨率；任务合同从 run 读取，不重复 environment |
 
-控制器、动作/观测、reward、接触参数、safety、LSTM/asymmetric critic、GPU PPO recipe，
-以及工具使用的 device/seed 都属于产品合同，固定在
-`dexjoco.training.mjlab.config` 或任务实现中。它们不放在 YAML，是为了避免把只能接受单一值的
-实现细节伪装成可调参数。解析后的完整合同仍写入 run metadata 并参与配置指纹。
+控制器、动作/观测、接触参数、safety、LSTM/asymmetric critic、GPU PPO recipe，以及工具
+使用的 device/seed 属于实现或训练合同。reward 是任务/实验语义，YAML 是唯一真值源；解析后
+的完整 reward 合同会写入 run metadata 并参与配置指纹。
+
+默认 MJLab profile 使用 `factory_v1` reward recipe。临时验证其他已有 preset 可以使用：
+
+```bash
+python -m script.rl.train \
+  --config config/regular_insert/mjlab/default/train.yaml \
+  '_shared/reward_recipes/mjlab@_global_=factory_force_insert_contact_gate_v1' \
+  --resolve
+```
+
+正式实验应在 profile 的 defaults 中显式选择该配置组，确保训练、复现和审计使用同一 YAML。
 
 ## 固定任务与优化合同
 
 任务合同包括：`dt=0.002`、控制周期 `0.02`、500 control steps、6D `[-1,1]` action、
 EMA/工作空间裁剪、原控制器与 gains、reset/IK/抓取 settle、观测噪声、TacInsert reward 和
 safety gate。actor 和 critic 输入维数固定为 25 和 71，critic state 字段顺序在
-`dexjoco.training.mjlab.config` 中显式冻结。
+`envs.rl.mjlab.config` 中显式冻结。
 
 GPU 使用 RSL-RL runner 和官方分布式通信。128-step 时间长度保留任务的 LSTM/GAE 上下文；
 优化参数以 IsaacLab Factory PPO 为基线：512-transition minibatch、4 epochs、`1e-4` 初始
@@ -143,21 +154,21 @@ world size 只改变同一 global batch 的分布方式。若拓扑不能精确�
 ## 安装、容量探测与启动
 
 ```bash
-conda env create -f environment-mjlab.yaml
+conda env create -f envs/rl/mjlab/environment.yml
 conda activate forcejoco-mjlab
-pip install -e ./dexjoco
+pip install -e .
 
 # 在当前 recipe 下探测单卡完整 rollout + PPO update
-python scripts/benchmark_single_arm_insert_mjlab.py
+python script/diagnose/benchmark_single_arm_insert_mjlab.py
 
 # 默认使用物理 GPU 0、总计 256 环境
-bash scripts/train_single_arm_insert_mjlab.sh
+bash envs/rl/mjlab/train.sh
 
 # 改用物理 GPU 2
-python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[2]'
+python envs/rl/mjlab/train.py 'runtime.gpu_ids=[2]'
 
 # 两卡平均分配同一批 256 个环境，即每卡 128
-python scripts/train_single_arm_insert_mjlab.py 'runtime.gpu_ids=[0,1]'
+python envs/rl/mjlab/train.py 'runtime.gpu_ids=[0,1]'
 ```
 
 `runtime.gpu_ids` 只接受显式列表，保证相同 YAML 不会因机器卡数变化而改变训练语义。多卡通过
@@ -221,16 +232,21 @@ GPU。
 独立入口：
 
 ```bash
-python scripts/eval_single_arm_insert_mjlab.py \
-  run.dir=/absolute/path/to/run
+python -m envs.rl.mjlab.eval \
+  --run-dir /absolute/path/to/run \
+  --checkpoint /absolute/path/to/run/checkpoints/model_152.pt \
+  --output-dir /absolute/path/to/run/gpu_eval/manual \
+  --episodes 1024
 
-python scripts/render_single_arm_insert_mjlab.py \
-  run.dir=/absolute/path/to/run
+python -m script.visualize.render_single_arm_insert_mjlab \
+  --run-dir /absolute/path/to/run \
+  --checkpoint /absolute/path/to/run/checkpoints/model_152.pt \
+  --output-dir /absolute/path/to/run/gpu_videos/manual \
+  --cameras front wrist
 ```
 
-独立评估默认 1,024 episodes，可用 `evaluation.episodes=<N>` 修改。评估和渲染优先选择
-`best_model.pt`，不存在时选择最新 `model_<iteration>.pt`；两者共享 `run.checkpoint` 和
-`run.output_dir`，不在 eval/video 下重复路径字段。
+独立评估的 episode 数由 `--episodes` 指定；评估和渲染均显式选择 checkpoint 与输出目录，
+避免 Hydra 搜索路径或隐式最新 checkpoint 改变制品身份。
 
 ## Factory 同步 reset 与 recipe 验证（2026-07-17）
 
@@ -270,13 +286,14 @@ checkpoint 保存在 `checkpoints/`，WandB 离线数据保存在 `wandb/`，配
 自身维护的 run 内相对别名，与 CPU workflow 一致；不会引用项目外缓存。best checkpoint 使用
 原子文件复制写入 `checkpoints/best_model.pt`，不使用符号链接。
 
-W&B 指标合同带独立版本号。恢复同版本 run 时沿用原 W&B id；从旧版 run 恢复 checkpoint 时
-自动创建新的 W&B run，避免把旧版“成功状态占用比例”和新版“最近 100 个终止 episode 成功率”
-混在同一条曲线中。checkpoint、optimizer 和 VecNormalize 仍按原计划完整恢复。
+W&B 指标合同带独立版本号。恢复当前同版本 run 时沿用原 W&B id，并完整恢复
+checkpoint、optimizer 和 VecNormalize。缺少当前 `run_manifest.json`、配置 fingerprint
+不同、日志合同版本不同或使用旧 checkpoint 布局的 run 会直接拒绝。
 
 ```bash
-python scripts/train_single_arm_insert_mjlab.py \
-  run.resume_checkpoint=/absolute/path/to/model_24.pt
+python -m script.rl.train \
+  --config config/regular_insert/mjlab/default/train.yaml \
+  run.resume_checkpoint=/absolute/path/to/current/run/checkpoints/model_24.pt
 ```
 
 恢复前会校验源 run metadata。任务、agent recipe、总环境分配或 GPU 数任一变化都会拒绝。
@@ -291,18 +308,18 @@ socket 建模为固定基座 mocap body，并通过每个 world 独立的 `mjDat
 
 ```bash
 conda run -n forcejoco-mjlab pytest -q \
-  scripts/test_single_arm_insert_backend.py \
-  scripts/test_single_arm_insert_mjlab_validation.py \
-  scripts/test_single_arm_insert_mjlab_algorithm.py \
-  scripts/test_single_arm_insert_mjlab_contract.py
+  test/envs/test_single_arm_insert_backend.py \
+  test/envs/test_single_arm_insert_mjlab_validation.py \
+  test/envs/test_single_arm_insert_mjlab_algorithm.py \
+  test/benchmark/test_single_arm_insert_mjlab_contract.py
 
-conda run -n forcejoco-mjlab ruff check dexjoco/dexjoco scripts
+conda run -n forcejoco-mjlab ruff check benchmark envs policy script test
 git diff --check
 ```
 
 测试覆盖 action/actor/critic shape、reset/IK/有限值、timeout terminal observation 与 recurrent
 bootstrap、位置/Jacobian/质量矩阵、控制器 torque、动态多卡派生、严格配置 schema、旧 run
-读取、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
+拒绝、checkpoint promotion 和 camera alias。正式发布前还必须保留单卡训练、GPU eval、EGL 双视角视频、resume
 总迭代语义和多卡 torchrunx smoke 的实际运行证据。
 
 多卡 smoke 必须确认 `[0,1]`、总计 256 环境自动派生为 128 env/GPU、

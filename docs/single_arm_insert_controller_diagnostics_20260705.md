@@ -132,7 +132,7 @@
 正式长训前完成了 4 个入口层加固项：
 
 1. 版本固定：本轮稳定配置和训练入口改动将单独提交，并打 tag，避免长训结果无法追溯到具体代码状态。
-2. resume 支持：`scripts/train_single_arm_insert_sb3.py` 新增 `--resume-from`，可指向完整 run 目录、eval-video 的 `checkpoint/` 目录、`checkpoints/` 目录或单个 SB3 `.zip`。如果能找到对应 `vecnormalize`，会一起恢复。设置 `--resume-from` 时，`--total-timesteps` 表示本次额外训练步数，并使用 `reset_num_timesteps=False` 保持 SB3 步数连续。
+2. resume 支持：`envs/rl/sb3/train.py` 新增 `--resume-from`，可指向完整 run 目录、eval-video 的 `checkpoint/` 目录、`checkpoints/` 目录或单个 SB3 `.zip`。如果能找到对应 `vecnormalize`，会一起恢复。设置 `--resume-from` 时，`--total-timesteps` 表示本次额外训练步数，并使用 `reset_num_timesteps=False` 保持 SB3 步数连续。
 3. 默认 CPU：SB3 训练脚本和正式 shell 入口默认使用 `device=cpu`，避免 MLP PPO 在 GPU 上触发 SB3 warning 和低效调度。仍可通过 `DEVICE=cuda` 显式覆盖。
 4. eval-video 日志：每次 eval video 会打印 `[eval-video] start ...` 和 `[eval-video] done ... elapsed_sec=...`，用于区分“正在写评估视频”和“训练卡死”。
 
