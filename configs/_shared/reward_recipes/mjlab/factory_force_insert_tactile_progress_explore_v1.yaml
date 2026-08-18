@@ -1,0 +1,23 @@
+# @package _global_
+reward_recipe: factory_force_insert_tactile_progress_explore_v1
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.005
+      action_gradient_penalty_scale: 0.01
+      xy_dist_coef:
+      - 200
+      - 2
+      xy_dist_scale: 0
+      xy_progress_scale: 5000
+      z_dist_scale: 0
+      staged_z_progress_enabled: true
+      entry_progress_scale: 5000
+      insertion_depth_scale: 1000
+      insertion_progress_scale: 5000
+      z_gate_sharpness: 250
+      engage_half_scale: 5
+      engage_scale: 10
+      success_scale: 25
+      phase_gating:
+        z_gate_fine_weight: 0

@@ -1,0 +1,4 @@
+# @package _global_
+environment:
+  task_id: regular_insert
+  asset_id: null

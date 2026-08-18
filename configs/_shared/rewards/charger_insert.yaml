@@ -1,0 +1,21 @@
+# @package _global_
+environment:
+  reward:
+    tacinsert:
+      orientation:
+        enabled: false
+        mode: none
+        scale: 0.0
+        dist_coef:
+        - 50.0
+        - 2.0
+        xy_gate_sharpness: 100.0
+        axial_gate_start_m: 0.002
+        axial_gate_full_depth_m: 0.004
+      phase_gating:
+        mode: periodic_smooth
+        z_gate_enabled: false
+        z_gate_periodic_sharpness: 1.0
+        z_gate_threshold_deg: 5.0
+        milestone_gate_enabled: false
+        milestone_threshold_deg: 3.0

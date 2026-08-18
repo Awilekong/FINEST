@@ -1,0 +1,4 @@
+# @package _global_
+environment:
+  task_id: gear_insert
+  asset_id: native_z_involute_gear_recess_v1

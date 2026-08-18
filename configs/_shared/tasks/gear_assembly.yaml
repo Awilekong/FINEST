@@ -1,0 +1,4 @@
+# @package _global_
+environment:
+  task_id: gear_assembly
+  asset_id: factory_gear_assembly_v1

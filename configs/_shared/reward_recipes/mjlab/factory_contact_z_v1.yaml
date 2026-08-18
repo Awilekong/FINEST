@@ -1,0 +1,10 @@
+# @package _global_
+reward_recipe: factory_contact_z_v1
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.15
+      action_gradient_penalty_scale: 0.3
+      z_dist_coef:
+      - 200
+      - 4

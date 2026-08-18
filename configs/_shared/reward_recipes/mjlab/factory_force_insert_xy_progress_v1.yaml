@@ -1,0 +1,15 @@
+# @package _global_
+reward_recipe: factory_force_insert_xy_progress_v1
+environment:
+  reward:
+    tacinsert:
+      action_penalty_scale: 0.05
+      action_gradient_penalty_scale: 0.1
+      xy_dist_coef:
+      - 200
+      - 2
+      xy_progress_scale: 1000
+      z_dist_coef:
+      - 200
+      - 4
+      z_progress_scale: 1000
