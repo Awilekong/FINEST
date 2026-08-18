@@ -1,0 +1,45 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2">
+  <asset>
+    <mesh name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_visual_mesh" file="meshes/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_visual.stl" />
+    <mesh name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_insertable_mesh" file="meshes/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_insertable.stl" />
+    <mesh name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_handle_mesh" file="meshes/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_handle.stl" />
+    <mesh name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact_mesh" file="meshes/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact.stl" />
+    <mesh name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_visual_mesh" file="meshes/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_visual.stl" smoothnormal="false" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_mat" rgba="0.86 0.73 0.39 1" specular="0.8" shininess="0.7" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_shell_mat" rgba="0.62 0.66 0.69 1" specular="0.9" shininess="0.85" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_handle_mat" rgba="0.24 0.27 0.30 1" specular="0.45" shininess="0.45" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_tongue_mat" rgba="0.06 0.07 0.08 1" specular="0.25" shininess="0.25" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_contact_mat" rgba="0.95 0.70 0.24 1" specular="0.7" shininess="0.65" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_floor_mat" rgba="0.24 0.30 0.36 1" specular="0.35" shininess="0.35" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_mat" rgba="0.43 0.52 0.60 1" specular="0.45" shininess="0.45" />
+    <material name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_tongue_mat" rgba="0.08 0.10 0.12 1" specular="0.25" shininess="0.25" />
+  </asset>
+  <worldbody>
+    <body name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg" pos="-0.12 0 0">
+      <freejoint name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_joint" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_visual" type="mesh" mesh="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_visual_mesh" material="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_collision" type="mesh" mesh="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_insertable_mesh" friction="0.7 0.2 0.005" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" group="3" />
+      <geom type="mesh" mesh="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_handle_mesh" name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_peg_handle_collision" friction="0.7 0.2 0.005" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" group="3" />
+      <site name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_tip_site" pos="0 0 0.0045" size="0.004 0.004 0.004" rgba="0 1 0 0" />
+      <site name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_grasp_site" pos="0 0 0.0645" size="0.004 0.004 0.004" rgba="1 0 0 0" />
+    </body>
+    <body name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket" pos="0.08 0 0">
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_base_visual" type="box" pos="0 0 0.00225" size="0.03 0.03 0.00225" material="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_floor_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_visual" type="mesh" mesh="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_visual_mesh" material="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_base" type="box" pos="0 0 0.00225" size="0.03 0.03 0.00225" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_1" type="box" pos="-0.007056362 0.009712249 0.02325" quat="0.3090169944 0 0 -0.9510565163" size="0.0130813982 0.006 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_2" type="box" pos="-0.0114174335 -0.003709749 0.02325" quat="0.8090169944 0 0 -0.5877852523" size="0.0130813982 0.006 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_3" type="box" pos="-0 -0.012005 0.02325" quat="1 0 0 -0" size="0.0130813982 0.006 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_4" type="box" pos="0.0114174335 -0.003709749 0.02325" quat="0.8090169944 0 0 0.5877852523" size="0.0130813982 0.006 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_wall_5" type="box" pos="0.007056362 0.009712249 0.02325" quat="0.3090169944 0 0 0.9510565163" size="0.0130813982 0.006 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_left" type="box" pos="-0.0141546504 0 0.02325" quat="1 0 0 0" size="0.0068453496 0.021 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_right" type="box" pos="0.0141546504 0 0.02325" quat="1 0 0 0" size="0.0068453496 0.021 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_bottom" type="box" pos="0 -0.0143362941 0.02325" quat="1 0 0 0" size="0.0073093009 0.0066637059 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_fixture_frame_top" type="box" pos="0 0.0143362941 0.02325" quat="1 0 0 0" size="0.0073093009 0.0066637059 0.01875" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" group="3" />
+      <geom name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact" type="mesh" mesh="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_contact_mesh" friction="0.8 0.02 0.002" solref="0.0015 1" solimp="0.995 0.999 0.0001" density="100" mass="0.0054545455" rgba="1 0 0 0.35" group="3" />
+      <site name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_entry_site" pos="0 0 0.042" size="0.004 0.004 0.004" rgba="0 0 1 0" />
+      <site name="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_socket_bottom_site" pos="0 0 0.0045" size="0.004 0.004 0.004" rgba="0 1 1 0" />
+    </body>
+  </worldbody>
+</mujoco>
