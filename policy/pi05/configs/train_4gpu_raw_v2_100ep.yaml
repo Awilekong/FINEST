@@ -1,0 +1,50 @@
+experiment:
+  config_name: pi05_insertjoco_regular_insert_circle_2mm_raw_v2_100ep
+  name: four_gpu_full_finetune_joint_state_ema_raw_v2_100ep_30k
+  project: insertjoco_pi05
+  seed: 42
+
+dataset:
+  root: data/pi05/lerobot
+  # assets 获取路径：dataset.assets_base_dir + experiment.config_name + dataset.repo_id
+  repo_id: insertjoco/pi05_regular_insert_circle_2mm_raw_v2_100ep
+  assets_base_dir: data/pi05/openpi_assets
+
+model:
+  pi05: true
+  action_dim: 32
+  action_horizon: 10
+  max_token_len: 200
+  discrete_state_input: true
+  discrete_state_dim: 7
+
+base_checkpoint:
+  directory: /home/YongweiZhang/models/openpi/pi05_base_pytorch
+
+optimization:
+  precision: bfloat16
+  global_batch_size: 256
+  ema_decay: 0.999
+  ema_rank: 1 # DDP rank1 持有 EMA shadow model
+  warmup_steps: 10000
+  peak_lr: 0.00005
+  decay_steps: 1000000
+  decay_lr: 0.00005
+  beta1: 0.9
+  beta2: 0.95
+  eps: 0.00000001
+  weight_decay: 0.0000000001
+  clip_gradient_norm: 1.0
+
+training:
+  num_workers: 2
+  num_train_steps: 30000
+  log_interval: 100
+  save_interval: 1000
+  checkpoint_enabled: true
+  keep_period: 5000
+  max_to_keep: 1
+  checkpoint_base_dir: checkpoints/pi05
+  overwrite: false
+  resume: false
+  wandb_enabled: true

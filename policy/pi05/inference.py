@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
 from .openpi_runtime import verify_openpi_import
 
 
@@ -35,11 +36,40 @@ def _load_checkpoint_metadata(checkpoint: Path) -> dict[str, Any]:
     )
     if not isinstance(metadata, dict) or not isinstance(metadata.get("config"), dict):
         raise ValueError(f"Invalid π0.5 checkpoint metadata: {metadata_path}")
+    if metadata.get("ema") is not None and not (
+        checkpoint / "train_model.safetensors"
+    ).is_file():
+        raise FileNotFoundError(
+            "π0.5 EMA checkpoint must contain train_model.safetensors: "
+            f"{checkpoint}"
+        )
     return metadata
 
 
-def _validate_checkpoint_contract(metadata: dict[str, Any]) -> dict[str, Any]:
+def _validate_checkpoint_contract(
+    metadata: dict[str, Any],
+) -> tuple[dict[str, Any], int | None]:
     config = metadata["config"]
+    ema_decay = config.get("ema_decay")
+    ema = metadata.get("ema")
+    if ema_decay is None:
+        if ema is not None:
+            raise ValueError("π0.5 checkpoint has EMA weights but EMA is disabled")
+    else:
+        ema_rank = config.get("ema_rank", 0)
+        if isinstance(ema_rank, bool) or not isinstance(ema_rank, int) or ema_rank < 0:
+            raise ValueError("π0.5 checkpoint EMA rank is invalid")
+        expected_ema = {
+            "decay": float(ema_decay),
+            "dtype": "float32",
+            "owner_rank": ema_rank,
+            "inference_weights": "model.safetensors",
+            "training_weights": "train_model.safetensors",
+        }
+        if not isinstance(ema, dict) or any(
+            ema.get(key) != value for key, value in expected_ema.items()
+        ):
+            raise ValueError("π0.5 checkpoint EMA metadata is invalid")
     model = config.get("model")
     data = config.get("data")
     policy = config.get("policy_metadata")
@@ -58,11 +88,39 @@ def _validate_checkpoint_contract(metadata: dict[str, Any]) -> dict[str, Any]:
         )
     if (
         not isinstance(data, dict)
-        or data.get("repo_id") != PI05_LEROBOT_CONTRACT_V1.repo_id
+        or data.get("repo_id") not in PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
     ):
         raise ValueError("π0.5 checkpoint dataset repo_id does not match InsertJoco")
     if not isinstance(policy, dict):
         raise ValueError("π0.5 checkpoint metadata is missing policy_metadata")
+    missing = object()
+    data_state_dim = data.get("discrete_state_dim", missing)
+    policy_state_dim = policy.get("discrete_state_dim", missing)
+    if data_state_dim is missing and policy_state_dim is missing:
+        discrete_state_dim = (
+            PI05_LEROBOT_CONTRACT_V1.state_dim
+            if model["discrete_state_input"]
+            else None
+        )
+    elif data_state_dim is missing or policy_state_dim is missing:
+        raise ValueError(
+            "π0.5 checkpoint discrete_state_dim must be recorded in data and policy metadata"
+        )
+    elif data_state_dim != policy_state_dim:
+        raise ValueError(
+            "π0.5 checkpoint discrete_state_dim differs between data and policy metadata"
+        )
+    else:
+        discrete_state_dim = data_state_dim
+    if model["discrete_state_input"]:
+        if type(discrete_state_dim) is not int or discrete_state_dim not in {7, 13}:
+            raise ValueError(
+                "π0.5 checkpoint discrete_state_dim must be 7 or 13 when enabled"
+            )
+    elif discrete_state_dim is not None:
+        raise ValueError(
+            "π0.5 checkpoint discrete_state_dim must be null when disabled"
+        )
     expected_policy = {
         "policy_name": "pi05",
         "state_dim": PI05_LEROBOT_CONTRACT_V1.state_dim,
@@ -80,7 +138,7 @@ def _validate_checkpoint_contract(metadata: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             f"π0.5 checkpoint policy contract mismatch: {policy_mismatches}"
         )
-    return model
+    return model, discrete_state_dim
 
 
 class OpenPiInferenceEngine:
@@ -137,7 +195,8 @@ def load_inference_engine(
     verify_openpi_import()
     checkpoint = checkpoint.resolve()
     metadata = _load_checkpoint_metadata(checkpoint)
-    model_payload = dict(_validate_checkpoint_contract(metadata))
+    checkpoint_model, discrete_state_dim = _validate_checkpoint_contract(metadata)
+    model_payload = dict(checkpoint_model)
     model_payload["pytorch_compile_mode"] = pytorch_compile_mode
 
     if device.startswith("cuda") and not torch.cuda.is_available():
@@ -154,7 +213,8 @@ def load_inference_engine(
     checkpoint_config = metadata["config"]
     model_config = Pi0Config(**model_payload)
     data_config = InsertJocoLeRobotDataConfig(
-        repo_id=PI05_LEROBOT_CONTRACT_V1.repo_id,
+        repo_id=str(checkpoint_config["data"]["repo_id"]),
+        discrete_state_dim=discrete_state_dim,
         assets=AssetsConfig(assets_dir=str(checkpoint / "assets")),
         base_config=DataConfig(prompt_from_task=True),
     )
@@ -182,7 +242,10 @@ def load_inference_engine(
         policy,
         checkpoint_path=checkpoint,
         checkpoint_step=int(metadata["global_step"]),
-        model_config=model_payload,
+        model_config={
+            **model_payload,
+            "discrete_state_dim": discrete_state_dim,
+        },
     )
 
 

@@ -3,9 +3,18 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-dexjoco}"
+CONDA_EXE="${CONDA_EXE:-/home/YongweiZhang/miniconda3/bin/conda}"
 CONFIG_PATH="${INSERTJOCO_COLLECT_CONFIG:-task_config/benchmark/collect.yaml}"
 PYTHON_ARGS=()
+
+if [[ ! -x "${CONDA_EXE}" ]]; then
+  CONDA_EXE="$(command -v conda || true)"
+fi
+if [[ -z "${CONDA_EXE}" ]]; then
+  echo "Conda executable not found; set CONDA_EXE explicitly." >&2
+  exit 1
+fi
 
 usage() {
   printf '%s\n' \
@@ -33,5 +42,5 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "${PROJECT_ROOT}"
-PYTHONUNBUFFERED=1 conda run --no-capture-output -n "${CONDA_ENV}" \
+PYTHONUNBUFFERED=1 "${CONDA_EXE}" run --no-capture-output -n "${CONDA_ENV}" \
   python -m script.collect_data --config "${CONFIG_PATH}" "${PYTHON_ARGS[@]}"

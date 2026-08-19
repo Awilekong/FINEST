@@ -113,6 +113,7 @@ class Pi05PolicyAdapter:
                     "receding_horizon",
                 ],
             },
+            "control_hz": contract.fps,
             "checkpoint_path": str(engine.checkpoint_path),
             "checkpoint_step": engine.checkpoint_step,
             "inference_model_config": engine.model_config,

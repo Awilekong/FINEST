@@ -3,10 +3,35 @@ import jax
 import pytest
 
 from openpi.models import model as _model
+from openpi.models import pi0 as _pi0
 from openpi.models import pi0_config
 from openpi.models import pi0_fast
 from openpi.shared import download
 from openpi.shared import nnx_utils
+
+
+def test_pi05_training_path_disables_image_augmentation(monkeypatch):
+    class ExpectedStopError(Exception):
+        pass
+
+    seen_train = []
+
+    def stop_after_preprocessing(rng, observation, *, train):
+        seen_train.append(train)
+        raise ExpectedStopError
+
+    monkeypatch.setattr(_model, "preprocess_observation", stop_after_preprocessing)
+
+    with pytest.raises(ExpectedStopError):
+        _pi0.Pi0.compute_loss(
+            type("Pi05Stub", (), {"pi05": True})(),
+            jax.random.key(0),
+            object(),
+            None,
+            train=True,
+        )
+
+    assert seen_train == [False]
 
 
 def test_pi0_model():

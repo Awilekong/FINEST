@@ -1,4 +1,4 @@
-name: insertjoco
+name: dexjoco
 channels:
   - conda-forge
   - defaults

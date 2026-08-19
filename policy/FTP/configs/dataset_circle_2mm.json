@@ -1,0 +1,12 @@
+{
+  "datasets": [
+    {
+      "name": "InsertJocoCircle2mm",
+      "path": "data/FTP/processed/ftp1_regular_insert_circle_2mm_v1",
+      "use_trajectory_ratio": 1.0,
+      "enabled": true
+    }
+  ],
+  "default_use_trajectory_ratio": 1.0,
+  "description": "InsertJoco regular_insert circle-2mm successful expert episodes for FTP-1 fine-tuning."
+}

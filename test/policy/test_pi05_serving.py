@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -22,6 +23,9 @@ from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
 from policy.pi05.config import load_serve_config  # noqa: E402
 from policy.pi05.config import load_train_config  # noqa: E402
 from policy.pi05.contract import PI05_LEROBOT_CONTRACT_V1  # noqa: E402
+from policy.pi05.contract import (  # noqa: E402
+    PI05_REGULAR_INSERT_CIRCLE_2MM_RAW_V2_100EP_REPO_ID,
+)
 from policy.pi05.inference import _validate_checkpoint_contract  # noqa: E402
 from policy.pi05.serve_policy import Pi05PolicyServer  # noqa: E402
 from policy.pi05.serve_policy import _load_dataset_metadata  # noqa: E402
@@ -38,6 +42,7 @@ class _FakeEngine:
         "action_horizon": 10,
         "max_token_len": 200,
         "discrete_state_input": True,
+        "discrete_state_dim": 7,
         "pytorch_compile_mode": None,
     }
 
@@ -77,10 +82,20 @@ def _dataset_metadata() -> dict:
     }
 
 
-def _checkpoint_metadata(discrete_state_input: bool) -> dict:
+def _checkpoint_metadata(
+    discrete_state_input: bool,
+    discrete_state_dim: int | None,
+    *,
+    include_state_dim: bool = True,
+    ema_decay: float | None = None,
+    ema_rank: int = 0,
+    repo_id: str = PI05_LEROBOT_CONTRACT_V1.repo_id,
+) -> dict:
     contract = PI05_LEROBOT_CONTRACT_V1
-    return {
+    metadata = {
         "config": {
+            "ema_decay": ema_decay,
+            "ema_rank": ema_rank,
             "model": {
                 "pi05": True,
                 "action_dim": 32,
@@ -88,7 +103,7 @@ def _checkpoint_metadata(discrete_state_input: bool) -> dict:
                 "max_token_len": 200,
                 "discrete_state_input": discrete_state_input,
             },
-            "data": {"repo_id": contract.repo_id},
+            "data": {"repo_id": repo_id},
             "policy_metadata": {
                 "policy_name": "pi05",
                 "state_dim": contract.state_dim,
@@ -99,6 +114,20 @@ def _checkpoint_metadata(discrete_state_input: bool) -> dict:
             },
         }
     }
+    if include_state_dim:
+        metadata["config"]["data"]["discrete_state_dim"] = discrete_state_dim
+        metadata["config"]["policy_metadata"]["discrete_state_dim"] = (
+            discrete_state_dim
+        )
+    if ema_decay is not None:
+        metadata["ema"] = {
+            "decay": ema_decay,
+            "dtype": "float32",
+            "owner_rank": ema_rank,
+            "inference_weights": "model.safetensors",
+            "training_weights": "train_model.safetensors",
+        }
+    return metadata
 
 
 def _available_port() -> int:
@@ -151,6 +180,7 @@ def test_pi05_server_returns_deterministic_raw_action_chunks() -> None:
             "sequential_non_overlapping",
             "receding_horizon",
         ]
+        assert client.metadata["control_hz"] == PI05_LEROBOT_CONTRACT_V1.fps
         assert client.metadata["environment_identity"]["environment_sha256"]
 
         client.reset(
@@ -180,18 +210,19 @@ def test_pi05_dataset_metadata_rejects_environment_hash_mismatch(
 
 def test_pi05_server_and_eval_configs_validate() -> None:
     serve = load_serve_config(ROOT / "policy/pi05/configs/serve.yaml")
-    train = load_train_config(ROOT / "policy/pi05/configs/train_8gpu.yaml")
+    train = load_train_config(ROOT / "policy/pi05/configs/train_4gpu.yaml")
     expected_checkpoint = (
         Path(train.training.checkpoint_base_dir)
         / train.experiment.config_name
         / train.experiment.name
-        / str(train.training.num_train_steps)
+        / "1000"
     )
     assert Path(serve.policy.checkpoint) == expected_checkpoint
     assert serve.policy.flow_denoising_steps == 10
     assert serve.policy.pytorch_compile_mode is None
     evaluation = load_config(ROOT / "policy/pi05/configs/eval.yaml")
     validate_eval(evaluation)
+    assert evaluation["benchmark"]["control_hz"] == PI05_LEROBOT_CONTRACT_V1.fps
     assert evaluation["benchmark"]["environment_config_path"].endswith(
         "source_params.yaml"
     )
@@ -202,19 +233,137 @@ def test_pi05_server_and_eval_configs_validate() -> None:
         evaluation["evaluation"]["action_execution"]["execution_horizon"] == 1
     )
     assert evaluation["evaluation"]["output_dir"].endswith(
-        "evaluation_no_state_step3000"
+        "evaluation_model_ema_joint_state_30k_step1000"
+    )
+    assert serve.server.port == evaluation["policy_endpoint"]["port"]
+
+    del evaluation["benchmark"]["control_hz"]
+    with pytest.raises(ValueError, match="control_hz"):
+        validate_eval(evaluation)
+
+
+def test_pi05_eval_launcher_validates_per_gpu_port() -> None:
+    help_result = subprocess.run(
+        ["bash", "policy/pi05/eval_single_gpu.sh", "--help"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert help_result.returncode == 0
+    assert "default: 10094 + GPU ID" in help_result.stdout
+
+    invalid_result = subprocess.run(
+        ["bash", "policy/pi05/eval_single_gpu.sh", "--port", "0"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert invalid_result.returncode == 2
+    assert "--port must be an integer in [1, 65535]" in invalid_result.stderr
+
+
+def test_pi05_eval_launcher_validates_overwrite_target() -> None:
+    missing_output = subprocess.run(
+        ["bash", "policy/pi05/eval_single_gpu.sh", "--overwrite"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert missing_output.returncode == 2
+    assert "requires an explicit --output-dir" in missing_output.stderr
+
+    logs_root = subprocess.run(
+        [
+            "bash",
+            "policy/pi05/eval_single_gpu.sh",
+            "--overwrite",
+            "--output-dir",
+            "logs",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert logs_root.returncode == 2
+    assert "refuses to delete the logs root" in logs_root.stderr
+
+
+@pytest.mark.parametrize(
+    ("enabled", "state_dim"),
+    [(True, 7), (True, 13), (False, None)],
+)
+def test_pi05_inference_accepts_checkpoint_state_contract(
+    enabled: bool,
+    state_dim: int | None,
+) -> None:
+    model_config, resolved_state_dim = _validate_checkpoint_contract(
+        _checkpoint_metadata(enabled, state_dim)
     )
 
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_pi05_inference_accepts_checkpoint_state_switch(enabled: bool) -> None:
-    model_config = _validate_checkpoint_contract(_checkpoint_metadata(enabled))
-
     assert model_config["discrete_state_input"] is enabled
+    assert resolved_state_dim == state_dim
+
+
+def test_pi05_inference_accepts_configured_fp32_ema_rank() -> None:
+    model_config, resolved_state_dim = _validate_checkpoint_contract(
+        _checkpoint_metadata(True, 7, ema_decay=0.999, ema_rank=1)
+    )
+
+    assert model_config["discrete_state_input"] is True
+    assert resolved_state_dim == 7
+
+
+def test_pi05_inference_accepts_raw_v2_100ep_dataset_identity() -> None:
+    model_config, resolved_state_dim = _validate_checkpoint_contract(
+        _checkpoint_metadata(
+            True,
+            7,
+            repo_id=PI05_REGULAR_INSERT_CIRCLE_2MM_RAW_V2_100EP_REPO_ID,
+        )
+    )
+
+    assert model_config["discrete_state_input"] is True
+    assert resolved_state_dim == 7
+
+
+def test_pi05_inference_rejects_inconsistent_ema_metadata() -> None:
+    metadata = _checkpoint_metadata(True, 7, ema_decay=0.999)
+    metadata["ema"]["dtype"] = "bfloat16"
+
+    with pytest.raises(ValueError, match="EMA"):
+        _validate_checkpoint_contract(metadata)
+
+
+@pytest.mark.parametrize(("enabled", "legacy_dim"), [(True, 13), (False, None)])
+def test_pi05_inference_preserves_legacy_checkpoint_state_contract(
+    enabled: bool,
+    legacy_dim: int | None,
+) -> None:
+    _, resolved_state_dim = _validate_checkpoint_contract(
+        _checkpoint_metadata(enabled, None, include_state_dim=False)
+    )
+
+    assert resolved_state_dim == legacy_dim
+
+
+def test_pi05_inference_rejects_mismatched_checkpoint_state_dimensions() -> None:
+    metadata = _checkpoint_metadata(True, 7)
+    metadata["config"]["policy_metadata"]["discrete_state_dim"] = 13
+
+    with pytest.raises(ValueError, match="discrete_state_dim"):
+        _validate_checkpoint_contract(metadata)
 
 
 def test_pi05_inference_rejects_non_boolean_state_switch() -> None:
-    metadata = _checkpoint_metadata(True)
+    metadata = _checkpoint_metadata(True, 7)
     metadata["config"]["model"]["discrete_state_input"] = "false"
 
     with pytest.raises(ValueError, match="must be a boolean"):

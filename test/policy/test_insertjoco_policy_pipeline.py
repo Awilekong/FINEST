@@ -6,6 +6,7 @@ import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,7 +24,9 @@ from benchmark.common import REPO_ROOT  # noqa: E402
 from benchmark.common import canonical_hash  # noqa: E402
 from benchmark.common import repo_path  # noqa: E402
 from benchmark.evaluation import evaluate_policy  # noqa: E402
+from benchmark.evaluation import _make_environment  # noqa: E402
 from benchmark.evaluation import _resolve_environment  # noqa: E402
+from benchmark.evaluation import _validate_control_frequency  # noqa: E402
 from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
 from benchmark.protocol import PROTOCOL_VERSION  # noqa: E402
 from benchmark.protocol import PolicyPrediction  # noqa: E402
@@ -169,6 +172,7 @@ class _FakeEnvironment:
     TASK_VARIANT = "fake"
     camera_keys = ("front", "wrist")
     metadata = {"render_fps": 20}
+    control_dt = 0.02
 
     def __init__(self) -> None:
         self.env_step = 0
@@ -209,6 +213,52 @@ class _FakeEnvironment:
         return None
 
 
+def test_control_frequency_validates_policy_and_environment_contracts() -> None:
+    config = {"benchmark": {"control_hz": 50}}
+    environment = SimpleNamespace(control_dt=0.02)
+
+    _validate_control_frequency(config, {}, environment)
+    _validate_control_frequency(config, {"control_hz": 50}, environment)
+
+    with pytest.raises(ValueError, match="Policy expects 30 Hz"):
+        _validate_control_frequency(config, {"control_hz": 30}, environment)
+    with pytest.raises(ValueError, match="control_dt"):
+        _validate_control_frequency(
+            config,
+            {},
+            SimpleNamespace(control_dt=1.0 / 30.0),
+        )
+    with pytest.raises(ValueError, match="does not expose control_dt"):
+        _validate_control_frequency(config, {}, SimpleNamespace())
+
+
+def test_single_arm_imitation_environment_disables_action_ema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+    environment = object()
+
+    def make_environment(**kwargs):
+        captured.update(kwargs)
+        return environment
+
+    monkeypatch.setattr(
+        "envs.rl.sb3.environment.make_single_arm_environment",
+        make_environment,
+    )
+
+    result = _make_environment(
+        "regular_insert",
+        {"task_id": "regular_insert"},
+        seed=42,
+        camera_keys=("front", "wrist"),
+        control_hz=50,
+    )
+
+    assert result is environment
+    assert captured["action_ema_enabled"] is False
+
+
 def test_common_evaluation_executes_chunks_sequentially_without_modification(
     tmp_path: Path,
     monkeypatch,
@@ -236,6 +286,7 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
                     "task_id": "regular_insert",
                     "environment_config": {"task_id": "regular_insert"},
                     "camera_keys": ["front", "wrist"],
+                    "control_hz": 50,
                 },
                 "evaluation": {
                     "seed_start": 100,
@@ -321,6 +372,7 @@ def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(
                     "task_id": "regular_insert",
                     "environment_config": {"task_id": "regular_insert"},
                     "camera_keys": ["front", "wrist"],
+                    "control_hz": 50,
                 },
                 "evaluation": {
                     "seed_start": 300,

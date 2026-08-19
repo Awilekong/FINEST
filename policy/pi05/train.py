@@ -36,7 +36,7 @@ def _weight_bearing_model_config(model_config: dict[str, object]) -> dict[str, o
     return {
         key: value
         for key, value in model_config.items()
-        if key != "discrete_state_input"
+        if key not in {"discrete_state_input", "discrete_state_dim"}
     }
 
 
@@ -48,11 +48,23 @@ def _checkpoint_directory(config: Pi05TrainConfig) -> Path:
     ).resolve()
 
 
-def _prepare_run_directory(config: Pi05TrainConfig) -> Path:
+def _prepare_run_directory(
+    config: Pi05TrainConfig,
+    *,
+    resume_from: Path | None = None,
+) -> Path:
     """Perform destructive run-directory setup once, before torchrun."""
 
     checkpoint_dir = _checkpoint_directory(config)
     if config.training.resume:
+        if resume_from is not None:
+            requested = repo_path(resume_from).resolve()
+            allowed = {checkpoint_dir, checkpoint_dir.parent}
+            if requested not in allowed:
+                raise ValueError(
+                    "--resume-from must be the configured checkpoint or config "
+                    f"directory: {checkpoint_dir} or {checkpoint_dir.parent}"
+                )
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         step, failures = select_latest_checkpoint(checkpoint_dir)
         for rejected_step, reason in failures.items():
@@ -160,7 +172,7 @@ def _apply_overrides(
         payload["training"]["wandb_enabled"] = False
     if args.no_checkpoint:
         payload["training"]["checkpoint_enabled"] = False
-    if args.resume:
+    if args.resume or getattr(args, "resume_from", None) is not None:
         payload["training"]["resume"] = True
         payload["training"]["overwrite"] = False
     if args.overwrite:
@@ -243,6 +255,14 @@ def _verify_training_prerequisites(
             "global_batch_size must be divisible by the DDP world size: "
             f"{config.optimization.global_batch_size} % {world_size}"
         )
+    if (
+        config.optimization.ema_decay is not None
+        and config.optimization.ema_rank >= world_size
+    ):
+        raise ValueError(
+            "ema_rank must identify one rank in the DDP world: "
+            f"{config.optimization.ema_rank} >= {world_size}"
+        )
     return openpi_root
 
 
@@ -259,6 +279,7 @@ def main() -> None:
     wandb_group.add_argument("--no-wandb", action="store_true")
     parser.add_argument("--no-checkpoint", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--resume-from", type=Path)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--prepare-run", action="store_true", help=argparse.SUPPRESS)
@@ -289,7 +310,7 @@ def main() -> None:
         world_size=world_size,
     )
     if args.prepare_run:
-        _prepare_run_directory(config)
+        _prepare_run_directory(config, resume_from=args.resume_from)
         return
     if world_size > 1 and config.training.overwrite:
         raise RuntimeError(

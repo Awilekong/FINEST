@@ -12,6 +12,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy.pi05.contract import PI05_LEROBOT_CONTRACT_V1
+from policy.pi05.contract import PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
+from policy.pi05.contract import regular_insert_circle_2mm_metadata
 
 
 def _load_json(path: Path) -> dict:
@@ -46,6 +48,11 @@ def validate_dataset(
     episode_map = _load_jsonl(dataset_dir / "insertjoco_episode_map.jsonl")
 
     episode_count = int(conversion_meta["episode_count"])
+    repo_id = conversion_meta.get("repo_id")
+    if not isinstance(repo_id, str) or (
+        repo_id not in PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
+    ):
+        raise ValueError(f"Unexpected π0.5 repo_id: {repo_id!r}")
     if expected_episodes is not None and episode_count != expected_episodes:
         raise ValueError(
             f"Expected {expected_episodes} episodes, found {episode_count}"
@@ -56,7 +63,7 @@ def validate_dataset(
         raise ValueError("LeRobot robot_type/fps mismatch")
     if info["total_episodes"] != episode_count or len(episodes) != episode_count:
         raise ValueError("LeRobot episode metadata count mismatch")
-    if conversion_meta["contract"] != contract.to_metadata():
+    if conversion_meta["contract"] != regular_insert_circle_2mm_metadata(repo_id):
         raise ValueError("InsertJoco π0.5 contract metadata mismatch")
     if tasks != [{"task_index": 0, "task": contract.task}]:
         raise ValueError(f"Unexpected task table: {tasks}")
@@ -151,7 +158,7 @@ def validate_dataset(
     if total_frames != int(conversion_meta["total_frames"]):
         raise ValueError("Conversion provenance frame count mismatch")
 
-    dataset = LeRobotDataset(repo_id=contract.repo_id, root=dataset_dir)
+    dataset = LeRobotDataset(repo_id=repo_id, root=dataset_dir)
     sample_indices = sorted({0, len(dataset) // 2, len(dataset) - 1})
     for sample_index in sample_indices:
         item = dataset[sample_index]
@@ -165,7 +172,7 @@ def validate_dataset(
                 raise ValueError(f"Decoded {key} contains NaN or Inf")
 
     chunked_dataset = LeRobotDataset(
-        repo_id=contract.repo_id,
+        repo_id=repo_id,
         root=dataset_dir,
         delta_timestamps={
             contract.action_feature: [

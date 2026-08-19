@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-dexjoco}"
 GPU_ID="${GPU_ID:-0}"
 EGL_DEVICE_ID="${EGL_DEVICE_ID:-${GPU_ID}}"
 CONFIG_PATH="${INSERTJOCO_EVAL_CONFIG:-task_config/benchmark/eval.yaml}"

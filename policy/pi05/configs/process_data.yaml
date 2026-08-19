@@ -1,5 +1,5 @@
 source:
-  dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2
+  dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_socket_reset
   require_complete: true
   max_episodes: null
 

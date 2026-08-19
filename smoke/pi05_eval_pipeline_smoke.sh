@@ -28,7 +28,7 @@ setsid bash policy/pi05/serve_policy.sh \
   >"${SERVER_LOG}" 2>&1 &
 server_pid=$!
 
-CONDA_ENV="${CONDA_ENV:-forcejoco}" bash eval_policy.sh \
+CONDA_ENV="${CONDA_ENV:-dexjoco}" bash eval_policy.sh \
   --config policy/pi05/configs/eval.yaml \
   --port "${PORT}" \
   --output-dir "${OUTPUT_DIR}" \

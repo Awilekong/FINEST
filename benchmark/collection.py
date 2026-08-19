@@ -61,6 +61,23 @@ def validate_collection_config(config: dict[str, Any]) -> None:
     validate_collect(config)
 
 
+def resolve_collection_params(
+    params_path: str | Path,
+    environment_reset: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from omegaconf import OmegaConf
+
+    from envs.rl.sb3.config import resolved_config, structure_single_arm_config
+
+    source = OmegaConf.load(params_path)
+    if environment_reset is not None:
+        source = OmegaConf.merge(
+            source,
+            {"environment": {"randomization": {"reset": environment_reset}}},
+        )
+    return resolved_config(structure_single_arm_config("train", source))
+
+
 def _append_manifest(path: Path, value: dict[str, Any]) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(jsonable(value), ensure_ascii=False) + "\n")
@@ -335,18 +352,14 @@ class RolloutWorker:
         os.environ["MKL_NUM_THREADS"] = threads
 
         import torch
-        from omegaconf import OmegaConf
         from stable_baselines3 import PPO
         from stable_baselines3.common.vec_env import VecNormalize
 
-        from envs.rl.sb3.config import resolved_config
-        from envs.rl.sb3.config import structure_single_arm_config
         from envs.rl.sb3.environment import make_single_arm_vec_env
         from envs.rl.sb3.environment import unwrap_single_env
 
         torch.set_num_threads(int(threads))
-        source = OmegaConf.load(runtime["paths"]["params"])
-        self.params = resolved_config(structure_single_arm_config("train", source))
+        self.params = runtime["source_params"]
         raw_vec = make_single_arm_vec_env(
             num_envs=1,
             seed=int(config["collection"]["seed_start"]) + worker_index,
@@ -374,8 +387,32 @@ class RolloutWorker:
         )
         self.config = config
         self.dataset_root = Path(runtime["dataset_root"])
-        self.vec.reset()
+        self._reset_for_contract_validation(
+            int(config["collection"]["seed_start"]) + worker_index
+        )
         self._validate_contract()
+
+    def _reset_for_contract_validation(self, seed: int) -> None:
+        from envs.tasks.insertion.base import ResetIKConvergenceError
+
+        for offset in range(100):
+            self.vec.seed(seed + offset)
+            try:
+                self._reset_with_ik_gate()
+            except ResetIKConvergenceError:
+                continue
+            return
+        raise RuntimeError("Could not find a converged IK reset for contract validation")
+
+    def _reset_with_ik_gate(self) -> Any:
+        required = bool(
+            self.config["collection"].get("require_ik_convergence", False)
+        )
+        self.raw_env.set_reset_ik_convergence_required(required)
+        try:
+            return self.vec.reset()
+        finally:
+            self.raw_env.set_reset_ik_convergence_required(False)
 
     def _validate_contract(self) -> None:
         snapshot = self.raw_env.rollout_snapshot()
@@ -462,6 +499,39 @@ class RolloutWorker:
             raise
         return writers
 
+    def _reject_attempt(
+        self,
+        *,
+        temporary: Path,
+        pending: Path,
+        attempt: int,
+        seed: int,
+        termination_reason: str,
+        started: float,
+    ) -> dict[str, Any]:
+        meta = {
+            "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
+            "schema_version": BENCHMARK_DATASET_CONTRACT_V1.schema_version,
+            "attempt_index": attempt,
+            "seed": seed,
+            "steps": 0,
+            "total_reward": 0.0,
+            "first_success_step": None,
+            "stable_success_step": None,
+            "stable_success_steps": int(
+                self.config["collection"]["stable_success_steps"]
+            ),
+            "stable_success": False,
+            "termination_reason": termination_reason,
+            "reset_ik_converged": False,
+            "collection_wall_time_s": time.time() - started,
+        }
+        atomic_write_json(temporary / "meta.json", meta)
+        if pending.exists():
+            raise FileExistsError(f"Pending attempt exists: {pending}")
+        os.replace(temporary, pending)
+        return {"pending_path": str(pending), "meta": jsonable(meta)}
+
     def collect(self, job: dict[str, int]) -> dict[str, Any]:
         import zarr
 
@@ -478,12 +548,8 @@ class RolloutWorker:
         )
         pending = self.dataset_root / "staging" / "pending" / f"attempt_{attempt:06d}"
         shutil.rmtree(temporary, ignore_errors=True)
-        (temporary / "videos").mkdir(parents=True)
-        try:
-            writers = self._start_video_writers(temporary / "videos", Mp4VideoWriter)
-        except Exception:
-            shutil.rmtree(temporary, ignore_errors=True)
-            raise
+        temporary.mkdir(parents=True)
+        writers: dict[str, Any] = {}
         buffers = self._buffers()
         step_infos = []
         first_success = None
@@ -493,12 +559,28 @@ class RolloutWorker:
         termination_reason = "collector_horizon"
         started = time.time()
         try:
+            from envs.tasks.insertion.base import ResetIKConvergenceError
+
             self.vec.seed(seed)
-            observation = self.vec.reset()
+            try:
+                observation = self._reset_with_ik_gate()
+            except ResetIKConvergenceError:
+                return self._reject_attempt(
+                    temporary=temporary,
+                    pending=pending,
+                    attempt=attempt,
+                    seed=seed,
+                    termination_reason="reset_ik_not_converged",
+                    started=started,
+                )
             raw_observation = self.vec.get_original_obs()
             recurrent_state = None
             episode_start = np.ones((1,), dtype=bool)
             initial_snapshot = self.raw_env.rollout_snapshot()
+            (temporary / "videos").mkdir()
+            writers = self._start_video_writers(
+                temporary / "videos", Mp4VideoWriter
+            )
             horizon = int(self.config["collection"]["max_steps_per_attempt"])
             for step in range(horizon):
                 snapshot = self.raw_env.rollout_snapshot()
@@ -640,6 +722,7 @@ class RolloutWorker:
                 ),
                 "stable_success": stable_success is not None,
                 "termination_reason": termination_reason,
+                "reset_ik_converged": True,
                 "capture_phase": BENCHMARK_DATASET_CONTRACT_V1.capture_phase,
                 "action_spec_id": SINGLE_ARM_DELTA_POSE_6D.spec_id,
                 "camera_names": list(self.camera_names),
@@ -711,13 +794,9 @@ def collect_expert_dataset(
     started = time.time()
     validate_collection_config(config)
     paths = resolve_expert_paths(config["expert"]["checkpoint"])
-    from omegaconf import OmegaConf
-
-    from envs.rl.sb3.config import resolved_config
-    from envs.rl.sb3.config import structure_single_arm_config
-
-    params = resolved_config(
-        structure_single_arm_config("train", OmegaConf.load(paths["params"]))
+    params = resolve_collection_params(
+        paths["params"],
+        config["collection"].get("environment_reset"),
     )
     root = repo_path(config["collection"]["output_dir"]) / str(
         config["collection"]["dataset_name"]
@@ -747,6 +826,7 @@ def collect_expert_dataset(
     runtime = {
         "config": config,
         "paths": {name: str(path) for name, path in paths.items()},
+        "source_params": params,
         "dataset_root": str(root),
     }
     workers = min(int(collection["num_workers"]), coordinator.remaining)

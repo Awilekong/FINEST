@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import numpy as np
@@ -119,6 +120,25 @@ class PolicyAdapter(Protocol):
 
 def validate_policy_metadata(metadata: dict[str, Any]) -> None:
     _PolicyMetadata.model_validate(metadata)
+
+
+def validate_policy_checkpoint(
+    metadata: dict[str, Any],
+    expected_checkpoint: str | Path | None,
+) -> None:
+    """Reject a live policy server that loaded a different checkpoint."""
+    if expected_checkpoint is None:
+        return
+    actual_checkpoint = metadata.get("checkpoint_path")
+    if not isinstance(actual_checkpoint, str) or not actual_checkpoint:
+        raise ValueError("Policy metadata does not declare checkpoint_path")
+    actual = Path(actual_checkpoint).resolve()
+    expected = Path(expected_checkpoint).resolve()
+    if actual != expected:
+        raise ValueError(
+            "Policy server checkpoint mismatch: "
+            f"connected={str(actual)!r}, expected={str(expected)!r}"
+        )
 
 
 def action_spec_from_metadata(metadata: dict[str, Any]) -> ActionSpec:
@@ -336,5 +356,6 @@ __all__ = [
     "WebSocketPolicyClient",
     "WebSocketPolicyServer",
     "action_spec_from_metadata",
+    "validate_policy_checkpoint",
     "validate_policy_metadata",
 ]

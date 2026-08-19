@@ -24,6 +24,7 @@ def make_single_arm_env_factory(
     environment_config: Any,
     policy_config: Any,
     action_ema_enabled: bool = True,
+    require_reset_ik_convergence: bool = False,
 ) -> Callable[[], Any]:
     environment = _as_mapping(environment_config)
     policy = _as_mapping(policy_config)
@@ -39,6 +40,7 @@ def make_single_arm_env_factory(
                 environment_config=environment,
                 policy_config=policy,
                 action_ema_enabled=action_ema_enabled,
+                require_reset_ik_convergence=require_reset_ik_convergence,
             )
         )
 
@@ -53,6 +55,8 @@ def make_single_arm_environment(
     environment_config: Any,
     policy_config: Any,
     action_ema_enabled: bool = True,
+    require_reset_ik_convergence: bool = False,
+    hz: int = 30,
 ) -> Any:
     """Construct the simulator without importing the SB3 training stack."""
     environment = _as_mapping(environment_config)
@@ -66,6 +70,7 @@ def make_single_arm_environment(
         policy_mode=True,
         render_mode=render_mode,
         seed=seed,
+        hz=int(hz),
         camera_keys=tuple(camera_keys),
         controller_mode=environment["controller_mode"],
         controller_preset=environment["controller_preset"],
@@ -84,6 +89,7 @@ def make_single_arm_environment(
         asymmetric_enabled=bool(asymmetric.get("enabled", False)),
         critic_state_order=asymmetric.get("critic_state_order"),
         action_ema_enabled=bool(action_ema_enabled),
+        require_reset_ik_convergence=bool(require_reset_ik_convergence),
     )
 
 
@@ -97,6 +103,7 @@ def make_single_arm_vec_env(
     environment_config: Any,
     policy_config: Any,
     action_ema_enabled: bool = True,
+    require_reset_ik_convergence: bool = False,
 ) -> Any:
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -108,6 +115,7 @@ def make_single_arm_vec_env(
             environment_config=environment_config,
             policy_config=policy_config,
             action_ema_enabled=action_ema_enabled,
+            require_reset_ik_convergence=require_reset_ik_convergence,
         )
         for rank in range(int(num_envs))
     ]

@@ -113,9 +113,18 @@ def test_base_weight_contract_ignores_state_preprocessing_switch() -> None:
         "action_horizon": 10,
         "max_token_len": 200,
         "discrete_state_input": True,
+        "discrete_state_dim": 13,
     }
-    no_state_model = {**base_model, "discrete_state_input": False}
+    joint_state_model = {**base_model, "discrete_state_dim": 7}
+    no_state_model = {
+        **base_model,
+        "discrete_state_input": False,
+        "discrete_state_dim": None,
+    }
 
+    assert _weight_bearing_model_config(base_model) == (
+        _weight_bearing_model_config(joint_state_model)
+    )
     assert _weight_bearing_model_config(base_model) == (
         _weight_bearing_model_config(no_state_model)
     )

@@ -1,0 +1,81 @@
+experiment:
+  name: insertjoco_circle_2mm_100ep_expert_gsmall_ftp1
+  project: openpi
+  seed: 42
+
+dataset:
+  repo_id: insertjoco_regular_insert_circle_2mm_zscore_ftp1_uas_v2_100ep
+  config_path: policy/FTP/configs/dataset_circle_2mm.json
+  zarr_path: data/FTP/processed/ftp1_regular_insert_circle_2mm_v1/circle_2mm.zarr
+  assets_base_dir: /home/YongweiZhang/.cache/ftp1/assets
+
+model:
+  base_checkpoint: /home/YongweiZhang/models/ftp1/ftp1_pretrain_v0426_50kstep
+  action_dim: 120
+  action_horizon: 32
+  state_input_mode: adarms
+  tactile_expert_variant: gemma_small
+  use_tactile_input: true
+  load_t3_pretrained_checkpoint: false
+
+representation:
+  disable_history: true
+  action_down_sample_steps: 1
+  proprioception_pose_rep: relative
+  action_pose_rep: relative
+  proprioception_joint_rep: abs
+  # 关节动作使用“相对量 + 绝对量”的混合表达
+  action_joint_rep: mix # insertjoco 中 action_uas_indices=[0..8] 只启用末端位姿动作，所有关节动作维度都被 mask 排除
+  state_uas_indices: [9, 10, 11, 12, 13, 14, 15, 44]
+  action_uas_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+normalization:
+  norm_type: zscore
+  independent_norm_mode: all
+  norm_time_dim: false
+  sample_ratio: 1.0
+  batch_size: 64
+  num_workers: 0
+  image_tactile_mode: channel_wise
+  image_channel_pool_max_size: 2000000
+  image_channel_batch_samples: 0
+  contact_detection_threshold_k: 3.0
+  skip_contact_detection: true
+
+optimization:
+  precision: bfloat16
+  warmup_steps: 500
+  peak_lr: 0.00005
+  decay_lr: 0.000005
+  beta1: 0.9
+  beta2: 0.95
+  eps: 0.00000001
+  weight_decay: 0.0000000001
+  clip_gradient_norm: 1.0
+  ema_decay: 0.99
+  ema_rank: 1
+
+runtime:
+  cuda_visible_devices: [0, 1, 2, 3]
+  local_batch_size: 16
+  num_workers: 12
+  val_num_workers: 2
+  # 设置为 false 可使用 eager 模式：关闭编译
+  use_torch_compile: true
+  gradient_checkpointing: false
+
+training:
+  num_train_steps: 20000
+  log_interval: 100
+  val_interval: 2000
+  save_interval: 1000
+  keep_period: 5000
+  keep_recent: 3
+  checkpoint_base_dir: checkpoints
+  use_val_dataset: true
+  create_train_val_split: true
+  val_ratio: 0.0  # loader 检测到验证集为空后，会将 val_data_loader 设置为 None
+  check_norm_params_snapshot: true  # 比较“生成归一化统计量时的协议快照”和“当前训练配置”，确保统计量协议和训练协议保持一致
+  wandb_enabled: true
+  overwrite: false
+  resume: false

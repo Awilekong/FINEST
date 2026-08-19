@@ -1,0 +1,11 @@
+policy:
+  checkpoint: checkpoints/ftp1/insertjoco_circle_2mm_100ep_expert_gsmall_ftp1/20000
+  dataset_meta: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/dataset_meta.json
+  domain_name: InsertJocoCircle2mm
+  device: cuda:0
+  num_inference_steps: 10
+
+server:
+  host: 127.0.0.1
+  port: 10094
+  metadata_output: null

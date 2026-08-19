@@ -465,9 +465,9 @@ MuJoCo 侧采取的做法：
 最新代码 commit 后运行过以下验证：
 
 ```bash
-MUJOCO_GL=egl conda run -n forcejoco python test/envs/test_single_arm_insert_rl.py
-MUJOCO_GL=egl conda run -n forcejoco python test/envs/test_single_arm_insert_sb3.py
-MUJOCO_GL=egl conda run -n forcejoco python test/benchmark/test_insertjoco_contract.py
+MUJOCO_GL=egl conda run -n dexjoco python test/envs/test_single_arm_insert_rl.py
+MUJOCO_GL=egl conda run -n dexjoco python test/envs/test_single_arm_insert_sb3.py
+MUJOCO_GL=egl conda run -n dexjoco python test/benchmark/test_insertjoco_contract.py
 git diff --check -- envs/bimanual_assembly.py test/envs/test_single_arm_insert_rl.py test/envs/test_single_arm_insert_sb3.py envs/rl/sb3/eval.py
 ```
 
@@ -486,7 +486,7 @@ git diff --check -- envs/bimanual_assembly.py test/envs/test_single_arm_insert_r
 评估命令：
 
 ```bash
-MUJOCO_GL=egl conda run -n forcejoco python envs/rl/sb3/eval.py \
+MUJOCO_GL=egl conda run -n dexjoco python envs/rl/sb3/eval.py \
   --run-dir logs/single_arm_insert_sb3/stablegrasp_3m_64env \
   --output-dir logs/single_arm_insert_sb3/stablegrasp_3m_64env/eval_ckpt2499840 \
   --episodes 3 \

@@ -25,6 +25,7 @@ from .contract import action_spec_for_task
 from .contract import benchmark_observation
 from .protocol import WebSocketPolicyClient
 from .protocol import action_spec_from_metadata
+from .protocol import validate_policy_checkpoint
 from .video_artifacts import EpisodeVideoRecorder
 from .video_artifacts import remove_uncommitted_episode_videos
 from .video_artifacts import validate_completed_videos
@@ -132,6 +133,25 @@ def _unwrap_env(env: Any) -> Any:
     return env
 
 
+def _rollout_diagnostics(state: Any) -> dict[str, Any]:
+    names = (
+        "eef_pos",
+        "eef_quat_wxyz",
+        "wrist_wrench_processed",
+        "gripper_width",
+        "commanded_yaw",
+        "position_action_threshold",
+        "rotation_action_threshold",
+    )
+    if isinstance(state, dict):
+        return {name: state[name] for name in names if name in state}
+    return {
+        name: getattr(state, name)
+        for name in names
+        if hasattr(state, name)
+    }
+
+
 def _resolve_environment(
     config: dict[str, Any], metadata: dict[str, Any]
 ) -> tuple[str, dict]:
@@ -188,6 +208,7 @@ def _make_environment(
     *,
     seed: int,
     camera_keys: tuple[str, ...],
+    control_hz: int,
 ) -> Any:
     if task_id == "bimanual_assembly":
         from envs.tasks import create_bimanual_environment
@@ -211,9 +232,30 @@ def _make_environment(
         render_mode="rgb_array",
         environment_config=environment,
         policy_config=policy_config,
-        action_ema_enabled=True,
+        action_ema_enabled=False,
+        hz=int(control_hz),
     )
     return _unwrap_env(eval_env)
+
+
+def _validate_control_frequency(
+    config: dict[str, Any], metadata: dict[str, Any], eval_env: Any
+) -> None:
+    expected_hz = int(config["benchmark"]["control_hz"])
+    advertised_hz = metadata.get("control_hz")
+    if advertised_hz is not None and int(advertised_hz) != expected_hz:
+        raise ValueError(
+            f"Policy expects {int(advertised_hz)} Hz, but evaluation selected {expected_hz} Hz"
+        )
+    actual_dt_value = getattr(eval_env, "control_dt", None)
+    if actual_dt_value is None:
+        raise ValueError("Evaluation environment does not expose control_dt")
+    actual_dt = float(actual_dt_value)
+    expected_dt = 1.0 / expected_hz
+    if not math.isclose(actual_dt, expected_dt, rel_tol=0.0, abs_tol=1.0e-12):
+        raise ValueError(
+            f"Evaluation environment control_dt={actual_dt} does not match {expected_hz} Hz"
+        )
 
 
 def evaluate_policy(
@@ -240,6 +282,10 @@ def evaluate_policy(
     )
     try:
         metadata = client.metadata
+        validate_policy_checkpoint(
+            metadata,
+            policy_endpoint.get("expected_checkpoint"),
+        )
         task_id, environment = _resolve_environment(config, metadata)
         if task_id not in metadata["supported_task_ids"]:
             raise ValueError(
@@ -262,7 +308,9 @@ def evaluate_policy(
             environment,
             seed=int(evaluation["seed_start"]),
             camera_keys=camera_keys,
+            control_hz=int(config["benchmark"]["control_hz"]),
         )
+        _validate_control_frequency(config, metadata, eval_env)
     except Exception:
         client.close()
         raise
@@ -347,6 +395,9 @@ def evaluate_policy(
             try:
                 for step in range(int(evaluation["max_steps"])):
                     raw_observation = benchmark_observation(eval_env, observation)
+                    pre_action_state = _rollout_diagnostics(
+                        raw_observation["state"]
+                    )
                     video_recorder.write(raw_observation["images"])
                     execution_step = action_executor.next_action(
                         raw_observation,
@@ -363,12 +414,15 @@ def evaluate_policy(
                     observation, reward, terminated, truncated, info = (
                         eval_env.step_imitation_action(action)
                     )
+                    post_action_state: dict[str, Any] = {}
                     if hasattr(eval_env, "rollout_snapshot"):
-                        applied = eval_env.rollout_snapshot().applied_action
+                        post_snapshot = eval_env.rollout_snapshot()
+                        applied = post_snapshot.applied_action
                         if not np.array_equal(applied, action.astype(applied.dtype)):
                             raise RuntimeError(
                                 "Imitation evaluation modified the policy action"
                             )
+                        post_action_state = _rollout_diagnostics(post_snapshot)
                     reward_value = float(reward)
                     step_success = bool(
                         info.get("is_success", info.get("succeed", False))
@@ -401,6 +455,10 @@ def evaluate_policy(
                                 execution_step.network_round_trip_ms
                             ),
                             "action_execution": execution_step.diagnostics,
+                            "rollout_state": {
+                                "pre_action": pre_action_state,
+                                "post_action": post_action_state,
+                            },
                             "diagnostics": info,
                         },
                     )

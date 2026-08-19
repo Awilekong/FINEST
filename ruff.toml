@@ -1,1 +1,5 @@
-extend-exclude = ["policy/ACT/third_party"]
+extend-exclude = [
+    "policy/ACT/third_party",
+    "policy/FTP/src",
+    "policy/pi05/third_party",
+]

@@ -23,6 +23,8 @@ usage() {
     "  --num-train-steps N           Override training.num_train_steps." \
     "  --global-batch-size N         Override optimization.global_batch_size." \
     "  --resume                      Resume the latest complete checkpoint." \
+    "  --resume-from DIR             Resume from the latest complete checkpoint" \
+    "                                under this config or experiment directory." \
     "  --overwrite                   Replace the configured run directory." \
     "  --wandb                       Enable online W&B metric logging." \
     "  --no-wandb                    Disable W&B metric logging." \
@@ -41,7 +43,7 @@ while [[ $# -gt 0 ]]; do
       CONFIG_PATH="$2"
       shift 2
       ;;
-    --experiment-name|--base-checkpoint|--checkpoint-base-dir|--num-train-steps|--global-batch-size)
+    --experiment-name|--base-checkpoint|--checkpoint-base-dir|--num-train-steps|--global-batch-size|--resume-from)
       [[ $# -ge 2 ]] || { echo "$1 requires a value" >&2; exit 2; }
       PYTHON_ARGS+=("$1" "$2")
       shift 2

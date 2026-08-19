@@ -51,6 +51,7 @@ def create_trained_policy(
 
     logging.info("Loading model...")
     if is_pytorch:
+        # 评估时加载 model.safetensors，即经过 ema 操作后的模型；不会加载用于续训的模型：train_model.safetensors
         model = train_config.model.load_pytorch(train_config, weight_path)
         model.paligemma_with_expert.to_bfloat16_for_selected_params("bfloat16")
     else:

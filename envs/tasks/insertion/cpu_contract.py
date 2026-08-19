@@ -152,6 +152,9 @@ class SingleArmInsertRolloutSnapshot:
     effective_action_indices: tuple[int, ...]
     action_ema_factor: float
     action_ema_enabled: bool
+    commanded_yaw: float
+    position_action_threshold: np.ndarray
+    rotation_action_threshold: np.ndarray
     applied_action: np.ndarray
     previous_applied_action: np.ndarray
     joint_pos: np.ndarray

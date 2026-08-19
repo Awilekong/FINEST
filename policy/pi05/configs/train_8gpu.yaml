@@ -1,6 +1,6 @@
 experiment:
   config_name: pi05_insertjoco_regular_insert_circle_2mm
-  name: eight_gpu_full_finetune_no_state
+  name: eight_gpu_full_finetune_joint_state_ema_30k
   project: insertjoco_pi05
   seed: 42
 
@@ -14,7 +14,8 @@ model:
   action_dim: 32
   action_horizon: 10
   max_token_len: 200
-  discrete_state_input: false
+  discrete_state_input: true
+  discrete_state_dim: 7
 
 base_checkpoint:
   directory: /home/YongweiZhang/models/openpi/pi05_base_pytorch
@@ -22,9 +23,11 @@ base_checkpoint:
 optimization:
   precision: bfloat16
   global_batch_size: 256
-  warmup_steps: 1000
+  ema_decay: 0.999
+  ema_rank: 1
+  warmup_steps: 10000
   peak_lr: 0.00005
-  decay_steps: 100000
+  decay_steps: 1000000
   decay_lr: 0.00005
   beta1: 0.9
   beta2: 0.95
@@ -34,11 +37,11 @@ optimization:
 
 training:
   num_workers: 2
-  num_train_steps: 3000
-  log_interval: 10
-  save_interval: 500
+  num_train_steps: 30000
+  log_interval: 100
+  save_interval: 1000
   checkpoint_enabled: true
-  keep_period: 1000
+  keep_period: 5000
   max_to_keep: 3
   checkpoint_base_dir: checkpoints/pi05
   overwrite: false

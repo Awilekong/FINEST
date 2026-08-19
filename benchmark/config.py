@@ -33,6 +33,8 @@ class _CollectionConfig(_ConfigModel):
     num_workers: int = Field(gt=0)
     egl_device_ids: list[int] = Field(min_length=1)
     torch_num_threads: int = Field(gt=0)
+    environment_reset: dict[str, Any] | None = None
+    require_ik_convergence: bool = False
 
     @model_validator(mode="after")
     def _valid_devices_and_cameras(self) -> "_CollectionConfig":
@@ -60,6 +62,7 @@ class _PolicyEndpointConfig(_ConfigModel):
     host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
     connect_timeout_s: float = Field(gt=0)
+    expected_checkpoint: str | None = Field(default=None, min_length=1)
 
 
 class _BenchmarkConfig(_ConfigModel):
@@ -67,6 +70,7 @@ class _BenchmarkConfig(_ConfigModel):
     environment_config: dict[str, Any] | None
     environment_config_path: str | None = Field(default=None, min_length=1)
     camera_keys: list[str] = Field(min_length=1)
+    control_hz: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _valid_environment_and_cameras(self) -> "_BenchmarkConfig":

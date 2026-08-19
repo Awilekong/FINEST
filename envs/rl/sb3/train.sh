@@ -51,7 +51,7 @@ for sibling in environment.yaml eval.yaml; do
   }
 done
 
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-dexjoco}"
 COMMAND=(
   conda run --no-capture-output -n "${CONDA_ENV}"
   python -m script.rl.train

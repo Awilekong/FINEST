@@ -1,6 +1,6 @@
 sources:
   - name: circle
-    dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2
+    dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_socket_reset
     asset_id: circle_clearance_2mm_rect_fixture_rlscale1p5_v2
     task: insert the circular peg into the circular socket
     require_complete: true

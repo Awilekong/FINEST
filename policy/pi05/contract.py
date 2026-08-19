@@ -71,6 +71,15 @@ class Pi05LeRobotContract:
 
 
 PI05_LEROBOT_CONTRACT_V1 = Pi05LeRobotContract()
+PI05_REGULAR_INSERT_CIRCLE_2MM_RAW_V2_100EP_REPO_ID = (
+    "insertjoco/pi05_regular_insert_circle_2mm_raw_v2_100ep"
+)
+PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS = frozenset(
+    {
+        PI05_LEROBOT_CONTRACT_V1.repo_id,
+        PI05_REGULAR_INSERT_CIRCLE_2MM_RAW_V2_100EP_REPO_ID,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -111,6 +120,14 @@ PI05_REGULAR_INSERT_2MM_TASKS = (
         task="insert the octagonal peg into the octagonal socket",
     ),
 )
+
+
+def regular_insert_circle_2mm_metadata(repo_id: str) -> dict[str, Any]:
+    if repo_id not in PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS:
+        raise ValueError(f"Unsupported π0.5 circle-2mm repo_id: {repo_id}")
+    metadata = PI05_LEROBOT_CONTRACT_V1.to_metadata()
+    metadata["repo_id"] = repo_id
+    return metadata
 
 
 def regular_insert_2mm_suite_metadata() -> dict[str, Any]:
@@ -157,10 +174,13 @@ def validate_image(name: str, image: np.ndarray) -> np.ndarray:
 
 __all__ = [
     "PI05_LEROBOT_CONTRACT_V1",
+    "PI05_REGULAR_INSERT_CIRCLE_2MM_RAW_V2_100EP_REPO_ID",
+    "PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS",
     "PI05_REGULAR_INSERT_2MM_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_TASKS",
     "Pi05LeRobotContract",
     "Pi05TaskSpec",
+    "regular_insert_circle_2mm_metadata",
     "regular_insert_2mm_suite_metadata",
     "validate_image",
     "validate_state_action",

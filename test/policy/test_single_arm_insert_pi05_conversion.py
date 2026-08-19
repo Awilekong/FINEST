@@ -206,6 +206,18 @@ def test_conversion_preserves_applied_action_and_writes_task_index(
         chunked[0]["actions"][0].numpy(),
         action[0],
     )
+    converted_actions = action[: len(dataset)]
+    np.testing.assert_array_equal(
+        chunked[0]["actions"].numpy(),
+        np.concatenate(
+            [converted_actions, np.repeat(converted_actions[-1:], 7, axis=0)],
+            axis=0,
+        ),
+    )
+    np.testing.assert_array_equal(
+        chunked[0]["actions_is_pad"].numpy(),
+        np.array([False] * 3 + [True] * 7),
+    )
 
 
 def _write_suite_source(

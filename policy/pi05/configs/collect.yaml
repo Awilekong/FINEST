@@ -4,7 +4,7 @@ expert:
   deterministic: true
 
 collection:
-  dataset_name: pi05_regular_insert_circle_2mm_raw_v2
+  dataset_name: pi05_regular_insert_circle_2mm_socket_reset
   output_dir: data/pi05/raw
   camera_keys: [front, wrist]
   target_success_episodes: 100
@@ -16,6 +16,7 @@ collection:
   num_workers: 4
   egl_device_ids: [4]
   torch_num_threads: 1
+  require_ik_convergence: true
 
 storage:
   video_crf: 18

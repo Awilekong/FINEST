@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import safetensors
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +36,8 @@ from openpi.training import data_loader as openpi_data_loader  # noqa: E402
 @dataclass(frozen=True)
 class _TestConfig:
     checkpoint_dir: Path
+    ema_decay: float | None = None
+    ema_rank: int = 0
     save_interval: int = 1
     num_train_steps: int = 4
     keep_period: int | None = 3
@@ -53,6 +56,7 @@ class _ResumeConfig:
     overwrite: bool = False
     resume: bool = False
     wandb_enabled: bool = False
+    ema_rank: int = 0
     contract_value: str = "stable"
 
 
@@ -75,6 +79,11 @@ def test_distributed_rng_states_are_gathered_on_a_cpu_process_group(
         "get_world_size",
         lambda group=None: 2,
     )
+    monkeypatch.setattr(
+        torch.distributed,
+        "get_rank",
+        lambda group=None: 1,
+    )
 
     def gather_object(local_state, gathered, *, dst, group) -> None:
         gathered_call.update(dst=dst, group=group)
@@ -91,11 +100,11 @@ def test_distributed_rng_states_are_gathered_on_a_cpu_process_group(
         destroy_process_group,
     )
 
-    states = _gather_rng_states(is_main=True)
+    states = _gather_rng_states(destination_rank=1)
 
     assert states is not None
     assert len(states) == 2
-    assert gathered_call == {"dst": 0, "group": cpu_group}
+    assert gathered_call == {"dst": 1, "group": cpu_group}
     assert group_calls == {"backend": "gloo", "destroyed": cpu_group}
 
 
@@ -126,6 +135,74 @@ def test_managed_checkpoint_is_atomic_bounded_and_restorable(tmp_path) -> None:
     assert restored_step == 4
     for key, value in model.state_dict().items():
         torch.testing.assert_close(value, expected[key])
+
+
+def test_ema_checkpoint_separates_inference_and_resume_weights(tmp_path) -> None:
+    model = torch.nn.Linear(3, 2)
+    optimizer = torch.optim.AdamW(model.parameters())
+    optimizer.zero_grad()
+    model(torch.ones(1, 3)).sum().backward()
+    optimizer.step()
+    ema_model = torch.nn.Linear(3, 2).float().requires_grad_(False)
+    with torch.no_grad():
+        ema_model.weight.fill_(7.0)
+        ema_model.bias.fill_(8.0)
+    expected_online = {
+        key: value.detach().clone() for key, value in model.state_dict().items()
+    }
+    expected_ema = {
+        key: value.detach().clone() for key, value in ema_model.state_dict().items()
+    }
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=1))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    config = replace(_TestConfig(checkpoint_dir=tmp_path), ema_decay=0.999)
+
+    manager.save(
+        model,
+        optimizer,
+        1,
+        config,
+        True,
+        data_config,
+        ema_model=ema_model,
+    )
+
+    checkpoint = tmp_path / "1"
+    assert (checkpoint / "model.safetensors").is_file()
+    assert (checkpoint / "train_model.safetensors").is_file()
+    metadata = validate_checkpoint(checkpoint)
+    assert metadata["ema"] == {
+        "decay": 0.999,
+        "dtype": "float32",
+        "owner_rank": 0,
+        "inference_weights": "model.safetensors",
+        "training_weights": "train_model.safetensors",
+    }
+    with safetensors.safe_open(
+        checkpoint / "model.safetensors",
+        framework="pt",
+        device="cpu",
+    ) as weights:
+        assert {weights.get_tensor(key).dtype for key in weights.keys()} == {
+            torch.float32
+        }
+
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.zero_()
+        for parameter in ema_model.parameters():
+            parameter.zero_()
+    assert manager.load(
+        model,
+        optimizer,
+        tmp_path,
+        torch.device("cpu"),
+        ema_model=ema_model,
+    ) == 1
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(value, expected_online[key])
+    for key, value in ema_model.state_dict().items():
+        torch.testing.assert_close(value, expected_ema[key])
 
 
 def test_checkpoint_manifest_rejects_latest_corruption_and_falls_back(
@@ -465,3 +542,46 @@ def test_prepare_resume_pins_latest_valid_checkpoint_after_fallback(
 
     assert resume_step == 1
     assert rank_config.training.resume is True
+
+
+def test_resume_from_config_directory_selects_latest_checkpoint(tmp_path) -> None:
+    payload = load_train_config(
+        ROOT / "policy/pi05/configs/train_smoke.yaml"
+    ).model_dump()
+    payload["training"]["checkpoint_base_dir"] = str(tmp_path)
+    payload["training"]["overwrite"] = False
+    payload["training"]["resume"] = True
+    config = Pi05TrainConfig.model_validate(payload)
+    checkpoint_dir = _checkpoint_directory(config)
+    checkpoint_dir.mkdir(parents=True)
+
+    model = torch.nn.Linear(2, 1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = ManagedCheckpointIO(CheckpointPolicy(max_to_keep=3))
+    data_config = SimpleNamespace(norm_stats=None, asset_id=None)
+    save_config = _TestConfig(checkpoint_dir=checkpoint_dir)
+    manager.save(model, optimizer, 1, save_config, True, data_config)
+    manager.save(model, optimizer, 2, save_config, True, data_config)
+
+    selected_dir = _prepare_run_directory(
+        config,
+        resume_from=checkpoint_dir.parent,
+    )
+    rank_config, resume_step = _configure_prepared_run(config)
+
+    assert selected_dir == checkpoint_dir
+    assert resume_step == 2
+    assert rank_config.training.resume is True
+
+
+def test_resume_from_rejects_an_unrelated_directory(tmp_path) -> None:
+    payload = load_train_config(
+        ROOT / "policy/pi05/configs/train_smoke.yaml"
+    ).model_dump()
+    payload["training"]["checkpoint_base_dir"] = str(tmp_path)
+    payload["training"]["overwrite"] = False
+    payload["training"]["resume"] = True
+    config = Pi05TrainConfig.model_validate(payload)
+
+    with pytest.raises(ValueError, match="configured checkpoint or config directory"):
+        _prepare_run_directory(config, resume_from=tmp_path / "unrelated")

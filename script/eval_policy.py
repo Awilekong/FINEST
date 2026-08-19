@@ -27,6 +27,7 @@ def main() -> None:
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--expected-checkpoint", type=Path)
     parser.add_argument("--task-id")
     parser.add_argument("--environment-config-path", type=Path)
     parser.add_argument("--output-dir", type=Path)
@@ -62,6 +63,8 @@ def main() -> None:
         endpoint["host"] = args.host
     if args.port is not None:
         endpoint["port"] = args.port
+    if args.expected_checkpoint is not None:
+        endpoint["expected_checkpoint"] = str(args.expected_checkpoint.resolve())
     if args.task_id is not None:
         config["benchmark"]["task_id"] = args.task_id
     if args.environment_config_path is not None:
@@ -97,6 +100,7 @@ def main() -> None:
         return
     if args.check_server:
         from benchmark.protocol import WebSocketPolicyClient
+        from benchmark.protocol import validate_policy_checkpoint
 
         client = WebSocketPolicyClient(
             endpoint["host"],
@@ -104,6 +108,10 @@ def main() -> None:
             connect_timeout_s=float(endpoint["connect_timeout_s"]),
         )
         try:
+            validate_policy_checkpoint(
+                client.metadata,
+                endpoint.get("expected_checkpoint"),
+            )
             transport = client.ping()
             EvaluationTerminal()(
                 "policy_server_ready",

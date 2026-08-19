@@ -43,6 +43,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
     )
     data = InsertJocoLeRobotDataConfig(
         repo_id=config.dataset.repo_id,
+        discrete_state_dim=config.model.discrete_state_dim,
         base_config=openpi_config.DataConfig(prompt_from_task=True),
     )
     return openpi_config.TrainConfig(
@@ -67,7 +68,8 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
             weight_decay=config.optimization.weight_decay,
             clip_gradient_norm=config.optimization.clip_gradient_norm,
         ),
-        ema_decay=None,
+        ema_decay=config.optimization.ema_decay,
+        ema_rank=config.optimization.ema_rank,
         data=data,
         assets_base_dir=str(repo_path(config.dataset.assets_base_dir)),
         checkpoint_base_dir=str(repo_path(config.training.checkpoint_base_dir)),
@@ -84,6 +86,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
         policy_metadata={
             "policy_name": "pi05",
             "state_dim": 13,
+            "discrete_state_dim": config.model.discrete_state_dim,
             "action_dim": 6,
             "action_horizon": 10,
             "action_execution": "sequential_non_overlapping",

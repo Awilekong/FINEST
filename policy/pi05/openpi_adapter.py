@@ -94,8 +94,26 @@ class InsertJocoOutputs(transforms.DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
+class SelectDiscreteState(transforms.DataTransformFn):
+    """Keep the normalized state dimensions used in the discrete prompt."""
+
+    state_dim: int
+
+    def __call__(self, data: dict) -> dict:
+        state = np.asarray(data["state"])
+        if state.shape[-1] != PI05_LEROBOT_CONTRACT_V1.state_dim:
+            raise ValueError(
+                "π0.5 discrete-state selection requires normalized state shape "
+                f"(..., {PI05_LEROBOT_CONTRACT_V1.state_dim}), got {state.shape}"
+            )
+        return {**data, "state": state[..., : self.state_dim]}
+
+
+@dataclasses.dataclass(frozen=True)
 class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
     """Build the shared training/inference transforms for the InsertJoco dataset."""
+
+    discrete_state_dim: int | None = None
 
     @override
     def create(
@@ -121,6 +139,20 @@ class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
             outputs=[InsertJocoOutputs()],
         )
         model_transforms = openpi_config.ModelTransformFactory()(model_config)
+        if model_config.discrete_state_input:
+            if self.discrete_state_dim is None:
+                raise ValueError("π0.5 discrete state input requires discrete_state_dim")
+            model_transforms = transforms.Group(
+                inputs=[
+                    SelectDiscreteState(self.discrete_state_dim),
+                    *model_transforms.inputs,
+                ],
+                outputs=model_transforms.outputs,
+            )
+        elif self.discrete_state_dim is not None:
+            raise ValueError(
+                "π0.5 discrete_state_dim must be null when discrete state input is disabled"
+            )
         return dataclasses.replace(
             self.create_base_config(assets_dirs, model_config),
             repack_transforms=repack_transforms,
@@ -133,4 +165,5 @@ __all__ = [
     "InsertJocoInputs",
     "InsertJocoLeRobotDataConfig",
     "InsertJocoOutputs",
+    "SelectDiscreteState",
 ]

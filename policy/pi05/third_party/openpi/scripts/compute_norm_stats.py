@@ -58,6 +58,7 @@ def create_torch_dataloader(
         shuffle=shuffle,
         num_batches=num_batches,
         drop_last=drop_last,
+        framework="pytorch",
     )
     return data_loader, num_batches
 

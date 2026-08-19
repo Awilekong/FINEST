@@ -1,0 +1,8 @@
+source:
+  dataset_dir: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v3
+  require_complete: true
+  max_episodes: 1000
+
+output:
+  dataset_dir: data/FTP/processed/ftp1_regular_insert_circle_2mm_v2
+  overwrite: false

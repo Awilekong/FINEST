@@ -29,6 +29,7 @@ from benchmark.contract import BENCHMARK_DATASET_CONTRACT_V1, SINGLE_ARM_DELTA_P
 from .config import ConvertConfig, SuiteConvertConfig
 from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
+    regular_insert_circle_2mm_metadata,
     regular_insert_2mm_suite_metadata,
     validate_image,
     validate_state_action,
@@ -503,7 +504,9 @@ def convert_dataset(
         dataset_config=config.dataset,
         output_config=config.output,
         config_payload=config.model_dump(mode="json"),
-        contract_metadata=contract.to_metadata(),
+        contract_metadata=regular_insert_circle_2mm_metadata(
+            config.dataset.repo_id
+        ),
         event_callback=event_callback,
     )
 

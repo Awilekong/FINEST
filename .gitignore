@@ -9,6 +9,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .codegraph/
+.env
+.env.*
+!.env.example
 
 /outputs
 /checkpoints
@@ -60,3 +63,21 @@ AGENTS.md
 /envs/rl/mjlab/environment.yml
 /envs/tasks/catalog.py
 /debugs/
+
+# Local Codex sessions
+/codex_sessions/
+
+# Local-only Chinese policy manuals
+/policy/pi05/README_zh.md
+/policy/FTP/README_zh.md
+/policy/FTP/FTP_README_zh.md
+
+# Policy-local environments and generated artifacts
+/policy/*/.venv/
+/policy/*/venv/
+/policy/*/expert_runs/
+/policy/*/checkpoints/
+/policy/*/logs/
+/policy/*/wandb/
+/policy/*/runs/
+/policy/*/outputs/

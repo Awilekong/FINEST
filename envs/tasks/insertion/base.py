@@ -83,6 +83,10 @@ from .cpu_contract import (
 from .metrics import InsertionMetrics
 
 
+class ResetIKConvergenceError(RuntimeError):
+    """Raised when a strict reset cannot reach its sampled hand pose."""
+
+
 class _SingleArmInsertionCore(_PandaAssemblyBase):
     """Low-dimensional single-arm peg insertion environment for RL."""
 
@@ -107,6 +111,9 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         safety_profile = kwargs.pop("safety_profile", "current")
         held_peg_mass = kwargs.pop("held_peg_mass", None)
         self._action_ema_enabled = bool(kwargs.pop("action_ema_enabled", True))
+        self._require_reset_ik_convergence = bool(
+            kwargs.pop("require_reset_ik_convergence", False)
+        )
         if randomization_config is None:
             self._reset_randomization_config = deepcopy(_RL_DEFAULT_RESET_RANDOMIZATION)
             self._dynamics_mass_scale_range = (0.75, 1.25)
@@ -581,6 +588,13 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             effective_action_indices=_RL_EFFECTIVE_ACTION_INDICES,
             action_ema_factor=float(self._ema_factor),
             action_ema_enabled=bool(self._action_ema_enabled),
+            commanded_yaw=float(self._current_yaw),
+            position_action_threshold=self._pos_action_threshold.astype(
+                np.float32, copy=True
+            ),
+            rotation_action_threshold=self._rot_action_threshold.astype(
+                np.float32, copy=True
+            ),
             applied_action=self._actions.astype(np.float32, copy=True),
             previous_applied_action=self._prev_actions.astype(np.float32, copy=True),
             joint_pos=self._data.qpos[self._panda_qpos_ids["single"]].astype(
@@ -839,6 +853,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         """Map diagnostic aliases to already-summed reward components."""
         return ()
 
+    def set_reset_ik_convergence_required(self, required: bool) -> None:
+        """Control whether a failed reset IK solve aborts before peg initialization."""
+        self._require_reset_ik_convergence = bool(required)
+
     @final
     def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
         self._set_seed(seed)
@@ -875,6 +893,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
                 break
             if ik_attempt < 19:
                 self._reset_single_robot_pregrasp()
+
+        if self._require_reset_ik_convergence and not ik_solved:
+            raise ResetIKConvergenceError(
+                "Reset IK did not converge after 20 attempts; peg initialization skipped"
+            )
 
         held_config = self._reset_randomization_config["held_peg_position"]
         held_noise = (

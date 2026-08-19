@@ -263,6 +263,7 @@ def create_cpu_environment(
     render_mode: str | None = "human",
     randomize: bool = False,
     camera_keys: tuple[str, ...] | None = None,
+    hz: int = 30,
     **options: Any,
 ) -> SingleArmInsertionEnv:
     del policy_mode
@@ -277,7 +278,7 @@ def create_cpu_environment(
     return resolved_task.spec.environment_class(
         render_mode=render_mode,
         randomize=randomize,
-        hz=30,
+        hz=int(hz),
         camera_keys=camera_keys,
         **options,
     )

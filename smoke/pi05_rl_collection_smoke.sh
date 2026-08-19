@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-dexjoco}"
 CHECKPOINT="${CHECKPOINT:-${ROOT}/policy/pi05/expert_runs/cpu_sb3_regular_insert_circle_2mm/checkpoints/model_500000_steps.zip}"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT}/smoke/runs/pi05_raw_collection}"
 DATASET_NAME="${DATASET_NAME:-circle_2mm_500k_smoke_v1}"

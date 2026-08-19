@@ -15,6 +15,7 @@ from scipy.spatial.transform import Rotation as R
 from envs.tasks.insertion import cpu_contract as assembly_env
 from envs.rl.sb3.config import compose_single_arm_config
 from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
+from envs.tasks.insertion.base import ResetIKConvergenceError
 
 
 ASSET_ROOT = (
@@ -678,6 +679,28 @@ def test_yaml_reset_randomization_can_be_disabled():
             base._data.xpos[base._socket_body_id][:2], base._socket_init_pos[:2]
         )
         assert np.allclose(base._fixed_pos_obs_noise, 0.0)
+    finally:
+        env.close()
+
+
+def test_strict_reset_rejects_failed_ik_before_peg_initialization(monkeypatch):
+    env = _make_env(seed=53, require_reset_ik_convergence=True, render_mode=None)
+    base = _base(env)
+    peg_initialized = False
+
+    def reject_ik(*_args, **_kwargs):
+        return False
+
+    def track_peg_initialization(*_args, **_kwargs):
+        nonlocal peg_initialized
+        peg_initialized = True
+
+    monkeypatch.setattr(base, "_solve_ik_to_site_pose", reject_ik)
+    monkeypatch.setattr(base, "_set_peg_pose_from_grasp", track_peg_initialization)
+    try:
+        with pytest.raises(ResetIKConvergenceError, match="did not converge"):
+            env.reset(seed=53)
+        assert peg_initialized is False
     finally:
         env.close()
 

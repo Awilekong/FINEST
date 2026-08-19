@@ -11,6 +11,7 @@ from benchmark.common import load_yaml
 
 from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
+    PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS,
     PI05_REGULAR_INSERT_2MM_REPO_ID,
     PI05_REGULAR_INSERT_2MM_TASKS,
 )
@@ -38,14 +39,17 @@ class DatasetConfig(_ConfigModel):
     def _frozen_contract(self) -> DatasetConfig:
         expected = PI05_LEROBOT_CONTRACT_V1
         values = {
-            "repo_id": expected.repo_id,
             "robot_type": expected.robot_type,
             "fps": expected.fps,
             "task": expected.task,
             "action_horizon": expected.action_horizon,
             "action_execution": expected.action_execution,
         }
-        mismatches = [
+        mismatches = (
+            []
+            if self.repo_id in PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
+            else ["repo_id"]
+        ) + [
             name for name, value in values.items() if getattr(self, name) != value
         ]
         if mismatches:
@@ -146,10 +150,10 @@ class TrainDatasetConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _frozen_contract(self) -> TrainDatasetConfig:
-        if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V1.repo_id,
-            PI05_REGULAR_INSERT_2MM_REPO_ID,
-        }:
+        if self.repo_id not in (
+            PI05_REGULAR_INSERT_CIRCLE_2MM_REPO_IDS
+            | {PI05_REGULAR_INSERT_2MM_REPO_ID}
+        ):
             raise ValueError(
                 "π0.5 training repo_id must match a frozen LeRobot contract"
             )
@@ -162,6 +166,19 @@ class TrainModelConfig(_ConfigModel):
     action_horizon: Literal[10] = 10
     max_token_len: Literal[200] = 200
     discrete_state_input: bool = True
+    discrete_state_dim: Literal[7, 13] | None
+
+    @model_validator(mode="after")
+    def _discrete_state_contract(self) -> TrainModelConfig:
+        if self.discrete_state_input and self.discrete_state_dim is None:
+            raise ValueError(
+                "discrete_state_dim is required when discrete_state_input=true"
+            )
+        if not self.discrete_state_input and self.discrete_state_dim is not None:
+            raise ValueError(
+                "discrete_state_dim must be null when discrete_state_input=false"
+            )
+        return self
 
 
 class BaseCheckpointConfig(_ConfigModel):
@@ -179,6 +196,8 @@ class BaseCheckpointConfig(_ConfigModel):
 class OptimizationConfig(_ConfigModel):
     precision: Literal["bfloat16", "float32"]
     global_batch_size: int = Field(gt=0)
+    ema_decay: float | None = Field(default=None, gt=0.0, lt=1.0)
+    ema_rank: int = Field(default=0, ge=0)
     warmup_steps: int = Field(ge=0)
     peak_lr: float = Field(gt=0.0)
     decay_steps: int = Field(gt=0)
@@ -191,6 +210,8 @@ class OptimizationConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _schedule_order(self) -> OptimizationConfig:
+        if self.ema_decay is None and self.ema_rank != 0:
+            raise ValueError("ema_rank must be zero when EMA is disabled")
         if self.warmup_steps >= self.decay_steps:
             raise ValueError("warmup_steps must be smaller than decay_steps")
         return self

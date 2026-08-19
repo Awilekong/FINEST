@@ -4,7 +4,7 @@ set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-dexjoco}"
 CONFIG_PATH="${ACT_PROCESS_CONFIG:-${POLICY_DIR}/configs/process_data.yaml}"
 PYTHON_ARGS=()
 

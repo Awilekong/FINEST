@@ -15,6 +15,7 @@ model:
   action_horizon: 10
   max_token_len: 200
   discrete_state_input: true
+  discrete_state_dim: 13
 
 base_checkpoint:
   directory: /home/YongweiZhang/models/openpi/pi05_base_pytorch

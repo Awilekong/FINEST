@@ -8,6 +8,7 @@ benchmark:
   environment_config: null
   environment_config_path: task_config/regular_insert/sb3/default/environment.yaml
   camera_keys: [front, wrist]
+  control_hz: 50
 
 evaluation:
   seed_start: 200000
