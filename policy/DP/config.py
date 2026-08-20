@@ -27,6 +27,7 @@ class _ConvertOutput(_ConfigModel):
 
 
 class _ConvertConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     source: _Source
     output: _ConvertOutput
 
@@ -76,6 +77,7 @@ class _Training(_ConfigModel):
 
 
 class _TrainConfig(_ConfigModel):
+    task_mode: Literal["insert_only", "grasp_then_insert"]
     experiment: _Experiment
     dataset: _Dataset
     model: _Model
@@ -85,15 +87,16 @@ class _TrainConfig(_ConfigModel):
 
 class _Policy(_ConfigModel):
     checkpoint: str
-    metadata: str | None = None
     device: str
     precision: Literal["fp32"] = "fp32"
     num_inference_steps: int | None = Field(default=None, gt=0)
 
 
 class _StateInputs(_ConfigModel):
-    joint_pos: str = Field(min_length=1)
+    eef_pos: str = Field(min_length=1)
+    eef_quat_wxyz: str = Field(min_length=1)
     wrist_wrench: str = Field(min_length=1)
+    gripper_width: str = Field(min_length=1)
 
 
 class _ImageInputs(_ConfigModel):

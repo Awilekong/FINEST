@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from benchmark.common import file_sha256
-from .contract import DP_CONTRACT_V1
+from .contract import DP_CONTRACT_V1, DpContract
 from .contract import validate_action_chunk
 from .contract import validate_contract_metadata
 
@@ -81,10 +81,12 @@ class DpInferenceEngine:
         *,
         device: torch.device,
         num_inference_steps: int | None = None,
+        contract: DpContract = DP_CONTRACT_V1,
     ) -> None:
         self.policy = policy.to(device).eval()
         self.cfg = cfg
         self.device = device
+        self.contract = contract
         self.n_obs_steps = int(cfg.n_obs_steps)
         self.n_action_steps = int(cfg.n_action_steps)
         self.horizon = int(cfg.horizon)
@@ -92,24 +94,28 @@ class DpInferenceEngine:
         self.image_shape = tuple(int(value) for value in shape_meta.obs.head_cam.shape)
         self.state_dim = int(shape_meta.obs.agent_pos.shape[0])
         self.action_dim = int(shape_meta.action.shape[0])
-        if self.image_shape != DP_CONTRACT_V1.image_shape_chw:
+        if self.image_shape != contract.image_shape_chw:
             raise ValueError(
                 f"DP checkpoint image shape {self.image_shape} does not match "
-                f"{DP_CONTRACT_V1.image_shape_chw}"
+                f"{contract.image_shape_chw}"
             )
-        if self.state_dim != DP_CONTRACT_V1.state_dim:
-            raise ValueError(f"DP checkpoint state_dim={self.state_dim}, expected 13")
-        if self.action_dim != DP_CONTRACT_V1.action_dim:
-            raise ValueError(f"DP checkpoint action_dim={self.action_dim}, expected 6")
-        if self.n_obs_steps != DP_CONTRACT_V1.n_obs_steps:
+        if self.state_dim != contract.state_dim:
+            raise ValueError(
+                f"DP checkpoint state_dim={self.state_dim}, expected {contract.state_dim}"
+            )
+        if self.action_dim != contract.action_dim:
+            raise ValueError(
+                f"DP checkpoint action_dim={self.action_dim}, expected {contract.action_dim}"
+            )
+        if self.n_obs_steps != contract.n_obs_steps:
             raise ValueError(
                 f"DP checkpoint n_obs_steps={self.n_obs_steps}, expected "
-                f"{DP_CONTRACT_V1.n_obs_steps}"
+                f"{contract.n_obs_steps}"
             )
-        if self.n_action_steps != DP_CONTRACT_V1.n_action_steps:
+        if self.n_action_steps != contract.n_action_steps:
             raise ValueError(
                 f"DP checkpoint n_action_steps={self.n_action_steps}, expected "
-                f"{DP_CONTRACT_V1.n_action_steps}"
+                f"{contract.n_action_steps}"
             )
         if num_inference_steps is not None:
             self.policy.num_inference_steps = int(num_inference_steps)
@@ -123,6 +129,7 @@ class DpInferenceEngine:
         *,
         device: str,
         num_inference_steps: int | None = None,
+        contract: DpContract = DP_CONTRACT_V1,
     ) -> "DpInferenceEngine":
         try:
             import hydra
@@ -143,6 +150,7 @@ class DpInferenceEngine:
             cfg,
             device=torch.device(device),
             num_inference_steps=num_inference_steps,
+            contract=contract,
         )
 
     def reset(self) -> None:
@@ -188,7 +196,11 @@ class DpInferenceEngine:
         if not isinstance(result, dict) or "action" not in result:
             raise ValueError("RoboTwin DP policy did not return action")
         actions = result["action"].detach().to("cpu").numpy().squeeze(0)
-        return validate_action_chunk(actions, chunk_size=self.n_action_steps)
+        return validate_action_chunk(
+            actions,
+            chunk_size=self.n_action_steps,
+            contract=self.contract,
+        )
 
 
 def load_inference_engine(
@@ -203,7 +215,7 @@ def load_inference_engine(
         raise FileNotFoundError(checkpoint)
     selected_metadata = _resolve_metadata_path(checkpoint, metadata_path)
     metadata = json.loads(selected_metadata.read_text(encoding="utf-8"))
-    validate_contract_metadata(metadata.get("dp_contract", {}))
+    contract = validate_contract_metadata(metadata.get("dp_contract", {}))
     expected_sha = metadata.get("checkpoint_sha256")
     actual_sha = file_sha256(checkpoint)
     if expected_sha and expected_sha != actual_sha:
@@ -212,6 +224,7 @@ def load_inference_engine(
         checkpoint,
         device=device,
         num_inference_steps=num_inference_steps,
+        contract=contract,
     )
     resolved = {
         **metadata,
