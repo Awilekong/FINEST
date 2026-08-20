@@ -25,6 +25,7 @@ def make_single_arm_env_factory(
     policy_config: Any,
     action_ema_enabled: bool = True,
     include_grasp_fixture: bool = False,
+    task_mode: str | None = None,
 ) -> Callable[[], Any]:
     environment = _as_mapping(environment_config)
     policy = _as_mapping(policy_config)
@@ -41,6 +42,7 @@ def make_single_arm_env_factory(
                 policy_config=policy,
                 action_ema_enabled=action_ema_enabled,
                 include_grasp_fixture=include_grasp_fixture,
+                task_mode=task_mode,
             )
         )
 
@@ -56,6 +58,7 @@ def make_single_arm_environment(
     policy_config: Any,
     action_ema_enabled: bool = True,
     include_grasp_fixture: bool = False,
+    task_mode: str | None = None,
 ) -> Any:
     """Construct the simulator without importing the SB3 training stack."""
     environment = _as_mapping(environment_config)
@@ -94,6 +97,7 @@ def make_single_arm_environment(
         critic_state_order=asymmetric.get("critic_state_order"),
         action_ema_enabled=bool(action_ema_enabled),
         include_grasp_fixture=bool(include_grasp_fixture),
+        task_mode=task_mode,
     )
 
 
@@ -108,6 +112,7 @@ def make_single_arm_vec_env(
     policy_config: Any,
     action_ema_enabled: bool = True,
     include_grasp_fixture: bool = False,
+    task_mode: str | None = None,
 ) -> Any:
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -120,6 +125,7 @@ def make_single_arm_vec_env(
             policy_config=policy_config,
             action_ema_enabled=action_ema_enabled,
             include_grasp_fixture=include_grasp_fixture,
+            task_mode=task_mode,
         )
         for rank in range(int(num_envs))
     ]

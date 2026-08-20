@@ -10,6 +10,18 @@ from envs.assets import PANDA_HOME
 
 
 @dataclass(frozen=True)
+class InsertOnlyBenchmarkResetContract:
+    """Reset layout shared by RL demonstration collection and IL evaluation."""
+
+    contract_id: str
+    table_delta_height_m: float
+    tabletop_and_socket_root_height_m: float
+    peg_tip_to_socket_entry_m: float
+    socket_relative_xy_limit_m: float
+    socket_relative_yaw_limit_rad: float
+
+
+@dataclass(frozen=True)
 class InsertionContract:
     """Immutable values shared by the NumPy and Torch implementations."""
 
@@ -87,6 +99,15 @@ _OBSERVATION_NOISE_DIMS = MappingProxyType(
         "previous_action": 6,
         "wrist_wrench": 6,
     }
+)
+
+INSERT_ONLY_BENCHMARK_RESET_V1: Final = InsertOnlyBenchmarkResetContract(
+    contract_id="insert_only_benchmark_reset.v1",
+    table_delta_height_m=0.025,
+    tabletop_and_socket_root_height_m=0.945,
+    peg_tip_to_socket_entry_m=0.028,
+    socket_relative_xy_limit_m=0.020,
+    socket_relative_yaw_limit_rad=0.5235987755982988,
 )
 
 INSERTION_CONTRACT_V2: Final = InsertionContract(
@@ -187,4 +208,9 @@ INSERTION_CONTRACT_V2: Final = InsertionContract(
     observation_noise_dims=_OBSERVATION_NOISE_DIMS,
 )
 
-__all__ = ["INSERTION_CONTRACT_V2", "InsertionContract"]
+__all__ = [
+    "INSERT_ONLY_BENCHMARK_RESET_V1",
+    "INSERTION_CONTRACT_V2",
+    "InsertOnlyBenchmarkResetContract",
+    "InsertionContract",
+]

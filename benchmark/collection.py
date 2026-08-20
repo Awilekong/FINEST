@@ -517,6 +517,7 @@ class RolloutWorker:
                 device="cuda:0",
                 camera_keys=self.camera_names,
                 include_grasp_fixture=include_grasp_fixture,
+                task_mode=self.demonstration_mode,
             )
         else:
             import torch
@@ -536,6 +537,7 @@ class RolloutWorker:
                 environment_config=self.params["environment"],
                 policy_config=self.params["policy"],
                 include_grasp_fixture=include_grasp_fixture,
+                task_mode=self.demonstration_mode,
             )
             self.vec = VecNormalize.load(paths["vecnormalize"], raw_vec)
             self.vec.training = False

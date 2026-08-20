@@ -382,7 +382,7 @@ def _make_environment(
     include_grasp_fixture: bool = False,
 ) -> Any:
     environment = dict(environment)
-    environment.pop("task_mode", None)
+    task_mode = str(environment.pop("task_mode", "") or "")
     if backend == "mjlab":
         from benchmark.mjlab_runtime import make_mjlab_benchmark_environment
         from envs.rl.mjlab.config import task_config
@@ -393,6 +393,7 @@ def _make_environment(
             device=device,
             camera_keys=camera_keys,
             include_grasp_fixture=include_grasp_fixture,
+            task_mode=task_mode,
         )
 
     from envs.rl.sb3.environment import make_single_arm_environment
@@ -406,6 +407,7 @@ def _make_environment(
         policy_config=policy_config,
         action_ema_enabled=True,
         include_grasp_fixture=include_grasp_fixture,
+        task_mode=task_mode,
     )
     return _unwrap_env(eval_env)
 

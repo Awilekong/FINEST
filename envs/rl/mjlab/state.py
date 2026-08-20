@@ -18,6 +18,7 @@ from mjlab.utils.lab_api.math import (
 
 from envs import assets as insert_assets
 from envs.tasks import BackendId, TaskFamily, resolve_task
+from envs.tasks.insertion.contract import INSERT_ONLY_BENCHMARK_RESET_V1
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as CONTRACT
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
@@ -72,6 +73,12 @@ class SingleArmInsertState:
         self.num_envs = env.num_envs
         self.config = _plain(config)
         self.cfg = self.config["environment"]
+        self.task_mode = self.config.get("task_mode")
+        if self.task_mode not in {None, "insert_only", "grasp_then_insert"}:
+            raise ValueError(
+                "task_mode must be 'insert_only', 'grasp_then_insert', or None"
+            )
+        self.use_insert_only_benchmark_reset = self.task_mode == "insert_only"
         self.resolved_task = resolve_task(
             str(self.cfg["task_id"]),
             self.cfg.get("asset_id"),
@@ -396,6 +403,15 @@ class SingleArmInsertState:
         self.table_quat0 = tensor(self.model.body_quat[self.table_body_id]).clone()
         self.socket_pos0 = tensor(self.model.body_pos[self.socket_body_id]).clone()
         self.socket_quat0 = tensor(self.model.body_quat[self.socket_body_id]).clone()
+        peg_quat0 = np.asarray(
+            self.model.body_quat[self.peg_body_id], dtype=np.float64
+        )
+        self.nominal_peg_yaw = float(
+            np.arctan2(
+                2.0 * (peg_quat0[0] * peg_quat0[3] + peg_quat0[1] * peg_quat0[2]),
+                1.0 - 2.0 * (peg_quat0[2] ** 2 + peg_quat0[3] ** 2),
+            )
+        )
         self.peg_mass_xml = float(self.model.body_mass[self.peg_body_id])
         self.peg_inertia_xml = tensor(self.model.body_inertia[self.peg_body_id]).clone()
         self.socket_mass_xml = float(self.model.body_mass[self.socket_body_id])
@@ -415,10 +431,16 @@ class SingleArmInsertState:
             self.socket_top_local_z = float(
                 self.model.site_pos[self.socket_entry_site_id, 2]
             )
+            self.socket_entry_local = tensor(
+                self.model.site_pos[self.socket_entry_site_id]
+            ).clone()
         else:
             self.socket_top_local_z = max(
                 float(self.model.geom_pos[index, 2] + self.model.geom_size[index, 2])
                 for index in self.socket_wall_geom_ids
+            )
+            self.socket_entry_local = tensor(
+                [0.0, 0.0, self.socket_top_local_z]
             )
         self.insertion_depth_m = insert_assets.insertion_depth_m(
             self.model,
@@ -572,6 +594,38 @@ class SingleArmInsertState:
         self.hand_yaw_offset = float(
             self.rl_calibration.get("hand_yaw_offset_rad", 0.0)
         )
+        reset_contract = INSERT_ONLY_BENCHMARK_RESET_V1
+        nominal_socket_root = self.socket_pos0.clone()
+        nominal_socket_root[2] = (
+            reset_contract.tabletop_and_socket_root_height_m
+        )
+        nominal_entry = nominal_socket_root + quat_apply(
+            self.socket_quat0.unsqueeze(0),
+            self.socket_entry_local.unsqueeze(0),
+        )[0]
+        self.insert_only_fixed_peg_tip = nominal_entry + torch.tensor(
+            [0.0, 0.0, reset_contract.peg_tip_to_socket_entry_m],
+            device=self.device,
+            dtype=torch.float32,
+        )
+        nominal_peg_yaw = torch.tensor(
+            [self.nominal_peg_yaw], device=self.device, dtype=torch.float32
+        )
+        zero = torch.zeros_like(nominal_peg_yaw)
+        nominal_peg_quat = torch.stack(
+            (
+                torch.cos(nominal_peg_yaw / 2.0),
+                zero,
+                zero,
+                torch.sin(nominal_peg_yaw / 2.0),
+            ),
+            dim=-1,
+        )
+        self.insert_only_grasp_target = self.insert_only_fixed_peg_tip - quat_apply(
+            nominal_peg_quat,
+            (self.peg_tip_local - self.peg_grasp_local).unsqueeze(0),
+        )[0]
+        self.insert_only_hand_yaw = self.nominal_peg_yaw + self.hand_yaw_offset
         self.held_gravcomp = float(self.rl_calibration.get("held_gravcomp", 1.0))
         self.gripper_settle_time = float(
             self.rl_calibration.get("settle_time_s", 0.25)
@@ -642,13 +696,20 @@ class SingleArmInsertState:
     def _set_model_values(self, env_ids: torch.Tensor) -> torch.Tensor:
         n = len(env_ids)
         reset_cfg = self.cfg["randomization"]["reset"]
-        table_cfg = reset_cfg["table_height"]
-        if table_cfg["enabled"]:
-            delta_h = self._uniform(
-                float(table_cfg["low"]), float(table_cfg["high"]), (n,)
+        if self.use_insert_only_benchmark_reset:
+            delta_h = torch.full(
+                (n,),
+                INSERT_ONLY_BENCHMARK_RESET_V1.table_delta_height_m,
+                device=self.device,
             )
         else:
-            delta_h = torch.zeros(n, device=self.device)
+            table_cfg = reset_cfg["table_height"]
+            if table_cfg["enabled"]:
+                delta_h = self._uniform(
+                    float(table_cfg["low"]), float(table_cfg["high"]), (n,)
+                )
+            else:
+                delta_h = torch.zeros(n, device=self.device)
         self.delta_h[env_ids] = delta_h
         table_pos = self.table_pos0.repeat(n, 1)
         table_pos[:, 2] += delta_h
@@ -659,26 +720,68 @@ class SingleArmInsertState:
                 env_ids[:, None], self.table_leg_geom_ids[None, :], 1
             ] = self.table_leg_half_len0[None, :] + delta_h[:, None]
 
-        socket_cfg = reset_cfg["socket_position"]
-        socket_pos = self.socket_pos0.repeat(n, 1)
-        if socket_cfg["enabled"]:
-            offset = self._uniform(socket_cfg["low"], socket_cfg["high"], (n, 3))
-            socket_pos[:, :2] += offset[:, :2]
-            socket_z_offset = offset[:, 2]
+        if self.use_insert_only_benchmark_reset:
+            contract = INSERT_ONLY_BENCHMARK_RESET_V1
+            relative_xy = self._uniform(
+                -contract.socket_relative_xy_limit_m,
+                contract.socket_relative_xy_limit_m,
+                (n, 2),
+            )
+            socket_yaw = self._uniform(
+                -contract.socket_relative_yaw_limit_rad,
+                contract.socket_relative_yaw_limit_rad,
+                (n,),
+            )
+            zeros = torch.zeros_like(socket_yaw)
+            yaw_quat = torch.stack(
+                (
+                    torch.cos(socket_yaw / 2),
+                    zeros,
+                    zeros,
+                    torch.sin(socket_yaw / 2),
+                ),
+                dim=-1,
+            )
+            socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(n, 1))
+            entry_offset = quat_apply(
+                socket_quat, self.socket_entry_local.repeat(n, 1)
+            )
+            socket_pos = self.socket_pos0.repeat(n, 1)
+            socket_pos[:, :2] = (
+                self.insert_only_fixed_peg_tip[:2] + relative_xy - entry_offset[:, :2]
+            )
+            socket_pos[:, 2] = contract.tabletop_and_socket_root_height_m
         else:
-            socket_z_offset = torch.zeros(n, device=self.device)
-        socket_pos[:, 2] = self.socket_pos0[2] + delta_h + socket_z_offset
-        yaw_cfg = reset_cfg["socket_yaw"]
-        socket_yaw = (
-            self._uniform(float(yaw_cfg["low"]), float(yaw_cfg["high"]), (n,))
-            if yaw_cfg["enabled"]
-            else torch.zeros(n, device=self.device)
-        )
-        zeros = torch.zeros_like(socket_yaw)
-        yaw_quat = torch.stack(
-            (torch.cos(socket_yaw / 2), zeros, zeros, torch.sin(socket_yaw / 2)), dim=-1
-        )
-        socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(n, 1))
+            socket_cfg = reset_cfg["socket_position"]
+            socket_pos = self.socket_pos0.repeat(n, 1)
+            if socket_cfg["enabled"]:
+                offset = self._uniform(
+                    socket_cfg["low"], socket_cfg["high"], (n, 3)
+                )
+                socket_pos[:, :2] += offset[:, :2]
+                socket_z_offset = offset[:, 2]
+            else:
+                socket_z_offset = torch.zeros(n, device=self.device)
+            socket_pos[:, 2] = self.socket_pos0[2] + delta_h + socket_z_offset
+            yaw_cfg = reset_cfg["socket_yaw"]
+            socket_yaw = (
+                self._uniform(
+                    float(yaw_cfg["low"]), float(yaw_cfg["high"]), (n,)
+                )
+                if yaw_cfg["enabled"]
+                else torch.zeros(n, device=self.device)
+            )
+            zeros = torch.zeros_like(socket_yaw)
+            yaw_quat = torch.stack(
+                (
+                    torch.cos(socket_yaw / 2),
+                    zeros,
+                    zeros,
+                    torch.sin(socket_yaw / 2),
+                ),
+                dim=-1,
+            )
+            socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(n, 1))
         self.data.mocap_pos[env_ids, self.socket_mocap_id] = socket_pos
         self.data.mocap_quat[env_ids, self.socket_mocap_id] = socket_quat
 
@@ -876,7 +979,9 @@ class SingleArmInsertState:
             if len(unresolved) == 0:
                 break
             count = len(unresolved)
-            if hand_cfg["enabled"] and attempt < 19:
+            if self.use_insert_only_benchmark_reset:
+                hand_noise = torch.zeros(count, 3, device=self.device)
+            elif hand_cfg["enabled"] and attempt < 19:
                 hand_noise = self._uniform(
                     hand_cfg["low"],
                     hand_cfg["high"],
@@ -884,23 +989,32 @@ class SingleArmInsertState:
                 )
             else:
                 hand_noise = torch.zeros(count, 3, device=self.device)
-            yaw_noise = (
-                self._uniform(
-                    float(yaw_cfg["low"]),
-                    float(yaw_cfg["high"]),
-                    (count,),
+            if self.use_insert_only_benchmark_reset:
+                yaw_noise = torch.zeros(count, device=self.device)
+                grasp_target = self.insert_only_grasp_target.repeat(count, 1)
+                target_yaw = torch.full(
+                    (count,), self.insert_only_hand_yaw, device=self.device
                 )
-                if yaw_cfg["enabled"]
-                else torch.zeros(count, device=self.device)
-            )
-            grasp_target = (
-                self.grasp_reference_position(unresolved)
-                + self.initial_hand_pos
-                + hand_noise
-            )
-            target_yaw = (
-                self.socket_yaw[unresolved] + self.hand_yaw_offset + yaw_noise
-            )
+            else:
+                yaw_noise = (
+                    self._uniform(
+                        float(yaw_cfg["low"]),
+                        float(yaw_cfg["high"]),
+                        (count,),
+                    )
+                    if yaw_cfg["enabled"]
+                    else torch.zeros(count, device=self.device)
+                )
+                grasp_target = (
+                    self.grasp_reference_position(unresolved)
+                    + self.initial_hand_pos
+                    + hand_noise
+                )
+                target_yaw = (
+                    self.socket_yaw[unresolved]
+                    + self.hand_yaw_offset
+                    + yaw_noise
+                )
             target_quat = down_quat(target_yaw)
             self.current_yaw[unresolved] = target_yaw
             self._ik(unresolved, grasp_target, target_quat, iterations=250)
@@ -931,6 +1045,21 @@ class SingleArmInsertState:
         self._set_peg_from_grasp(env_ids)
         self._settle_grasp()
         self._stabilize_reset_grasps()
+        if self.use_insert_only_benchmark_reset:
+            # Match the CPU reset's published state after asset-dependent
+            # settling: return to the fixed grasp and exact 28 mm gap.
+            self._ik(
+                env_ids,
+                self.target_pos[env_ids],
+                self.target_quat[env_ids],
+                iterations=250,
+            )
+            self.data.mocap_pos[env_ids, self.mocap_id] = self.target_pos[env_ids]
+            self.data.mocap_quat[env_ids, self.mocap_id] = self.target_quat[env_ids]
+            self.env.sim.forward()
+            self._set_peg_from_grasp(
+                env_ids, grasp_pos=self.target_pos[env_ids]
+            )
 
         # The CPU environment applies mass randomization after grasp settlement.
         self._apply_dynamics_randomization(env_ids)
@@ -1000,10 +1129,19 @@ class SingleArmInsertState:
             self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
         self.env.sim.forward()
 
-    def _set_peg_from_grasp(self, env_ids: torch.Tensor) -> None:
+    def _set_peg_from_grasp(
+        self,
+        env_ids: torch.Tensor,
+        *,
+        grasp_pos: torch.Tensor | None = None,
+    ) -> None:
         held_cfg = self.cfg["randomization"]["reset"]["held_peg_position"]
         noise = (
-            self._uniform(held_cfg["low"], held_cfg["high"], (len(env_ids), 3))
+            torch.zeros(len(env_ids), 3, device=self.device)
+            if self.use_insert_only_benchmark_reset
+            else self._uniform(
+                held_cfg["low"], held_cfg["high"], (len(env_ids), 3)
+            )
             if held_cfg["enabled"]
             else torch.zeros(len(env_ids), 3, device=self.device)
         )
@@ -1016,7 +1154,8 @@ class SingleArmInsertState:
         peg_quat = torch.stack(
             (torch.cos(yaw / 2), zeros, zeros, torch.sin(yaw / 2)), dim=-1
         )
-        grasp_pos = self.data.site_xpos[env_ids, self.pinch_site_id]
+        if grasp_pos is None:
+            grasp_pos = self.data.site_xpos[env_ids, self.pinch_site_id]
         peg_pos = (
             grasp_pos
             + noise
@@ -1284,10 +1423,7 @@ class SingleArmInsertState:
         if env_ids is None:
             env_ids = self.all_env_ids
         socket_rot = self.data.xmat[env_ids, self.socket_body_id]
-        local_top = torch.tensor(
-            [0.0, 0.0, self.socket_top_local_z],
-            device=self.device,
-        ).repeat(len(env_ids), 1)
+        local_top = self.socket_entry_local.repeat(len(env_ids), 1)
         return self.data.xpos[env_ids, self.socket_body_id] + torch.bmm(
             socket_rot,
             local_top.unsqueeze(-1),

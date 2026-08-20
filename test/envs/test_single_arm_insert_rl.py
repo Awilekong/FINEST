@@ -12,14 +12,15 @@ import mujoco
 from omegaconf import OmegaConf
 from scipy.spatial.transform import Rotation as R
 
+import envs.bimanual_assembly as bimanual_assembly
 from envs.tasks.insertion import cpu_contract as assembly_env
+from envs.tasks.insertion.contract import INSERT_ONLY_BENCHMARK_RESET_V1
 from envs.rl.sb3.config import compose_single_arm_config
 from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
-ASSET_ROOT = (
-    Path(__file__).resolve().parents[2] / "assets" / "mujoco" / "insertjoco_assets"
-)
+ROOT = Path(__file__).resolve().parents[2]
+ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
 
 @pytest.mark.parametrize(
@@ -1416,6 +1417,95 @@ def test_connector_v2_pregrasp_uses_gripper_closing_dimension(
         assert np.isclose(base._rl_pregrasp_width, pregrasp_width, atol=1.0e-8)
         assert np.isclose(base._gripper_hold_width, 0.0, atol=1.0e-8)
         assert base.model.narena >= 64 * 1024 * 1024
+    finally:
+        env.close()
+
+
+def _body_yaw(base, body_id):
+    x_axis = base.data.xmat[body_id].reshape(3, 3)[:, 0]
+    return float(np.arctan2(x_axis[1], x_axis[0]))
+
+
+@pytest.mark.parametrize(
+    "asset_id",
+    ["charger_z_v1", "native_z_involute_gear_recess_v1"],
+)
+def test_insert_only_benchmark_reset_randomizes_only_socket_relative_pose(
+    asset_id, monkeypatch
+):
+    # lmy-dev currently keeps this tracked calibration below configs/ while
+    # the environment's legacy path still points below assets/.
+    monkeypatch.setattr(bimanual_assembly, "ASSETS_PATH", ROOT / "configs")
+    contract = INSERT_ONLY_BENCHMARK_RESET_V1
+    env = _make_env(seed=0, asset_id=asset_id, render_mode=None, task_mode="insert_only")
+    try:
+        joint_poses = []
+        peg_poses = []
+        socket_offsets = []
+        socket_yaws = []
+        for seed in (0, 1, 2):
+            env.reset(seed=seed)
+            base = _base(env)
+            table_top = base.data.site_xpos[base._model.site("table_top").id]
+            socket_root = base.data.xpos[base._socket_body_id]
+            socket_entry = base.data.site_xpos[base.socket_entry_site_id]
+            peg_tip = base.data.site_xpos[base.peg_tip_site_id]
+            relative_yaw = _body_yaw(base, base._socket_body_id) - _body_yaw(
+                base, base._peg_body_id
+            )
+            relative_yaw = float(
+                np.arctan2(np.sin(relative_yaw), np.cos(relative_yaw))
+            )
+
+            assert base.delta_h == pytest.approx(contract.table_delta_height_m)
+            assert table_top[2] == pytest.approx(
+                contract.tabletop_and_socket_root_height_m
+            )
+            assert socket_root[2] == pytest.approx(
+                contract.tabletop_and_socket_root_height_m
+            )
+            assert peg_tip[2] - socket_entry[2] == pytest.approx(
+                contract.peg_tip_to_socket_entry_m
+            )
+            assert np.all(
+                np.abs(socket_entry[:2] - peg_tip[:2])
+                <= contract.socket_relative_xy_limit_m + 1.0e-9
+            )
+            assert abs(relative_yaw) <= (
+                contract.socket_relative_yaw_limit_rad + 1.0e-9
+            )
+
+            joint_poses.append(
+                base.data.qpos[base._panda_qpos_ids["single"]].copy()
+            )
+            peg_poses.append(base.data.xpos[base._peg_body_id].copy())
+            socket_offsets.append(socket_entry[:2] - peg_tip[:2])
+            socket_yaws.append(relative_yaw)
+
+        assert np.max(np.ptp(np.asarray(joint_poses), axis=0)) < 1.0e-10
+        assert np.max(np.ptp(np.asarray(peg_poses), axis=0)) < 1.0e-10
+        assert np.ptp(np.asarray(socket_offsets), axis=0).max() > 0.01
+        assert np.ptp(np.asarray(socket_yaws)) > np.deg2rad(20.0)
+    finally:
+        env.close()
+
+
+def test_grasp_then_insert_does_not_use_insert_only_benchmark_reset(monkeypatch):
+    monkeypatch.setattr(bimanual_assembly, "ASSETS_PATH", ROOT / "configs")
+    env = _make_env(
+        seed=0,
+        asset_id="charger_z_v1",
+        render_mode=None,
+        task_mode="grasp_then_insert",
+    )
+    try:
+        env.unwrapped._reset_randomization_config["table_height"] = {
+            "enabled": False,
+            "low": 0.0,
+            "high": 0.0,
+        }
+        env.reset(seed=0)
+        assert env.unwrapped.delta_h == pytest.approx(0.0)
     finally:
         env.close()
 

@@ -466,6 +466,7 @@ def make_mjlab_benchmark_environment(
     device: str,
     camera_keys: Sequence[str],
     include_grasp_fixture: bool = False,
+    task_mode: str | None = None,
 ) -> MjlabBenchmarkEnvironment:
     import torch
     from mjlab.utils.torch import configure_torch_backends
@@ -488,6 +489,8 @@ def make_mjlab_benchmark_environment(
     runtime_environment = dict(runtime_task_config["environment"])
     runtime_environment.pop("task_mode", None)
     runtime_task_config["environment"] = canonical_environment(runtime_environment)
+    if task_mode is not None:
+        runtime_task_config["task_mode"] = str(task_mode)
 
     env_cfg = make_single_arm_insert_env_cfg(
         runtime_task_config,
@@ -651,6 +654,7 @@ def make_mjlab_collection_runtime(
     device: str,
     camera_keys: Sequence[str],
     include_grasp_fixture: bool = False,
+    task_mode: str | None = None,
 ) -> tuple[MjlabCollectionVecAdapter, MjlabCollectionPolicy, MjlabBenchmarkEnvironment]:
     from envs.rl.mjlab.config import load_run_config
     from envs.rl.mjlab.config import task_config
@@ -663,6 +667,7 @@ def make_mjlab_collection_runtime(
         device=device,
         camera_keys=camera_keys,
         include_grasp_fixture=include_grasp_fixture,
+        task_mode=task_mode,
     )
     vec = MjlabCollectionVecAdapter(raw_env, checkpoint, source_config)
     return vec, MjlabCollectionPolicy(vec), raw_env

@@ -82,6 +82,7 @@ from .cpu_contract import (
     _RL_WRIST_WRENCH_DIM,
 )
 from .metrics import GearMetrics, InsertionMetrics
+from .contract import INSERT_ONLY_BENCHMARK_RESET_V1
 
 
 class _SingleArmInsertionCore(_PandaAssemblyBase):
@@ -91,6 +92,13 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     TASK_VARIANT = "regular_insert_v1"
 
     def __init__(self, *args, **kwargs):
+        task_mode = kwargs.pop("task_mode", None)
+        if task_mode not in {None, "insert_only", "grasp_then_insert"}:
+            raise ValueError(
+                "task_mode must be 'insert_only', 'grasp_then_insert', or None"
+            )
+        self._task_mode = task_mode
+        self._use_insert_only_benchmark_reset = task_mode == "insert_only"
         randomization_config = kwargs.pop("randomization_config", None)
         observation_noise_config = kwargs.pop("observation_noise_config", None)
         phase_observation_config = kwargs.pop("phase_observation_config", None)
@@ -266,6 +274,13 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             self._model.site(socket_entry_site_name).id
             if socket_entry_site_name
             else None
+        )
+        self._socket_entry_local = (
+            self._model.site_pos[self.socket_entry_site_id].copy()
+            if self.socket_entry_site_id is not None
+            else np.asarray(
+                [0.0, 0.0, self._socket_top_local_z], dtype=np.float64
+            )
         )
         self._rl_peg_grasp_local = self._model.site_pos[self.peg_grasp_site_id].copy()
         self._rl_peg_tip_local = self._model.site_pos[self.peg_tip_site_id].copy()
@@ -452,9 +467,13 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
 
     def _randomize_table_height(self) -> None:
         config = self._reset_randomization_config["table_height"]
-        self.delta_h = np.float64(
+        delta_h = np.float64(
             self._random.uniform(float(config["low"]), float(config["high"])) if config["enabled"] else 0.0
         )
+        self._set_table_delta_height(delta_h)
+
+    def _set_table_delta_height(self, delta_h: float) -> None:
+        self.delta_h = np.float64(delta_h)
         self._model.body_pos[self._table_body_id, 2] = self._table_z + self.delta_h
         for gid in self._table_leg_geom_ids:
             self._model.geom_size[gid, 1] = self._table_leg_half_len0[gid] + self.delta_h
@@ -493,6 +512,64 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         mujoco.mj_forward(self._model, self._data)
         self._fixed_pos_obs_frame = self._fixed_tip_pos()
         return socket_yaw + self._hand_yaw_offset
+
+    @staticmethod
+    def _yaw_from_quat(quat_wxyz: np.ndarray) -> float:
+        x_axis = R.from_quat(
+            np.asarray(quat_wxyz, dtype=np.float64), scalar_first=True
+        ).apply([1.0, 0.0, 0.0])
+        return float(np.arctan2(x_axis[1], x_axis[0]))
+
+    def _insert_only_benchmark_reset_layout(self) -> tuple[np.ndarray, float]:
+        """Place a fixed held peg and randomize only the socket around it."""
+
+        contract = INSERT_ONLY_BENCHMARK_RESET_V1
+        self._set_table_delta_height(contract.table_delta_height_m)
+
+        peg_yaw = self._yaw_from_quat(self._peg_init_quat)
+        peg_rot = R.from_euler("z", peg_yaw)
+        nominal_socket_rot = self._quat_to_rot(self._socket_init_quat)
+        nominal_socket_root = self._socket_init_pos.copy()
+        nominal_socket_root[2] = contract.tabletop_and_socket_root_height_m
+        nominal_entry = nominal_socket_root + nominal_socket_rot.apply(
+            self._socket_entry_local
+        )
+        fixed_peg_tip = nominal_entry + np.asarray(
+            [0.0, 0.0, contract.peg_tip_to_socket_entry_m],
+            dtype=np.float64,
+        )
+        grasp_target = fixed_peg_tip - peg_rot.apply(
+            self._rl_peg_tip_local - self._rl_peg_grasp_local
+        )
+
+        xy_offset = self._random.uniform(
+            -contract.socket_relative_xy_limit_m,
+            contract.socket_relative_xy_limit_m,
+            size=2,
+        )
+        relative_yaw = float(
+            self._random.uniform(
+                -contract.socket_relative_yaw_limit_rad,
+                contract.socket_relative_yaw_limit_rad,
+            )
+        )
+        yaw_quat = R.from_euler("z", relative_yaw).as_quat(scalar_first=True)
+        socket_quat = self._quat_mul(yaw_quat, self._socket_init_quat)
+        socket_rot = self._quat_to_rot(socket_quat)
+        desired_entry_xy = fixed_peg_tip[:2] + xy_offset
+        socket_pos = nominal_socket_root.copy()
+        socket_pos[:2] = desired_entry_xy - socket_rot.apply(
+            self._socket_entry_local
+        )[:2]
+        self._set_socket_pose(socket_pos, socket_quat)
+        self._socket_ori_pose = np.concatenate([socket_pos, socket_quat]).astype(
+            np.float64
+        )
+        mujoco.mj_forward(self._model, self._data)
+        self._fixed_pos_obs_frame = self._data.site_xpos[
+            self.socket_entry_site_id
+        ].copy() if self.socket_entry_site_id is not None else self._fixed_tip_pos()
+        return grasp_target, peg_yaw + self._hand_yaw_offset
 
     def _noisy_fixed_pos_obs_frame(self) -> np.ndarray:
         return self._fixed_pos_obs_frame + self._fixed_pos_obs_noise
@@ -931,8 +1008,13 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._set_seed(seed)
         mujoco.mj_resetData(self._model, self._data)
         self._configure_single_rl_physics()
-        self._randomize_table_height()
-        socket_yaw = self._randomize_socket_pose()
+        if self._use_insert_only_benchmark_reset:
+            grasp_target, fixed_hand_yaw = (
+                self._insert_only_benchmark_reset_layout()
+            )
+        else:
+            self._randomize_table_height()
+            socket_yaw = self._randomize_socket_pose()
         self._sample_observation_noise("episode_bias_std")
         self._sample_observation_noise("step_noise_std")
         self._reset_single_robot_pregrasp()
@@ -940,22 +1022,30 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         fixed_tip = self._fixed_pos_obs_frame.copy()
         ik_solved = False
         for ik_attempt in range(20):
-            hand_config = self._reset_randomization_config["hand_position"]
-            hand_noise = (
-                self._random.uniform(hand_config["low"], hand_config["high"])
-                if hand_config["enabled"]
-                else np.zeros((3,), dtype=np.float64)
-            )
-            if ik_attempt == 19:
-                hand_noise[:] = 0.0
-            grasp_target = fixed_tip + self._rl_initial_hand_pos + hand_noise
-            yaw_config = self._reset_randomization_config["hand_yaw"]
-            yaw_noise = (
-                float(self._random.uniform(float(yaw_config["low"]), float(yaw_config["high"])))
-                if yaw_config["enabled"]
-                else 0.0
-            )
-            self._current_yaw = socket_yaw + yaw_noise
+            if self._use_insert_only_benchmark_reset:
+                self._current_yaw = fixed_hand_yaw
+            else:
+                hand_config = self._reset_randomization_config["hand_position"]
+                hand_noise = (
+                    self._random.uniform(hand_config["low"], hand_config["high"])
+                    if hand_config["enabled"]
+                    else np.zeros((3,), dtype=np.float64)
+                )
+                if ik_attempt == 19:
+                    hand_noise[:] = 0.0
+                grasp_target = fixed_tip + self._rl_initial_hand_pos + hand_noise
+                yaw_config = self._reset_randomization_config["hand_yaw"]
+                yaw_noise = (
+                    float(
+                        self._random.uniform(
+                            float(yaw_config["low"]),
+                            float(yaw_config["high"]),
+                        )
+                    )
+                    if yaw_config["enabled"]
+                    else 0.0
+                )
+                self._current_yaw = socket_yaw + yaw_noise
             target_quat = self._down_quat(self._current_yaw)
             ik_solved = self._solve_ik_to_site_pose(grasp_target, target_quat)
             if ik_solved:
@@ -965,12 +1055,24 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
 
         held_config = self._reset_randomization_config["held_peg_position"]
         held_noise = (
-            self._random.uniform(held_config["low"], held_config["high"])
+            np.zeros((3,), dtype=np.float64)
+            if self._use_insert_only_benchmark_reset
+            else self._random.uniform(held_config["low"], held_config["high"])
             if held_config["enabled"]
             else np.zeros((3,), dtype=np.float64)
         )
         self._set_peg_pose_from_grasp(self._data.site_xpos[self.pinch_site_id], self._current_yaw, held_noise)
         self._close_gripper_and_settle()
+        if self._use_insert_only_benchmark_reset:
+            # Settling can pull different assets down by different amounts.
+            # Restore the one canonical grasp pose so the published reset
+            # state keeps the tip-to-entry gap exactly at 28 mm.
+            self._solve_ik_to_site_pose(grasp_target, target_quat)
+            self._set_peg_pose_from_grasp(
+                grasp_target,
+                self._current_yaw,
+                np.zeros((3,), dtype=np.float64),
+            )
 
         if self.randomize:
             self.randomize_lighting()
