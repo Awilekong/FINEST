@@ -147,9 +147,9 @@ def image_transform_from_metadata(metadata: dict[str, Any]) -> ImageTransform:
 
 
 def action_thresholds(environment: dict[str, Any]) -> tuple[np.ndarray, float]:
-    from envs.tasks.insertion.contract import INSERTION_CONTRACT_V1
+    from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
-    contract = INSERTION_CONTRACT_V1
+    contract = INSERTION_CONTRACT_V2
     if environment.get("safety_profile") == "tail_safe":
         position = contract.tail_safe_position_action_threshold
         yaw = contract.tail_safe_rotation_action_threshold[2]
@@ -375,12 +375,14 @@ class ReactiveRDPInferenceEngine:
     def predict_step(
         self, benchmark_observation: dict[str, Any]
     ) -> tuple[np.ndarray, dict[str, Any]]:
+        observation_diagnostics: dict[str, Any] = {}
         current = benchmark_observation_to_rdp(
             benchmark_observation,
             image_transform=self.image_transform,
             nominal_gripper_width=self.nominal_gripper_width,
             image_mapping=self.image_mapping,
             contract=self.contract,
+            diagnostics=observation_diagnostics,
         )
         self.history.append(current)
         if self.commanded_yaw is None:
@@ -402,6 +404,7 @@ class ReactiveRDPInferenceEngine:
                 if self.contract.task_mode == "grasp_then_insert":
                     action[6] = float(current["left_robot_gripper_width"][0])
                 return action, {
+                    **observation_diagnostics,
                     "control_step": self.control_step,
                     "latent_inference": latent_updated,
                     "buffer_empty": True,
@@ -422,22 +425,37 @@ class ReactiveRDPInferenceEngine:
                 tcp_rotation_clip=self.tcp_rotation_clip,
             )
             if self.contract.task_mode == "grasp_then_insert":
-                gripper_width = float(target[9])
-                if not np.isfinite(gripper_width) or not 0.0 <= gripper_width <= 0.08:
+                predicted_gripper_width = float(target[9])
+                if not np.isfinite(predicted_gripper_width):
                     raise ValueError(
-                        "RDP predicted gripper width must be finite and in [0.0, 0.08]"
+                        "RDP predicted gripper width contains NaN or Inf: "
+                        f"{predicted_gripper_width!r}"
                     )
+                gripper_width = float(
+                    np.clip(predicted_gripper_width, 0.0, 0.08)
+                )
+                gripper_width_clipped = (
+                    gripper_width != predicted_gripper_width
+                )
                 adapted = np.concatenate(
                     (adapted, np.asarray([gripper_width], dtype=np.float32))
                 )
+            else:
+                predicted_gripper_width = None
+                gripper_width = None
+                gripper_width_clipped = False
             self.commanded_yaw += float(adapted[5]) * self.yaw_threshold
             return adapted, {
+                **observation_diagnostics,
                 "control_step": self.control_step,
                 "latent_inference": latent_updated,
                 "buffer_empty": False,
                 "tcp_extended_obs_step": int(tcp_packed[-1]),
                 "gripper_extended_obs_step": int(gripper_packed[-1]),
                 "absolute_target_gripper": float(target[9]),
+                "predicted_gripper_width": predicted_gripper_width,
+                "commanded_gripper_width": gripper_width,
+                "gripper_width_clipped": gripper_width_clipped,
             }
         finally:
             self.control_step += 1

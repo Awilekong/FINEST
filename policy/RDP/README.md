@@ -138,6 +138,33 @@ bash policy/RDP/eval_rdp.sh \
   --video-policy failures
 ```
 
+For an MJLab dataset, keep policy inference and the one-environment evaluator
+on the selected evaluation GPU:
+
+```text
+--benchmark-backend mjlab --benchmark-device cuda:0
+```
+
+The default remains `cpu_sb3` with evaluator device `cpu`.
+
+For `grasp_then_insert`, RDP evaluation defaults to continuous insertion entry.
+The policy owns the complete trajectory and does not have to stop at the
+intermediate handoff pose. Gear assembly switches after a verified lift while
+the grasped gear enters the socket region; it does not require the original RL
+reset hand pose. Other tasks retain the handoff-pose checks but omit the
+motion-stability requirement. The staged environment runtime is restored
+without resetting the RDP policy session or observation history. Use these
+explicit arguments for a reproducible run:
+
+```text
+--insertion-entry-mode continuous
+--preinsert-max-steps 1500
+```
+
+Use `--insertion-entry-mode strict` only for the legacy stop-at-handoff
+comparison. Every completed run writes `rdp_transition_diagnostics.json` and
+reports `insertion_entry_count` in `summary.json`.
+
 For the final reported result, increase `--episodes` to 100. Judge checkpoints
 by stable success rate, invalid-physics count, and videos rather than training
 loss or reward alone.
@@ -150,12 +177,26 @@ Add the following arguments to the full-training command:
 --eval-environment-config checkpoints/charger_z_v1/params.yaml
 --eval-gpu-id 0
 --allow-shared-eval-gpu
+--eval-backend mjlab
+--eval-device cuda:0
 --eval-every-epochs 10
 --eval-episodes 10
+--eval-max-steps 1000
+```
+
+When each converted dataset carries a different resolved environment, use its
+embedded, identity-checked environment instead of supplying one shared file:
+
+```text
+--eval-use-dataset-environment
+--eval-gpu-id 0
+--eval-backend mjlab
+--eval-device cuda:0
 ```
 
 Omit `--allow-shared-eval-gpu` when evaluation uses a different GPU. The
 training watcher archives stable checkpoint copies before evaluating them.
+Omit `--eval-backend` and `--eval-device` for the default CPU/SB3 evaluator.
 
 ## Output contract
 

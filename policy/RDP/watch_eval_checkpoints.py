@@ -59,12 +59,12 @@ def _evaluate_checkpoint(
         str(checkpoint),
         "--dataset-dir",
         str(args.dataset_dir),
-        "--environment-config-path",
-        str(args.environment_config_path),
         "--output-dir",
         str(output),
         "--gpu-id",
         str(args.gpu_id),
+        "--benchmark-backend",
+        str(args.benchmark_backend),
         "--port",
         str(args.port),
         "--episodes",
@@ -75,11 +75,31 @@ def _evaluate_checkpoint(
         "--video-policy",
         "none",
     ]
+    if args.environment_config_path is not None:
+        command.extend(
+            [
+                "--environment-config-path",
+                str(args.environment_config_path),
+            ]
+        )
+    if args.benchmark_device is not None:
+        command.extend(
+            ["--benchmark-device", str(args.benchmark_device)]
+        )
     if args.source_dataset_meta is not None:
         command.extend(
             ["--source-dataset-meta", str(args.source_dataset_meta)]
         )
-    result = subprocess.run(command, check=False)
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "CUDA_VISIBLE_DEVICES": str(args.gpu_id),
+            "MUJOCO_GL": "egl",
+            "MUJOCO_EGL_DEVICE_ID": str(args.gpu_id),
+            "PYOPENGL_PLATFORM": "egl",
+        }
+    )
+    result = subprocess.run(command, check=False, env=environment)
     if result.returncode != 0:
         raise RuntimeError(
             f"Checkpoint evaluation failed epoch={epoch} "
@@ -159,12 +179,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint-dir", type=Path, required=True)
     parser.add_argument("--dataset-dir", type=Path, required=True)
     parser.add_argument("--source-dataset-meta", type=Path)
-    parser.add_argument(
-        "--environment-config-path", type=Path, required=True
-    )
+    parser.add_argument("--environment-config-path", type=Path)
     parser.add_argument("--eval-root", type=Path, required=True)
     parser.add_argument("--stop-file", type=Path, required=True)
     parser.add_argument("--gpu-id", required=True)
+    parser.add_argument(
+        "--benchmark-backend",
+        choices=("cpu_sb3", "mjlab"),
+        default="cpu_sb3",
+    )
+    parser.add_argument("--benchmark-device")
     parser.add_argument("--port", type=int, default=10093)
     parser.add_argument("--episodes", type=int, default=10)
     parser.add_argument("--max-steps", type=int, default=500)

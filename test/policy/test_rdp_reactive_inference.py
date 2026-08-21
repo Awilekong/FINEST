@@ -19,12 +19,17 @@ from policy.RDP.contract import (
     RDP_CONTRACT_V2,
     ImageTransform,
 )
-from policy.RDP.inference import ReactiveRDPInferenceEngine, load_dataset_contract
+from policy.RDP.inference import (
+    ReactiveRDPInferenceEngine,
+    action_thresholds,
+    load_dataset_contract,
+)
 from policy.RDP.reactive_runner import (
     EnsembleBuffer,
     ObservationHistory,
     ReactiveRunnerConfig,
     absolute_target_to_insertjoco_delta,
+    benchmark_observation_to_rdp,
     latent_action_with_runner_fields,
     split_latent_buffer_action,
 )
@@ -51,6 +56,16 @@ def test_observation_history_matches_upstream_newest_first_downsampling() -> Non
     history.append({"x": np.asarray([7], dtype=np.float32)})
     padded = history.get_obs(3, 4)
     np.testing.assert_array_equal(padded["x"].reshape(-1), [7, 7, 7])
+
+
+def test_rdp_action_thresholds_use_current_insertion_contract() -> None:
+    position, yaw = action_thresholds({"safety_profile": "tail_safe"})
+    np.testing.assert_allclose(position, [0.010, 0.010, 0.007])
+    assert yaw == pytest.approx(0.035)
+
+    position, yaw = action_thresholds({"safety_profile": "current"})
+    np.testing.assert_allclose(position, [0.02, 0.02, 0.02])
+    assert yaw == pytest.approx(0.097)
 
 
 def test_upstream_new_ensemble_and_latent_packing() -> None:
@@ -127,9 +142,10 @@ def test_absolute_tcp_target_is_only_adapted_at_hardware_boundary() -> None:
 class _FakeReactivePolicy:
     device = torch.device("cpu")
 
-    def __init__(self) -> None:
+    def __init__(self, gripper_width: float = 0.04) -> None:
         self.latent_calls = 0
         self.decoder_steps: list[int] = []
+        self.gripper_width = gripper_width
 
     def reset(self) -> None:
         self.latent_calls = 0
@@ -151,7 +167,7 @@ class _FakeReactivePolicy:
         action[0, 0, 0] = 0.001
         action[0, 0, 3] = 1.0
         action[0, 0, 7] = 1.0
-        action[0, 0, 9] = 0.04
+        action[0, 0, 9] = self.gripper_width
         return {"action": action}
 
 
@@ -171,6 +187,101 @@ def _benchmark_observation() -> dict:
             "wrist": np.zeros((16, 16, 3), dtype=np.uint8),
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("raw_width", "expected_width"),
+    [(-5.0e-5, 0.0), (0.08005, 0.08)],
+)
+def test_grasp_observation_clips_only_mechanical_boundary_error(
+    raw_width: float,
+    expected_width: float,
+) -> None:
+    observation = _benchmark_observation()
+    observation["state"]["gripper_width"] = np.asarray(
+        [raw_width], dtype=np.float32
+    )
+    diagnostics = {}
+
+    converted = benchmark_observation_to_rdp(
+        observation,
+        image_transform=ImageTransform(
+            mode="letterbox", height=16, width=16
+        ),
+        nominal_gripper_width=0.04,
+        image_mapping={
+            "external_img": "front",
+            "left_wrist_img": "wrist",
+        },
+        contract=RDP_CONTRACT_V2,
+        diagnostics=diagnostics,
+    )
+
+    assert converted["left_robot_gripper_width"][0] == pytest.approx(
+        expected_width
+    )
+    assert diagnostics["observed_gripper_width_raw"] == pytest.approx(
+        raw_width
+    )
+    assert diagnostics["observed_gripper_width"] == pytest.approx(
+        expected_width
+    )
+    assert diagnostics["observed_gripper_width_clipped"] is True
+
+
+@pytest.mark.parametrize("raw_width", [-1.0e-3, 0.081, np.nan, np.inf])
+def test_grasp_observation_rejects_invalid_physical_width(
+    raw_width: float,
+) -> None:
+    observation = _benchmark_observation()
+    observation["state"]["gripper_width"] = np.asarray(
+        [raw_width], dtype=np.float32
+    )
+
+    with pytest.raises(ValueError, match="RDP gripper observation"):
+        benchmark_observation_to_rdp(
+            observation,
+            image_transform=ImageTransform(
+                mode="letterbox", height=16, width=16
+            ),
+            nominal_gripper_width=0.04,
+            image_mapping={
+                "external_img": "front",
+                "left_wrist_img": "wrist",
+            },
+            contract=RDP_CONTRACT_V2,
+        )
+
+
+def test_grasp_observation_boundary_diagnostics_reach_step_log() -> None:
+    policy = _FakeReactivePolicy()
+    engine = ReactiveRDPInferenceEngine(
+        policy,
+        runner=ReactiveRunnerConfig(),
+        image_transform=ImageTransform(
+            mode="letterbox", height=16, width=16
+        ),
+        nominal_gripper_width=0.04,
+        contract=RDP_CONTRACT_V2,
+        position_threshold=np.asarray([0.01, 0.01, 0.007]),
+        yaw_threshold=0.035,
+        image_mapping={
+            "external_img": "front",
+            "left_wrist_img": "wrist",
+        },
+    )
+    observation = _benchmark_observation()
+    observation["state"]["gripper_width"] = np.asarray(
+        [-5.0e-5], dtype=np.float32
+    )
+
+    _, diagnostics = engine.predict_step(observation)
+
+    assert diagnostics["observed_gripper_width_raw"] == pytest.approx(
+        -5.0e-5
+    )
+    assert diagnostics["observed_gripper_width"] == pytest.approx(0.0)
+    assert diagnostics["observed_gripper_width_clipped"] is True
 
 
 def test_reactive_engine_decodes_fresh_wrench_each_control_step() -> None:
@@ -349,8 +460,10 @@ def test_rdp_grasp_protocol_declares_and_returns_7d_actions(
             "environment_sha256": canonical_hash(environment),
         },
         environment_config=environment,
+        backend="mjlab",
     )
 
+    assert adapter.metadata["backend"] == "mjlab"
     assert adapter.metadata["task_mode"] == "grasp_then_insert"
     assert adapter.metadata["action_spec"]["spec_id"] == (
         "single_arm_delta_pose_gripper_7d"
@@ -394,3 +507,55 @@ def test_grasp_mode_keeps_width_while_reactive_buffer_warms_up() -> None:
     assert action.shape == (7,)
     np.testing.assert_allclose(action[:6], 0.0)
     np.testing.assert_allclose(action[6], 0.055)
+
+
+def test_grasp_mode_clips_finite_predicted_gripper_width() -> None:
+    policy = _FakeReactivePolicy(gripper_width=0.081)
+    engine = ReactiveRDPInferenceEngine(
+        policy,
+        runner=ReactiveRunnerConfig(),
+        image_transform=ImageTransform(
+            mode="letterbox",
+            height=16,
+            width=16,
+        ),
+        nominal_gripper_width=0.04,
+        contract=RDP_CONTRACT_V2,
+        position_threshold=np.asarray([0.01, 0.01, 0.007]),
+        yaw_threshold=0.035,
+        image_mapping={
+            "external_img": "front",
+            "left_wrist_img": "wrist",
+        },
+    )
+
+    action, diagnostics = engine.predict_step(_benchmark_observation())
+
+    assert action[6] == pytest.approx(0.08)
+    assert diagnostics["predicted_gripper_width"] == pytest.approx(0.081)
+    assert diagnostics["commanded_gripper_width"] == pytest.approx(0.08)
+    assert diagnostics["gripper_width_clipped"] is True
+
+
+def test_grasp_mode_rejects_nonfinite_predicted_gripper_width() -> None:
+    policy = _FakeReactivePolicy(gripper_width=float("nan"))
+    engine = ReactiveRDPInferenceEngine(
+        policy,
+        runner=ReactiveRunnerConfig(),
+        image_transform=ImageTransform(
+            mode="letterbox",
+            height=16,
+            width=16,
+        ),
+        nominal_gripper_width=0.04,
+        contract=RDP_CONTRACT_V2,
+        position_threshold=np.asarray([0.01, 0.01, 0.007]),
+        yaw_threshold=0.035,
+        image_mapping={
+            "external_img": "front",
+            "left_wrist_img": "wrist",
+        },
+    )
+
+    with pytest.raises(ValueError, match="NaN or Inf"):
+        engine.predict_step(_benchmark_observation())

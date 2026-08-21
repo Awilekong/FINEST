@@ -13,6 +13,7 @@ accelerate
 diffusers>=0.20,<1.0
 numba
 loguru
+msgpack>=1.0.5
 PyYAML
 pydantic>=2
 rich

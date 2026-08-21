@@ -456,7 +456,7 @@ class _FakeGraspAdapter:
     ("task_id", "asset_id"),
     [
         ("regular_insert", None),
-        ("gear_assembly", "factory_gear_assembly_v1"),
+        ("gear_assembly", "factory_gear_assembly_long_collar_v1"),
     ],
 )
 def test_common_evaluation_executes_chunks_sequentially_without_modification(
@@ -574,7 +574,7 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
     ("task_id", "asset_id"),
     [
         ("regular_insert", None),
-        ("gear_assembly", "factory_gear_assembly_v1"),
+        ("gear_assembly", "factory_gear_assembly_long_collar_v1"),
     ],
 )
 def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(

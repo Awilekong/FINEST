@@ -39,6 +39,7 @@ def _write_episode(
     episode_index: int,
     position_offset: float,
     task_mode: str = "insert_only",
+    stable_success_step: int = 4,
 ) -> None:
     steps = 8
     episode = root / f"episode_{episode_index:06d}"
@@ -48,7 +49,8 @@ def _write_episode(
     quaternions = np.zeros((steps, 4), dtype=np.float32)
     quaternions[:, 0] = 1.0
     success = np.zeros((steps, 1), dtype=bool)
-    success[3:] = True
+    stable_success_steps = 2
+    success[stable_success_step - stable_success_steps + 1 :] = True
     arrays = {
         "eef_pos": positions,
         "eef_quat_wxyz": quaternions,
@@ -80,8 +82,8 @@ def _write_episode(
         "seed": 1000 + episode_index,
         "steps": steps,
         "stable_success": True,
-        "stable_success_step": 4,
-        "stable_success_steps": 2,
+        "stable_success_step": stable_success_step,
+        "stable_success_steps": stable_success_steps,
         "capture_phase": "pre_action",
         "control_dt": 0.02,
         "render_fps": 50,
@@ -304,3 +306,65 @@ def test_rdp_grasp_conversion_preserves_real_gripper_state_and_command(
     )
     assert report["task_mode"] == "grasp_then_insert"
     assert report["source_checks"][0]["gripper_action_max_error"] == 0.0
+
+
+def test_full_validation_accepts_repeated_terminal_target(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("cv2")
+    source = tmp_path / "source"
+    source.mkdir()
+    environment = {
+        "task_id": "charger_insert",
+        "asset_id": "charger_z_v1",
+        "safety_profile": "tail_safe",
+    }
+    source_dataset_meta = {
+        "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V3.to_metadata(),
+        "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+        "demonstration_mode": "grasp_then_insert",
+        "environment_identity": {
+            "task_id": "charger_insert",
+            "task_variant": "charger_insert_v1",
+            "asset_id": "charger_z_v1",
+            "asset_sha256": "asset-sha256",
+            "environment_sha256": canonical_hash(environment),
+        },
+        "environment_config": environment,
+    }
+    (source / "dataset_meta.json").write_text(
+        json.dumps(source_dataset_meta),
+        encoding="utf-8",
+    )
+    _write_episode(
+        source,
+        episode_index=0,
+        position_offset=0.0,
+        task_mode="grasp_then_insert",
+        stable_success_step=7,
+    )
+    output = tmp_path / "converted"
+
+    summary = convert_dataset(
+        source,
+        output,
+        image_transform=ImageTransform(
+            mode="letterbox",
+            height=16,
+            width=16,
+        ),
+        task_mode="grasp_then_insert",
+    )
+
+    assert summary["episode_count"] == 1
+    manifest = json.loads(
+        (output / "conversion_manifest.json").read_text(encoding="utf-8")
+    )
+    record = manifest["episodes"][0]
+    assert record["terminal_target_repeated"] is True
+    report = validate_dataset(
+        output,
+        source_dir=source,
+        report_dir=tmp_path / "validation",
+    )
+    assert report["status"] == "passed"

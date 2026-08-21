@@ -175,9 +175,67 @@ def test_checkpoint_loads_preserve_original_dill_payload_semantics() -> None:
 def test_training_script_requires_explicit_shared_eval_gpu_opt_in() -> None:
     source = (RDP_POLICY_ROOT / "train_rdp.sh").read_text(encoding="utf-8")
     assert "--allow-shared-eval-gpu" in source
+    assert "--eval-use-dataset-environment" in source
+    assert "--eval-backend" in source
+    assert "--eval-max-steps" in source
+    assert '--benchmark-backend "${EVAL_BACKEND}"' in source
     assert 'ALLOW_SHARED_EVAL_GPU="false"' in source
     assert "((BATCH_SIZE > 512))" in source
     assert "--config-name=train_ldp" in source
+    assert 'PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"' in source
+    assert 'PYTHONPATH="${PROJECT_ROOT}:${TRAINING_ROOT}' in source
+    assert '"${PYTHON_BIN}" -m policy.RDP.check_training' in source
+
+
+def test_checkpoint_watcher_can_use_embedded_dataset_environment() -> None:
+    from policy.RDP.watch_eval_checkpoints import _parser
+
+    source = (RDP_POLICY_ROOT / "watch_eval_checkpoints.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "if args.environment_config_path is not None:" in source
+    assert 'parser.add_argument("--environment-config-path", type=Path)' in source
+    args = _parser().parse_args(
+        [
+            "--checkpoint-dir",
+            "checkpoints",
+            "--dataset-dir",
+            "dataset",
+            "--eval-root",
+            "eval",
+            "--stop-file",
+            "stop",
+            "--gpu-id",
+            "0",
+        ]
+    )
+    assert args.environment_config_path is None
+
+
+def test_training_resume_targets_total_epochs_and_preserves_console_log() -> None:
+    at_source = (
+        TRAINING_ROOT
+        / "reactive_diffusion_policy"
+        / "workspace"
+        / "train_at_workspace.py"
+    ).read_text(encoding="utf-8")
+    ldp_source = (
+        TRAINING_ROOT
+        / "reactive_diffusion_policy"
+        / "workspace"
+        / "train_diffusion_unet_image_workspace.py"
+    ).read_text(encoding="utf-8")
+    for source in (at_source, ldp_source):
+        assert "self.epoch += 1" in source
+        assert "self.global_step += 1" in source
+        assert "while self.epoch < cfg.training.num_epochs:" in source
+        assert "range(cfg.training.num_epochs)" not in source
+
+    train_source = (RDP_POLICY_ROOT / "train_rdp.sh").read_text(
+        encoding="utf-8"
+    )
+    assert '>>"${console_log}"' in train_source
 
 
 def test_vendored_vae_loads_workspace_checkpoint(
