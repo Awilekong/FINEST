@@ -5,8 +5,3 @@ extend-exclude = [
     "policy/ViTacFormer/vitacformer/detr",
     "policy/pi05/third_party",
 ]
-
-[lint.per-file-ignores]
-# Tests add the repository root before importing project modules so they can be
-# executed directly as well as through pytest.
-"test/**/*.py" = ["E402"]

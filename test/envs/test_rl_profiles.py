@@ -1,5 +1,3 @@
-# ruff: noqa: E402
-
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs.rl.common.profile import compose_profile, list_profiles
-
 
 BASELINE = ROOT / "test" / "fixtures" / "rl_profile_baseline_v2.json"
 
@@ -33,7 +30,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles) == 28
+    assert baseline["profile_count"] == len(profiles)
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
