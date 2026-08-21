@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-CPU_CONDA_ENV="${CPU_CONDA_ENV:-${CONDA_ENV:-forcejoco}}"
+CPU_CONDA_ENV="${CPU_CONDA_ENV:-${CONDA_ENV:-forcejoco-mjlab}}"
 GPU_CONDA_ENV="${GPU_CONDA_ENV:-forcejoco-mjlab}"
 
 usage() {

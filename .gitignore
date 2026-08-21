@@ -54,3 +54,11 @@ outputs_rand_dyn/
 repomix-output.xml
 repomix.config.json
 converted_datasets/
+
+# Repository-root training and evaluation artifacts.
+/analysis/
+/best_gpu_eval.json
+/best_model.pt
+/params/
+/run_manifest.json
+/run_metadata.json
