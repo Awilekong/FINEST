@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from benchmark.common import canonical_hash, file_sha256, repo_path
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-from benchmark.policy_manifest import POLICY_MANIFEST_FILENAME
-from benchmark.policy_manifest import PolicyManifest
-from benchmark.policy_manifest import write_policy_manifest
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D, ActionSpec
+from benchmark.policy_manifest import (
+    POLICY_MANIFEST_FILENAME,
+    PolicyManifest,
+    write_policy_manifest,
+)
 
 
 def _revision() -> str:
@@ -36,6 +38,7 @@ def package_checkpoint(
     dataset_metadata: dict[str, Any],
     prediction_horizon: int,
     observation_requirements: dict[str, list[str]],
+    action_spec: ActionSpec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 ) -> Path:
     native = Path(native_weight).resolve()
     native_checkpoint = native if native.is_dir() else None
@@ -86,7 +89,7 @@ def package_checkpoint(
     identity = dataset_metadata.get("environment_identity")
     environment = dataset_metadata.get("environment_config")
     if not isinstance(identity, dict) or not isinstance(environment, dict):
-        raise ValueError("Dataset metadata lacks environment identity/config")
+        raise TypeError("Dataset metadata lacks environment identity/config")
     task_mode = str(
         dataset_metadata.get("demonstration_mode")
         or dataset_metadata.get("task_mode")
@@ -128,10 +131,10 @@ def package_checkpoint(
                     "requirements": observation_requirements,
                 },
                 "action": {
-                    "spec_id": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id,
-                    "action_dim": 7,
-                    "order": list(SINGLE_ARM_DELTA_POSE_GRIPPER_7D.order),
-                    "semantics": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.semantics,
+                    "spec_id": action_spec.spec_id,
+                    "action_dim": action_spec.shape[0],
+                    "order": list(action_spec.order),
+                    "semantics": action_spec.semantics,
                 },
             },
             "weights": [

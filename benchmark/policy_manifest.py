@@ -11,11 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .common import atomic_write_json, file_sha256
 from .contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
-    CANONICAL_ACTION_DIM,
-    ObservationRequirements,
+    SINGLE_ARM_DELTA_POSE_6D,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    ObservationRequirements,
 )
-
 
 POLICY_MANIFEST_FILENAME = "policy_manifest.json"
 POLICY_MANIFEST_VERSION = "insertjoco.policy_manifest.v2"
@@ -44,7 +43,7 @@ class TaskIdentity(_ManifestModel):
     units: Literal["si"] = "si"
 
     @model_validator(mode="after")
-    def _asset_hash_matches_asset(self) -> "TaskIdentity":
+    def _asset_hash_matches_asset(self) -> TaskIdentity:
         if (self.asset_id is None) != (self.asset_sha256 is None):
             raise ValueError("asset_id and asset_sha256 must either both be set or both null")
         if self.asset_sha256 is not None and len(self.asset_sha256) != 64:
@@ -67,12 +66,28 @@ class ObservationContract(_ManifestModel):
 
 
 class ActionContract(_ManifestModel):
-    spec_id: Literal["single_arm_delta_pose_gripper_7d"] = (
-        SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id
-    )
-    action_dim: Literal[7] = CANONICAL_ACTION_DIM
-    order: list[str] = Field(min_length=7, max_length=7)
+    spec_id: Literal[
+        "single_arm_delta_pose_6d",
+        "single_arm_delta_pose_gripper_7d",
+    ] = SINGLE_ARM_DELTA_POSE_GRIPPER_7D.spec_id
+    action_dim: Literal[6, 7] = 7
+    order: list[str] = Field(min_length=6, max_length=7)
     semantics: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _matches_known_action_spec(self) -> ActionContract:
+        expected = (
+            SINGLE_ARM_DELTA_POSE_6D
+            if self.spec_id == SINGLE_ARM_DELTA_POSE_6D.spec_id
+            else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
+        )
+        if self.action_dim != expected.shape[0]:
+            raise ValueError("action_dim does not match action spec")
+        if tuple(self.order) != expected.order:
+            raise ValueError("action order does not match action spec")
+        if self.semantics != expected.semantics:
+            raise ValueError("action semantics do not match action spec")
+        return self
 
 
 class ContractIdentity(_ManifestModel):
@@ -108,7 +123,7 @@ class PolicyManifest(_ManifestModel):
     training: TrainingIdentity
 
     @model_validator(mode="after")
-    def _unique_artifact_paths(self) -> "PolicyManifest":
+    def _unique_artifact_paths(self) -> PolicyManifest:
         paths = [item.path for item in (*self.weights, *self.artifacts)]
         if len(paths) != len(set(paths)):
             raise ValueError("checkpoint artifacts must not contain duplicate paths")
@@ -169,7 +184,7 @@ def write_policy_manifest(
 def deployment_metadata(manifest: PolicyManifest) -> dict[str, Any]:
     environment = manifest.training.resolved_config.get("environment")
     if not isinstance(environment, dict):
-        raise ValueError("Manifest training.resolved_config must contain environment")
+        raise TypeError("Manifest training.resolved_config must contain environment")
     return {
         "policy_revision": manifest.policy.revision,
         "task_mode": manifest.task.task_mode,

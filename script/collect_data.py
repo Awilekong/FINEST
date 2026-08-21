@@ -51,6 +51,10 @@ def main() -> None:
         raise ValueError("Task environment profile must declare task_mode")
     config["expert"]["checkpoint"] = str(args.checkpoint)
     config["collection"]["demonstration_mode"] = task_mode
+    if task_mode == "grasp_then_insert":
+        # fixed_peg_random_socket_v1 starts with an already-held peg and is
+        # therefore meaningful only for insert_only collection.
+        config["collection"]["reset_protocol_override"] = None
     config["collection"]["dataset_name"] = profile.profile
     config["collection"]["grasp_dataset_name"] = profile.profile
     config["collection"]["output_dir"] = (

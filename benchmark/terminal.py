@@ -189,6 +189,16 @@ class EvaluationTerminal:
                     f"{payload['stable_success_count']}/{payload['episodes']}",
                 ),
                 ("Stable success rate", f"{payload['stable_success_rate']:.2%}"),
+                ("Ever success rate", f"{payload['ever_success_rate']:.2%}"),
+                (
+                    "Ever strict success rate",
+                    f"{payload['ever_strict_success_rate']:.2%}",
+                ),
+                (
+                    "Valid strict success rate",
+                    f"{payload['valid_strict_success_rate']:.2%}",
+                ),
+                ("Invalid physics rate", f"{payload['invalid_physics_rate']:.2%}"),
                 ("Mean return", payload["return_mean"]),
             ]
             metrics = payload.get("evaluation_metrics")

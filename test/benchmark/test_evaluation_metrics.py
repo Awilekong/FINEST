@@ -1,29 +1,40 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.evaluation_metrics import EVALUATION_METRICS_SCHEMA  # noqa: E402
-from benchmark.evaluation_metrics import EpisodeMetricAccumulator  # noqa: E402
-from benchmark.evaluation_metrics import INSERTION_TASK_IDS  # noqa: E402
-from benchmark.evaluation_metrics import summarize_evaluation_metrics  # noqa: E402
-from benchmark.evaluation_metrics import write_metric_distributions  # noqa: E402
-from benchmark.evaluation import _load_completed  # noqa: E402
-from benchmark.evaluation import _profile_compatibility  # noqa: E402
-from envs.tasks import list_rl_tasks  # noqa: E402
+from benchmark.evaluation import (
+    SUCCESS_DIAGNOSTICS_SCHEMA,
+    _load_completed,
+    _profile_compatibility,
+    _valid_stable_success,
+)
+from benchmark.evaluation_metrics import (
+    EVALUATION_METRICS_SCHEMA,
+    INSERTION_TASK_IDS,
+    EpisodeMetricAccumulator,
+    summarize_evaluation_metrics,
+    write_metric_distributions,
+)
+from envs.tasks import list_rl_tasks
 
 
 def test_every_registered_single_arm_task_has_canonical_evaluation_metrics() -> None:
     assert INSERTION_TASK_IDS == frozenset(
         task.task_id for task in list_rl_tasks()
     )
+
+
+def test_valid_success_requires_stable_success_and_no_invalid_physics() -> None:
+    assert _valid_stable_success(True, False)
+    assert not _valid_stable_success(False, False)
+    assert not _valid_stable_success(True, True)
 
 
 def _info(
@@ -182,7 +193,7 @@ def test_grasp_failure_does_not_report_insertion_boundary() -> None:
     )
 
     assert result["failure_boundary"] is None
-    assert result["failure_labels"] == ["grasp_failed", "handoff_failed"]
+    assert result["failure_labels"] == ["grasp_failed"]
 
 
 def test_task_geometry_label_identifies_residual_failure_after_pose_alignment() -> None:
@@ -292,6 +303,7 @@ def test_resume_accepts_ordered_non_contiguous_eligible_seeds(
                     "episode_index": index,
                     "seed": seed,
                     "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+                    "success_diagnostics_schema": SUCCESS_DIAGNOSTICS_SCHEMA,
                 }
             )
             for index, seed in enumerate((10, 12, 15))
@@ -303,8 +315,34 @@ def test_resume_accepts_ordered_non_contiguous_eligible_seeds(
         path,
         10,
         expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
+        expected_success_diagnostics_schema=SUCCESS_DIAGNOSTICS_SCHEMA,
     )
     assert [item["seed"] for item in completed] == [10, 12, 15]
+
+
+def test_resume_rejects_results_without_success_diagnostics_schema(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "episodes.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "episode_index": 0,
+                "seed": 10,
+                "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="incompatible success-diagnostics"):
+        _load_completed(
+            path,
+            10,
+            expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
+            expected_success_diagnostics_schema=SUCCESS_DIAGNOSTICS_SCHEMA,
+        )
 
 
 def test_profile_compatibility_allows_only_declared_evaluation_shift() -> None:

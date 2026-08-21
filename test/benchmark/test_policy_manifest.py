@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import sys
 from hashlib import sha256
 from pathlib import Path
-import sys
 
 import pytest
 
@@ -92,6 +92,32 @@ def test_policy_manifest_verifies_checkpoint_directory(tmp_path: Path) -> None:
         "gripper_width",
     ]
     assert manifest.contracts.action.action_dim == 7
+
+
+def test_policy_manifest_accepts_insert_only_six_dimensional_action(
+    tmp_path: Path,
+) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    payload = b"native weights"
+    (checkpoint / "model.pt").write_bytes(payload)
+    manifest = _manifest(sha256(payload).hexdigest())
+    manifest["contracts"]["observation"]["requirements"]["state_fields"] = [
+        "joint_pos",
+        "wrist_wrench_processed",
+    ]
+    manifest["contracts"]["action"] = {
+        "spec_id": "single_arm_delta_pose_6d",
+        "action_dim": 6,
+        "order": ["x", "y", "z", "roll_unused", "pitch_unused", "yaw"],
+        "semantics": "task_scaled_delta_pose_without_eval_clipping_or_ema",
+    }
+
+    write_policy_manifest(checkpoint, manifest)
+    loaded = load_policy_manifest(checkpoint)
+
+    assert loaded.contracts.action.action_dim == 6
+    assert loaded.contracts.action.spec_id == "single_arm_delta_pose_6d"
 
 
 def test_policy_manifest_rejects_tampered_weight(tmp_path: Path) -> None:

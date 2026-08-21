@@ -29,11 +29,24 @@ def resolve_il_workflow(
     profile_ref: str,
     episode_count: int,
     seed: int | None = None,
+    artifact_suffix: str | None = None,
 ) -> IlWorkflow:
     if episode_count <= 0:
         raise ValueError("episode_count must be positive")
     if "/" not in profile_ref:
         raise ValueError("profile must be <backend>/<profile>")
+    if artifact_suffix is not None and (
+        not artifact_suffix
+        or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for character in artifact_suffix)
+    ):
+        raise ValueError(
+            "artifact_suffix must contain only lowercase letters, digits, '_' or '-'"
+        )
+    artifact_group = (
+        str(episode_count)
+        if artifact_suffix is None
+        else f"{episode_count}_{artifact_suffix}"
+    )
     backend, profile_name = profile_ref.split("/", 1)
     profile, source = compose_profile(
         Path("config")
@@ -57,7 +70,7 @@ def resolve_il_workflow(
         / task_id
         / backend
         / profile_name
-        / str(episode_count)
+        / artifact_group
     )
     run = (
         None
@@ -68,7 +81,7 @@ def resolve_il_workflow(
         / task_id
         / backend
         / profile_name
-        / str(episode_count)
+        / artifact_group
         / str(seed)
         / "run"
     )

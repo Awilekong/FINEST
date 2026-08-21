@@ -1,39 +1,43 @@
 from __future__ import annotations
 
-import numpy as np
-from pathlib import Path
 import sys
+from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from envs.assets import load_insert_asset
+from policy.action_execution import RecedingHorizonExecutor
 from policy.DP.contract import DP_CONTRACT_V2, dp_state, validate_action_chunk
-from policy.RDP.contract import RDP_CONTRACT_V3, rdp_contract_for_task_mode
-from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V2
 from policy.pi05.contract import (
     PI05_LEROBOT_CONTRACT_V2,
     validate_state_action,
 )
-from policy.action_execution import RecedingHorizonExecutor
+from policy.RDP.contract import RDP_CONTRACT_V3, rdp_contract_for_task_mode
+from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V4
 
 
-def test_every_grasp_then_insert_policy_contract_has_gripper_io() -> None:
+def test_grasp_then_insert_policy_contracts_have_gripper_io() -> None:
     assert (PI05_LEROBOT_CONTRACT_V2.state_dim, PI05_LEROBOT_CONTRACT_V2.action_dim) == (
         14,
         7,
     )
-    assert (
-        VITACFORMER_CONTRACT_V2.proprio_dim,
-        VITACFORMER_CONTRACT_V2.action_dim,
-    ) == (8, 7)
     assert (DP_CONTRACT_V2.state_dim, DP_CONTRACT_V2.action_dim) == (14, 7)
     assert PI05_LEROBOT_CONTRACT_V2.training_action_target == "demonstration_action"
-    assert VITACFORMER_CONTRACT_V2.action_source == "demonstration_action"
     assert DP_CONTRACT_V2.training_action_target == "demonstration_action"
     assert RDP_CONTRACT_V3.model_action_dim == 10
     assert RDP_CONTRACT_V3.benchmark_action_dim == 7
     assert RDP_CONTRACT_V3.gripper_action_source == "demonstration_action[6]"
     assert rdp_contract_for_task_mode("grasp_then_insert") is RDP_CONTRACT_V3
+
+
+def test_vitacformer_is_insert_only_without_gripper_io() -> None:
+    assert (
+        VITACFORMER_CONTRACT_V4.proprio_dim,
+        VITACFORMER_CONTRACT_V4.action_dim,
+    ) == (7, 6)
+    assert VITACFORMER_CONTRACT_V4.action_source == "applied_action"
 
 
 def test_grasp_then_insert_state_and_action_validators_accept_7d_data() -> None:

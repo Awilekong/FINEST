@@ -14,28 +14,40 @@ import numpy as np
 
 from envs.assets import load_insert_asset
 
-from .common import EventCallback
-from .common import atomic_write_json
-from .common import atomic_write_yaml
-from .common import canonical_hash
-from .common import emit_event
-from .common import jsonable
-from .common import repo_path
-from .config import resolve_grasp_planning_config
-from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-from .contract import benchmark_observation
-from .evaluation_metrics import EVALUATION_METRICS_SCHEMA
-from .evaluation_metrics import EpisodeMetricAccumulator
-from .evaluation_metrics import INSERTION_TASK_IDS
-from .evaluation_metrics import summarize_evaluation_metrics
-from .evaluation_metrics import write_metric_distributions
-from .protocol import WebSocketPolicyClient
-from .protocol import action_spec_from_metadata
-from .video_artifacts import EpisodeVideoRecorder
-from .video_artifacts import remove_uncommitted_episode_videos
-from .video_artifacts import validate_completed_videos
-from .video_artifacts import write_video_manifest
+from .common import (
+    EventCallback,
+    atomic_write_json,
+    atomic_write_yaml,
+    canonical_hash,
+    emit_event,
+    jsonable,
+    repo_path,
+)
+from .config import resolve_grasp_planning_config, resolve_handoff_target_contract
+from .contract import (
+    SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    benchmark_observation,
+)
+from .evaluation_metrics import (
+    EVALUATION_METRICS_SCHEMA,
+    INSERTION_TASK_IDS,
+    EpisodeMetricAccumulator,
+    summarize_evaluation_metrics,
+    write_metric_distributions,
+)
 from .grasp_planning import GraspThenInsertAdapter
+from .protocol import WebSocketPolicyClient, action_spec_from_metadata
+from .video_artifacts import (
+    EpisodeVideoRecorder,
+    remove_uncommitted_episode_videos,
+    validate_completed_videos,
+    write_video_manifest,
+)
+
+SUCCESS_DIAGNOSTICS_SCHEMA = "insertjoco.evaluation_success/v3"
+_ACTION_DIMENSION_NAMES = ("x", "y", "z", "roll", "pitch", "yaw")
+_ACTION_RANGE_TOLERANCE = 1.0e-6
 
 
 class StableSuccessCounter:
@@ -56,6 +68,13 @@ class StableSuccessCounter:
                 self.stable_success_step = int(step)
         else:
             self.streak = 0
+
+
+def _valid_stable_success(
+    stable_success: bool,
+    invalid_physics: bool,
+) -> bool:
+    return bool(stable_success and not invalid_physics)
 
 
 def _wilson(successes: int, count: int) -> list[float]:
@@ -82,6 +101,7 @@ def _load_completed(
     seed_start: int,
     *,
     expected_metrics_schema: str | None = None,
+    expected_success_diagnostics_schema: str | None = None,
 ) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -105,6 +125,15 @@ def _load_completed(
             raise ValueError(
                 "Evaluation resume output uses a missing or incompatible "
                 "insertion-metrics schema"
+            )
+        if (
+            expected_success_diagnostics_schema is not None
+            and episode.get("success_diagnostics_schema")
+            != expected_success_diagnostics_schema
+        ):
+            raise ValueError(
+                "Evaluation resume output uses a missing or incompatible "
+                "success-diagnostics schema"
             )
     return episodes
 
@@ -369,6 +398,7 @@ def _make_environment(
     backend: str,
     device: str,
     include_grasp_fixture: bool = False,
+    imitation_action_mode: str = "direct",
 ) -> Any:
     environment = dict(environment)
     environment.pop("task_mode", None)
@@ -382,6 +412,11 @@ def _make_environment(
             device=device,
             camera_keys=camera_keys,
             include_grasp_fixture=include_grasp_fixture,
+            imitation_action_mode=imitation_action_mode,
+        )
+    if imitation_action_mode != "direct":
+        raise ValueError(
+            "RL clamp/workspace imitation action mode is only supported by MJLab"
         )
 
     from envs.rl.sb3.environment import make_single_arm_environment
@@ -462,6 +497,14 @@ def evaluate_policy(
             )
         policy_spec = action_spec_from_metadata(metadata)
         task_mode, grasp_planning = _resolve_task_setup(config)
+        handoff_target_contract = (
+            resolve_handoff_target_contract(
+                grasp_planning or {},
+                backend=str(config["benchmark"].get("backend", "cpu_sb3")),
+            )
+            if task_mode == "grasp_then_insert"
+            else None
+        )
         profile_compatibility = _profile_compatibility(
             config,
             metadata,
@@ -473,11 +516,18 @@ def evaluate_policy(
             environment,
             enabled=grasp_then_insert,
         )
-        expected_policy_spec = SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-        if policy_spec != expected_policy_spec:
+        expected_policy_specs = (
+            (SINGLE_ARM_DELTA_POSE_GRIPPER_7D,)
+            if grasp_then_insert
+            else (
+                SINGLE_ARM_DELTA_POSE_6D,
+                SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+            )
+        )
+        if policy_spec not in expected_policy_specs:
             raise ValueError(
                 f"Policy action spec {policy_spec.spec_id!r} does not match "
-                f"expected {expected_policy_spec.spec_id!r}"
+                "the evaluation task mode"
             )
         selected_action_execution = str(metadata["execution"]["strategy"])
         camera_keys = tuple(str(key) for key in config["benchmark"]["camera_keys"])
@@ -489,6 +539,9 @@ def evaluate_policy(
             backend=str(config["benchmark"].get("backend", "cpu_sb3")),
             device=str(config["benchmark"].get("device", "cpu")),
             include_grasp_fixture=grasp_then_insert,
+            imitation_action_mode=str(
+                config["benchmark"].get("imitation_action_mode", "direct")
+            ),
         )
     except Exception:
         client.close()
@@ -532,6 +585,9 @@ def evaluate_policy(
                     EVALUATION_METRICS_SCHEMA
                     if insertion_metrics_enabled
                     else None
+                ),
+                expected_success_diagnostics_schema=(
+                    SUCCESS_DIAGNOSTICS_SCHEMA
                 ),
             )
             if resume
@@ -585,9 +641,17 @@ def evaluate_policy(
             remove_uncommitted_episode_videos(output, episode_index)
             observation, _ = eval_env.reset(seed=seed)
             grasp_adapter = None
-            insertion_active = not grasp_then_insert
             grasp_success = False
+            grasp_maintained = False
+            handoff_pose_observed = False
             handoff_step = None
+            handoff_diagnostics = None
+            planning_horizon = (
+                int((grasp_planning or {})["max_planning_steps"])
+                if grasp_then_insert
+                else 0
+            )
+            episode_horizon = int(evaluation["max_steps"]) + planning_horizon
             if grasp_then_insert:
                 if str(config["benchmark"].get("backend", "cpu_sb3")) == "mjlab":
                     from benchmark.mjlab_runtime import (
@@ -602,6 +666,9 @@ def evaluate_policy(
                         eval_env, grasp_planning or {}
                     )
                 grasp_adapter.stage_for_policy(seed)
+                grasp_adapter.configure_end_to_end_evaluation(
+                    max_steps=episode_horizon
+                )
                 observation = grasp_adapter.raw_observation()
             client.start_session(
                 session_id=f"{metadata['policy_name']}-eval-{seed}",
@@ -617,6 +684,9 @@ def evaluate_policy(
                 seed=seed,
             )
             success = StableSuccessCounter(int(evaluation["stable_success_steps"]))
+            strict_success_counter = StableSuccessCounter(
+                int(evaluation["stable_success_steps"])
+            )
             metric_accumulator = (
                 EpisodeMetricAccumulator(
                     control_dt_s=_control_dt_s(eval_env),
@@ -626,19 +696,17 @@ def evaluate_policy(
                 else None
             )
             total_reward = 0.0
+            ever_success = False
+            ever_strict_success = False
             invalid_physics = False
+            action_out_of_range_steps = 0
+            action_max_abs = 0.0
+            action_dimension_max_abs = np.zeros(6, dtype=np.float64)
             termination_reason = "max_steps"
             steps_completed = 0
             episode_started = time.time()
             try:
-                planning_horizon = (
-                    int((grasp_planning or {})["max_planning_steps"])
-                    if grasp_then_insert
-                    else 0
-                )
-                episode_horizon = int(evaluation["max_steps"]) + planning_horizon
                 for step in range(episode_horizon):
-                    insertion_sample = insertion_active
                     raw_observation = benchmark_observation(eval_env, observation)
                     video_recorder.write(raw_observation["images"])
                     response = client.infer(raw_observation)
@@ -653,7 +721,24 @@ def evaluate_policy(
                         if hasattr(eval_env, "rollout_snapshot")
                         else None
                     )
-                    environment_action = action[:6]
+                    environment_action = (
+                        action
+                        if policy_spec == SINGLE_ARM_DELTA_POSE_6D
+                        else action[:6]
+                    )
+                    absolute_action = np.abs(
+                        np.asarray(environment_action, dtype=np.float64)
+                    )
+                    out_of_range_dimensions = np.flatnonzero(
+                        absolute_action > 1.0 + _ACTION_RANGE_TOLERANCE
+                    )
+                    action_out_of_range = bool(len(out_of_range_dimensions))
+                    action_out_of_range_steps += int(action_out_of_range)
+                    action_max_abs = max(action_max_abs, float(absolute_action.max()))
+                    action_dimension_max_abs = np.maximum(
+                        action_dimension_max_abs,
+                        absolute_action,
+                    )
                     if grasp_adapter is not None:
                         grasp_adapter.apply_policy_gripper(float(action[6]))
                     observation, reward, terminated, truncated, info = (
@@ -661,32 +746,64 @@ def evaluate_policy(
                     )
                     if hasattr(eval_env, "rollout_snapshot"):
                         applied = eval_env.rollout_snapshot().applied_action
+                        expected_applied = np.asarray(
+                            environment_action,
+                            dtype=applied.dtype,
+                        )
+                        if (
+                            config["benchmark"].get(
+                                "imitation_action_mode", "direct"
+                            )
+                            == "rl_clamp_workspace"
+                        ):
+                            expected_applied = np.clip(expected_applied, -1.0, 1.0)
                         if not np.array_equal(
-                            applied, environment_action.astype(applied.dtype)
+                            applied,
+                            expected_applied,
                         ):
                             raise RuntimeError(
-                                "Imitation evaluation modified the policy action"
+                                "Imitation evaluation applied an unexpected action"
                             )
                     reward_value = float(reward)
-                    if grasp_adapter is not None and not insertion_active:
-                        grasp_success = (
-                            grasp_success or grasp_adapter.grasp_established()
+                    if grasp_adapter is not None:
+                        grasp_maintained = grasp_adapter.grasp_established()
+                        grasp_success = grasp_success or grasp_maintained
+                        grasp_adapter.update_end_to_end_safety(
+                            grasp_established=grasp_maintained
                         )
-                        if grasp_adapter.try_activate_insertion():
-                            insertion_active = True
-                            handoff_step = step
-                            observation = grasp_adapter.raw_observation()
-                        step_success = False
-                    else:
-                        step_success = bool(
-                            info.get("is_success", info.get("succeed", False))
-                        )
+                        if hasattr(grasp_adapter, "handoff_diagnostics"):
+                            current_handoff = grasp_adapter.handoff_diagnostics()
+                            handoff_diagnostics = current_handoff
+                            if (
+                                not handoff_pose_observed
+                                and bool(current_handoff.get("ready", False))
+                            ):
+                                handoff_pose_observed = True
+                                handoff_step = step
+                    current_invalid = bool(info.get("invalid_physics", False))
+                    ordinary_success = bool(
+                        info.get("is_success", info.get("succeed", False))
+                    )
+                    strict_success = bool(
+                        info.get("strict_success", ordinary_success)
+                    )
+                    grasp_condition = grasp_success if grasp_then_insert else True
+                    step_success = bool(
+                        ordinary_success
+                        and grasp_condition
+                    )
+                    step_strict_success = bool(
+                        strict_success and grasp_condition
+                    )
+                    ever_success = ever_success or step_success
+                    ever_strict_success = (
+                        ever_strict_success or step_strict_success
+                    )
                     success.update(step_success, step)
+                    strict_success_counter.update(step_strict_success, step)
                     total_reward += reward_value
                     steps_completed = step + 1
-                    invalid_physics = invalid_physics or bool(
-                        info.get("invalid_physics", False)
-                    )
+                    invalid_physics = invalid_physics or current_invalid
                     if (
                         metric_accumulator is not None
                         and "benchmark_metrics" not in info
@@ -703,6 +820,12 @@ def evaluate_policy(
                             )
                         info = dict(info)
                         info["benchmark_metrics"] = metric_provider()
+                    insertion_sample = not grasp_then_insert
+                    if grasp_then_insert:
+                        benchmark_metrics = info.get("benchmark_metrics") or {}
+                        insertion_sample = float(
+                            benchmark_metrics.get("alignment_error_m", float("inf"))
+                        ) <= float(evaluation.get("insertion_region_radius_m", 0.03))
                     step_metrics = (
                         metric_accumulator.update(
                             info,
@@ -720,9 +843,17 @@ def evaluate_policy(
                             "capture_phase": "pre_action",
                             "action_spec_id": policy_spec.spec_id,
                             "demonstration_phase": (
-                                "insert" if insertion_active else "grasp"
+                                "insert_region"
+                                if insertion_sample
+                                else "grasp_transfer"
                             ),
                             "policy_action": action,
+                            "action_out_of_range": action_out_of_range,
+                            "action_max_abs": float(absolute_action.max()),
+                            "action_out_of_range_dimensions": [
+                                _ACTION_DIMENSION_NAMES[int(index)]
+                                for index in out_of_range_dimensions
+                            ],
                             "previous_action": before,
                             "queried": bool(
                                 response["data"]["diagnostics"].get(
@@ -735,11 +866,20 @@ def evaluate_policy(
                             ].get("buffered_actions_remaining"),
                             "reward": reward_value,
                             "success": step_success,
+                            "ordinary_success": step_success,
+                            "strict_success": step_strict_success,
+                            "invalid_physics": current_invalid,
                             "success_streak": success.streak,
+                            "strict_success_streak": strict_success_counter.streak,
                             "server_inference_ms": server_inference_ms,
                             "network_round_trip_ms": transport_ms,
                             "action_execution": response["data"]["diagnostics"],
                             "diagnostics": info,
+                            "handoff_diagnostics": (
+                                handoff_diagnostics
+                                if grasp_adapter is not None
+                                else None
+                            ),
                             **(
                                 {"benchmark_metrics": step_metrics}
                                 if step_metrics is not None
@@ -753,16 +893,12 @@ def evaluate_policy(
                         termination_reason = "stable_success"
                         break
                     if terminated or truncated:
-                        termination_reason = (
-                            "handoff_timeout"
-                            if grasp_then_insert and not insertion_active
-                            else str(
-                                info.get("invalid_physics_reason")
-                                or (
-                                    "environment_truncated"
-                                    if truncated
-                                    else "environment_terminated"
-                                )
+                        termination_reason = str(
+                            info.get("invalid_physics_reason")
+                            or (
+                                "environment_truncated"
+                                if truncated
+                                else "environment_terminated"
                             )
                         )
                         break
@@ -775,6 +911,17 @@ def evaluate_policy(
                 video_recorder.abort()
                 raise
             stable_success = success.stable_success_step is not None
+            stable_strict_success = (
+                strict_success_counter.stable_success_step is not None
+            )
+            valid_success = _valid_stable_success(
+                stable_success,
+                invalid_physics,
+            )
+            valid_strict_success = _valid_stable_success(
+                stable_strict_success,
+                invalid_physics,
+            )
             videos = video_recorder.finish(
                 stable_success=stable_success,
                 invalid_physics=invalid_physics,
@@ -788,13 +935,55 @@ def evaluate_policy(
                 "first_success_step": success.first_success_step,
                 "stable_success_step": success.stable_success_step,
                 "stable_success": stable_success,
+                "success_diagnostics_schema": SUCCESS_DIAGNOSTICS_SCHEMA,
+                "ever_success": ever_success,
+                "ever_strict_success": ever_strict_success,
+                "first_strict_success_step": (
+                    strict_success_counter.first_success_step
+                ),
+                "stable_strict_success_step": (
+                    strict_success_counter.stable_success_step
+                ),
+                "stable_strict_success": stable_strict_success,
                 "invalid_physics": invalid_physics,
+                "valid_success": valid_success,
+                "valid_strict_success": valid_strict_success,
+                "action_out_of_range": action_out_of_range_steps > 0,
+                "action_out_of_range_steps": action_out_of_range_steps,
+                "action_out_of_range_step_rate": (
+                    action_out_of_range_steps / steps_completed
+                    if steps_completed
+                    else 0.0
+                ),
+                "action_max_abs": action_max_abs,
+                "action_dimension_max_abs": {
+                    name: float(value)
+                    for name, value in zip(
+                        _ACTION_DIMENSION_NAMES,
+                        action_dimension_max_abs,
+                    )
+                },
                 "termination_reason": termination_reason,
                 "task_mode": task_mode,
                 **grasp_fixture,
                 "grasp_success": grasp_success if grasp_then_insert else None,
-                "handoff_success": insertion_active if grasp_then_insert else None,
+                "grasp_maintained_at_end": (
+                    grasp_maintained if grasp_then_insert else None
+                ),
+                "handoff_success": (
+                    handoff_pose_observed if grasp_then_insert else None
+                ),
+                "handoff_pose_observed": (
+                    handoff_pose_observed if grasp_then_insert else None
+                ),
                 "handoff_step": handoff_step,
+                "handoff_diagnostics": handoff_diagnostics
+                or (
+                    grasp_adapter.handoff_diagnostics()
+                    if grasp_adapter is not None
+                    and hasattr(grasp_adapter, "handoff_diagnostics")
+                    else None
+                ),
                 "action_execution": selected_action_execution,
                 "videos": videos,
                 "video_capture": {
@@ -815,7 +1004,7 @@ def evaluate_policy(
                             grasp_success if grasp_then_insert else None
                         ),
                         handoff_success=(
-                            insertion_active if grasp_then_insert else None
+                            handoff_pose_observed if grasp_then_insert else None
                         ),
                     )
                 )
@@ -831,6 +1020,38 @@ def evaluate_policy(
             )
 
         successes = sum(bool(item["stable_success"]) for item in completed)
+        ever_successes = sum(bool(item["ever_success"]) for item in completed)
+        ever_strict_successes = sum(
+            bool(item["ever_strict_success"]) for item in completed
+        )
+        stable_strict_successes = sum(
+            bool(item["stable_strict_success"]) for item in completed
+        )
+        invalid_episodes = sum(
+            bool(item["invalid_physics"]) for item in completed
+        )
+        valid_successes = sum(bool(item["valid_success"]) for item in completed)
+        valid_strict_successes = sum(
+            bool(item["valid_strict_success"]) for item in completed
+        )
+        action_out_of_range_episodes = sum(
+            bool(item["action_out_of_range"]) for item in completed
+        )
+        action_out_of_range_steps = sum(
+            int(item["action_out_of_range_steps"]) for item in completed
+        )
+        evaluated_steps = sum(int(item["steps"]) for item in completed)
+        action_dimension_max_abs = {
+            name: max(
+                (
+                    float(item["action_dimension_max_abs"][name])
+                    for item in completed
+                ),
+                default=0.0,
+            )
+            for name in _ACTION_DIMENSION_NAMES
+        }
+        episode_count = len(completed)
         returns = [float(item["return"]) for item in completed]
         video_episode_count = sum(bool(item.get("videos")) for item in completed)
         video_file_count = sum(len(item.get("videos") or {}) for item in completed)
@@ -845,12 +1066,62 @@ def evaluate_policy(
             "grasp_planning_sha256": (
                 canonical_hash(grasp_planning) if grasp_planning is not None else None
             ),
-            "episodes": len(completed),
+            "handoff_target_contract": handoff_target_contract,
+            "success_contract": (
+                "ordinary_insertion_after_grasp_v4"
+                if grasp_then_insert
+                else "ordinary_insertion_v4"
+            ),
+            "success_diagnostics_schema": SUCCESS_DIAGNOSTICS_SCHEMA,
+            "handoff_pose_is_diagnostic_only": grasp_then_insert,
+            "episodes": episode_count,
             "candidate_seeds_considered": candidate_index,
             "skipped_seed_count": skipped_seed_count,
             "stable_success_count": successes,
-            "stable_success_rate": successes / len(completed) if completed else 0.0,
-            "stable_success_wilson_95": _wilson(successes, len(completed)),
+            "stable_success_rate": successes / episode_count if completed else 0.0,
+            "stable_success_required_steps": int(
+                evaluation["stable_success_steps"]
+            ),
+            "stable_success_wilson_95": _wilson(successes, episode_count),
+            "ever_success_count": ever_successes,
+            "ever_success_rate": (
+                ever_successes / episode_count if completed else 0.0
+            ),
+            "ever_strict_success_count": ever_strict_successes,
+            "ever_strict_success_rate": (
+                ever_strict_successes / episode_count if completed else 0.0
+            ),
+            "stable_strict_success_count": stable_strict_successes,
+            "stable_strict_success_rate": (
+                stable_strict_successes / episode_count if completed else 0.0
+            ),
+            "invalid_physics_count": invalid_episodes,
+            "invalid_physics_rate": (
+                invalid_episodes / episode_count if completed else 0.0
+            ),
+            "valid_success_count": valid_successes,
+            "valid_success_rate": (
+                valid_successes / episode_count if completed else 0.0
+            ),
+            "valid_strict_success_count": valid_strict_successes,
+            "valid_strict_success_rate": (
+                valid_strict_successes / episode_count if completed else 0.0
+            ),
+            "action_out_of_range_episode_count": action_out_of_range_episodes,
+            "action_out_of_range_episode_rate": (
+                action_out_of_range_episodes / episode_count if completed else 0.0
+            ),
+            "action_out_of_range_step_count": action_out_of_range_steps,
+            "action_out_of_range_step_rate": (
+                action_out_of_range_steps / evaluated_steps
+                if evaluated_steps
+                else 0.0
+            ),
+            "action_max_abs": max(
+                (float(item["action_max_abs"]) for item in completed),
+                default=0.0,
+            ),
+            "action_dimension_max_abs": action_dimension_max_abs,
             "return_mean": statistics.fmean(returns) if returns else 0.0,
             "return_std": statistics.pstdev(returns) if len(returns) > 1 else 0.0,
             "network_round_trip_ms_mean": statistics.fmean(latencies)
@@ -860,7 +1131,17 @@ def evaluate_policy(
             "action_execution": selected_action_execution,
             "action_execution_owner": "policy_server",
             "profile_compatibility": profile_compatibility,
-            "action_clipping": False,
+            "imitation_action_mode": str(
+                config["benchmark"].get("imitation_action_mode", "direct")
+            ),
+            "action_clipping": (
+                config["benchmark"].get("imitation_action_mode", "direct")
+                == "rl_clamp_workspace"
+            ),
+            "socket_workspace_bound": (
+                config["benchmark"].get("imitation_action_mode", "direct")
+                == "rl_clamp_workspace"
+            ),
             "action_ema": False,
             "action_ensemble": bool(selected_action_execution == "temporal_ensemble"),
             "video_policy": str(evaluation.get("video_policy", "all")),
@@ -874,6 +1155,15 @@ def evaluate_policy(
             ),
             "handoff_success_rate": (
                 sum(bool(item.get("handoff_success")) for item in grasp_episodes)
+                / len(grasp_episodes)
+                if grasp_episodes
+                else None
+            ),
+            "handoff_pose_observed_rate": (
+                sum(
+                    bool(item.get("handoff_pose_observed"))
+                    for item in grasp_episodes
+                )
                 / len(grasp_episodes)
                 if grasp_episodes
                 else None

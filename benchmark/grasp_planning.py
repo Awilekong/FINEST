@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import IntEnum
-import math
 from typing import Any, Mapping
 
 import numpy as np
@@ -652,6 +652,36 @@ class GraspThenInsertAdapter:
         self._capture_runtime()
         return self._stage_table_state(seed)
 
+    def configure_end_to_end_evaluation(self, *, max_steps: int) -> None:
+        """Enable task safety without requiring the collection handoff gate."""
+
+        if max_steps <= 0:
+            raise ValueError("End-to-end evaluation max_steps must be positive")
+        self.env._max_episode_steps = int(max_steps)
+        self.env._pos_action_bounds[:] = self._saved_runtime["pos_action_bounds"]
+        for name, value in self._saved_runtime["safety"].items():
+            setattr(
+                self.env,
+                name,
+                np.inf if name == "_invalid_pinch_to_grasp" else float(value),
+            )
+        self._end_to_end_grasp_observed = False
+        self.env.env_step = 0
+        self.env._success_started = False
+        self.env._success_counter = 0
+        metrics = self.env.compute_task_metrics()
+        self.env._previous_root_xy = float(metrics.root_xy)
+        self.env._previous_root_z = float(metrics.root_z)
+
+    def update_end_to_end_safety(self, *, grasp_established: bool) -> None:
+        """Arm grasp-relative safety once the policy has acquired the object."""
+
+        if grasp_established and not self._end_to_end_grasp_observed:
+            self._end_to_end_grasp_observed = True
+            self.env._invalid_pinch_to_grasp = float(
+                self._saved_runtime["safety"]["_invalid_pinch_to_grasp"]
+            )
+
     def _planned_steps(
         self, grasp_position: np.ndarray, grasp_yaw: float
     ) -> list[PlannedStep]:
@@ -1016,10 +1046,7 @@ class GraspThenInsertAdapter:
                 and self._motion_is_stable()
             )
         elif phase == DemonstrationPhase.HANDOFF:
-            # Handoff readiness already includes pose, grasp, and motion checks.
-            # Requiring another stability streak creates a visible idle period
-            # before the unchanged RL rollout starts from its native reset state.
-            return self._handoff_is_ready()
+            ready = self._handoff_is_ready()
         else:
             return False
         if not ready:
@@ -1286,21 +1313,28 @@ def batch_observation(observation: Any) -> Any:
     return np.asarray(observation)[None, ...]
 
 
-def planning_phase_metadata() -> dict[str, Any]:
+def planning_phase_metadata(
+    *, handoff_target_contract: str = "canonical_pose_v1"
+) -> dict[str, Any]:
     return {
         "phase_ids": {str(key): value for key, value in PHASE_NAMES.items()},
         "control_sources": {"0": "planning", "1": "rl"},
+        "handoff_target_contract": str(handoff_target_contract),
     }
 
 
 def grasp_planning_metadata(
     value: Mapping[str, Any] | None,
+    *,
+    handoff_target_contract: str = "canonical_pose_v1",
 ) -> dict[str, Any]:
     config = resolve_grasp_planning_config(dict(value or {}))
     return {
         "grasp_planning": config,
         "grasp_planning_sha256": canonical_hash(config),
-        "phase_contract": planning_phase_metadata(),
+        "phase_contract": planning_phase_metadata(
+            handoff_target_contract=handoff_target_contract
+        ),
     }
 
 

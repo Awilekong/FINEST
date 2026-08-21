@@ -10,32 +10,36 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D  # noqa: E402
-from benchmark.contract import action_spec_for_task  # noqa: E402
-from benchmark.contract import (  # noqa: E402
+from benchmark.common import REPO_ROOT, canonical_hash, repo_path
+from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
+    SINGLE_ARM_DELTA_POSE_6D,
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    action_spec_for_task,
 )
-from benchmark.common import REPO_ROOT  # noqa: E402
-from benchmark.common import canonical_hash  # noqa: E402
-from benchmark.common import repo_path  # noqa: E402
-from benchmark.evaluation import evaluate_policy  # noqa: E402
-from benchmark.evaluation import _policy_output_directory  # noqa: E402
-from benchmark.evaluation import _resolve_task_setup  # noqa: E402
-from benchmark.evaluation import _resolve_environment  # noqa: E402
-from benchmark.protocol import POLICY_METADATA_VERSION  # noqa: E402
-from benchmark.protocol import PROTOCOL_VERSION  # noqa: E402
-from benchmark.protocol import PolicyPrediction  # noqa: E402
-from benchmark.protocol import WebSocketPolicyClient  # noqa: E402
-from benchmark.protocol import WebSocketPolicyServer  # noqa: E402
-from benchmark.video_artifacts import _capture_enabled  # noqa: E402
-from benchmark.video_artifacts import _keep_capture  # noqa: E402
-from benchmark.video_artifacts import validate_completed_videos  # noqa: E402
-from envs.assets import load_insert_asset  # noqa: E402
-from envs.tasks import list_rl_tasks  # noqa: E402
+from benchmark.evaluation import (
+    _policy_output_directory,
+    _resolve_environment,
+    _resolve_task_setup,
+    evaluate_policy,
+)
+from benchmark.protocol import (
+    POLICY_METADATA_VERSION,
+    PROTOCOL_VERSION,
+    PolicyPrediction,
+    WebSocketPolicyClient,
+    WebSocketPolicyServer,
+)
+from benchmark.video_artifacts import (
+    _capture_enabled,
+    _keep_capture,
+    validate_completed_videos,
+)
+from envs.assets import load_insert_asset
+from envs.tasks import list_rl_tasks
 
 
 def test_every_registered_task_has_a_benchmark_action_contract() -> None:
@@ -247,6 +251,20 @@ class _BlockingPolicy(_ChunkPolicy):
         return super().predict(observation)
 
 
+class _SixDimensionalChunkPolicy(_ChunkPolicy):
+    def __init__(self) -> None:
+        super().__init__()
+        self.metadata["action_spec"] = SINGLE_ARM_DELTA_POSE_6D.to_metadata()
+
+    def predict(self, observation):
+        prediction = super().predict(observation)
+        return PolicyPrediction(
+            prediction.action[:6],
+            SINGLE_ARM_DELTA_POSE_6D.spec_id,
+            prediction.diagnostics,
+        )
+
+
 def test_policy_reset_cannot_clear_state_during_inference() -> None:
     policy = _BlockingPolicy()
     port = _available_port()
@@ -397,6 +415,28 @@ class _FakeEnvironment:
         return None
 
 
+class _SuccessfulFakeEnvironment(_FakeEnvironment):
+    def step_imitation_action(self, action):
+        observation, reward, terminated, truncated, info = (
+            super().step_imitation_action(action)
+        )
+        info = dict(info)
+        info["is_success"] = True
+        info["strict_success"] = True
+        return observation, reward, terminated, truncated, info
+
+
+class _InvalidOrdinarySuccessfulFakeEnvironment(_SuccessfulFakeEnvironment):
+    def step_imitation_action(self, action):
+        observation, reward, terminated, truncated, info = (
+            super().step_imitation_action(action)
+        )
+        info = dict(info)
+        info["strict_success"] = False
+        info["invalid_physics"] = True
+        return observation, reward, terminated, truncated, info
+
+
 class _GraspChunkPolicy(_ChunkPolicy):
     def __init__(
         self,
@@ -435,6 +475,12 @@ class _FakeGraspAdapter:
 
     def stage_for_policy(self, seed):
         return np.zeros(3), 0.0
+
+    def configure_end_to_end_evaluation(self, *, max_steps):
+        self.max_steps = int(max_steps)
+
+    def update_end_to_end_safety(self, *, grasp_established):
+        self.grasp_seen = bool(grasp_established)
 
     def raw_observation(self):
         return np.zeros(1, dtype=np.float32)
@@ -570,6 +616,63 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
     assert (tmp_path / "evaluation" / "metric_distributions.png").is_file()
 
 
+def test_insert_only_evaluation_executes_six_dimensional_action_directly(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    policy = _SixDimensionalChunkPolicy()
+    environment = _FakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        summary = evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": {
+                        **policy.metadata["environment_config"],
+                        "task_mode": "insert_only",
+                    },
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 900,
+                    "episodes": 1,
+                    "max_candidate_seeds": 10,
+                    "max_steps": 2,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": False,
+                    "video_crf": 23,
+                    "output_dir": str(tmp_path / "six-dimensional-evaluation"),
+                    "resume": False,
+                },
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    assert summary["task_mode"] == "insert_only"
+    assert len(environment.executed) == 2
+    assert all(action.shape == (6,) for action in environment.executed)
+
+
 @pytest.mark.parametrize(
     ("task_id", "asset_id"),
     [
@@ -637,11 +740,158 @@ def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(
 
     assert summary["task_mode"] == "grasp_then_insert"
     assert summary["grasp_success_rate"] == 1.0
-    assert summary["handoff_success_rate"] == 1.0
+    assert summary["handoff_success_rate"] == 0.0
+    assert summary["handoff_pose_is_diagnostic_only"] is True
     assert all(action.shape == (6,) for action in environment.executed)
     np.testing.assert_allclose(
         _FakeGraspAdapter.applied_gripper, [0.04, 0.02, 0.0, 0.04]
     )
+
+
+def test_grasp_evaluation_accepts_final_success_without_handoff_pose(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    policy = _GraspChunkPolicy()
+    environment = _SuccessfulFakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    monkeypatch.setattr(
+        "benchmark.evaluation.GraspThenInsertAdapter", _FakeGraspAdapter
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        summary = evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": dict(
+                        policy.metadata["environment_config"],
+                        task_mode="grasp_then_insert",
+                    ),
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 700,
+                    "episodes": 1,
+                    "max_candidate_seeds": 10,
+                    "max_steps": 2,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": False,
+                    "video_crf": 23,
+                    "output_dir": str(tmp_path / "end-to-end-success"),
+                    "resume": False,
+                },
+                "grasp_planning": {"max_planning_steps": 2},
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    assert summary["stable_success_count"] == 1
+    assert summary["ever_success_rate"] == 1.0
+    assert summary["ever_strict_success_rate"] == 1.0
+    assert summary["valid_success_rate"] == 1.0
+    assert summary["valid_strict_success_rate"] == 1.0
+    assert summary["invalid_physics_rate"] == 0.0
+    assert summary["handoff_pose_observed_rate"] == 0.0
+    assert summary["success_contract"] == "ordinary_insertion_after_grasp_v4"
+
+
+def test_strict_failure_and_invalid_do_not_suppress_ordinary_success(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    policy = _ChunkPolicy()
+    environment = _InvalidOrdinarySuccessfulFakeEnvironment()
+    monkeypatch.setattr(
+        "benchmark.evaluation._make_environment",
+        lambda *args, **kwargs: environment,
+    )
+    port = _available_port()
+    server = WebSocketPolicyServer(policy, host="127.0.0.1", port=port)
+    stop = threading.Event()
+    thread = threading.Thread(target=server.serve_until, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        summary = evaluate_policy(
+            {
+                "policy_endpoint": {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "connect_timeout_s": 5.0,
+                    "request_timeout_s": 5.0,
+                    "inference_timeout_s": 5.0,
+                },
+                "benchmark": {
+                    "backend": "cpu_sb3",
+                    "profile": "test",
+                    "environment_config": dict(
+                        policy.metadata["environment_config"],
+                        task_mode="insert_only",
+                    ),
+                    "camera_keys": ["front", "wrist"],
+                },
+                "evaluation": {
+                    "seed_start": 800,
+                    "episodes": 1,
+                    "max_candidate_seeds": 10,
+                    "max_steps": 2,
+                    "stable_success_steps": 2,
+                    "stop_on_stable_success": True,
+                    "save_videos": False,
+                    "video_crf": 23,
+                    "output_dir": str(tmp_path / "invalid-success"),
+                    "resume": False,
+                },
+            }
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=5.0)
+
+    episode = json.loads(
+        (tmp_path / "invalid-success" / "episodes.jsonl").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert summary["stable_success_rate"] == 1.0
+    assert summary["ever_success_rate"] == 1.0
+    assert summary["ever_strict_success_rate"] == 0.0
+    assert summary["invalid_physics_rate"] == 1.0
+    assert summary["valid_success_rate"] == 0.0
+    assert summary["valid_strict_success_rate"] == 0.0
+    assert summary["success_contract"] == "ordinary_insertion_v4"
+    assert episode["ever_success"] is True
+    assert episode["ever_strict_success"] is False
+    assert episode["invalid_physics"] is True
+    assert episode["valid_success"] is False
+    assert episode["valid_strict_success"] is False
+    steps = [
+        json.loads(line)
+        for line in (tmp_path / "invalid-success" / "steps.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert all(step["ordinary_success"] for step in steps)
+    assert not any(step["strict_success"] for step in steps)
+    assert all(step["invalid_physics"] for step in steps)
 
 
 def test_evaluation_publishes_atomic_multicamera_videos_and_manifest(

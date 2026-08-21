@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
-
 
 ChunkPredictor = Callable[[], np.ndarray]
 
@@ -91,7 +90,7 @@ class TemporalEnsembleExecutor:
         self,
         prediction_horizon: int,
         *,
-        decay: float = 0.25,
+        decay: float = 0.01,
         query_interval: int = 1,
     ) -> None:
         if prediction_horizon <= 0 or query_interval <= 0:

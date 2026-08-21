@@ -17,6 +17,18 @@ collection:
   num_workers: 4
   egl_device_ids: [0, 1]
   torch_num_threads: 1
+  # insert_only 默认使用固定Peg、随机Socket的新reset协议。
+  # grasp_then_insert入口会自动清除此项。
+  reset_protocol_override:
+    mode: fixed_peg_random_socket_v1
+    table_height_delta_m: 0.025
+    canonical_peg_tip_xy_m: [-0.10, 0.16]
+    canonical_peg_yaw_rad: 0.0
+    relative_xy_m:
+      low: [-0.020, -0.020]
+      high: [0.020, 0.020]
+    tip_to_entry_height_m: 0.028
+    relative_yaw_rad: [-0.5235987755982988, 0.5235987755982988]
 
 storage:
   video_crf: 18

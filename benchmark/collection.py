@@ -27,7 +27,11 @@ from .common import jsonable
 from .common import repo_path
 from .checkpoint import resolve_checkpoint_backend
 from .checkpoint import resolve_expert_checkpoint
-from .config import resolve_grasp_planning_config
+from .config import (
+    resolve_collection_reset_protocol,
+    resolve_grasp_planning_config,
+    resolve_handoff_target_contract,
+)
 from .contract import BENCHMARK_DATASET_CONTRACT_V3
 from .contract import SINGLE_ARM_DELTA_POSE_6D
 from .contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
@@ -428,8 +432,23 @@ def _initialize_dataset(
         "vecnormalize_embedded": expert_backend == "mjlab",
         **_git_identity(),
     }
+    physical_reset = source_params["environment"]["randomization"]["reset"]
+    if "mode" in physical_reset:
+        meta["physical_reset_protocol"] = {
+            "mode": physical_reset["mode"],
+            "parameters": physical_reset.get("fixed_peg_random_socket"),
+        }
     if mode == "grasp_then_insert":
-        meta.update(grasp_planning_metadata(config.get("grasp_planning")))
+        grasp_planning = _grasp_planning_config(config)
+        meta.update(
+            grasp_planning_metadata(
+                grasp_planning,
+                handoff_target_contract=resolve_handoff_target_contract(
+                    grasp_planning,
+                    backend=expert_backend,
+                ),
+            )
+        )
         meta.update(
             _grasp_fixture_metadata(
                 source_params["environment"],
@@ -454,6 +473,8 @@ def _initialize_dataset(
             "expert_params_sha256",
             "vecnormalize_sha256",
         )
+        if "physical_reset_protocol" in meta:
+            immutable += ("physical_reset_protocol",)
         if mode == "grasp_then_insert":
             immutable += (
                 "grasp_planning_sha256",
@@ -517,6 +538,7 @@ class RolloutWorker:
                 device="cuda:0",
                 camera_keys=self.camera_names,
                 include_grasp_fixture=include_grasp_fixture,
+                environment_config=self.params["environment"],
             )
         else:
             import torch
@@ -944,7 +966,10 @@ class RolloutWorker:
                     truncated = bool(info.get("TimeLimit.truncated", False))
                     invalid = bool(info.get("invalid_physics", False))
                     termination_reason = (
-                        str(info.get("invalid_physics_reason"))
+                        str(
+                            info.get("invalid_physics_reason")
+                            or "invalid_physics"
+                        )
                         if invalid
                         else "environment_truncated"
                         if truncated
@@ -1004,7 +1029,13 @@ class RolloutWorker:
                 "collection_wall_time_s": time.time() - started,
             }
             if self.demonstration_mode == "grasp_then_insert":
-                meta["phase_contract"] = planning_phase_metadata()
+                grasp_planning = _grasp_planning_config(self.config)
+                meta["phase_contract"] = planning_phase_metadata(
+                    handoff_target_contract=resolve_handoff_target_contract(
+                        grasp_planning,
+                        backend=self.expert_backend,
+                    )
+                )
                 meta["planning_steps"] = int(
                     np.count_nonzero(
                         np.asarray(episode_data["control_source"]).reshape(-1) == 0
@@ -1090,6 +1121,22 @@ def collect_expert_dataset(
     validate_collection_config(config)
     paths = resolve_expert_paths(config["expert"]["checkpoint"])
     params = _load_expert_source_params(paths)
+    reset_protocol = resolve_collection_reset_protocol(
+        config["collection"].get("reset_protocol_override")
+    )
+    if reset_protocol is not None:
+        if _expert_backend(paths) != "mjlab":
+            raise ValueError(
+                "fixed_peg_random_socket_v1 collection requires an MJLab expert"
+            )
+        from envs.rl.mjlab.config import (
+            environment_with_fixed_peg_random_socket_reset,
+        )
+
+        params["environment"] = environment_with_fixed_peg_random_socket_reset(
+            params["environment"],
+            reset_protocol,
+        )
     root = resolve_dataset_root(config)
     if root.exists() and not bool(config["collection"]["resume"]):
         raise FileExistsError(f"Dataset exists and resume is disabled: {root}")

@@ -11,6 +11,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from policy.action_execution import TemporalEnsembleExecutor
 
 
+def test_temporal_ensemble_default_matches_upstream_vitacformer() -> None:
+    executor = TemporalEnsembleExecutor(prediction_horizon=1)
+
+    result = executor.step(
+        lambda: np.zeros((1, 6), dtype=np.float32)
+    )
+
+    assert result.diagnostics["decay"] == 0.01
+    assert result.diagnostics["query_interval"] == 1
+
+
 def test_policy_server_temporal_ensemble_blends_overlapping_chunks() -> None:
     chunks = iter(
         [

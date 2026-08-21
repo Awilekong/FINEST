@@ -45,6 +45,43 @@ def gpu_env():
         env.close()
 
 
+@pytest.fixture()
+def independent_gpu_env():
+    if not _MJLAB_AVAILABLE:
+        pytest.skip("MJLab is not installed in the CPU environment")
+    import torch
+    from omegaconf import OmegaConf
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is required for the MJLab contract test")
+    from envs.rl.common.profile import compose_profile
+    from envs.rl.mjlab.config import resolved_config, task_config
+    from envs.rl.mjlab.env import (
+        ForceBenchManagerBasedRlEnv,
+        make_single_arm_insert_env_cfg,
+    )
+
+    _, source = compose_profile(
+        ROOT / "config/regular_insert/mjlab/default/train.yaml",
+        overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
+    )
+    OmegaConf.update(
+        source,
+        "environment.reset_mode",
+        "independent",
+        force_add=True,
+    )
+    config = resolved_config(source, mode="train")
+    env = ForceBenchManagerBasedRlEnv(
+        make_single_arm_insert_env_cfg(task_config(config), num_envs=8, seed=7),
+        device="cuda:0",
+    )
+    try:
+        yield env
+    finally:
+        env.close()
+
+
 def test_mjlab_reset_and_step_contract(gpu_env) -> None:
     import torch
 
@@ -95,6 +132,28 @@ def test_mjlab_imitation_action_bypasses_rl_clipping_and_ema(gpu_env) -> None:
 
     torch.testing.assert_close(state.prev_actions, before)
     torch.testing.assert_close(state.actions, action)
+
+
+def test_mjlab_imitation_action_can_restore_clamp_and_workspace_bound(gpu_env) -> None:
+    import torch
+
+    gpu_env.reset()
+    state = gpu_env.forcebench_state
+    action = torch.tensor(
+        [[1.25, -1.1, 0.3, 0.0, 0.0, 1.4]],
+        device=gpu_env.device,
+    ).repeat(gpu_env.num_envs, 1)
+
+    state.process_imitation_action(action, clamp_and_bound=True)
+
+    torch.testing.assert_close(state.actions, action.clamp(-1.0, 1.0))
+    observed_socket = state.fixed_pos_obs_frame + state.fixed_pos_obs_noise
+    assert bool(
+        torch.all(
+            torch.abs(state.target_pos - observed_socket)
+            <= state.pos_action_bounds + 1.0e-6
+        )
+    )
 
 
 def test_mjlab_benchmark_info_exposes_canonical_evaluation_metrics(gpu_env) -> None:
@@ -281,6 +340,63 @@ def test_mjlab_invalid_world_resets_rank_local_batch(gpu_env) -> None:
     assert diagnostics["peer_truncations"].item() == gpu_env.num_envs - 1
     assert diagnostics["invalid_qacc_limit"].item() == 1
     assert gpu_env.episode_length_buf.tolist() == [0] * gpu_env.num_envs
+
+
+def test_mjlab_independent_reset_preserves_healthy_worlds(independent_gpu_env) -> None:
+    import torch
+
+    env = independent_gpu_env
+    env.reset()
+    state = env.forcebench_state
+    invalid = torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
+    invalid[0] = True
+    original_invalid_physics = state.invalid_physics
+    original_reset = state.reset
+    audited = {"called": False}
+
+    def invalid_qacc_limit():
+        state.invalid_reason_code[:] = 0
+        state.invalid_reason_code[0] = 4
+        return invalid
+
+    def audited_reset(env_ids):
+        healthy = torch.arange(1, env.num_envs, device=env.device)
+        before = {
+            name: getattr(state.data, name)[healthy].clone()
+            for name in (
+                "time",
+                "qpos",
+                "qvel",
+                "qacc_warmstart",
+                "ctrl",
+                "mocap_pos",
+                "mocap_quat",
+            )
+        }
+        original_reset(env_ids)
+        for name, expected in before.items():
+            torch.testing.assert_close(getattr(state.data, name)[healthy], expected)
+        audited["called"] = True
+
+    state.invalid_physics = invalid_qacc_limit
+    state.reset = audited_reset
+    try:
+        _, _, terminated, truncated, extras = env.step(
+            torch.zeros((env.num_envs, 6), device=env.device)
+        )
+    finally:
+        state.invalid_physics = original_invalid_physics
+        state.reset = original_reset
+
+    assert audited["called"]
+    assert terminated.tolist() == [True] + [False] * (env.num_envs - 1)
+    assert truncated.tolist() == [False] * env.num_envs
+    assert extras["terminal_env_ids"].tolist() == [0]
+    assert extras["terminal_invalid_physics"].tolist() == [True]
+    diagnostics = extras["forcebench_diagnostic_metrics"]
+    assert diagnostics["actual_invalid_envs"].item() == 1
+    assert diagnostics["peer_truncations"].item() == 0
+    assert env.episode_length_buf.tolist() == [0] + [1] * (env.num_envs - 1)
 
 
 def test_mjlab_stays_synchronized_across_repeated_horizons(gpu_env) -> None:

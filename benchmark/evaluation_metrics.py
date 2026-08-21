@@ -199,9 +199,7 @@ class EpisodeMetricAccumulator:
         if self.task_mode == "grasp_then_insert":
             if not bool(grasp_success):
                 labels.append("grasp_failed")
-            if not bool(handoff_success):
-                labels.append("handoff_failed")
-            insertion_reached = bool(handoff_success)
+            insertion_reached = self._deepest is not None
         if insertion_reached and self._deepest is not None:
             conditions = self._deepest.conditions
             if not conditions["xy_aligned"]:
@@ -287,7 +285,7 @@ def summarize_evaluation_metrics(
         },
         "failure_boundary_definition": {
             "population": "failure_episodes_only",
-            "sample_phase": "insertion_after_handoff",
+            "sample_phase": "near_socket_insertion_region",
             "selection": "minimum_remaining_depth",
         },
         "max_wrist_force_n": _grouped_stats(

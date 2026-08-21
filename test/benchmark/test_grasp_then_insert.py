@@ -1,27 +1,33 @@
 from __future__ import annotations
 
+import math
+import sys
 from copy import deepcopy
 from itertools import groupby
-import math
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import numpy as np
-from omegaconf import OmegaConf
 import pytest
+from omegaconf import OmegaConf
 from scipy.spatial.transform import Rotation as R
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.collection import resolve_dataset_root  # noqa: E402
-from benchmark.config import load_config, validate_collect  # noqa: E402
+from benchmark.config import (  # noqa: E402
+    load_config,
+    resolve_collection_reset_protocol,
+    resolve_grasp_planning_config,
+    resolve_handoff_target_contract,
+    validate_collect,
+)
 from benchmark.grasp_planning import (  # noqa: E402
     DEFAULT_GRASP_PLANNING,
     DemonstrationPhase,
     GraspThenInsertAdapter,
+    HandoffTarget,
     lift_transfer_waypoints,
 )
 from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter  # noqa: E402
@@ -58,8 +64,73 @@ def test_lift_transfer_waypoints_are_axis_aligned() -> None:
 def test_grasp_mode_uses_one_switch_and_a_separate_dataset_name() -> None:
     config = load_config(ROOT / "config/benchmark/collect.yaml")
     config["collection"]["demonstration_mode"] = "grasp_then_insert"
+    config["collection"]["reset_protocol_override"] = None
     validate_collect(config)
     assert resolve_dataset_root(config).name == "profile"
+
+
+def test_insert_only_collection_resolves_fixed_peg_socket_reset_defaults() -> None:
+    config = load_config(ROOT / "config/benchmark/collect.yaml")
+    validate_collect(config)
+
+    reset = resolve_collection_reset_protocol(
+        config["collection"]["reset_protocol_override"]
+    )
+    assert reset is not None
+    assert reset["table_height_delta_m"] == pytest.approx(0.025)
+    assert reset["relative_xy_m"] == {
+        "low": (-0.020, -0.020),
+        "high": (0.020, 0.020),
+    }
+    assert reset["tip_to_entry_height_m"] == pytest.approx(0.028)
+    assert reset["relative_yaw_rad"] == pytest.approx(
+        (-math.pi / 6.0, math.pi / 6.0)
+    )
+
+
+def test_grasp_then_insert_rejects_fixed_peg_socket_reset() -> None:
+    config = load_config(ROOT / "config/benchmark/collect.yaml")
+    config["collection"]["demonstration_mode"] = "grasp_then_insert"
+    config["collection"]["reset_protocol_override"] = {
+        "mode": "fixed_peg_random_socket_v1"
+    }
+    with pytest.raises(ValueError, match="only supported for insert_only"):
+        validate_collect(config)
+
+
+def test_grasp_then_insert_metadata_versions_handoff_pose_contract() -> None:
+    from benchmark.grasp_planning import planning_phase_metadata
+
+    assert (
+        planning_phase_metadata(
+            handoff_target_contract="native_rl_reset_pose_v2"
+        )["handoff_target_contract"]
+        == "native_rl_reset_pose_v2"
+    )
+    assert (
+        planning_phase_metadata()["handoff_target_contract"]
+        == "canonical_pose_v1"
+    )
+
+
+def test_handoff_target_contract_defaults_by_backend_and_accepts_override() -> None:
+    config = resolve_grasp_planning_config(None)
+    assert "handoff_target_contract" not in config
+    assert (
+        resolve_handoff_target_contract(config, backend="mjlab")
+        == "native_rl_reset_pose_v2"
+    )
+    assert (
+        resolve_handoff_target_contract(config, backend="cpu_sb3")
+        == "canonical_pose_v1"
+    )
+    canonical = resolve_grasp_planning_config(
+        {"handoff_target_contract": "canonical_pose_v1"}
+    )
+    assert (
+        resolve_handoff_target_contract(canonical, backend="mjlab")
+        == "canonical_pose_v1"
+    )
 
 
 def test_mjlab_close_switch_waits_for_full_gripper_ramp() -> None:
@@ -108,7 +179,7 @@ def test_mjlab_contact_queries_ignore_inactive_capacity_slots() -> None:
     assert adapter._finger_contacts() == {11}
 
 
-def test_mjlab_planning_action_targets_the_waypoint_without_rl_ema() -> None:
+def test_mjlab_planning_action_compensates_for_rl_ema() -> None:
     import torch
 
     adapter = object.__new__(MjlabGraspThenInsertAdapter)
@@ -122,35 +193,233 @@ def test_mjlab_planning_action_targets_the_waypoint_without_rl_ema() -> None:
         current_yaw=torch.tensor([0.10]),
         rot_action_threshold=torch.tensor([0.1, 0.1, 0.2]),
         ema_factor=0.07,
-        actions=torch.tensor([[0.8, -0.8, 0.8, 0.0, 0.0, 0.8]]),
+        actions=torch.tensor([[0.4, -0.4, 0.4, 0.0, 0.0, 0.4]]),
     )
     step = SimpleNamespace(
         action=np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.006]),
-        target_position=np.asarray([0.11, -0.03, 0.905]),
-        target_yaw=0.20,
+        target_position=np.asarray([0.10828, -0.02828, 0.90414]),
+        target_yaw=0.1828,
     )
 
     action = adapter.before_step(step)
 
     np.testing.assert_allclose(
         action,
-        [0.5, -0.5, 0.5, 0.0, 0.0, 0.5, 0.006],
+        [0.6, -0.6, 0.6, 0.0, 0.0, 0.6, 0.006],
+        atol=5.0e-5,
+    )
+    applied = (
+        adapter.state.ema_factor * torch.as_tensor(action[:6])
+        + (1.0 - adapter.state.ema_factor) * adapter.state.actions[0]
+    )
+    np.testing.assert_allclose(
+        applied.numpy(),
+        [0.414, -0.414, 0.414, 0.0, 0.0, 0.414],
         atol=5.0e-6,
     )
     assert adapter.state.gripper_hold_width == 0.006
 
 
-def test_handoff_switch_does_not_add_a_second_stability_window() -> None:
+def test_mjlab_planner_rotates_from_table_grasp_to_sampled_handoff_yaw() -> None:
+    import torch
+
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.target = HandoffTarget(
+        hand_position=np.asarray([0.20, -0.10, 1.00]),
+        hand_quaternion_wxyz=(
+            R.from_euler("z", 0.8) * R.from_euler("x", np.pi)
+        ).as_quat(scalar_first=True),
+        hand_yaw=0.8,
+        peg_position=np.asarray([0.20, -0.10, 0.98]),
+        peg_quaternion_wxyz=R.from_euler("z", 0.8).as_quat(
+            scalar_first=True
+        ),
+        hand_to_peg_position=np.asarray([0.0, 0.0, 0.02]),
+        hand_to_peg_rotation=R.from_euler("x", np.pi),
+    )
+    adapter.config = {
+        "initial_gripper_width_m": 0.06,
+        "pregrasp_clearance_m": 0.06,
+        "alignment_timeout_s": 0.02,
+        "close_ramp_s": 0.02,
+        "close_timeout_s": 0.04,
+        "lift_clearance_m": 0.08,
+        "handoff_timeout_s": 0.04,
+        "max_planning_steps": 1000,
+        "max_translation_speed_m_s": 0.45,
+        "max_yaw_speed_rad_s": 1.7,
+    }
+    adapter._saved = {"gripper_width": 0.0}
+    adapter._grasp_position = np.asarray([-0.10, 0.04, 0.92])
+    adapter._grasp_yaw = 0.0
+    adapter.state = SimpleNamespace(
+        current_yaw=torch.tensor([0.0]),
+        ema_factor=1.0,
+        pos_action_threshold=torch.tensor([0.02, 0.02, 0.01]),
+        rot_action_threshold=torch.tensor([0.1, 0.1, 0.2]),
+    )
+    adapter.env = SimpleNamespace(
+        control_dt=0.02,
+        rollout_snapshot=lambda: SimpleNamespace(
+            eef_pos=np.asarray([-0.10, 0.04, 0.98])
+        ),
+    )
+
+    planned = adapter._planned_steps()
+    transfer = [
+        step for step in planned if step.phase == DemonstrationPhase.TRANSFER
+    ]
+    handoff = [
+        step for step in planned if step.phase == DemonstrationPhase.HANDOFF
+    ]
+
+    assert transfer
+    assert handoff
+    assert transfer[0].target_yaw > 0.0
+    assert transfer[-1].target_yaw == pytest.approx(0.8)
+    assert all(step.target_yaw == pytest.approx(0.8) for step in handoff)
+    assert any(abs(float(step.action[5])) > 1.0e-5 for step in transfer)
+
+
+def test_mjlab_capture_target_preserves_native_rl_handoff_pose() -> None:
+    import torch
+
+    hand_rotation = R.from_euler("z", 0.73) * R.from_euler("x", np.pi)
+    peg_rotation = R.from_euler("z", 0.73)
+    hand_position = np.asarray([0.03, -0.02, 1.01])
+    peg_position = np.asarray([0.031, -0.019, 0.99])
+    snapshot = SimpleNamespace(
+        eef_pos=hand_position,
+        eef_quat_wxyz=hand_rotation.as_quat(scalar_first=True),
+        held_pose_wxyz=np.concatenate(
+            (peg_position, peg_rotation.as_quat(scalar_first=True))
+        ),
+    )
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.env = SimpleNamespace(rollout_snapshot=lambda: snapshot)
+    adapter.state = SimpleNamespace(current_yaw=torch.tensor([0.73]))
+
+    target = adapter._capture_target()
+
+    np.testing.assert_array_equal(target.hand_position, hand_position)
+    np.testing.assert_array_equal(
+        target.hand_quaternion_wxyz, snapshot.eef_quat_wxyz
+    )
+    np.testing.assert_array_equal(target.peg_position, peg_position)
+    np.testing.assert_array_equal(
+        target.peg_quaternion_wxyz, snapshot.held_pose_wxyz[3:]
+    )
+    assert target.hand_yaw == pytest.approx(0.73, abs=1.0e-6)
+    np.testing.assert_allclose(
+        target.hand_to_peg_position,
+        hand_rotation.inv().apply(peg_position - hand_position),
+        atol=1.0e-12,
+    )
+    np.testing.assert_allclose(
+        target.hand_to_peg_rotation.as_matrix(),
+        (hand_rotation.inv() * peg_rotation).as_matrix(),
+        atol=1.0e-12,
+    )
+
+
+def test_mjlab_capture_target_reproduces_canonical_pose_v1() -> None:
+    import torch
+
+    sampled_hand_rotation = R.from_euler("z", 0.73) * R.from_euler("x", np.pi)
+    sampled_peg_rotation = R.from_euler("z", 0.73)
+    hand_position = np.asarray([0.03, -0.02, 1.01])
+    peg_position = np.asarray([0.031, -0.019, 0.99])
+    snapshot = SimpleNamespace(
+        eef_pos=hand_position,
+        eef_quat_wxyz=sampled_hand_rotation.as_quat(scalar_first=True),
+        held_pose_wxyz=np.concatenate(
+            (peg_position, sampled_peg_rotation.as_quat(scalar_first=True))
+        ),
+    )
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.config = {"handoff_target_contract": "canonical_pose_v1"}
+    adapter.env = SimpleNamespace(rollout_snapshot=lambda: snapshot)
+    adapter.state = SimpleNamespace(current_yaw=torch.tensor([0.73]))
+
+    target = adapter._capture_target()
+
+    canonical_hand_rotation = R.from_euler("x", np.pi)
+    relative_position = sampled_hand_rotation.inv().apply(
+        peg_position - hand_position
+    )
+    assert target.hand_yaw == 0.0
+    np.testing.assert_allclose(
+        target.hand_quaternion_wxyz,
+        canonical_hand_rotation.as_quat(scalar_first=True),
+        atol=1.0e-12,
+    )
+    np.testing.assert_allclose(
+        target.peg_quaternion_wxyz,
+        R.identity().as_quat(scalar_first=True),
+        atol=1.0e-12,
+    )
+    np.testing.assert_allclose(
+        target.hand_to_peg_position,
+        relative_position,
+        atol=1.0e-12,
+    )
+    np.testing.assert_allclose(
+        target.peg_position,
+        hand_position + canonical_hand_rotation.apply(relative_position),
+        atol=1.0e-12,
+    )
+
+
+def test_mjlab_handoff_diagnostics_reports_failed_predicates() -> None:
+    adapter = object.__new__(MjlabGraspThenInsertAdapter)
+    adapter.config = {
+        "position_tolerance_m": 0.003,
+        "hand_orientation_tolerance_deg": 15.0,
+        "handoff_position_tolerance_m": 0.005,
+        "handoff_orientation_tolerance_deg": 6.0,
+        "linear_velocity_tolerance_m_s": 0.02,
+        "angular_velocity_tolerance_rad_s": 0.2,
+    }
+    adapter._relative_errors = lambda: (0.004, 2.0, 0.001, 7.0)
+    adapter.grasp_established = lambda: True
+    adapter._motion_stable = lambda: False
+    adapter._finger_contacts = lambda: {1, 2}
+    adapter._handoff_ready = lambda: False
+    adapter.env = SimpleNamespace(
+        rollout_snapshot=lambda: SimpleNamespace(
+            eef_linvel=np.asarray([0.01, 0.0, 0.0]),
+            eef_angvel=np.asarray([0.0, 0.0, 0.3]),
+        )
+    )
+
+    diagnostics = adapter.handoff_diagnostics()
+
+    assert not diagnostics["within_hand_position_tolerance"]
+    assert diagnostics["within_hand_orientation_tolerance"]
+    assert diagnostics["within_relative_position_tolerance"]
+    assert not diagnostics["within_relative_orientation_tolerance"]
+    assert not diagnostics["motion_stable"]
+    assert diagnostics["finger_contact_count"] == 2
+    assert not diagnostics["ready"]
+
+
+def test_planned_handoff_switch_uses_stability_window() -> None:
     cpu_adapter = object.__new__(GraspThenInsertAdapter)
     cpu_adapter.config = {"stability_window_steps": 5}
     cpu_adapter._phase_ready_streak = {}
     cpu_adapter._handoff_is_ready = lambda: True
+    assert not cpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
+    for _ in range(3):
+        assert not cpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
     assert cpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
 
     gpu_adapter = object.__new__(MjlabGraspThenInsertAdapter)
     gpu_adapter.config = {"stability_window_steps": 5}
     gpu_adapter._phase_ready_streak = {}
     gpu_adapter._handoff_ready = lambda: True
+    assert not gpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
+    for _ in range(3):
+        assert not gpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
     assert gpu_adapter.phase_complete(DemonstrationPhase.HANDOFF)
 
 
@@ -352,8 +621,10 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
     [
         (
             "connector_insert",
-            "config/connector_insert/sb3/"
-            "usb_a_phase_episode_noise_5deg_5m/train.yaml",
+            (
+                "config/connector_insert/sb3/"
+                "usb_a_phase_episode_noise_5deg_5m/train.yaml"
+            ),
             "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             3,
             27,
@@ -361,8 +632,10 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         ),
         (
             "connector_insert",
-            "config/connector_insert/sb3/"
-            "type_c_phase_episode_noise_5deg_5m/train.yaml",
+            (
+                "config/connector_insert/sb3/"
+                "type_c_phase_episode_noise_5deg_5m/train.yaml"
+            ),
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
             5,
             27,

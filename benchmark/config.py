@@ -21,6 +21,45 @@ class _ExpertConfig(_ConfigModel):
     deterministic: bool
 
 
+class FixedPegRandomSocketResetProtocolConfig(_ConfigModel):
+    mode: Literal["fixed_peg_random_socket_v1"] = "fixed_peg_random_socket_v1"
+    table_height_delta_m: float = Field(default=0.025, ge=0.0)
+    canonical_peg_tip_xy_m: tuple[float, float] = (-0.10, 0.16)
+    canonical_peg_yaw_rad: float = 0.0
+    relative_xy_m: dict[str, tuple[float, float]] = Field(
+        default_factory=lambda: {
+            "low": (-0.020, -0.020),
+            "high": (0.020, 0.020),
+        }
+    )
+    tip_to_entry_height_m: float = Field(default=0.028, gt=0.0)
+    relative_yaw_rad: tuple[float, float] = (
+        -math.pi / 6.0,
+        math.pi / 6.0,
+    )
+
+    @model_validator(mode="after")
+    def _valid_ranges(self) -> "FixedPegRandomSocketResetProtocolConfig":
+        values = (
+            *self.canonical_peg_tip_xy_m,
+            self.canonical_peg_yaw_rad,
+            *self.relative_yaw_rad,
+        )
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("fixed-peg reset pose values must be finite")
+        if self.relative_yaw_rad[0] > self.relative_yaw_rad[1]:
+            raise ValueError("relative_yaw_rad low must not exceed high")
+        if set(self.relative_xy_m) != {"low", "high"}:
+            raise ValueError("relative_xy_m must contain exactly low and high")
+        low = self.relative_xy_m["low"]
+        high = self.relative_xy_m["high"]
+        if not all(math.isfinite(value) for value in (*low, *high)):
+            raise ValueError("relative_xy_m values must be finite")
+        if any(left > right for left, right in zip(low, high, strict=True)):
+            raise ValueError("relative_xy_m low must not exceed high")
+        return self
+
+
 class _CollectionConfig(_ConfigModel):
     dataset_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     grasp_dataset_name: str = Field(
@@ -39,6 +78,7 @@ class _CollectionConfig(_ConfigModel):
     num_workers: int = Field(gt=0)
     egl_device_ids: list[int] = Field(min_length=1)
     torch_num_threads: int = Field(gt=0)
+    reset_protocol_override: FixedPegRandomSocketResetProtocolConfig | None = None
 
     @model_validator(mode="after")
     def _valid_devices_and_cameras(self) -> "_CollectionConfig":
@@ -48,6 +88,14 @@ class _CollectionConfig(_ConfigModel):
             raise ValueError("camera_keys must contain non-empty names")
         if len(self.camera_keys) != len(set(self.camera_keys)):
             raise ValueError("camera_keys must not contain duplicates")
+        if (
+            self.reset_protocol_override is not None
+            and self.demonstration_mode != "insert_only"
+        ):
+            raise ValueError(
+                "fixed_peg_random_socket_v1 is only supported for insert_only "
+                "collection"
+            )
         return self
 
 
@@ -57,6 +105,10 @@ class _StorageConfig(_ConfigModel):
 
 
 class GraspPlanningConfig(_ConfigModel):
+    handoff_target_contract: Literal[
+        "canonical_pose_v1",
+        "native_rl_reset_pose_v2",
+    ] | None = None
     table_anchor_xy: tuple[float, float] = (-0.10, 0.04)
     placement_xy_jitter_m: float = Field(default=0.01, ge=0.0)
     placement_clearance_m: float = Field(default=0.001, ge=0.0)
@@ -111,6 +163,7 @@ class _BenchmarkConfig(_ConfigModel):
     profile: str = Field(min_length=1)
     environment_config: dict[str, Any]
     camera_keys: list[str] = Field(min_length=1)
+    imitation_action_mode: Literal["direct", "rl_clamp_workspace"] = "direct"
 
     @model_validator(mode="after")
     def _valid_environment_and_cameras(self) -> "_BenchmarkConfig":
@@ -132,6 +185,7 @@ class _EvaluationConfig(_ConfigModel):
     seed_start: int
     episodes: int = Field(gt=0)
     max_steps: int = Field(gt=0)
+    insertion_region_radius_m: float = Field(default=0.03, gt=0.0)
     stable_success_steps: int = Field(gt=0)
     stop_on_stable_success: bool
     save_videos: bool
@@ -181,7 +235,40 @@ def validate_eval(config: dict[str, Any]) -> None:
 def resolve_grasp_planning_config(value: dict[str, Any] | None) -> dict[str, Any]:
     """Return the complete canonical grasp-and-handoff configuration."""
 
-    return GraspPlanningConfig.model_validate(value or {}).model_dump(mode="python")
+    return GraspPlanningConfig.model_validate(value or {}).model_dump(
+        mode="python",
+        exclude_none=True,
+    )
+
+
+def resolve_collection_reset_protocol(
+    value: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Resolve the optional physical reset override used by data collection."""
+
+    if value is None:
+        return None
+    resolved = FixedPegRandomSocketResetProtocolConfig.model_validate(value)
+    result = resolved.model_dump(mode="python")
+    result.pop("mode")
+    return result
+
+
+def resolve_handoff_target_contract(
+    config: Mapping[str, Any],
+    *,
+    backend: str,
+) -> str:
+    """Resolve an explicit handoff contract or the backend-compatible default."""
+
+    explicit = config.get("handoff_target_contract")
+    if explicit is not None:
+        return str(explicit)
+    if backend == "mjlab":
+        return "native_rl_reset_pose_v2"
+    if backend == "cpu_sb3":
+        return "canonical_pose_v1"
+    raise ValueError(f"Unsupported grasp handoff backend={backend!r}")
 
 
 def apply_asset_grasp_planning_calibration(
@@ -209,10 +296,13 @@ def apply_asset_grasp_planning_calibration(
 
 
 __all__ = [
+    "FixedPegRandomSocketResetProtocolConfig",
     "GraspPlanningConfig",
     "apply_asset_grasp_planning_calibration",
     "load_config",
+    "resolve_collection_reset_protocol",
     "resolve_grasp_planning_config",
+    "resolve_handoff_target_contract",
     "validate_collect",
     "validate_eval",
 ]
