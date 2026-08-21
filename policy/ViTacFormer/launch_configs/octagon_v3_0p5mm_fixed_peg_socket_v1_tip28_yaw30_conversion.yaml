@@ -1,0 +1,16 @@
+task_mode: insert_only
+contract_schema_version: 4
+
+source:
+  dataset_dirs:
+  - data/regular_insert/mjlab/octagon_v3_0p5mm_epnoise_1mm_yaw3deg_fixed_peg_socket_v1_tip28_yaw30
+  noise_levels: [low]
+
+split:
+  train_ratio: 1.0
+  seed: 0
+
+output:
+  dataset_dir: policy/ViTacFormer/processed_data/regular_insert/mjlab/octagon_v3_0p5mm_epnoise_1mm_yaw3deg_fixed_peg_socket_v1_tip28_yaw30/100_alltrain_v4
+  compression_level: 4
+  overwrite: false

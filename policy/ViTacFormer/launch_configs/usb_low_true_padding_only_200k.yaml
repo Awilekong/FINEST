@@ -1,0 +1,39 @@
+task_mode: insert_only
+contract_schema_version: 4
+
+experiment:
+  name: usb_low_true_padding_only_200k
+  seed: 42
+  device: cuda:0
+  output_dir: policy/ViTacFormer/checkpoints/connector_insert/mjlab/usb_a_v3_epnoise_0p5mm_yaw2deg_staged_split_gate_physicsdiag_30m/100_alltrain_v4_true_padding/42/padding_only_200k/run
+
+dataset:
+  directory: policy/ViTacFormer/processed_data/connector_insert/mjlab/usb_a_v3_epnoise_0p5mm_yaw2deg_staged_split_gate_physicsdiag_30m/100_alltrain_v4_true_padding
+
+model:
+  use_force: true
+  hidden_dim: 512
+  feedforward_dim: 3200
+  encoder_layers: 4
+  decoder_layers: 7
+  heads: 8
+  dropout: 0.1
+  backbone: resnet18
+  pretrained_backbone: true
+  kl_weight: 10.0
+  tactile_weight: 1.0
+  mask_ineffective_action_dimensions: true
+
+optimization:
+  learning_rate: 0.0001
+  backbone_learning_rate: 0.00001
+  weight_decay: 0.0001
+  micro_batch_size: 16
+
+training:
+  precision: fp32
+  num_workers: 36
+  max_optimizer_steps: 200000
+  warmup_steps: 1000
+  checkpoint_every_steps: 25000
+  log_every_steps: 20

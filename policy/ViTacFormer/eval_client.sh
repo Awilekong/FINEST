@@ -3,29 +3,13 @@ set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-PROFILE="${1:-circle}"
-if [[ $# -gt 0 ]]; then shift; fi
-
-case "${PROFILE}" in
-  circle)
-    CONFIG="config/benchmark/eval_regular_circle_2mm_100ep_collision_v2.yaml"
-    ENVIRONMENT="config/benchmark/environments/circle_2mm_100ep_collision_v2.yaml"
-    ;;
-  round)
-    CONFIG="config/benchmark/eval_original_round_2mm_100ep_v2.yaml"
-    ENVIRONMENT="config/benchmark/environments/original_round_2mm_100ep_v2.yaml"
-    ;;
-  *)
-    echo "Usage: bash policy/ViTacFormer/eval_client.sh {circle|round} [eval options]" >&2
-    exit 2
-    ;;
-esac
+SIMULATOR_ENV="${VITACFORMER_SIMULATOR_CONDA_ENV:-forcejoco-mjlab}"
+GPU_ID="${GPU_ID:-0}"
+EGL_DEVICE_ID="${EGL_DEVICE_ID:-${GPU_ID}}"
 
 cd "${PROJECT_ROOT}"
-CONDA_ENV="${CONDA_ENV:-forcejoco-mjlab}" \
-  bash eval_policy.sh \
-    --config "${CONFIG}" \
-    --host 127.0.0.1 \
-    --port 10094 \
-    --environment-config-path "${ENVIRONMENT}" \
-    "$@"
+CUDA_VISIBLE_DEVICES="${GPU_ID}" \
+  MUJOCO_GL=egl \
+  MUJOCO_EGL_DEVICE_ID="${EGL_DEVICE_ID}" \
+  conda run --no-capture-output -n "${SIMULATOR_ENV}" \
+  python -m script.eval_policy "$@"

@@ -1,4 +1,4 @@
-"""Versioned InsertJoco data semantics for the adapted ViTacFormer policy."""
+"""Insert-only data semantics for the adapted ViTacFormer policy."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 @dataclass(frozen=True)
 class ViTacFormerContract:
     schema_name: str = "insertjoco.vitacformer_episode"
-    schema_version: int = 1
+    schema_version: int = 4
     capture_phase: str = "pre_action"
     camera_names: tuple[str, ...] = ("front", "wrist")
     stored_image_shape_hwc: tuple[int, int, int] = (640, 640, 3)
@@ -57,51 +57,45 @@ class ViTacFormerContract:
         }
 
 
-VITACFORMER_CONTRACT_V1 = ViTacFormerContract()
-VITACFORMER_CONTRACT_V2 = ViTacFormerContract(
-    schema_version=2,
-    proprio_source="joint_pos_plus_gripper_width",
-    proprio_dim=8,
-    action_source="demonstration_action",
-    action_dim=7,
-    action_order=(
-        "x",
-        "y",
-        "z",
-        "roll_unused",
-        "pitch_unused",
-        "yaw",
-        "gripper_width_m",
-    ),
-    effective_action_indices=(0, 1, 2, 5, 6),
-)
+VITACFORMER_CONTRACT_V4 = ViTacFormerContract()
+VITACFORMER_ARTIFACT_SUFFIX = "alltrain_v4"
 
-_CONTRACTS = {
-    VITACFORMER_CONTRACT_V1.schema_version: VITACFORMER_CONTRACT_V1,
-    VITACFORMER_CONTRACT_V2.schema_version: VITACFORMER_CONTRACT_V2,
-}
+
+def vitacformer_artifact_group(episode_count: int) -> str:
+    if episode_count <= 0:
+        raise ValueError("episode_count must be positive")
+    return f"{episode_count}_{VITACFORMER_ARTIFACT_SUFFIX}"
 
 
 def vitacformer_contract_for_schema(schema_version: int) -> ViTacFormerContract:
-    try:
-        return _CONTRACTS[int(schema_version)]
-    except KeyError as error:
+    if int(schema_version) != VITACFORMER_CONTRACT_V4.schema_version:
         raise ValueError(
-            f"Unsupported ViTacFormer schema v{schema_version}; expected one of "
-            f"{sorted(_CONTRACTS)}"
-        ) from error
+            f"Unsupported ViTacFormer schema v{schema_version}; this maintained "
+            "policy only supports insert-only schema v4"
+        )
+    return VITACFORMER_CONTRACT_V4
 
 
-def vitacformer_contract_for_task_mode(task_mode: str) -> ViTacFormerContract:
-    if task_mode not in {"insert_only", "grasp_then_insert"}:
-        raise ValueError(f"Unsupported ViTacFormer task_mode={task_mode!r}")
-    return VITACFORMER_CONTRACT_V2
+def vitacformer_contract_for_task_mode(
+    task_mode: str,
+    *,
+    schema_version: int | None = None,
+) -> ViTacFormerContract:
+    if task_mode != "insert_only":
+        raise ValueError(
+            f"Unsupported ViTacFormer task_mode={task_mode!r}; this maintained "
+            "policy only serves insert_only"
+        )
+    if schema_version is not None:
+        vitacformer_contract_for_schema(schema_version)
+    return VITACFORMER_CONTRACT_V4
 
 
 __all__ = [
-    "VITACFORMER_CONTRACT_V1",
-    "VITACFORMER_CONTRACT_V2",
+    "VITACFORMER_ARTIFACT_SUFFIX",
+    "VITACFORMER_CONTRACT_V4",
     "ViTacFormerContract",
+    "vitacformer_artifact_group",
     "vitacformer_contract_for_schema",
     "vitacformer_contract_for_task_mode",
 ]

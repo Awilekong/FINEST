@@ -1,4 +1,4 @@
-"""Convert policy-independent InsertJoco episodes to ViTacFormer v1 HDF5."""
+"""Convert policy-independent InsertJoco episodes to versioned ViTacFormer HDF5."""
 
 from __future__ import annotations
 
@@ -29,16 +29,58 @@ from benchmark.contract import (
 )
 
 from .contract import (
-    VITACFORMER_CONTRACT_V1,
+    VITACFORMER_CONTRACT_V4,
     ViTacFormerContract,
     vitacformer_contract_for_task_mode,
 )
+
+_INSERT_PHASE_ID = 6
+_RL_CONTROL_SOURCE_ID = 1
+
+
+def _phase_and_control_source(
+    replay_data: Any,
+    length: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read phase metadata, or synthesize its unambiguous insert-only values."""
+    has_phase = "phase_id" in replay_data
+    has_control_source = "control_source" in replay_data
+    if not has_phase and not has_control_source:
+        return (
+            np.full((length, 1), _INSERT_PHASE_ID, dtype=np.int8),
+            np.full((length, 1), _RL_CONTROL_SOURCE_ID, dtype=np.int8),
+        )
+    if not has_phase or not has_control_source:
+        missing = [
+            name
+            for name, present in (
+                ("phase_id", has_phase),
+                ("control_source", has_control_source),
+            )
+            if not present
+        ]
+        raise ValueError(
+            f"insert_only episode is missing phase metadata: {missing}"
+        )
+
+    phase_id = np.asarray(replay_data["phase_id"][:length], dtype=np.int8)
+    control_source = np.asarray(
+        replay_data["control_source"][:length], dtype=np.int8
+    )
+    if (
+        not np.all(phase_id == _INSERT_PHASE_ID)
+        or not np.all(control_source == _RL_CONTROL_SOURCE_ID)
+    ):
+        raise ValueError(
+            "insert_only phase metadata must contain only INSERT(6) and RL(1)"
+        )
+    return phase_id, control_source
 
 
 def _decode_video(
     path: Path,
     length: int,
-    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V4,
 ) -> np.ndarray:
     import av
 
@@ -59,7 +101,6 @@ def _decode_video(
 
 def _validate_source_metadata(
     source: Path,
-    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
 ) -> dict[str, Any]:
     path = source / "dataset_meta.json"
     if not path.is_file():
@@ -72,19 +113,27 @@ def _validate_source_metadata(
     }.get(int(metadata.get("schema_version", -1)))
     if benchmark_contract is None:
         raise ValueError(f"{source} uses an unsupported raw dataset schema")
-    action_spec = (
-        SINGLE_ARM_DELTA_POSE_6D
-        if contract.action_dim == 6
-        else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-    )
     if metadata.get("benchmark_contract") != benchmark_contract.to_metadata():
         raise ValueError(f"{source} does not implement the selected InsertJoco contract")
-    if metadata.get("action_spec") != action_spec.to_metadata():
-        raise ValueError(f"{source} action contract does not match task_mode")
+    supported_source_specs = (
+        SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
+        SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
+    )
+    if metadata.get("action_spec") not in supported_source_specs:
+        raise ValueError(
+            f"{source} must provide a six-dimensional insertion action, either "
+            "directly or as the pose prefix of the legacy seven-dimensional spec"
+        )
+    source_mode = metadata.get("demonstration_mode") or metadata.get("task_mode")
+    if source_mode not in {None, "insert_only"}:
+        raise ValueError(
+            f"{source} contains {source_mode!r} demonstrations; ViTacFormer only "
+            "accepts insert_only data"
+        )
     environment = metadata.get("environment_config")
     identity = metadata.get("environment_identity")
     if not isinstance(environment, dict) or not isinstance(identity, dict):
-        raise ValueError(f"{source} has invalid environment metadata")
+        raise TypeError(f"{source} has invalid environment metadata")
     if canonical_hash(environment) != identity.get("environment_sha256"):
         raise ValueError(f"{source} environment config hash mismatch")
     return metadata
@@ -93,9 +142,10 @@ def _validate_source_metadata(
 def _source_records(
     source: Path,
     source_index: int,
-    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+    noise_level: str | None,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V4,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    metadata = _validate_source_metadata(source, contract)
+    metadata = _validate_source_metadata(source)
     benchmark_contract = {
         1: BENCHMARK_DATASET_CONTRACT_V1,
         2: BENCHMARK_DATASET_CONTRACT_V2,
@@ -150,11 +200,13 @@ def _source_records(
                 "source_episode": entry["path"],
                 "attempt_index": int(entry["attempt_index"]),
                 "environment_seed": int(entry["seed"]),
+                "noise_level": noise_level,
                 "task_id": episode_meta["task_id"],
                 "task_variant": episode_meta["task_variant"],
                 "asset_id": episode_meta["asset_id"],
                 "control_dt": float(episode_meta["control_dt"]),
                 "render_fps": int(episode_meta["render_fps"]),
+                "first_success_step": int(episode_meta["first_success_step"]),
                 "stable_success_step": int(episode_meta["stable_success_step"]),
                 "converted_length": length,
             }
@@ -166,19 +218,12 @@ def _assign_split(
     records: list[dict[str, Any]],
     ratio: float,
     seed: int,
-    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V4,
 ) -> dict[str, Any]:
-    count = len(records)
-    if ratio == 1.0:
-        train_positions = set(range(count))
-    else:
-        train_count = int(count * ratio)
-        if not 0 < train_count < count:
-            raise ValueError("train_ratio creates an empty train or validation split")
-        permutation = np.random.default_rng(seed).permutation(count)
-        train_positions = {int(value) for value in permutation[:train_count]}
-    for position, record in enumerate(records):
-        record["split"] = "train" if position in train_positions else "validation"
+    if ratio != 1.0:
+        raise ValueError("ViTacFormer insert_only requires train_ratio=1.0")
+    for record in records:
+        record["split"] = "train"
     payload = {
         "schema_version": contract.schema_version,
         "seed": int(seed),
@@ -198,10 +243,12 @@ def _write_hdf5(
     wrench_processed: np.ndarray,
     action: np.ndarray,
     timestamp: np.ndarray,
+    phase_id: np.ndarray,
+    control_source: np.ndarray,
     images: dict[str, np.ndarray],
     record: dict[str, Any],
     compression_level: int,
-    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V1,
+    contract: ViTacFormerContract = VITACFORMER_CONTRACT_V4,
 ) -> None:
     import cv2
     import h5py
@@ -261,6 +308,8 @@ def _write_hdf5(
             compression_opts=compression_level,
         )
         root.create_dataset("timestamp", data=timestamp)
+        root.create_dataset("phase_id", data=phase_id)
+        root.create_dataset("control_source", data=control_source)
         root.attrs["schema_name"] = contract.schema_name
         root.attrs["schema_version"] = contract.schema_version
         root.attrs["capture_phase"] = contract.capture_phase
@@ -269,45 +318,109 @@ def _write_hdf5(
         root.attrs["task_id"] = record["task_id"]
         root.attrs["task_variant"] = record["task_variant"]
         root.attrs["asset_id"] = "" if record["asset_id"] is None else record["asset_id"]
+        root.attrs["environment_seed"] = record["environment_seed"]
+        root.attrs["noise_level"] = record["noise_level"] or "unspecified"
 
 
 def _normalization(arrays: list[np.ndarray]) -> dict[str, Any]:
-    value = np.concatenate(arrays, axis=0).astype(np.float64)
+    value = np.concatenate(arrays, axis=0).reshape(-1, arrays[0].shape[-1])
+    if value.dtype != np.float32:
+        value = value.astype(np.float32)
+    std = np.std(value, axis=0)
+    std = np.where(np.abs(std) < 1.0e-3, 1, std)
     return {
-        "count": int(len(value)),
-        "mean": value.mean(axis=0).tolist(),
-        "std": np.maximum(value.std(axis=0), 1.0e-6).tolist(),
+        "count": len(value),
+        "mean": np.mean(value, axis=0).tolist(),
+        "std": std.tolist(),
+        "min": np.min(value, axis=0).tolist(),
+        "max": np.max(value, axis=0).tolist(),
     }
 
 
-def _tactile_feature_normalization(arrays: list[np.ndarray]) -> dict[str, Any]:
-    total = np.zeros(VITACFORMER_CONTRACT_V1.tactile_feature_dim, dtype=np.float64)
-    total_square = np.zeros_like(total)
-    count = 0
-    offsets = np.arange(
-        VITACFORMER_CONTRACT_V1.tactile_history - 1,
-        -1,
-        -1,
-        dtype=np.int64,
-    ) * VITACFORMER_CONTRACT_V1.tactile_stride
-    for value in arrays:
-        anchors = np.arange(len(value), dtype=np.int64)[:, None]
-        indices = np.maximum(anchors - offsets[None, :], 0)
-        history = value[indices].astype(np.float64)
-        relative = history - history[:, :1, :]
-        features = np.concatenate((history, relative), axis=-1).reshape(
-            -1, VITACFORMER_CONTRACT_V1.tactile_feature_dim
+def _released_episode_order(
+    records: list[dict[str, Any]], seed: int
+) -> list[dict[str, Any]]:
+    """Match the release's seeded permutation independently for each data root."""
+    order = np.random.RandomState(seed).permutation(len(records))
+    return [records[int(index)] for index in order]
+
+
+def _source_training_normalization(
+    episodes: list[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    contract: ViTacFormerContract,
+) -> dict[str, Any]:
+    """Reproduce the released stat_sample_step=10 model-ready statistics."""
+    values: dict[str, list[np.ndarray]] = {
+        "joint_pos": [],
+        "action": [],
+        "tactile_features": [],
+        "tactile_future_features": [],
+    }
+    global_index = 0
+    for joint, wrench, action in episodes:
+        length = len(joint)
+        for step in range(length):
+            if global_index % 10 == 0:
+                proprio_offsets = (
+                    np.arange(contract.proprio_history - 1, -1, -1)
+                    * contract.proprio_stride
+                )
+                proprio_indices = np.maximum(step - proprio_offsets, 0)
+                requested_action_indices = step + np.arange(contract.action_chunk_size)
+                action_is_pad = requested_action_indices >= length
+                action_indices = np.minimum(requested_action_indices, length - 1)
+                tactile_offsets = (
+                    np.arange(contract.tactile_history - 1, -1, -1)
+                    * contract.tactile_stride
+                )
+                tactile_indices = np.maximum(step - tactile_offsets, 0)
+                requested_future_indices = (
+                    step
+                    + np.arange(contract.tactile_future)
+                    * contract.tactile_future_stride
+                )
+                tactile_future_is_pad = requested_future_indices >= length
+                future_indices = np.minimum(requested_future_indices, length - 1)
+                tactile = wrench[tactile_indices]
+                tactile_future = wrench[future_indices]
+                values["joint_pos"].append(joint[proprio_indices])
+                values["action"].append(action[action_indices][~action_is_pad])
+                values["tactile_features"].append(
+                    np.concatenate((tactile, tactile - tactile[:1]), axis=-1)
+                )
+                tactile_future_features = np.concatenate(
+                    (tactile_future, tactile_future - tactile_future[:1]),
+                    axis=-1,
+                )
+                values["tactile_future_features"].append(
+                    tactile_future_features[~tactile_future_is_pad]
+                )
+            global_index += 1
+    if not all(values.values()):
+        raise ValueError("Cannot compute ViTacFormer normalization from no samples")
+    return {key: _normalization(items) for key, items in values.items()}
+
+
+def _insert_only_action(replay_data: Any, length: int) -> np.ndarray:
+    """Read the executed 6D insertion action and verify any legacy 7D mirror."""
+    if "applied_action" not in replay_data:
+        raise ValueError("insert_only replay is missing data/applied_action")
+    action = np.asarray(replay_data["applied_action"][:length], dtype=np.float32)
+    if "demonstration_action" in replay_data:
+        demonstration = np.asarray(
+            replay_data["demonstration_action"][:length], dtype=np.float32
         )
-        total += features.sum(axis=0)
-        total_square += np.square(features).sum(axis=0)
-        count += len(features)
-    mean = total / count
-    variance = np.maximum(total_square / count - np.square(mean), 0.0)
-    return {
-        "count": int(count),
-        "mean": mean.tolist(),
-        "std": np.maximum(np.sqrt(variance), 1.0e-6).tolist(),
-    }
+        if demonstration.shape != (length, 7):
+            raise ValueError(
+                "Legacy data/demonstration_action must have shape "
+                f"{(length, 7)}, got {demonstration.shape}"
+            )
+        if not np.array_equal(action, demonstration[:, :6]):
+            raise ValueError(
+                "data/applied_action does not equal the pose prefix of "
+                "data/demonstration_action"
+            )
+    return action
 
 
 def convert_dataset(
@@ -319,19 +432,25 @@ def convert_dataset(
     compression_level: int = 4,
     overwrite: bool = False,
     event_callback: EventCallback | None = None,
-    task_mode: str = "insert_only",
+    noise_levels: list[str] | None = None,
 ) -> dict[str, Any]:
     import zarr
 
-    contract = vitacformer_contract_for_task_mode(task_mode)
+    contract = vitacformer_contract_for_task_mode("insert_only")
     sources = [repo_path(path) for path in source_dirs]
     if len(sources) != len(set(sources)):
         raise ValueError("Source dataset paths must be unique")
+    if noise_levels is not None and len(noise_levels) != len(sources):
+        raise ValueError("noise_levels must align one-to-one with source_dirs")
     output = repo_path(output_dir)
     source_metadata: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
     for source_index, source in enumerate(sources):
-        metadata, source_items = _source_records(source, source_index, contract)
+        noise_level = None if noise_levels is None else noise_levels[source_index]
+        metadata, source_items = _source_records(
+            source, source_index, noise_level, contract
+        )
+        source_items = _released_episode_order(source_items, split_seed)
         source_metadata.append(metadata)
         records.extend(source_items)
     split = _assign_split(records, train_ratio, split_seed, contract)
@@ -340,11 +459,7 @@ def convert_dataset(
     episode_dir = staging / "episodes"
     episode_dir.mkdir()
     converted: list[dict[str, Any]] = []
-    train_values: dict[str, list[np.ndarray]] = {
-        "joint_pos": [],
-        "wrist_wrench_processed": [],
-        "action": [],
-    }
+    train_episodes: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     emit_event(
         event_callback,
         "conversion_started",
@@ -360,28 +475,18 @@ def convert_dataset(
             replay = zarr.open_group(str(source_episode / "replay.zarr"), mode="r")
             length = int(record["converted_length"])
             joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
-            if contract.proprio_dim == 8:
-                joint = np.concatenate(
-                    (
-                        joint,
-                        np.asarray(
-                            replay["data/gripper_width"][:length],
-                            dtype=np.float32,
-                        ),
-                    ),
-                    axis=1,
-                )
             wrench_raw = np.asarray(
                 replay["data/wrist_wrench_raw"][:length], dtype=np.float32
             )
             wrench_processed = np.asarray(
                 replay["data/wrist_wrench_processed"][:length], dtype=np.float32
             )
-            action = np.asarray(
-                replay[f"data/{contract.action_source}"][:length],
-                dtype=np.float32,
-            )
+            action = _insert_only_action(replay["data"], length)
             timestamp = np.asarray(replay["data/timestamp"][:length], dtype=np.float64)
+            phase_id, control_source = _phase_and_control_source(
+                replay["data"],
+                length,
+            )
             frame_index = np.asarray(replay["data/frame_index"][:length]).reshape(-1)
             success = np.asarray(replay["data/success"][:length]).reshape(-1)
             expected_shapes = {
@@ -396,6 +501,8 @@ def convert_dataset(
                 ),
                 "action": (length, contract.action_dim),
                 "timestamp": (length, 1),
+                "phase_id": (length, 1),
+                "control_source": (length, 1),
             }
             actual = {
                 "joint_pos": joint.shape,
@@ -403,6 +510,8 @@ def convert_dataset(
                 "wrist_wrench_processed": wrench_processed.shape,
                 "action": action.shape,
                 "timestamp": timestamp.shape,
+                "phase_id": phase_id.shape,
+                "control_source": control_source.shape,
             }
             mismatches = {
                 key: (actual[key], expected)
@@ -437,6 +546,8 @@ def convert_dataset(
                 wrench_processed=wrench_processed,
                 action=action,
                 timestamp=timestamp,
+                phase_id=phase_id,
+                control_source=control_source,
                 images=images,
                 record=record,
                 compression_level=compression_level,
@@ -448,6 +559,8 @@ def convert_dataset(
                 "joint_pos_sha256": array_sha256(joint),
                 "wrist_wrench_processed_sha256": array_sha256(wrench_processed),
                 "action_sha256": array_sha256(action),
+                "phase_id_sha256": array_sha256(phase_id),
+                "control_source_sha256": array_sha256(control_source),
                 **{
                     f"{camera}_sha256": array_sha256(frames)
                     for camera, frames in images.items()
@@ -455,9 +568,7 @@ def convert_dataset(
             }
             converted.append(converted_record)
             if record["split"] == "train":
-                train_values["joint_pos"].append(joint)
-                train_values["wrist_wrench_processed"].append(wrench_processed)
-                train_values["action"].append(action)
+                train_episodes.append((joint, wrench_processed, action))
             total_steps += length
             emit_event(
                 event_callback,
@@ -472,11 +583,9 @@ def convert_dataset(
             {key: value for key, value in split.items() if key != "split_sha256"}
         )
         atomic_write_json(staging / "split.json", split)
-        normalization = {
-            key: _normalization(values) for key, values in train_values.items()
-        }
-        normalization["tactile_features"] = _tactile_feature_normalization(
-            train_values["wrist_wrench_processed"]
+        normalization = _source_training_normalization(
+            train_episodes,
+            contract,
         )
         atomic_write_json(staging / "normalization.json", normalization)
         source_summary = [
@@ -487,18 +596,35 @@ def convert_dataset(
                 "environment_identity": metadata["environment_identity"],
                 "environment_config": metadata["environment_config"],
                 "expert_checkpoint_sha256": metadata["expert_checkpoint_sha256"],
+                "noise_level": (
+                    None if noise_levels is None else noise_levels[index]
+                ),
+                "phase_contract": metadata.get("phase_contract"),
+                "source_action_spec": metadata["action_spec"],
+                "action_projection": (
+                    "identity_6d"
+                    if metadata["action_spec"] == SINGLE_ARM_DELTA_POSE_6D.to_metadata()
+                    else "drop_legacy_gripper_dimension"
+                ),
+                "phase_metadata_origin": "synthesized_or_verified_insert_only",
             }
             for index, (source, metadata) in enumerate(zip(sources, source_metadata))
         ]
         summary = {
             "schema_name": contract.schema_name,
             "schema_version": contract.schema_version,
-            "task_mode": task_mode,
+            "task_mode": "insert_only",
             "vitacformer_contract": contract.to_metadata(),
             "sources": source_summary,
             "episode_count": len(converted),
             "total_steps": total_steps,
             "split_sha256": split["split_sha256"],
+            "frame_metadata": {
+                "phase_id": True,
+                "control_source": True,
+                "environment_seed": True,
+                "noise_level": noise_levels is not None,
+            },
         }
         atomic_write_json(staging / "dataset_meta.json", summary)
         atomic_write_yaml(
@@ -508,7 +634,9 @@ def convert_dataset(
                 "train_ratio": train_ratio,
                 "split_seed": split_seed,
                 "compression_level": compression_level,
-                "task_mode": task_mode,
+                "task_mode": "insert_only",
+                "contract_schema_version": contract.schema_version,
+                "noise_levels": noise_levels,
             },
         )
         publish_staging_output(staging, output, overwrite)

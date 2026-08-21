@@ -1,0 +1,40 @@
+task_mode: insert_only
+contract_schema_version: 4
+
+experiment:
+  name: regular_insert-mjlab-octagon_v3_0p5mm_epnoise_1mm_yaw3deg_fixed_peg_socket_v1_tip28_yaw30
+  seed: 0
+  device: cuda
+  output_dir: policy/ViTacFormer/checkpoints/regular_insert/mjlab/octagon_v3_0p5mm_epnoise_1mm_yaw3deg_fixed_peg_socket_v1_tip28_yaw30/100_alltrain_v4/0/run
+
+dataset:
+  directory: policy/ViTacFormer/processed_data/regular_insert/mjlab/octagon_v3_0p5mm_epnoise_1mm_yaw3deg_fixed_peg_socket_v1_tip28_yaw30/100_alltrain_v4
+
+model:
+  use_force: true
+  hidden_dim: 512
+  feedforward_dim: 3200
+  encoder_layers: 4
+  decoder_layers: 7
+  heads: 8
+  dropout: 0.1
+  backbone: resnet18
+  pretrained_backbone: true
+  kl_weight: 10.0
+  tactile_weight: 1.0
+  mask_ineffective_action_dimensions: true
+
+optimization:
+  learning_rate: 0.0001
+  backbone_learning_rate: 0.00001
+  weight_decay: 0.0001
+  micro_batch_size: 16
+
+training:
+  precision: fp32
+  num_workers: 36
+  max_optimizer_steps: 200000
+  warmup_steps: 1000
+  checkpoint_every_steps: 5000
+  resume_checkpoint_every_steps: 25000
+  log_every_steps: 20

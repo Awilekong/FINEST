@@ -1,0 +1,16 @@
+task_mode: insert_only
+contract_schema_version: 4
+
+source:
+  dataset_dirs:
+    - data/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_1mm_yaw0deg_fine_xy_30m
+  noise_levels: null
+
+split:
+  train_ratio: 1.0
+  seed: 0
+
+output:
+  dataset_dir: policy/ViTacFormer/processed_data/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_1mm_yaw0deg_fine_xy_30m/100_alltrain_v4_true_padding
+  compression_level: 4
+  overwrite: false

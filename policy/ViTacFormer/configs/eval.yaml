@@ -1,0 +1,39 @@
+runtime:
+  policy:
+    # eval.sh 已经运行在 ViTacFormer 环境中，子进程继承同一个 Python。
+    command: [python]
+  simulator:
+    command: [conda, run, --no-capture-output, -n, forcejoco-mjlab, python]
+  server_timeout_s: 300.0
+  shutdown_timeout_s: 10.0
+  logs_dir: outputs/vitacformer/evaluation_runtime
+
+policy_server:
+  policy:
+    checkpoint: policy/ViTacFormer/checkpoints/connector_insert/mjlab/usb_a_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/100_alltrain_v4_true_padding/0/padding_only_200k/run/model_selection/deployable/step_00025000
+    device: cuda:0
+    precision: fp32
+    environment_source_index: 0
+  input:
+    state:
+      joint_pos: joint_pos
+      wrist_wrench: wrist_wrench_processed
+    images:
+      front: front
+      wrist: wrist
+  execution:
+    # 每个控制步重新预测，并只执行最新action chunk的第一个动作。
+    strategy: receding_horizon
+  server:
+    host: 127.0.0.1
+    port: 10093
+    metadata_output: null
+
+simulator:
+  profile: config/connector_insert/mjlab/usb_a_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/eval.yaml
+  seed_start: null
+  episodes: null
+  max_steps: null
+  output_dir: null
+  video_policy: null
+  resume: false

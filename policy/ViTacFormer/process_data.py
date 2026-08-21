@@ -10,8 +10,8 @@ from benchmark.logging import configure_logging
 from policy.workflow import resolve_il_workflow
 
 from .config import load_config, validate_convert
+from .contract import VITACFORMER_ARTIFACT_SUFFIX
 from .conversion import convert_dataset
-
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/process_data.yaml"
 
@@ -46,7 +46,13 @@ def main() -> None:
         help="Override source.dataset_dirs; repeat for multiple datasets.",
     )
     parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--train-ratio", type=float)
+    parser.add_argument(
+        "--noise-level",
+        action="append",
+        help="Label each source dataset; repeat in the same order as --source-dir.",
+    )
+    parser.add_argument("--task-mode", choices=("insert_only",))
+    parser.add_argument("--contract-schema-version", type=int, choices=(4,))
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--task")
@@ -63,16 +69,22 @@ def main() -> None:
             task_id=args.task,
             profile_ref=args.profile,
             episode_count=args.episodes,
+            artifact_suffix=VITACFORMER_ARTIFACT_SUFFIX,
         )
         config["task_mode"] = workflow.task_mode
         config["source"]["dataset_dirs"] = [str(workflow.raw_dataset)]
+        config["source"]["noise_levels"] = None
         config["output"]["dataset_dir"] = str(workflow.processed_dataset)
     if args.source_dir:
         config["source"]["dataset_dirs"] = [str(path) for path in args.source_dir]
+    if args.noise_level:
+        config["source"]["noise_levels"] = args.noise_level
+    if args.task_mode is not None:
+        config["task_mode"] = args.task_mode
+    if args.contract_schema_version is not None:
+        config["contract_schema_version"] = args.contract_schema_version
     if args.output_dir is not None:
         config["output"]["dataset_dir"] = str(args.output_dir)
-    if args.train_ratio is not None:
-        config["split"]["train_ratio"] = args.train_ratio
     validate_convert(config)
     if args.validate_config:
         console.print("ViTacFormer conversion configuration is valid", style="success")
@@ -85,7 +97,7 @@ def main() -> None:
         compression_level=int(config["output"]["compression_level"]),
         overwrite=bool(config["output"]["overwrite"] or args.overwrite),
         event_callback=_event,
-        task_mode=str(config["task_mode"]),
+        noise_levels=config["source"].get("noise_levels"),
     )
 
 

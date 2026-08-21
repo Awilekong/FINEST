@@ -1,14 +1,16 @@
 task_mode: insert_only
+contract_schema_version: 4
 
 source:
   dataset_dirs:
-    - data/single_arm_insert_act/raw/single_arm_insert_act_v3
+    - data/connector_insert/mjlab/usb_a_v3_epnoise_0p5mm_yaw2deg_staged_split_gate_physicsdiag_30m
+  noise_levels: [low]
 
 split:
-  train_ratio: 0.9
-  seed: 42
+  train_ratio: 1.0
+  seed: 0
 
 output:
-  dataset_dir: data/vitacformer/processed/insertjoco_vitacformer_v1
+  dataset_dir: policy/ViTacFormer/processed_data/connector_insert/mjlab/usb_a_v3_epnoise_0p5mm_yaw2deg_staged_split_gate_physicsdiag_30m/100_alltrain_v4
   compression_level: 4
   overwrite: false

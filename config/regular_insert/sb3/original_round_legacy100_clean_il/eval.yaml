@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+- /_shared/sb3/eval@_global_
+- environment@_global_
+- _self_
+
+policy_evaluation:
+  video_policy: none

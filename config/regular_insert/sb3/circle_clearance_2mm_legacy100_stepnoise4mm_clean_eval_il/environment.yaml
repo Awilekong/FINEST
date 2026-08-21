@@ -1,0 +1,16 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/regular_insert@_global_
+- /_shared/sb3/environment@_global_
+- _self_
+
+environment:
+  asset_id: circle_clearance_2mm_rect_fixture_rlscale1p5_v2
+  observation_noise:
+    socket_position:
+      episode_bias_std: [0.0, 0.0, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    relative_yaw:
+      episode_bias_std: [0.0]
+      step_noise_std: [0.0]
