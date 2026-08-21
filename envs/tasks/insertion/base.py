@@ -1466,10 +1466,30 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
                     * float(phase_alignment)
                 )
             elif orientation_mode == "squashed_phase_error":
+                orientation_error = phase_error
+                if bool(
+                    orientation_config.get(
+                        "normalize_by_asset_tolerance", False
+                    )
+                ):
+                    phase_tolerance_deg = (
+                        self._asset.phase_tolerance_deg if self._asset else None
+                    )
+                    if (
+                        phase_tolerance_deg is None
+                        or phase_tolerance_deg <= 0.0
+                    ):
+                        raise ValueError(
+                            "tolerance-normalized orientation reward requires "
+                            "an asset with a positive phase_tolerance_deg"
+                        )
+                    orientation_error /= float(
+                        np.deg2rad(phase_tolerance_deg)
+                    )
                 orientation_reward = float(
                     float(orientation_config["scale"])
                     * self._tacinsert_squashing_fn(
-                        phase_error,
+                        orientation_error,
                         *orientation_config["dist_coef"],
                     )
                 )
@@ -1541,24 +1561,20 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         connector_diagnostics_applicable = bool(
             self._asset and self._asset.connector_diagnostics_applicable
         )
-        connector_penetration_success = bool(
-            root_success
-            and connector_diagnostics_applicable
-            and peg_socket_penetration
-            <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
-        )
-        task_geometry_success = bool(
-            root_success
+        task_geometry_success = bool(root_success)
+        phase_success = self._phase_success()
+        ordinary_success = bool(success)
+        strict_success = bool(
+            ordinary_success
             and (
                 not connector_diagnostics_applicable
-                or connector_penetration_success
+                or peg_socket_penetration
+                <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
             )
         )
-        phase_success = self._phase_success()
-        strict_success = bool(task_geometry_success and phase_success)
         info = {
-            "succeed": strict_success,
-            "is_success": strict_success,
+            "succeed": ordinary_success,
+            "is_success": ordinary_success,
             "position_success": bool(root_success),
             "task_geometry_success": task_geometry_success,
             "phase_success": phase_success,

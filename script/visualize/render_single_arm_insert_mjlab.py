@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -14,24 +16,26 @@ import mediapy
 import torch
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
+
 from envs.rl.mjlab.config import (
     TASK_EPISODE_STEPS,
     VIDEO_DEVICE,
     VIDEO_EPISODES,
+    VIDEO_HEIGHT,
     VIDEO_SEED,
+    VIDEO_WIDTH,
     task_config,
 )
 from envs.rl.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
 )
-from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.eval import (
     _checkpoint_step,
     _load_training_params,
     _resolve_checkpoint,
 )
-
+from envs.rl.mjlab.inference import MjlabInferencePolicy
 
 _CAMERA_ALIASES = {
     "front": "front",
@@ -105,66 +109,71 @@ def render_checkpoint(
     fps = max(1, round(1.0 / float(environment.step_dt)))
     rows: list[dict[str, Any]] = []
     try:
-        for episode in range(int(episodes)):
-            observations, _ = env.reset()
-            episode_start = torch.ones(1, device=torch_device, dtype=torch.bool)
-            episode_return = 0.0
-            success = False
-            invalid = False
-            frames: dict[str, list[Any]] = {key: [] for key in cameras}
-            length = 0
-            for _ in range(int(max_steps)):
-                actions = policy.predict_tensor(
-                    observations,
-                    episode_start=episode_start,
-                )
-                observations, rewards, dones, extras = env.step(actions)
-                length += 1
-                episode_return += float(rewards[0].item())
-                for key, camera_name in camera_names.items():
-                    frames[key].append(environment.render_camera(camera_name))
-
-                step_success = bool(environment.forcebench_state.success()[0].item())
-                step_invalid = bool(
-                    environment.forcebench_state.invalid_physics()[0].item()
-                )
-                terminal_ids = extras.get("terminal_env_ids")
-                if terminal_ids is not None and bool((terminal_ids == 0).any()):
-                    terminal_index = int(
-                        torch.nonzero(terminal_ids == 0, as_tuple=False)[0].item()
+        with ExitStack() as stack:
+            writers = {
+                key: stack.enter_context(
+                    mediapy.VideoWriter(
+                        output_dir / f"trained_{key}.mp4",
+                        shape=(int(height), int(width)),
+                        fps=fps,
                     )
+                )
+                for key in cameras
+            }
+            for episode in range(int(episodes)):
+                observations, _ = env.reset()
+                episode_start = torch.ones(1, device=torch_device, dtype=torch.bool)
+                episode_return = 0.0
+                success = False
+                invalid = False
+                length = 0
+                for _ in range(int(max_steps)):
+                    actions = policy.predict_tensor(
+                        observations,
+                        episode_start=episode_start,
+                    )
+                    observations, rewards, dones, extras = env.step(actions)
+                    length += 1
+                    episode_return += float(rewards[0].item())
+                    for key, camera_name in camera_names.items():
+                        writers[key].add_image(
+                            environment.render_camera(camera_name)
+                        )
+
                     step_success = bool(
-                        extras["terminal_success"][terminal_index].item()
+                        environment.forcebench_state.success()[0].item()
                     )
                     step_invalid = bool(
-                        extras["terminal_invalid_physics"][terminal_index].item()
+                        environment.forcebench_state.invalid_physics()[0].item()
                     )
-                success = success or step_success
-                invalid = invalid or step_invalid
-                episode_start = dones.to(torch.bool)
-                if bool(dones[0].item()):
-                    break
+                    terminal_ids = extras.get("terminal_env_ids")
+                    if terminal_ids is not None and bool((terminal_ids == 0).any()):
+                        terminal_index = int(
+                            torch.nonzero(
+                                terminal_ids == 0, as_tuple=False
+                            )[0].item()
+                        )
+                        step_success = bool(
+                            extras["terminal_success"][terminal_index].item()
+                        )
+                        step_invalid = bool(
+                            extras["terminal_invalid_physics"][terminal_index].item()
+                        )
+                    success = success or step_success
+                    invalid = invalid or step_invalid
+                    episode_start = dones.to(torch.bool)
+                    if bool(dones[0].item()):
+                        break
 
-            for key, video_frames in frames.items():
-                filename = (
-                    f"trained_{key}.mp4"
-                    if episodes == 1
-                    else f"trained_episode_{episode:03d}_{key}.mp4"
+                rows.append(
+                    {
+                        "episode": episode,
+                        "return": episode_return,
+                        "length": length,
+                        "success": success,
+                        "invalid_physics": invalid,
+                    }
                 )
-                mediapy.write_video(
-                    str(output_dir / filename),
-                    video_frames,
-                    fps=fps,
-                )
-            rows.append(
-                {
-                    "episode": episode,
-                    "return": episode_return,
-                    "length": length,
-                    "success": success,
-                    "invalid_physics": invalid,
-                }
-            )
     finally:
         env.close()
 
@@ -236,8 +245,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--seed", type=int, default=VIDEO_SEED)
     parser.add_argument("--device", default=VIDEO_DEVICE)
-    parser.add_argument("--width", type=int, default=320)
-    parser.add_argument("--height", type=int, default=240)
+    parser.add_argument("--width", type=int, default=VIDEO_WIDTH)
+    parser.add_argument("--height", type=int, default=VIDEO_HEIGHT)
     args = parser.parse_args(argv)
     run_dir = args.run_dir.expanduser().resolve()
     checkpoint = _resolve_checkpoint(run_dir, str(args.checkpoint))
@@ -250,8 +259,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         cameras=[str(value) for value in args.cameras],
         seed=int(args.seed),
         device=str(args.device),
-        width=int(args.width),
-        height=int(args.height),
+        # Promote legacy training processes that still pass 320x240 to the
+        # current CPU-matched video contract.
+        width=max(int(args.width), VIDEO_WIDTH),
+        height=max(int(args.height), VIDEO_HEIGHT),
     )
 
 

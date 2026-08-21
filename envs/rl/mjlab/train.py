@@ -28,9 +28,9 @@ from benchmark.logging import configure_logging
 from envs.rl.common.manifest import write_run_manifest
 from envs.tasks import BackendId
 from envs.rl.mjlab.config import (
-    config_fingerprint,
     derive_training_plan,
     load_run_config,
+    resume_compatibility_fingerprint,
     resolved_config,
     warm_start_fingerprint,
 )
@@ -109,7 +109,18 @@ def _launch_training(
                 f"Resume checkpoint is missing source metadata: {metadata_path}"
             )
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        expected = config_fingerprint(config, world_size=num_gpus)
+        source_total_timesteps = int(metadata["target_timesteps"])
+        requested_total_timesteps = int(config["training"]["total_timesteps"])
+        if requested_total_timesteps < source_total_timesteps:
+            raise ValueError(
+                "Resume training.total_timesteps cannot be lower than the "
+                "source run target"
+            )
+        expected = resume_compatibility_fingerprint(
+            config,
+            world_size=num_gpus,
+            source_total_timesteps=source_total_timesteps,
+        )
         if metadata.get("config_fingerprint") != expected:
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "

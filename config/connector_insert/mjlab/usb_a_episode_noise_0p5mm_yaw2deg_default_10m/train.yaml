@@ -1,0 +1,31 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: usb_a_episode_noise_0p5mm_yaw2deg_default_10m
+runtime:
+  gpu_ids:
+  - 0
+  num_envs: 256
+training:
+  total_timesteps: 10000000
+  checkpoint_every_timesteps: 1000000
+evaluation:
+  enabled: true
+  evaluations_per_training: 10
+  milestone_timesteps:
+  - 1000000
+  - 2000000
+  - 3000000
+  - 4000000
+  - 5000000
+  - 6000000
+  - 7000000
+  - 8000000
+  - 9000000
+  - 10000000
+video:
+  enabled: true

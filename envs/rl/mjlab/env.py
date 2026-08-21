@@ -45,6 +45,8 @@ REWARD_COMPONENT_KEYS = (
     "reward_engage",
     "reward_success",
     "reward_force_limit",
+    "reward_qacc_risk",
+    "reward_qacc_invalid",
     "reward_mesh_progress",
     "reward_strict_descent",
     "reward_aerial_yaw",
@@ -60,12 +62,36 @@ INVALID_REASON_METRIC_KEYS = (
     "invalid_peg_tilt",
     "invalid_grasp_separation",
 )
+PHYSICS_DIAGNOSTIC_METRIC_KEYS = (
+    "physics_world_steps",
+    "active_contacts_sum",
+    "active_contacts_over_50pct_world_steps",
+    "active_contacts_over_80pct_world_steps",
+    "nefc_sum",
+    "nefc_over_50pct_world_steps",
+    "nefc_over_80pct_world_steps",
+    "solver_iterations_sum",
+    "overflow_nefc_world_steps",
+    "overflow_njmax_nnz_world_steps",
+    "overflow_broadphase_world_steps",
+    "overflow_narrowphase_world_steps",
+    "overflow_ccd_world_steps",
+    "first_success_events",
+    "first_strict_success_events",
+    "post_success_world_steps",
+    "post_success_downward_world_steps",
+    "post_success_invalid_envs",
+    "post_success_invalid_qacc",
+    "same_step_success_invalid_qacc",
+    "post_success_invalid_penetration",
+)
 DIAGNOSTIC_METRIC_KEYS = (
     "actual_invalid_envs",
     "batch_emergency_resets",
     "peer_truncations",
     "reset_invariant_violations",
     *INVALID_REASON_METRIC_KEYS,
+    *PHYSICS_DIAGNOSTIC_METRIC_KEYS,
 )
 
 
@@ -163,10 +189,16 @@ class SingleArmInsertAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor) -> None:
         self._raw_action[:] = actions
-        if bool(
-            getattr(self._forcebench_env, "_forcebench_imitation_action", False)
-        ):
-            self.state.process_imitation_action(actions)
+        imitation_mode = getattr(
+            self._forcebench_env,
+            "_forcebench_imitation_action_mode",
+            None,
+        )
+        if imitation_mode is not None:
+            self.state.process_imitation_action(
+                actions,
+                clamp_and_bound=imitation_mode == "rl_clamp_workspace",
+            )
         else:
             self.state.process_action(actions)
 
@@ -283,6 +315,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_wrist_force_n",
             "terminal_invalid_physics",
             "terminal_invalid_reason_code",
+            "terminal_episode_physics_diagnostics",
         ):
             self.extras.pop(key, None)
         result = super().step(action)
@@ -326,7 +359,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                     for code in range(1, len(INVALID_REASON_METRIC_KEYS) + 1)
                 ]
             )
-        self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
+        diagnostics = {
             "actual_invalid_envs": actual_invalid,
             "batch_emergency_resets": batch_emergency,
             "peer_truncations": peer_truncations,
@@ -342,16 +375,31 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 )
             },
         }
+        diagnostics.update(
+            self.forcebench_state.last_step_physics_diagnostics()
+        )
+        zero = torch.zeros((), device=self.device)
+        self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
+            key: diagnostics.get(key, zero)
+            for key in DIAGNOSTIC_METRIC_KEYS
+        }
         return result
 
-    def step_imitation_action(self, action: torch.Tensor):
-        """Execute one IL action without RL clipping, workspace bounds, or EMA."""
+    def step_imitation_action(
+        self,
+        action: torch.Tensor,
+        *,
+        mode: str = "direct",
+    ):
+        """Execute one applied IL action without adding a second RL EMA."""
 
-        self._forcebench_imitation_action = True
+        if mode not in {"direct", "rl_clamp_workspace"}:
+            raise ValueError(f"Unsupported MJLab imitation action mode={mode!r}")
+        self._forcebench_imitation_action_mode = mode
         try:
             return self.step(action)
         finally:
-            self._forcebench_imitation_action = False
+            self._forcebench_imitation_action_mode = None
 
     def _reset_idx(self, env_ids: torch.Tensor | None = None) -> None:
         if env_ids is None:
@@ -362,14 +410,12 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             )
         else:
             env_ids = env_ids.to(device=self.device, dtype=torch.long)
-        expected = torch.arange(
-            self.num_envs,
-            device=self.device,
-            dtype=torch.long,
+        independent_resets = (
+            hasattr(self, "forcebench_state")
+            and self.forcebench_state.cfg.get("reset_mode", "synchronized")
+            == "independent"
         )
-        if len(env_ids) != self.num_envs or not torch.equal(
-            torch.sort(env_ids).values, expected
-        ):
+        if not independent_resets and len(env_ids) != self.num_envs:
             raise RuntimeError(
                 "Single-arm MJLab reset must include every rank-local "
                 "environment; partial reset would advance active worlds during "
@@ -434,6 +480,15 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             self.extras["terminal_invalid_reason_code"] = (
                 self.forcebench_state.invalid_reason_code[env_ids].clone()
             )
+            terminal_physics = (
+                self.forcebench_state.terminal_episode_physics_diagnostics(
+                    env_ids
+                )
+            )
+            if terminal_physics:
+                self.extras["terminal_episode_physics_diagnostics"] = (
+                    terminal_physics
+                )
         super()._reset_idx(env_ids)
 
 
@@ -473,6 +528,24 @@ def make_single_arm_insert_env_cfg(
         njmax = int(parameters["mjlab_njmax"])
         impratio = float(parameters["mjlab_impratio"])
         cone = str(parameters["mjlab_cone"])
+    independent_resets = (
+        config["environment"].get("reset_mode", "synchronized") == "independent"
+    )
+    terminations = {
+        "invalid_physics": TerminationTermCfg(
+            func=invalid_physics,
+            time_out=False,
+        ),
+        "time_out": TerminationTermCfg(
+            func=synchronized_time_out,
+            time_out=True,
+        ),
+    }
+    if not independent_resets:
+        terminations["peer_invalid_time_out"] = TerminationTermCfg(
+            func=peer_invalid_time_out,
+            time_out=True,
+        )
     return ManagerBasedRlEnvCfg(
         decimation=10,
         scene=SceneCfg(
@@ -508,23 +581,10 @@ def make_single_arm_insert_env_cfg(
             "reset_task": EventTermCfg(func=reset_single_arm_insert, mode="reset")
         },
         rewards={"task": RewardTermCfg(func=task_reward, weight=1.0)},
-        terminations={
-            # Factory-style rank-local synchronous episodes: the truly invalid
-            # worlds terminate without value bootstrap, while healthy peers are
-            # truncated and bootstrapped before the whole local batch resets.
-            "invalid_physics": TerminationTermCfg(
-                func=invalid_physics,
-                time_out=False,
-            ),
-            "peer_invalid_time_out": TerminationTermCfg(
-                func=peer_invalid_time_out,
-                time_out=True,
-            ),
-            "time_out": TerminationTermCfg(
-                func=synchronized_time_out,
-                time_out=True,
-            ),
-        },
+        # Synchronized mode preserves the historical emergency-reset contract.
+        # Independent mode omits peer_invalid_time_out so only a genuinely
+        # invalid world terminates and resets.
+        terminations=terminations,
         metrics={
             "success": MetricsTermCfg(func=success_metric),
             "wrist_force": MetricsTermCfg(func=wrist_force_metric),

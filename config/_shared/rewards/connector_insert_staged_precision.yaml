@@ -1,0 +1,45 @@
+# @package _global_
+environment:
+  reward:
+    tacinsert:
+      xy_dist_coef:
+      - 500.0
+      - 2.0
+      xy_dist_scale: 2.0
+      xy_fine_dist_coef:
+      - 4000.0
+      - 2.0
+      xy_fine_dist_scale: 2.0
+      xy_fine_activation_depths: 1.25
+      xy_fine_activation_width_depths: 0.15
+      z_dist_scale: 0.0
+      z_gate_sharpness: 500.0
+      staged_z_progress_enabled: true
+      staged_z_normalize_by_insertion_depth: true
+      entry_progress_scale: 5.0
+      insertion_depth_scale: 1.0
+      insertion_progress_scale: 5.0
+      action_penalty_scale: 0.3
+      action_gradient_penalty_scale: 0.6
+      orientation:
+        enabled: true
+        mode: squashed_phase_error
+        scale: 2.0
+        dist_coef:
+        - 50.0
+        - 2.0
+        xy_gate_sharpness: 100.0
+        axial_gate_start_m: 0.002
+        axial_gate_full_depth_m: 0.004
+        entry_gate_enabled: true
+        entry_gate_start_height_m: 0.005
+        entry_gate_full_height_m: 0.001
+      phase_gating:
+        mode: periodic_smooth
+        z_gate_enabled: true
+        z_gate_periodic_sharpness: 1.0
+        z_gate_fine_weight: 0.2
+        z_gate_threshold_deg: 5.0
+        milestone_gate_enabled: true
+        milestone_gate_mode: threshold
+        milestone_threshold_deg: 3.0

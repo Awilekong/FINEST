@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/usb_a_v3_no_observation_noise_staged_split_gate_physicsdiag_30m/eval@_global_
+- _self_
+
+task_mode: grasp_then_insert
+
+grasp_planning:
+  handoff_target_contract: canonical_pose_v1

@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/type_c_v3_handle7p8_arc4_epnoise_1mm_yaw2deg_staged_typec_qacc_physicsdiag_30m_grasp_then_insert/eval@_global_
+- _self_
+
+task_mode: grasp_then_insert

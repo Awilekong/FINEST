@@ -1,0 +1,19 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: type_c_v3_no_observation_noise_fixed_peg_socket_v1_tip28_yaw30
+runtime:
+  gpu_ids: [1]
+  num_envs: 256
+training:
+  total_timesteps: 30000000
+  checkpoint_every_timesteps: 1000000
+evaluation:
+  enabled: true
+  evaluations_per_training: 30
+video:
+  enabled: true

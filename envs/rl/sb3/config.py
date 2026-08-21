@@ -10,7 +10,6 @@ from envs.rl.common.profile import compose_profile
 from envs.rl.common.schema import CRITIC_STATE_FIELDS, ConfigModel, EnvironmentConfig
 from envs.tasks import BackendId, resolve_task
 
-
 CONFIG_DIR = (
     Path(__file__).resolve().parents[3]
     / "config"
@@ -329,6 +328,8 @@ def _validate_environment(cfg: DictConfig) -> None:
         "orientation.xy_gate_sharpness",
         "orientation.axial_gate_start_m",
         "orientation.axial_gate_full_depth_m",
+        "orientation.entry_gate_start_height_m",
+        "orientation.entry_gate_full_height_m",
         "phase_gating.z_gate_threshold_deg",
         "phase_gating.milestone_threshold_deg",
     )
@@ -355,9 +356,26 @@ def _validate_environment(cfg: DictConfig) -> None:
         raise ValueError(
             "reward.tacinsert.orientation.enabled and mode are inconsistent"
         )
+    if (
+        bool(reward.orientation.entry_gate_enabled)
+        and float(reward.orientation.entry_gate_full_height_m)
+        >= float(reward.orientation.entry_gate_start_height_m)
+    ):
+        raise ValueError(
+            "reward.tacinsert.orientation.entry_gate_full_height_m must be "
+            "smaller than entry_gate_start_height_m"
+        )
     if str(reward.phase_gating.mode) not in {"periodic_smooth", "threshold"}:
         raise ValueError(
             "reward.tacinsert.phase_gating.mode must be periodic_smooth or threshold"
+        )
+    if str(reward.phase_gating.milestone_gate_mode) not in {
+        "threshold",
+        "asset_tolerance",
+    }:
+        raise ValueError(
+            "reward.tacinsert.phase_gating.milestone_gate_mode must be "
+            "threshold or asset_tolerance"
         )
     if float(reward.phase_gating.z_gate_periodic_sharpness) < 0.0:
         raise ValueError(

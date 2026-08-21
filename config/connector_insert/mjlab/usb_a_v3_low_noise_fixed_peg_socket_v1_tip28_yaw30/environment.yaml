@@ -1,0 +1,29 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/connector_insert@_global_
+- /_shared/mjlab/environment@_global_
+- /_shared/rewards/connector_insert_staged_split_gate@_global_
+- _self_
+environment:
+  asset_id: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+  reset_mode: synchronized
+  physics_diagnostics_enabled: true
+  reset_randomization:
+    mode: fixed_peg_random_socket_v1
+    fixed_peg_random_socket:
+      table_height_delta_m: 0.025
+      canonical_peg_tip_xy_m: [-0.10, 0.16]
+      canonical_peg_yaw_rad: 0.0
+      relative_xy_m:
+        low: [-0.020, -0.020]
+        high: [0.020, 0.020]
+      tip_to_entry_height_m: 0.028
+      relative_yaw_rad: [-0.5235987755982988, 0.5235987755982988]
+  observation_noise:
+    socket_position_m:
+      episode_bias_std: [0.0005, 0.0005, 0.0005]
+      step_noise_std: [0.0, 0.0, 0.0]
+    relative_yaw_rad:
+      episode_bias_std: 0.03490658503988659
+      step_noise_std: 0.0

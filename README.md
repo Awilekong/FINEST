@@ -36,6 +36,7 @@ texture 和元数据完整保存在 `assets/mujoco/`。
 ```bash
 conda env create -f envs/environment.yml
 conda env create -f envs/rl/mjlab/environment.yml
+conda run -n forcejoco-mjlab python -m script.setup.patch_mujoco_warp_epa_horizon
 conda env create -f policy/ACT/environment.yml
 ```
 

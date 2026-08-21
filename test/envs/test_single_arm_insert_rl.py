@@ -1348,7 +1348,7 @@ def test_connector_v2_loads_shell_and_socket_tongue_collision():
             env.close()
 
 
-def test_connector_info_reports_unified_strict_success() -> None:
+def test_connector_info_separates_ordinary_and_strict_success(monkeypatch) -> None:
     env = _make_env(
         seed=95,
         asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
@@ -1358,14 +1358,21 @@ def test_connector_info_reports_unified_strict_success() -> None:
         env.reset(seed=95)
         base = _base(env)
         base._set_peg_to_success_pose()
+        monkeypatch.setattr(
+            base,
+            "_max_penetration_between_bodies",
+            lambda *_args, **_kwargs: 0.002,
+        )
+        assert base._compute_success_metrics() is True
         info = base._compute_info(True, base._compute_reward())
+        assert info["is_success"] is True
         assert info["position_success"] is True
         assert info["task_geometry_success"] is True
         assert info["phase_success"] is True
         assert info["connector_diagnostics_applicable"] is True
-        assert info["strict_success"] is True
+        assert info["strict_success"] is False
         assert info["yaw_error_deg"] == pytest.approx(0.0)
-        assert info["peg_socket_max_penetration"] <= 0.001
+        assert info["peg_socket_max_penetration"] == pytest.approx(0.002)
     finally:
         env.close()
 

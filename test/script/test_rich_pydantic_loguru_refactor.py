@@ -95,6 +95,10 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
             "episodes": 1,
             "stable_success_count": 0,
             "stable_success_rate": 0.0,
+            "ever_success_rate": 0.5,
+            "ever_strict_success_rate": 0.25,
+            "valid_strict_success_rate": 0.0,
+            "invalid_physics_rate": 0.25,
             "return_mean": 0.5,
             "video_file_count": 0,
             "video_episode_count": 0,
@@ -125,5 +129,7 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
     rendered = stream.getvalue()
     assert "sim=0.200s censored" in rendered
     assert "labels=handoff_failed" in rendered
+    assert "Ever strict success rate" in rendered
+    assert "25.00%" in rendered
     assert "Results: /tmp/eval/summary.json" in rendered
     assert "Metric distributions: /tmp/eval/metric_distributions.png" in rendered

@@ -27,6 +27,7 @@ from envs.rl.mjlab.config import (
     TRAIN_EVAL_EPISODES,
     VIDEO_CAMERAS,
     VIDEO_DEVICE,
+    VIDEO_EPISODES,
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
     WANDB_LOGGING_CONTRACT_VERSION,
@@ -43,8 +44,8 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
-from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.layout import checkpoints_dir
+from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 
 
 class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
@@ -155,7 +156,10 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             if diagnostic_metrics:
                 self._diagnostic_metric_sums += torch.stack(
                     [
-                        diagnostic_metrics[key]
+                        diagnostic_metrics.get(
+                            key,
+                            torch.zeros((), device=self.device),
+                        )
                         .detach()
                         .to(device=self.device, dtype=torch.float64)
                         for key in DIAGNOSTIC_METRIC_KEYS
@@ -201,16 +205,20 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     raise RuntimeError(
                         "MJLab terminal records do not match the completed episodes"
                     )
-                # A rank-local emergency reset truncates every healthy peer.
-                # Those censored trajectories are valid PPO timeouts, but they
-                # are not completed task episodes and must not replace the
-                # rolling success/return window. Keep only the truly invalid
-                # worlds, recorded as failures, from an emergency batch.
-                record_selector = (
-                    terminal_invalid
-                    if bool(torch.any(terminal_invalid))
-                    else torch.ones_like(terminal_invalid)
+                synchronized_resets = (
+                    getattr(self, "forcebench_config", {})
+                    .get("environment", {})
+                    .get(
+                        "reset_mode", "synchronized"
+                    )
+                    != "independent"
                 )
+                # Synchronized emergency resets censor healthy peers. With
+                # independent resets every done world is a genuine completed
+                # episode, even if another world was invalid on the same step.
+                record_selector = torch.ones_like(terminal_invalid)
+                if synchronized_resets and bool(torch.any(terminal_invalid)):
+                    record_selector = terminal_invalid
                 record_env_ids = terminal_env_ids[record_selector]
                 if len(record_env_ids):
                     returns = self._episode_returns[record_env_ids]
@@ -659,17 +667,29 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             ideal_index = float(step) / float(rollout) - 1.0
             return max(0, round(ideal_index / save_interval) * save_interval)
 
-        evaluations = int(config["evaluations_per_training"])
         target_steps = self.training_plan.get("target_timesteps")
         if target_steps is None:
             target_steps = self.forcebench_config["training"]["total_timesteps"]
         target_steps = int(target_steps)
-        # save() always evaluates the final checkpoint.  Schedule the preceding
-        # N-1 events at equal fractions of the requested training budget.
-        targets = [
-            math.ceil(target_steps * index / evaluations)
-            for index in range(1, evaluations)
-        ]
+        explicit_targets = config.get("milestone_timesteps")
+        if explicit_targets is not None:
+            # save() handles the final checkpoint independently.  Keeping the
+            # final target in product configuration makes the complete schedule
+            # explicit while excluding it here avoids rounding past the final
+            # learning iteration.
+            targets = [
+                int(step)
+                for step in explicit_targets
+                if int(step) < target_steps
+            ]
+        else:
+            evaluations = int(config["evaluations_per_training"])
+            # save() always evaluates the final checkpoint.  Schedule the
+            # preceding N-1 events at equal fractions of the requested budget.
+            targets = [
+                math.ceil(target_steps * index / evaluations)
+                for index in range(1, evaluations)
+            ]
         return iteration in {checkpoint_index(step) for step in targets}
 
     def _global_step(self, iteration: int) -> int:
@@ -773,6 +793,8 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             str(checkpoint),
             "--output-dir",
             str(output_dir),
+            "--episodes",
+            str(VIDEO_EPISODES),
             "--cameras",
             *VIDEO_CAMERAS,
             "--width",

@@ -1,0 +1,31 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: pentagon_clearance_2mm_episode_noise_2mm_30m
+runtime:
+  gpu_ids:
+  - 0
+  num_envs: 256
+training:
+  total_timesteps: 30000000
+  checkpoint_every_timesteps: 1000000
+evaluation:
+  enabled: true
+  evaluations_per_training: 10
+  milestone_timesteps:
+  - 5000000
+  - 10000000
+  - 15000000
+  - 20000000
+  - 25000000
+  - 26000000
+  - 27000000
+  - 28000000
+  - 29000000
+  - 30000000
+video:
+  enabled: true

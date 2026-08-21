@@ -12,7 +12,12 @@ import torch
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
 
-from envs.rl.mjlab.config import load_run_config, task_config
+from envs.rl.common.profile import compose_profile
+from envs.rl.mjlab.config import (
+    load_run_config,
+    resolved_config,
+    task_config,
+)
 from envs.rl.mjlab.env import (
     ForceBenchManagerBasedRlEnv,
     make_single_arm_insert_env_cfg,
@@ -24,7 +29,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Probe MJLab insertion reachability with privileged feedback."
     )
-    parser.add_argument("--run-dir", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--run-dir", type=Path)
+    source.add_argument("--config", type=Path)
     parser.add_argument("--num-envs", type=int, default=256)
     parser.add_argument("--steps", type=int, default=450)
     parser.add_argument("--seed", type=int, default=200_000)
@@ -58,6 +65,11 @@ def _alignment_delta(state) -> torch.Tensor:
             + state.data.site_xpos[:, geometry.right_entry_site_id]
         )
         return entry_mid - tip_mid
+    if geometry is None and state.socket_entry_site_id is not None:
+        return (
+            state.data.site_xpos[:, state.socket_entry_site_id]
+            - state.data.site_xpos[:, state.peg_tip_site_id]
+        )
     raise TypeError(f"Unsupported task geometry: {type(geometry).__name__}")
 
 
@@ -76,7 +88,11 @@ def run(args: argparse.Namespace) -> dict[str, float | int | str]:
     torch.cuda.set_device(device)
     configure_torch_backends()
 
-    params = load_run_config(args.run_dir.expanduser().resolve())
+    if args.run_dir is not None:
+        params = load_run_config(args.run_dir.expanduser().resolve())
+    else:
+        _, source = compose_profile(args.config.expanduser().resolve())
+        params = resolved_config(source, mode="train")
     resolved_task_config = task_config(params)
     if args.zero_reset_randomization:
         reset_config = resolved_task_config["environment"]["randomization"]["reset"]
@@ -94,6 +110,8 @@ def run(args: argparse.Namespace) -> dict[str, float | int | str]:
     ever_strict_success = torch.zeros_like(ever_success)
     descend_latched = torch.zeros_like(ever_success)
     max_force = torch.zeros(args.num_envs, device=device)
+    physics_totals: dict[str, float] = {}
+    done_world_steps = 0
     phase_threshold = torch.deg2rad(
         torch.tensor(args.phase_descend_threshold_deg, device=device)
     )
@@ -149,9 +167,24 @@ def run(args: argparse.Namespace) -> dict[str, float | int | str]:
                 torch.full_like(xy_error, -args.descend_action),
                 torch.zeros_like(xy_error),
             )
-            env.step(action)
-            ever_success |= state.success()
-            ever_strict_success |= state.strict_success()
+            _, _, dones, extras = env.step(action)
+            done_world_steps += int(dones.sum().item())
+            step_success = state.success().clone()
+            step_strict_success = state.strict_success().clone()
+            terminal_ids = extras.get("terminal_env_ids")
+            if terminal_ids is not None:
+                terminal_ids = terminal_ids.to(device=device, dtype=torch.long)
+                step_success[terminal_ids] = extras["terminal_success"].to(
+                    device=device, dtype=torch.bool
+                )
+                step_strict_success[terminal_ids] = extras[
+                    "terminal_strict_success"
+                ].to(device=device, dtype=torch.bool)
+            ever_success |= step_success
+            ever_strict_success |= step_strict_success
+            diagnostics = extras.get("forcebench_diagnostic_metrics", {})
+            for key, value in diagnostics.items():
+                physics_totals[key] = physics_totals.get(key, 0.0) + float(value)
             _, current_root_z = state.root_to_socket_metrics()
             minimum_root_z = torch.minimum(minimum_root_z, current_root_z)
             maximum_pinch_to_grasp = torch.maximum(
@@ -208,6 +241,40 @@ def run(args: argparse.Namespace) -> dict[str, float | int | str]:
             "max_final_tilt_deg": float(final_tilt_deg.max().item()),
             "max_wrist_force_n": float(max_force.max().item()),
             "invalid_physics": int(state.invalid_physics().sum().item()),
+            "done_world_steps": done_world_steps,
+            "actual_invalid_events": int(
+                physics_totals.get("actual_invalid_envs", 0.0)
+            ),
+            "qacc_invalid_events": int(
+                physics_totals.get("invalid_qacc_limit", 0.0)
+            ),
+            "post_success_invalid_events": int(
+                physics_totals.get("post_success_invalid_envs", 0.0)
+            ),
+            "post_success_qacc_invalid_events": int(
+                physics_totals.get("post_success_invalid_qacc", 0.0)
+            ),
+            "same_step_success_qacc_invalid_events": int(
+                physics_totals.get("same_step_success_invalid_qacc", 0.0)
+            ),
+            "overflow_nefc_world_steps": int(
+                physics_totals.get("overflow_nefc_world_steps", 0.0)
+            ),
+            "overflow_narrowphase_world_steps": int(
+                physics_totals.get("overflow_narrowphase_world_steps", 0.0)
+            ),
+            "mean_active_contacts": (
+                physics_totals.get("active_contacts_sum", 0.0)
+                / max(1.0, physics_totals.get("physics_world_steps", 0.0))
+            ),
+            "mean_nefc": (
+                physics_totals.get("nefc_sum", 0.0)
+                / max(1.0, physics_totals.get("physics_world_steps", 0.0))
+            ),
+            "mean_solver_iterations": (
+                physics_totals.get("solver_iterations_sum", 0.0)
+                / max(1.0, physics_totals.get("physics_world_steps", 0.0))
+            ),
         }
         if isinstance(state.task_geometry, ChargerTaskGeometry):
             matching = state.task_geometry.matching()

@@ -34,8 +34,8 @@ video:
   cameras:
   - front
   - wrist
-  width: 320
-  height: 240
+  width: 640
+  height: 640
 hydra:
   job:
     chdir: false
