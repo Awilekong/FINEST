@@ -9,8 +9,10 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .codegraph/
+.trash/
 
 /outputs
+/eval_result/
 /checkpoints
 /datasets
 /_replay_test/
@@ -35,6 +37,20 @@ __pycache__/
 /data/*
 !/data/README.md
 MUJOCO_LOG.TXT
+
+# Policy-local experiment artifacts are intentionally kept outside Git.
+/policy/ACT/checkpoints/
+/policy/ACT/processed_data/
+/policy/ACT/launch_logs/
+/policy/ViTacFormer/checkpoints/
+/policy/ViTacFormer/processed_data/
+/policy/ViTacFormer/launch_logs/
+/policy/ViTacFormer/logs/
+*.pid
+
+# Local handoff notes and generated preview scenes are not source assets.
+/handoff.md
+/assets/mujoco/generated_insert_scenes/*_v3_preview.xml
 
 teleoperation/GeoRT/checkpoint/**/*.pth
 !teleoperation/GeoRT/checkpoint/fk_model_allegro_left.pth
