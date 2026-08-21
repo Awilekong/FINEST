@@ -4,7 +4,7 @@ defaults:
 - environment@_global_
 - _self_
 experiment:
-  name: gear_assembly_factory_v1
+  name: gear_assembly_v1
 training:
   total_timesteps: 20000000
   max_total_timesteps: 20000000
@@ -12,5 +12,4 @@ wandb:
   project: insertjoco-gear-assembly
   tags:
   - gear_assembly
-  - factory
   - recurrent_ppo

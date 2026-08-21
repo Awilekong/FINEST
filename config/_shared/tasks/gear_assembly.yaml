@@ -1,4 +1,4 @@
 # @package _global_
 environment:
   task_id: gear_assembly
-  asset_id: factory_gear_assembly_v1
+  asset_id: factory_gear_assembly_long_collar_v1

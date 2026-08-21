@@ -41,7 +41,7 @@ logs/rl/<backend>/<task>/<experiment>/<timestamp>/
 | Connector | `connector_insert` | USB-A、Type-C | 支持 | 支持 |
 | Charger | `charger_insert` | `charger_z_v1` | 支持 | 支持 |
 | Gear | `gear_insert` | `native_z_involute_gear_recess_v1` | 支持 | 支持 |
-| Gear | `gear_assembly` | `factory_gear_assembly_v1` | 支持 | 支持 |
+| Gear | `gear_assembly` | `factory_gear_assembly_long_collar_v1` | 支持 | 支持 |
 
 `TaskSpec` 是冻结 dataclass，保存 task ID、variant、family、CPU 环境类、动作
 合同、支持后端、接受的资产 family/shape 和默认资产。`ResolvedTask` 是一次解析后

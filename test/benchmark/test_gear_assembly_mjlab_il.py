@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from itertools import groupby
 import importlib.util
-from pathlib import Path
 import sys
+from itertools import groupby
+from pathlib import Path
 
 import numpy as np
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -60,17 +59,100 @@ def gear_assembly_env():
 def test_mjlab_gear_assembly_grasp_handoff_and_insert_metrics(
     gear_assembly_env,
 ) -> None:
+    import mujoco
+
     from benchmark.grasp_planning import DemonstrationPhase
     from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter
+    from envs.tasks.insertion.gear_assembly import (
+        FIXED_ARM_SOCKET_POSITION_HIGH_M,
+        FIXED_ARM_SOCKET_POSITION_LOW_M,
+        FIXED_ARM_SOCKET_YAW_RANGE_RAD,
+        FIXED_ARM_TABLE_HEIGHT_RANGE_M,
+        FIXED_ARM_TIP_TO_ENTRY_HEIGHT_M,
+    )
 
     seed = 31
     gear_assembly_env.reset(seed=seed)
+    state = gear_assembly_env.state
+    snapshot = gear_assembly_env.rollout_snapshot()
+    np.testing.assert_allclose(
+        state.target_pos[0].cpu().numpy(),
+        (-0.15, 0.0, 1.048),
+        rtol=0.0,
+        atol=1.0e-7,
+    )
+    np.testing.assert_allclose(
+        snapshot.eef_pos,
+        (-0.15, 0.0, 1.048),
+        rtol=0.0,
+        atol=2.0e-3,
+    )
+    assert snapshot.table_delta_height[0] == pytest.approx(
+        FIXED_ARM_TABLE_HEIGHT_RANGE_M[0],
+        abs=1.0e-9,
+    )
+    socket_offset = (
+        state.data.xpos[0, state.socket_body_id].cpu().numpy()
+        - state.socket_pos0.cpu().numpy()
+    )
+    assert np.all(
+        socket_offset[:2] >= np.asarray(FIXED_ARM_SOCKET_POSITION_LOW_M[:2])
+    )
+    assert np.all(
+        socket_offset[:2] <= np.asarray(FIXED_ARM_SOCKET_POSITION_HIGH_M[:2])
+    )
+    assert socket_offset[2] == pytest.approx(
+        FIXED_ARM_TABLE_HEIGHT_RANGE_M[0],
+        abs=1.0e-7,
+    )
+    assert float(state.socket_yaw[0].item()) == pytest.approx(
+        np.clip(
+            float(state.socket_yaw[0].item()),
+            *FIXED_ARM_SOCKET_YAW_RANGE_RAD,
+        )
+    )
+    assert state.socket_entry_site_id is not None
+    tip_to_entry_z = (
+        state.data.site_xpos[0, state.peg_tip_site_id, 2]
+        - state.data.site_xpos[0, state.socket_entry_site_id, 2]
+    )
+    assert float(tip_to_entry_z.item()) == pytest.approx(
+        FIXED_ARM_TIP_TO_ENTRY_HEIGHT_M,
+        abs=2.0e-3,
+    )
+    socket_initial_pose = state.asset.initial_pose("socket")
+    assert socket_initial_pose is not None
+    np.testing.assert_allclose(
+        state.socket_pos0.cpu().numpy(),
+        socket_initial_pose[0],
+        rtol=0.0,
+        atol=1.0e-7,
+    )
+    np.testing.assert_allclose(
+        state.socket_quat0.cpu().numpy(),
+        socket_initial_pose[1],
+        rtol=0.0,
+        atol=1.0e-7,
+    )
+    base_geom = state._id(mujoco.mjtObj.mjOBJ_GEOM, "gear_base_collision_000")
+    table_top = state._id(mujoco.mjtObj.mjOBJ_SITE, "table_top")
+    base_bottom_z = (
+        float(state.data.geom_xpos[0, base_geom, 2].item())
+        - float(state.model.geom_size[base_geom, 2])
+    )
+    assert base_bottom_z == pytest.approx(
+        float(state.data.site_xpos[0, table_top, 2].item()),
+        abs=2.0e-5,
+    )
     collection_adapter = MjlabGraspThenInsertAdapter(gear_assembly_env, {})
     planned = collection_adapter.prepare(seed)
     collection_start = gear_assembly_env.rollout_snapshot()
 
     assert collection_start.task_id == "gear_assembly"
-    assert collection_start.asset_id == "factory_gear_assembly_v1"
+    assert (
+        collection_start.asset_id
+        == "factory_gear_assembly_long_collar_v1"
+    )
     assert tuple(collection_adapter.config["table_anchor_xy"]) == (0.02, -0.21)
     assert planned
 

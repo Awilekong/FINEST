@@ -1,18 +1,16 @@
-# ruff: noqa: E402
 
 from __future__ import annotations
 
+import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-from benchmark.contract import action_spec_for_task
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D, action_spec_for_task
 from envs.tasks import (
     BackendId,
     TaskFamily,
@@ -22,7 +20,6 @@ from envs.tasks import (
     resolve_task_for_asset,
 )
 from envs.tasks.insertion import RegularInsertionEnv
-
 
 ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 

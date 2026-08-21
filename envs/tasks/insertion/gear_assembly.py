@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -9,11 +9,20 @@ from scipy.spatial.transform import Rotation as R
 from .base import SingleArmInsertionEnv
 from .metrics import InsertionMetrics
 
+FIXED_ARM_PEG_WORLD_YAW_RAD = 0.0
+FIXED_ARM_TABLE_HEIGHT_RANGE_M = (0.025, 0.025)
+FIXED_ARM_SOCKET_POSITION_LOW_M = (-0.02, -0.02, 0.0)
+FIXED_ARM_SOCKET_POSITION_HIGH_M = (0.02, 0.02, 0.0)
+FIXED_ARM_SOCKET_YAW_RANGE_RAD = (-np.pi / 6.0, np.pi / 6.0)
+FIXED_ARM_HELD_PEG_POSITION_LOW_M = (0.0, 0.0, 0.0)
+FIXED_ARM_HELD_PEG_POSITION_HIGH_M = (0.0, 0.0, 0.0)
+FIXED_ARM_TIP_TO_ENTRY_HEIGHT_M = 0.028
+
 
 class GearAssemblyEnv(SingleArmInsertionEnv):
     """Insert a friction-held medium gear onto a shaft between two live gears."""
 
-    ASSET_ID = "factory_gear_assembly_v1"
+    ASSET_ID = "factory_gear_assembly_long_collar_v1"
     TASK_ID = "gear_assembly"
     TASK_VARIANT = "gear_assembly_v1"
 
@@ -217,7 +226,7 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
                 )
         return contact_present, max_penetration
 
-    def _task_info_fields(self) -> Dict[str, Any]:
+    def _task_info_fields(self) -> dict[str, Any]:
         metrics = self.compute_task_metrics()
         contact, penetration = self._neighbor_contact_metrics()
         parameters = self._assembly_parameters
@@ -242,7 +251,7 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
         *,
         task_geometry_success: bool,
         phase_success: bool,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         result = super()._benchmark_metric_fields(
             metrics,
             task_geometry_success=task_geometry_success,
@@ -310,4 +319,14 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
         self._set_gear_to_test_pose()
 
 
-__all__ = ["GearAssemblyEnv"]
+__all__ = [
+    "FIXED_ARM_HELD_PEG_POSITION_HIGH_M",
+    "FIXED_ARM_HELD_PEG_POSITION_LOW_M",
+    "FIXED_ARM_PEG_WORLD_YAW_RAD",
+    "FIXED_ARM_SOCKET_POSITION_HIGH_M",
+    "FIXED_ARM_SOCKET_POSITION_LOW_M",
+    "FIXED_ARM_SOCKET_YAW_RANGE_RAD",
+    "FIXED_ARM_TABLE_HEIGHT_RANGE_M",
+    "FIXED_ARM_TIP_TO_ENTRY_HEIGHT_M",
+    "GearAssemblyEnv",
+]

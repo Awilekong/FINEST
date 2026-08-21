@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 
 from __future__ import annotations
 
@@ -13,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs.rl.common.profile import compose_profile, list_profiles
-
 
 BASELINE = ROOT / "test" / "fixtures" / "rl_profile_baseline_v2.json"
 

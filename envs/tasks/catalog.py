@@ -176,7 +176,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             ),
             accepted_asset_families=frozenset({"specialized_insertion"}),
             accepted_asset_shapes=frozenset({"gear_assembly"}),
-            default_asset_id="factory_gear_assembly_v1",
+            default_asset_id="factory_gear_assembly_long_collar_v1",
             asset_required=True,
         ),
     }

@@ -5,7 +5,7 @@ defaults:
 - /_shared/reward_recipes/mjlab@_global_: factory_v1
 - _self_
 experiment:
-  name: gear_assembly_mjlab_factory_v1
+  name: gear_assembly_mjlab_v1
 runtime:
   num_envs: 512
 training:

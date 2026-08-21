@@ -1,20 +1,16 @@
 from __future__ import annotations
 
-# ruff: noqa: E402
-
 import sys
 from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from envs.rl.mjlab.config import resolved_config as resolve_mjlab_config
 from envs.rl.common.profile import compose_profile
+from envs.rl.mjlab.config import resolved_config as resolve_mjlab_config
 from envs.rl.sb3.config import structure_single_arm_config
-
 
 REGULAR_PROFILES = {
     "circle_clearance_0p1mm_episode_noise_1mm_20m",
@@ -171,12 +167,18 @@ def test_gear_assembly_profiles_preserve_the_source_training_contract() -> None:
     evaluation = _compose_mjlab(gpu_dir, "eval")
 
     assert cpu.environment.task_id == "gear_assembly"
-    assert cpu.environment.asset_id == "factory_gear_assembly_v1"
+    assert (
+        cpu.environment.asset_id
+        == "factory_gear_assembly_long_collar_v1"
+    )
     assert cpu.training.total_timesteps == 20_000_000
     assert cpu.training.max_total_timesteps == 20_000_000
     assert cpu.environment.gripper_hold_width == 0.016
     assert gpu["environment"]["task_id"] == "gear_assembly"
-    assert gpu["environment"]["asset_id"] == "factory_gear_assembly_v1"
+    assert (
+        gpu["environment"]["asset_id"]
+        == "factory_gear_assembly_long_collar_v1"
+    )
     assert gpu["training"]["total_timesteps"] == 20_000_000
     assert gpu["runtime"]["num_envs"] == 512
     assert evaluation["evaluation"]["episodes"] == 1_024

@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | `charger_insert` | `charger_z_v1` | 基础 25 维 + 二重相位 2 维 | CPU/SB3、GPU/MJLab |
 | `gear_insert` | `native_z_involute_gear_recess_v1` | 基础 25 维 + 18 重相位 2 维 | CPU/SB3、GPU/MJLab |
-| `gear_assembly` | `factory_gear_assembly_v1` | 基础 25 维 + 连续对称占位 2 维 | CPU/SB3、GPU/MJLab |
+| `gear_assembly` | `factory_gear_assembly_long_collar_v1` | 基础 25 维 + 连续对称占位 2 维 | CPU/SB3、GPU/MJLab |
 
 任务和资产必须经 `envs.tasks.resolve_task()` 配对。Charger 只接受 charger
 几何，Gear insert 与 Gear assembly 分别只接受对应 gear shape；CPU 和 MJLab 都走相同 catalog 校验，不会退化为

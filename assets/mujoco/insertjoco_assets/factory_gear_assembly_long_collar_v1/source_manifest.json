@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "asset_id": "factory_gear_assembly_v1",
+  "asset_id": "factory_gear_assembly_long_collar_v1",
   "source_branch": "origin/zsx-dev",
   "source_commit": "a5053d549a65870f1fc9175822ebacf491a4de97",
   "source_files": [
@@ -24,12 +24,24 @@
     "nested the small and large hinge bodies below the randomized gear base",
     "moved the friction grasp site from local z=0.012 m to the final MJLab calibration z=0.008 m",
     "added explicit names to source collision proxies and a center-shaft entry site",
-    "recorded the source medium-gear XY pose as the safe grasp-then-insert table anchor"
+    "recorded the source medium-gear XY pose as the safe grasp-then-insert table anchor",
+    "extended only the held medium gear collar top by 0.010 m",
+    "kept the visual collar and all 24 collar collision meshes coincident",
+    "raised the grasp site and RL hand offset by the same 0.010 m",
+    "left the lower gear geometry, insertion tip, and insertion depth unchanged"
   ],
   "collision_contract": {
     "held_medium_gear_active_geoms": 88,
     "small_neighbor_active_geoms": 68,
     "large_neighbor_active_geoms": 108,
     "simplified_medium_cylinder_enabled": false
+  },
+  "geometry_contract": {
+    "collar_bottom_z_m": -0.0025,
+    "collar_top_z_m": 0.0225,
+    "grasp_site_z_m": 0.018,
+    "hand_initial_offset_z_m": 0.065,
+    "visual_and_collision_top_match": true,
+    "lower_gear_geometry_unchanged": true
   }
 }

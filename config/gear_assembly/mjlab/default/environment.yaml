@@ -7,6 +7,33 @@ defaults:
 - _self_
 environment:
   reset_randomization:
+    table_height_m:
+    - 0.025
+    - 0.025
+    socket_position_m:
+      low:
+      - -0.02
+      - -0.02
+      - 0.0
+      high:
+      - 0.02
+      - 0.02
+      - 0.0
+    socket_yaw_rad:
+    - -0.5235987755982988
+    - 0.5235987755982988
+    hand_position_m:
+      low:
+      - 0.0
+      - 0.0
+      - 0.0
+      high:
+      - 0.0
+      - 0.0
+      - 0.0
+    hand_yaw_rad:
+    - 0.0
+    - 0.0
     held_peg_position_m:
       low:
       - 0.0

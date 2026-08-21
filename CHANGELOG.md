@@ -17,8 +17,9 @@
 - 将 `zsx-dev` 的齿轮插入啮合任务按现有平台合同迁移为 `gear_assembly`：
   保留中齿轮、双自由转动邻轮及 264 个齿轮碰撞代理，纳入 `gear` 类并同时提供
   CPU/SB3 与 MJLab 三文件 profile、中心轴成功判定、严格下降/啮合奖励和任务诊断。
-- 增加 `factory_gear_assembly_v1` schema 0.4 资产包与来源清单；邻轮改为底座子体，
-  因此底座随机化会刚性携带整套齿轮机构，同时保留各自铰链相位随机化。
+- 增加 `factory_gear_assembly_long_collar_v1` schema 0.4 资产包与来源清单，并将其
+  作为 `gear_assembly` 的唯一资产；邻轮作为底座子体随整套机构移动，同时保留各自
+  铰链相位随机化。
 - 为 `charger_insert` 和 `gear_insert` 增加原生 MJLab/MuJoCo Warp GPU
   插入训练支持、5M Factory-256 三文件 profile、专用 CUDA smoke 与任务无关的
   容量探测入口；Charger 抓取容器仍保持 CPU-only。
@@ -56,12 +57,11 @@
 - 公共 `task_mode` 改由
   `config/<task>/<backend>/<profile>/environment.yaml` 独占，collect/eval
   命令不再接受会改变任务语义的临时 override。
-- 齿轮装配资产为 `grasp_then_insert` 提供不与大尺寸底座重叠的桌面取件标定；
-  连续旋转对称物体允许桌面静置产生无关的绕轴相位变化。MJLab 接触诊断现在忽略
-  MuJoCo Warp 接触容量池中的未激活槽，避免高碰撞几何任务出现虚假穿透与重置失败。
-- `gear_assembly` 现在完整进入公共 IL 数采与评测合同：CPU/SB3 和 GPU/MJLab
-  均覆盖 `insert_only` 与 `grasp_then_insert`，并输出标准腕力、深度、失败归因
-  和分布图；中心轴专用指标保留公共 `phase_aligned` 条件字段。
+- `gear_assembly` 的 MJLab `insert_only` reset 统一为固定资产机械臂 pose、25 mm
+  table delta、固定夹持位置、28 mm peg-tip 到 socket-entry 高差，以及 socket XY
+  `±20 mm`、yaw `±30°` 随机化；不再提供是否启用 fixed arm 的运行时开关。
+- `gear_assembly` 基准数采统一使用 MJLab `insert_only` expert，并继续输出标准腕力、
+  深度、失败归因和分布图；中心轴专用指标保留公共 `phase_aligned` 条件字段。
 - 五个插入任务继续共享 27 维 actor 相位观测协议，但恢复各来源分支已经验证的
   状态奖励语义：Gear 使用入口局部 18 重余弦奖励且不门控 Z，Charger 不使用
   姿态奖励或中间姿态门控，Connector 使用对称 yaw squashing 与 5°/3°硬门控；

@@ -47,7 +47,7 @@ def test_specialized_assets_expose_task_and_backend_contracts() -> None:
     expected = {
         "charger_z_v1": ("charger_insert", 2, 2.0),
         "native_z_involute_gear_recess_v1": ("gear_insert", 18, 2.0),
-        "factory_gear_assembly_v1": ("gear_assembly", 0, None),
+        "factory_gear_assembly_long_collar_v1": ("gear_assembly", 0, None),
     }
     for asset_id, (task_id, symmetry_order, phase_tolerance) in expected.items():
         asset = insert_assets.load_insert_asset(asset_id)
