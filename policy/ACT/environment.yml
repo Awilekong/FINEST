@@ -1,13 +1,19 @@
 name: insertjoco-act
 channels:
   - conda-forge
-  - defaults
+  - nodefaults
 dependencies:
   - python=3.11
   - pip
+  - av
+  - hydra-core=1.3.2
   - numpy==1.26.4
+  - numcodecs
+  - omegaconf=2.3.0
   - pyyaml
   - h5py
+  - scipy
+  - "zarr<3"
   - pip:
       - torch==2.12.1
       - torchvision==0.27.1
