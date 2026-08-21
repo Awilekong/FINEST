@@ -45,7 +45,6 @@ class _Accumulator:
         return error / count
 
     def by_dimension(self, dimensions: tuple[int, ...]) -> dict[str, float]:
-        means = self.mean()
         result: dict[str, float] = {}
         for dimension in dimensions:
             error = self.absolute_error[:, dimension].sum().item()

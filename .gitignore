@@ -52,6 +52,9 @@ MUJOCO_LOG.TXT
 /handoff.md
 /assets/mujoco/generated_insert_scenes/*_v3_preview.xml
 
+# One-off local launch queues contain machine-specific paths.
+/script/rl/queue_connector_no_noise_after_current.sh
+
 teleoperation/GeoRT/checkpoint/**/*.pth
 !teleoperation/GeoRT/checkpoint/fk_model_allegro_left.pth
 !teleoperation/GeoRT/checkpoint/fk_model_allegro_right.pth
