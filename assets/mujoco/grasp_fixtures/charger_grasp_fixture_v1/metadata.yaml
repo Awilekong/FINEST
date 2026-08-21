@@ -23,6 +23,7 @@ appearance:
   - 0.42
   - 0.1
   - 1.0
+  lip_visual_thickness_m: 5.0e-05
 names:
   body: charger_grasp_fixture_v1_body
   collision_geoms:

@@ -246,14 +246,23 @@ def validate_one(
     scale = float(meta["sim_scale"])
     socket_cfg = spec["base_geometry"]["socket"]
     base_t_m = mm_to_m(float(socket_cfg["base_plate_thickness_mm"]), scale)
-    bottom_t_m = mm_to_m(float(socket_cfg["bottom_contact_thickness_mm"]), scale)
+    bottom_top_m = float(
+        meta.get(
+            "socket_bottom_contact_top_m",
+            base_t_m
+            + mm_to_m(float(socket_cfg["bottom_contact_thickness_mm"]), scale),
+        )
+    )
     clearance_m = float(meta["clearance_exported_m"])
     clearance_half_m = clearance_m / 2.0
     offset_multiplier = float(spec["validation"]["small_offset_collision_check"]["lateral_offset_multiplier_of_half_clearance"])
     wall_h_m = mm_to_m(float(meta.get("socket_wall_height_mm", socket_cfg["wall_height_mm"])), scale)
-    side_clearance_above_bottom = min(0.01, max(0.0, wall_h_m - bottom_t_m) * 0.5)
-    side_check_z = base_t_m + bottom_t_m + side_clearance_above_bottom
-    bottom_check_z = base_t_m + bottom_t_m
+    side_clearance_above_bottom = min(
+        0.01,
+        max(0.0, base_t_m + wall_h_m - bottom_top_m) * 0.5,
+    )
+    side_check_z = bottom_top_m + side_clearance_above_bottom
+    bottom_check_z = bottom_top_m
     tip_site_z_m = mm_to_m(float(meta.get("tip_site_z_mm", 0.0)), scale)
 
     socket_pos = np.asarray(

@@ -38,14 +38,14 @@
       <geom name="charger_grasp_fixture_v1_slot_1_upper_wall_y_pos_visual" type="box" pos="0.00635 0.006 0.009" size="0.0015 0.002 0.005" material="charger_grasp_fixture_v1_outer_mat" contype="0" conaffinity="0" density="0" group="1" />
       <geom name="charger_grasp_fixture_v1_slot_1_upper_wall_y_neg" type="box" pos="0.00635 -0.006 0.009" size="0.0015 0.002 0.005" friction="0.2 0.005 0.0005" solref="0.0015 1" solimp="0.995 0.999 0.0001" group="3" />
       <geom name="charger_grasp_fixture_v1_slot_1_upper_wall_y_neg_visual" type="box" pos="0.00635 -0.006 0.009" size="0.0015 0.002 0.005" material="charger_grasp_fixture_v1_outer_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="-0.00455 0 0.01365" size="0.0003 0.0043 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="-0.00815 0 0.01365" size="0.0003 0.0043 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="-0.00635 0.0043 0.01365" size="0.0015 0.0003 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="-0.00635 -0.0043 0.01365" size="0.0015 0.0003 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="0.00815 0 0.01365" size="0.0003 0.0043 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="0.00455 0 0.01365" size="0.0003 0.0043 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="0.00635 0.0043 0.01365" size="0.0015 0.0003 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
-      <geom type="box" pos="0.00635 -0.0043 0.01365" size="0.0015 0.0003 0.00035" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="-0.00455 0 0.014025" size="0.0003 0.0043 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="-0.00815 0 0.014025" size="0.0003 0.0043 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="-0.00635 0.0043 0.014025" size="0.0015 0.0003 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="-0.00635 -0.0043 0.014025" size="0.0015 0.0003 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="0.00815 0 0.014025" size="0.0003 0.0043 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="0.00455 0 0.014025" size="0.0003 0.0043 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="0.00635 0.0043 0.014025" size="0.0015 0.0003 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
+      <geom type="box" pos="0.00635 -0.0043 0.014025" size="0.0015 0.0003 0.000025" material="charger_grasp_fixture_v1_lip_mat" contype="0" conaffinity="0" density="0" group="1" />
     </body>
   </worldbody>
 </mujoco>

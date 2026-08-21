@@ -15,12 +15,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_ROOT = REPO_ROOT / "assets" / "mujoco" / "grasp_fixtures"
 OUTER_RGBA = "0.08 0.22 0.34 1"
 LIP_RGBA = "0.95 0.42 0.10 1"
+LIP_VISUAL_THICKNESS_M = 0.00005
 
 
 @dataclass(frozen=True)
 class FixtureSpec:
     fixture_id: str
-    insert_asset_id: str
+    compatible_insert_asset_ids: tuple[str, ...]
     backends: tuple[str, ...]
     inner: tuple[float, float]
     wall: float
@@ -49,7 +50,10 @@ class FixtureSpec:
 SPECS = (
     FixtureSpec(
         "type_c_grasp_fixture_v1",
-        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        (
+            "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        ),
         ("cpu_sb3", "mjlab"),
         (0.0136, 0.0049),
         0.003,
@@ -57,7 +61,10 @@ SPECS = (
     ),
     FixtureSpec(
         "usb_a_grasp_fixture_v1",
-        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        (
+            "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        ),
         ("cpu_sb3", "mjlab"),
         (0.0194, 0.0082),
         0.0035,
@@ -65,7 +72,7 @@ SPECS = (
     ),
     FixtureSpec(
         "charger_grasp_fixture_v1",
-        "charger_z_v1",
+        ("charger_z_v1",),
         ("cpu_sb3",),
         (0.0018, 0.0067),
         0.002,
@@ -254,8 +261,8 @@ def _xml(spec: FixtureSpec) -> ET.ElementTree:
                     position,
                     size,
                 )
-    lip_half_height = 0.00035
-    lip_z = (spec.upper_top or spec.height) - lip_half_height
+    lip_half_height = LIP_VISUAL_THICKNESS_M / 2.0
+    lip_z = (spec.upper_top or spec.height) + lip_half_height
     lip_inner_x, lip_inner_y = spec.upper_inner or spec.inner
     for center_x in slot_centers:
         lips = (
@@ -332,7 +339,7 @@ def _metadata(spec: FixtureSpec) -> dict[str, object]:
     return {
         "schema_version": "0.1",
         "fixture_id": spec.fixture_id,
-        "compatible_insert_asset_ids": [spec.insert_asset_id],
+        "compatible_insert_asset_ids": list(spec.compatible_insert_asset_ids),
         "supported_backends": list(spec.backends),
         "xml_path": (
             f"assets/mujoco/grasp_fixtures/{spec.fixture_id}/"
@@ -344,6 +351,7 @@ def _metadata(spec: FixtureSpec) -> dict[str, object]:
         "appearance": {
             "outer_rgba": [float(value) for value in OUTER_RGBA.split()],
             "lip_rgba": [float(value) for value in LIP_RGBA.split()],
+            "lip_visual_thickness_m": LIP_VISUAL_THICKNESS_M,
         },
         "names": {
             "body": f"{spec.fixture_id}_body",

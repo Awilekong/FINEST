@@ -254,16 +254,19 @@ def main() -> None:
         metadata.get("socket_base_plate_thickness_mm", socket_cfg["base_plate_thickness_mm"])
     )
     socket_wall_height_mm = float(metadata.get("socket_wall_height_mm", socket_cfg["wall_height_mm"]))
-    bottom_contact_thickness_mm = float(
-        metadata.get("socket_bottom_contact_thickness_mm", socket_cfg["bottom_contact_thickness_mm"])
-    )
     entry_z = socket_pos[2] + mm_to_m(
         base_plate_thickness_mm + socket_wall_height_mm,
         scale,
     )
-    bottom_top_z = socket_pos[2] + mm_to_m(
-        base_plate_thickness_mm + bottom_contact_thickness_mm,
-        scale,
+    bottom_top_z = socket_pos[2] + float(
+        metadata.get(
+            "socket_bottom_contact_top_m",
+            mm_to_m(
+                base_plate_thickness_mm
+                + float(socket_cfg["bottom_contact_thickness_mm"]),
+                scale,
+            ),
+        )
     )
     tip_positions = build_tip_trajectory(
         initial_tip=initial_tip,

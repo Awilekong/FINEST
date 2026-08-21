@@ -36,7 +36,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--shape", default="square", help="Shape id to generate, or all_regular/all_connectors/all.")
     add_clearance_args(parser)
     add_dimension_override_args(parser)
-    parser.add_argument("--asset-id-suffix", default="rect_fixture_rlscale1p5_v2")
+    parser.add_argument("--asset-id-suffix", default="rect_fixture_rlscale1p5_v3")
+    parser.add_argument(
+        "--socket-collision-layout",
+        choices=("overlapping_boxes", "nonoverlap_convex"),
+        default="nonoverlap_convex",
+    )
+    parser.add_argument(
+        "--peg-collision-layout",
+        choices=("overlapping_boxes", "nonoverlap_convex"),
+        default="nonoverlap_convex",
+    )
+    parser.add_argument(
+        "--socket-base-collision-layout",
+        choices=("overlapping_plate", "nonoverlap_convex"),
+        default="nonoverlap_convex",
+    )
     parser.add_argument("--fixture-size-mm", nargs=2, type=float, default=None, metavar=("X", "Y"))
     parser.add_argument(
         "--regular-handle-shape",
@@ -75,6 +90,9 @@ def main() -> None:
                 fixture_size_mm=args.fixture_size_mm,
                 connector_visual_detail=args.connector_visual_detail,
                 regular_handle_shape=args.regular_handle_shape,
+                socket_collision_layout=args.socket_collision_layout,
+                peg_collision_layout=args.peg_collision_layout,
+                socket_base_collision_layout=args.socket_base_collision_layout,
             )
             render_paths = []
             if not args.skip_render:
