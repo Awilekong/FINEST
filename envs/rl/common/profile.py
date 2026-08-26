@@ -13,7 +13,7 @@ from envs.tasks import BackendId, resolve_task
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-CONFIG_ROOT = PROJECT_ROOT / "config"
+CONFIG_ROOT = PROJECT_ROOT / "configs"
 _PROFILE_FILES = ("environment.yaml", "train.yaml", "eval.yaml")
 _BACKEND_DIRECTORIES = {
     "sb3": BackendId.CPU_SB3,

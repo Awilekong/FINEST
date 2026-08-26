@@ -403,6 +403,11 @@ class SingleArmInsertState:
         self.table_quat0 = tensor(self.model.body_quat[self.table_body_id]).clone()
         self.socket_pos0 = tensor(self.model.body_pos[self.socket_body_id]).clone()
         self.socket_quat0 = tensor(self.model.body_quat[self.socket_body_id]).clone()
+        table_top_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "table_top")
+        table_top_z0 = self.table_pos0[2] + float(
+            self.model.site_pos[table_top_site_id, 2]
+        )
+        self.socket_root_above_tabletop_z = self.socket_pos0[2] - table_top_z0
         peg_quat0 = np.asarray(
             self.model.body_quat[self.peg_body_id], dtype=np.float64
         )
@@ -598,6 +603,7 @@ class SingleArmInsertState:
         nominal_socket_root = self.socket_pos0.clone()
         nominal_socket_root[2] = (
             reset_contract.tabletop_and_socket_root_height_m
+            + self.socket_root_above_tabletop_z
         )
         nominal_entry = nominal_socket_root + quat_apply(
             self.socket_quat0.unsqueeze(0),
@@ -750,7 +756,10 @@ class SingleArmInsertState:
             socket_pos[:, :2] = (
                 self.insert_only_fixed_peg_tip[:2] + relative_xy - entry_offset[:, :2]
             )
-            socket_pos[:, 2] = contract.tabletop_and_socket_root_height_m
+            socket_pos[:, 2] = (
+                contract.tabletop_and_socket_root_height_m
+                + self.socket_root_above_tabletop_z
+            )
         else:
             socket_cfg = reset_cfg["socket_position"]
             socket_pos = self.socket_pos0.repeat(n, 1)

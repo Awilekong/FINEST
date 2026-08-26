@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -91,14 +92,47 @@ class DpInferenceEngine:
         self.n_action_steps = int(cfg.n_action_steps)
         self.horizon = int(cfg.horizon)
         shape_meta = cfg.shape_meta
-        self.image_shape = tuple(int(value) for value in shape_meta.obs.head_cam.shape)
+        task_shape_meta = getattr(getattr(cfg, "task", None), "shape_meta", None)
+
+        def _candidate_obs_meta() -> list[Any]:
+            candidates = []
+            for meta in (task_shape_meta, shape_meta):
+                if meta is None:
+                    continue
+                try:
+                    candidates.append(meta.obs)
+                except Exception:
+                    continue
+            return candidates
+
+        self.model_image_keys = tuple(contract.model_camera_keys)
+        self.image_shapes: dict[str, tuple[int, int, int]] = {}
+        for obs_meta in _candidate_obs_meta():
+            candidate_shapes: dict[str, tuple[int, int, int]] = {}
+            for model_image_key in self.model_image_keys:
+                attr = obs_meta.get(model_image_key)
+                if attr is None or attr.get("type", "low_dim") != "rgb":
+                    break
+                candidate_shapes[model_image_key] = tuple(
+                    int(value) for value in attr["shape"]
+                )
+            if len(candidate_shapes) == len(self.model_image_keys):
+                self.image_shapes = candidate_shapes
+                break
+        if len(self.image_shapes) != len(self.model_image_keys):
+            raise ValueError(
+                "DP checkpoint shape_meta must contain all required RGB keys: "
+                f"{list(self.model_image_keys)}"
+            )
+        self.image_shape = self.image_shapes[self.model_image_keys[0]]
         self.state_dim = int(shape_meta.obs.agent_pos.shape[0])
         self.action_dim = int(shape_meta.action.shape[0])
-        if self.image_shape != contract.image_shape_chw:
-            raise ValueError(
-                f"DP checkpoint image shape {self.image_shape} does not match "
-                f"{contract.image_shape_chw}"
-            )
+        for model_image_key, image_shape in self.image_shapes.items():
+            if image_shape != contract.image_shape_chw:
+                raise ValueError(
+                    f"DP checkpoint image shape for {model_image_key} is "
+                    f"{image_shape}, expected {contract.image_shape_chw}"
+                )
         if self.state_dim != contract.state_dim:
             raise ValueError(
                 f"DP checkpoint state_dim={self.state_dim}, expected {contract.state_dim}"
@@ -117,9 +151,20 @@ class DpInferenceEngine:
                 f"DP checkpoint n_action_steps={self.n_action_steps}, expected "
                 f"{contract.n_action_steps}"
             )
+        encoder = getattr(self.policy, "obs_encoder", None)
+        rgb_keys = tuple(getattr(encoder, "rgb_keys", ()))
+        missing_rgb = [key for key in self.model_image_keys if key not in rgb_keys]
+        if missing_rgb:
+            raise ValueError(
+                "DP checkpoint policy obs_encoder does not consume required RGB keys: "
+                f"missing={missing_rgb}, rgb_keys={list(rgb_keys)}"
+            )
         if num_inference_steps is not None:
             self.policy.num_inference_steps = int(num_inference_steps)
-        self._images: deque[np.ndarray] = deque(maxlen=self.n_obs_steps)
+        self._images = {
+            camera_name: deque[np.ndarray](maxlen=self.n_obs_steps)
+            for camera_name in contract.camera_names
+        }
         self._states: deque[np.ndarray] = deque(maxlen=self.n_obs_steps)
 
     @classmethod
@@ -154,13 +199,18 @@ class DpInferenceEngine:
         )
 
     def reset(self) -> None:
-        self._images.clear()
+        for history in self._images.values():
+            history.clear()
         self._states.clear()
         reset = getattr(self.policy, "reset", None)
         if callable(reset):
             reset()
 
-    def observe(self, state: np.ndarray, front_rgb: np.ndarray) -> None:
+    def observe(
+        self,
+        state: np.ndarray,
+        images: Mapping[str, np.ndarray] | np.ndarray,
+    ) -> None:
         import cv2
 
         state_value = np.asarray(state, dtype=np.float32)
@@ -168,29 +218,52 @@ class DpInferenceEngine:
             raise ValueError(
                 f"DP state must be finite shape ({self.state_dim},), got {state_value.shape}"
             )
-        image = np.asarray(front_rgb)
-        if image.ndim != 3 or image.shape[-1] != 3 or image.dtype != np.uint8:
+        if isinstance(images, Mapping):
+            image_mapping = images
+        elif len(self.contract.camera_names) == 1:
+            image_mapping = {self.contract.camera_names[0]: images}
+        else:
             raise ValueError(
-                f"DP front image must be RGB uint8 HWC, got {image.dtype} {image.shape}"
+                "Dual-camera DP inference requires a mapping with front and wrist images"
             )
-        _, expected_height, expected_width = self.image_shape
-        if image.shape[:2] != (expected_height, expected_width):
-            image = cv2.resize(
-                image,
-                (expected_width, expected_height),
-                interpolation=cv2.INTER_AREA,
-            )
-        image_chw = np.moveaxis(image, -1, 0).astype(np.float32) / 255.0
+        for camera_name, model_image_key in zip(
+            self.contract.camera_names,
+            self.model_image_keys,
+        ):
+            if camera_name not in image_mapping:
+                raise ValueError(
+                    f"DP observation is missing camera {camera_name!r}"
+                )
+            image = np.asarray(image_mapping[camera_name])
+            if image.ndim != 3 or image.shape[-1] != 3 or image.dtype != np.uint8:
+                raise ValueError(
+                    f"DP {camera_name} image must be RGB uint8 HWC, got "
+                    f"{image.dtype} {image.shape}"
+                )
+            _, expected_height, expected_width = self.image_shapes[model_image_key]
+            if image.shape[:2] != (expected_height, expected_width):
+                image = cv2.resize(
+                    image,
+                    (expected_width, expected_height),
+                    interpolation=cv2.INTER_AREA,
+                )
+            image_chw = np.moveaxis(image, -1, 0).astype(np.float32) / 255.0
+            self._images[camera_name].append(image_chw)
         self._states.append(state_value.copy())
-        self._images.append(image_chw)
 
     def predict_chunk(self) -> np.ndarray:
         states = _stack_history(self._states, self.n_obs_steps)
-        images = _stack_history(self._images, self.n_obs_steps)
         obs = {
             "agent_pos": torch.from_numpy(states).unsqueeze(0).to(self.device),
-            "head_cam": torch.from_numpy(images).unsqueeze(0).to(self.device),
         }
+        for camera_name, model_image_key in zip(
+            self.contract.camera_names,
+            self.model_image_keys,
+        ):
+            images = _stack_history(self._images[camera_name], self.n_obs_steps)
+            obs[model_image_key] = (
+                torch.from_numpy(images).unsqueeze(0).to(self.device)
+            )
         with torch.inference_mode():
             result = self.policy.predict_action(obs)
         if not isinstance(result, dict) or "action" not in result:
@@ -201,7 +274,6 @@ class DpInferenceEngine:
             chunk_size=self.n_action_steps,
             contract=self.contract,
         )
-
 
 def load_inference_engine(
     checkpoint: Path,

@@ -62,10 +62,22 @@ def _compose_robotwin_config(config: dict[str, Any], dataset_meta: dict[str, Any
     _set(cfg, "task_name", task_id)
     _set(cfg, "task.dataset.zarr_path", str(repo_path(dataset["directory"])))
     _set(cfg, "task.dataset.val_ratio", float(dataset["validation_ratio"]))
-    _set(cfg, "shape_meta.obs.agent_pos.shape", [contract.state_dim])
-    _set(cfg, "shape_meta.action.shape", [contract.action_dim])
-    _set(cfg, "task.shape_meta.obs.agent_pos.shape", [contract.state_dim])
-    _set(cfg, "task.shape_meta.action.shape", [contract.action_dim])
+    obs_shape_meta = {
+        "agent_pos": {"shape": [contract.state_dim], "type": "low_dim"},
+    }
+    for model_camera_key in contract.model_camera_keys:
+        obs_shape_meta[model_camera_key] = {
+            "shape": list(contract.image_shape_chw),
+            "type": "rgb",
+        }
+    shape_meta = {
+        "obs": obs_shape_meta,
+        "action": {"shape": [contract.action_dim]},
+    }
+    _set(cfg, "shape_meta", shape_meta)
+    _set(cfg, "task.shape_meta", shape_meta)
+    _set(cfg, "policy.shape_meta", shape_meta)
+    _set(cfg, "policy.obs_encoder.shape_meta", shape_meta)
     _set(cfg, "horizon", int(model["horizon"]))
     _set(cfg, "n_obs_steps", int(model["n_obs_steps"]))
     _set(cfg, "n_action_steps", int(model["n_action_steps"]))

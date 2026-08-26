@@ -19,9 +19,9 @@ envs/                       环境、任务注册、控制器与 RL expert
 policy/ACT/                 ACT 处理、训练、部署和评测
 policy/Your_Policy/         新模仿学习策略的接入边界
 script/                     资产、诊断、回放、可视化和 smoke 命令
-config/<task>/<backend>/<profile>/
+configs/<task>/<backend>/<profile>/
                              environment/train/eval 三件套
-config/_shared/        任务与后端共享配方
+configs/_shared/       任务与后端共享配方
 test/                       按 benchmark/envs/policy/script 分类的测试
 docs/                       设计和工作流文档
 ```
@@ -46,19 +46,19 @@ conda env create -f policy/ACT/environment.yml
 ```bash
 # SB3 expert
 python -m script.rl.train \
-  --config config/regular_insert/sb3/default/train.yaml
+  --config configs/regular_insert/sb3/default/train.yaml
 python -m script.rl.eval \
-  --config config/regular_insert/sb3/default/eval.yaml
+  --config configs/regular_insert/sb3/default/eval.yaml
 
 # MJLab expert
 python -m script.rl.train \
-  --config config/regular_insert/mjlab/default/train.yaml
+  --config configs/regular_insert/mjlab/default/train.yaml
 python -m script.rl.eval \
-  --config config/regular_insert/mjlab/default/eval.yaml
+  --config configs/regular_insert/mjlab/default/eval.yaml
 
 # 只解析和校验，不启动训练
 python -m script.rl.train \
-  --config config/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml \
+  --config configs/connector_insert/sb3/usb_a_tacinsert_t1_step_noise_5m/train.yaml \
   --resolve
 
 # 公共 IL 数采、转换与训练

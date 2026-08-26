@@ -24,9 +24,9 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: 
 
 
 DEFAULT_CONFIGS = (
-    ROOT / "config/gear_insert/mjlab/default/train.yaml",
-    ROOT / "config/charger_insert/mjlab/default/train.yaml",
-    ROOT / "config/gear_assembly/mjlab/default/train.yaml",
+    ROOT / "configs/gear_insert/mjlab/default/train.yaml",
+    ROOT / "configs/charger_insert/mjlab/default/train.yaml",
+    ROOT / "configs/gear_assembly/mjlab/default/train.yaml",
 )
 
 

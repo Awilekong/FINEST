@@ -101,6 +101,7 @@ class _StateInputs(_ConfigModel):
 
 class _ImageInputs(_ConfigModel):
     front: str = Field(min_length=1)
+    wrist: str | None = Field(default=None, min_length=1)
 
 
 class _Inputs(_ConfigModel):

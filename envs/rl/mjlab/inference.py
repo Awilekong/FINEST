@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import torch
+torch.backends.cudnn.enabled = False
+torch.nn.modules.rnn.RNNBase.flatten_parameters = lambda self: None
 
 from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner
 from envs.rl.mjlab.task import make_runner_cfg

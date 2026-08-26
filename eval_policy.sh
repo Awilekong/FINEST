@@ -33,7 +33,7 @@ case "${PROFILE_REF}" in
   *) printf 'Profile must be <backend>/<profile>: %s\n' "${PROFILE_REF}" >&2; exit 2 ;;
 esac
 
-CONFIG_PATH="config/${TASK_ID}/${PROFILE_REF}/eval.yaml"
+CONFIG_PATH="configs/${TASK_ID}/${PROFILE_REF}/eval.yaml"
 PYTHON_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in

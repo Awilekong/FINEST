@@ -25,7 +25,7 @@ def main() -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("config/benchmark/collect.yaml"),
+        default=Path("configs/benchmark/collect.yaml"),
     )
     parser.add_argument("--task", required=True)
     parser.add_argument("--profile", required=True)
@@ -40,7 +40,7 @@ def main() -> None:
     from envs.rl.common.profile import compose_profile
 
     profile_path = (
-        Path("config") / args.task / args.profile / "environment.yaml"
+        Path("configs") / args.task / args.profile / "environment.yaml"
     )
     profile, source = compose_profile(profile_path, expected_mode="environment")
     resolved = OmegaConf.to_container(source, resolve=True)

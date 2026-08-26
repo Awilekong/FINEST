@@ -12,6 +12,7 @@ input:
     gripper_width: gripper_width
   images:
     front: front
+    wrist: wrist
 
 server:
   host: 127.0.0.1

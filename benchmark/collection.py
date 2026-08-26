@@ -557,8 +557,7 @@ class RolloutWorker:
             self.raw_env = unwrap_single_env(self.vec)
         self.config = config
         self.dataset_root = Path(runtime["dataset_root"])
-        self.vec.reset()
-        self._validate_contract()
+        self._contract_validated = False
 
     def _validate_contract(self) -> None:
         snapshot = self.raw_env.rollout_snapshot()
@@ -719,18 +718,19 @@ class RolloutWorker:
             frame_index: int,
         ) -> tuple[Any, Any, bool, dict[str, Any], float, bool]:
             snapshot = self.raw_env.rollout_snapshot()
-            frames = self._frames()
-            for camera, frame in frames.items():
-                if (
-                    frame.ndim != 3
-                    or frame.shape[-1] != 3
-                    or frame.dtype != np.uint8
-                ):
-                    raise ValueError(
-                        f"{camera} frame must be RGB uint8 HWC, got "
-                        f"{frame.dtype} {frame.shape}"
-                    )
-                writers[camera].write_frame(frame)
+            if writers:
+                frames = self._frames()
+                for camera, frame in frames.items():
+                    if (
+                        frame.ndim != 3
+                        or frame.shape[-1] != 3
+                        or frame.dtype != np.uint8
+                    ):
+                        raise ValueError(
+                            f"{camera} frame must be RGB uint8 HWC, got "
+                            f"{frame.dtype} {frame.shape}"
+                        )
+                    writers[camera].write_frame(frame)
 
             buffers["rl_actor_obs_raw"].append(self._actor(raw_observation))
             buffers["rl_actor_obs_normalized"].append(self._actor(observation))
@@ -824,6 +824,9 @@ class RolloutWorker:
         try:
             self.vec.seed(seed)
             observation = self.vec.reset()
+            if not self._contract_validated:
+                self._validate_contract()
+                self._contract_validated = True
             raw_observation = self.vec.get_original_obs()
             recurrent_state = None
             episode_start = np.ones((1,), dtype=bool)

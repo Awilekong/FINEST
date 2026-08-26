@@ -284,6 +284,11 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         )
         self._rl_peg_grasp_local = self._model.site_pos[self.peg_grasp_site_id].copy()
         self._rl_peg_tip_local = self._model.site_pos[self.peg_tip_site_id].copy()
+        table_top_site_id = self._model.site("table_top").id
+        table_top_z0 = float(
+            self._table_z + self._model.site_pos[table_top_site_id, 2]
+        )
+        self._socket_root_above_tabletop_z = self._socket_body_z0 - table_top_z0
         self._rl_peg_grasp_to_tip = float(
             np.linalg.norm(self._rl_peg_tip_local - self._rl_peg_grasp_local)
         )
@@ -530,7 +535,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         peg_rot = R.from_euler("z", peg_yaw)
         nominal_socket_rot = self._quat_to_rot(self._socket_init_quat)
         nominal_socket_root = self._socket_init_pos.copy()
-        nominal_socket_root[2] = contract.tabletop_and_socket_root_height_m
+        nominal_socket_root[2] = (
+            contract.tabletop_and_socket_root_height_m
+            + self._socket_root_above_tabletop_z
+        )
         nominal_entry = nominal_socket_root + nominal_socket_rot.apply(
             self._socket_entry_local
         )

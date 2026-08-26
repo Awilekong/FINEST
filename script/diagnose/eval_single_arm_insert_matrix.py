@@ -746,7 +746,7 @@ def run_matrix_eval_from_config(cfg: DictConfig) -> Path:
 
 @hydra.main(
     version_base="1.3",
-    config_path="../../config/regular_insert/sb3/default",
+    config_path="../../configs/regular_insert/sb3/default",
     config_name="eval",
 )
 def main(cfg: DictConfig) -> None:

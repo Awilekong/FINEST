@@ -535,6 +535,7 @@ class MjlabCollectionVecAdapter:
         self.training = False
         self.norm_reward = False
         self._original: dict[str, np.ndarray] | None = None
+        self._raw_tensor = None
         self._normalized_tensor = None
         self._torch = torch
 
@@ -554,6 +555,7 @@ class MjlabCollectionVecAdapter:
 
     def _set_observation(self, observation: Any) -> dict[str, np.ndarray]:
         self._original = self._mapping(observation)
+        self._raw_tensor = observation.clone()
         self._normalized_tensor = self.policy.runner.env.normalize_observations(
             observation
         )
