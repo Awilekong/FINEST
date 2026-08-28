@@ -12,8 +12,8 @@ from benchmark.common import canonical_hash
 
 from .contract import (
     Pi05LeRobotContract,
+    pi05_contract_for_repo_id,
     pi05_dataset_contract_for_repo,
-    pi05_contract_for_task_mode,
     pi05_task_specs_from_dataset_contract,
 )
 from .openpi_runtime import verify_openpi_import
@@ -67,17 +67,12 @@ def _validate_checkpoint_contract(
         )
     if not isinstance(policy, dict):
         raise ValueError("π0.5 checkpoint metadata is missing policy_metadata")
-    contract_payload = policy.get("model_input_contract")
-    if isinstance(contract_payload, dict):
-        contract = pi05_contract_for_task_mode(str(policy.get("task_mode") or ""))
-        if contract_payload != contract.to_metadata():
-            raise ValueError("π0.5 checkpoint model_input_contract mismatch")
-    else:
-        contract = pi05_contract_for_task_mode(
-            str(policy.get("task_mode", "insert_only"))
-        )
     if not isinstance(data, dict) or not isinstance(data.get("repo_id"), str):
         raise ValueError("π0.5 checkpoint metadata is missing dataset repo_id")
+    contract = pi05_contract_for_repo_id(str(data["repo_id"]))
+    contract_payload = policy.get("model_input_contract")
+    if isinstance(contract_payload, dict) and contract_payload != contract.to_metadata():
+        raise ValueError("π0.5 checkpoint model_input_contract mismatch")
     task_mode = contract.task_mode
     expected_dataset_contract = pi05_dataset_contract_for_repo(
         str(data["repo_id"]),
@@ -191,11 +186,21 @@ def load_inference_engine(
 
     checkpoint_config = metadata["config"]
     model_config = Pi0Config(**model_payload)
+    # Serving must tokenize exactly the state slice training used, so recover
+    # discrete_state_dim from the checkpoint rather than defaulting to the
+    # contract's full width.
+    saved_data = checkpoint_config["data"]
+    saved_policy_metadata = checkpoint_config.get("policy_metadata") or {}
+    discrete_state_dim = saved_policy_metadata.get(
+        "discrete_state_dim",
+        saved_data.get("discrete_state_dim"),
+    )
     data_config = InsertJocoLeRobotDataConfig(
-        repo_id=str(metadata["config"]["data"]["repo_id"]),
+        repo_id=str(saved_data["repo_id"]),
         assets=AssetsConfig(assets_dir=str(checkpoint / "assets")),
         base_config=DataConfig(prompt_from_task=True),
         contract=contract,
+        discrete_state_dim=discrete_state_dim,
     )
     train_config = TrainConfig(
         name=str(checkpoint_config["name"]),

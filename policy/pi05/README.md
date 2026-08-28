@@ -1,702 +1,260 @@
-# InsertJoco π0.5
+# π0.5 视觉基线
 
-This guide explains how to reproduce the InsertJoco π0.5 pipeline on a new
-machine: collect demonstrations with an RL expert, convert them to LeRobot,
-prepare the official `pi05_base` model, fine-tune with PyTorch, and evaluate
-through the shared InsertJoco client-server protocol.
+InsertJoco Force IL Benchmark 中 **π0.5 视觉基线**的完整实现。适用于任何单臂插装任务
+（齿轮装配、圆柱插孔、Type-C 插接……），换任务只需换一套配置，代码不动。
 
-Run every command from the InsertJoco repository root. The repository does not
-require an editable root-package installation.
+**π0.5 只吃双路 RGB。** 本体感知（关节角、末端位姿）和六维力/力矩都**不输入**——那是力觉
+基线的位置。所有训练配置里 `model.discrete_state_input` 恒为 `false`，
+`train_nostate.sh` 启动前会校验，被改动就拒绝运行。
 
-The integration vendors the required
-[Physical Intelligence OpenPI](https://github.com/Physical-Intelligence/openpi)
-source under `policy/pi05/third_party/openpi`. A separate OpenPI checkout is not
-required. See `policy/pi05/third_party/openpi/VENDORED.md` for the pinned
-upstream revision and licenses.
+> π0.5 没有连续状态通道（`state_proj` 只在 `pi05=false` 时存在）。若打开
+> `discrete_state_input`，状态会被分位数归一化后**离散成 256 档、以整数写进文本提示词**。
+> 在齿轮装配上实测过这条路径：策略会转而依赖本体感知、压制视觉伺服，成功率从 28% 掉到
+> 1% 以下。除非明确要做消融，不要打开它。
 
-For project-specific experiment history and results, see
-[`README_zh.md`](README_zh.md). This README contains only the portable user
-workflow.
+---
 
-## 1. Pipeline overview
+## 一、环境
 
-```text
-SB3 expert
-    │
-    ▼
-raw successful episodes ──► LeRobot v2.1 dataset ──► norm stats
-                                                        │
-official JAX pi05_base ──► converted PyTorch base ──────┤
-                                                        ▼
-                                              PyTorch fine-tuning
-                                                        │
-                                                        ▼
-policy server (π0.5 venv) ◄──── WebSocket ────► evaluator (Conda + MuJoCo)
-```
+| 项 | 值 |
+|---|---|
+| 仓库根 | `/vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco` |
+| conda 环境 | `forcejoco-mjlab`（含 mjlab / mujoco-warp，评测必需） |
+| 工具目录 | `/vepfs-mlp2/mlp-public/haoce/wjz/tools` |
+| OpenPI 运行时 | `policy/pi05/third_party/openpi`，独立 uv venv 在 `policy/pi05/venv` |
 
-The two runtime environments have separate responsibilities:
+自定义任务的入口命令**不要**预设 conda 已激活、`uv` 已在 PATH 上——
+`train_nostate.sh` 和 `eval_single_gpu.sh` 内部会自己设置好，直接调用即可。
+需要改路径时用环境变量：`REPO_ROOT` / `TOOLS_DIR` / `CONDA_ENV`。
 
-| Environment | Responsibility |
-| --- | --- |
-| InsertJoco Conda environment | RL expert collection and MuJoCo evaluation |
-| π0.5 uv environment | LeRobot conversion, norm stats, base-model conversion, training, and policy serving |
-
-Do not install the π0.5 dependencies into the InsertJoco Conda environment.
-
-## 2. Supported policy contract
-
-The checked-in default profile targets the `regular_insert` circle task. Its
-model boundary is:
-
-| Item | Contract |
-| --- | --- |
-| Model | `Pi0Config(pi05=True)` |
-| Cameras | `front`, `wrist`, plus a masked black right-wrist image |
-| Private processed state | 14 values: `joint_pos[7] + wrist_wrench_processed[6] + gripper_width[1]` |
-| Private training action | 7 values from `demonstration_action` |
-| Model state/action width | 32, with zero padding at the model boundary |
-| Action horizon | 10 |
-| Control rate | 50 Hz |
-| Normalization | π0.5 quantile normalization |
-| Default chunk execution | `sequential_non_overlapping` |
-
-The model output is denormalized and cropped back to seven action dimensions
-before it reaches the evaluator. The evaluator does not add action clipping or
-action EMA.
-
-The training YAML controls whether state is tokenized:
-
-```yaml
-model:
-  discrete_state_input: false
-```
-
-- `false`: the model conditions on images and the task prompt.
-- `true`: normalized state is discretized and included in the PaliGemma prompt.
-
-This setting is stored in every fine-tuned checkpoint and restored
-automatically by the policy server. It does not change model parameter shapes
-or the base-model conversion.
-
-Changing to another task, observation contract, camera mapping, or action
-space requires adapter and configuration work; it is not only a path change.
-
-## 3. Requirements
-
-Prepare the following before running the pipeline:
-
-- Linux with Bash;
-- Git, curl, and Conda;
-- an NVIDIA GPU for PyTorch training and policy inference;
-- a working EGL-capable MuJoCo setup for headless evaluation;
-- enough local storage for the OpenPI environment, the JAX base checkpoint,
-  the converted PyTorch model, datasets, and fine-tuned checkpoints;
-- an SB3 expert checkpoint compatible with the selected InsertJoco task.
-
-Weights & Biases is optional. Disable it with `--no-wandb` when an account is
-not configured.
-
-## 4. Configure paths for your machine
-
-### 4.1 π0.5 runtime paths
-
-`policy/pi05/runtime_env.sh` contains development-machine defaults. Before
-running any π0.5 launcher, either edit those defaults for your machine or,
-preferably, override them through environment variables:
+**一次性准备基座权重**（所有任务共用，已存在则跳过）：
 
 ```bash
-export PI05_UV_BIN="<path-to-uv-binary>"
-export UV_PYTHON_INSTALL_DIR="<directory-for-uv-managed-python>"
-export PI05_UV_CACHE_DIR="<directory-for-uv-cache>"
-export OPENPI_DATA_HOME="<directory-for-openpi-cache>"
-export PI05_VENV_DIR="$(pwd)/policy/pi05/venv"
+cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+bash policy/pi05/prepare_base.sh          # -> checkpoints/pi05/base/pi05_base_pytorch
 ```
 
-The launchers preserve explicitly exported values, so environment-variable
-overrides keep the repository clean. If you edit `runtime_env.sh` instead,
-those edits are local machine configuration and should normally stay out of a
-code contribution.
+---
 
-`PI05_UV_BIN` must be executable, and the four configured directories must be
-writable. Do not derive them from `HOME` on a machine where the process account
-is not the intended owner of project environments.
+## 二、接入一个新任务
 
-### 4.2 Paths and parameters in YAML
+代码不需要改，需要三样东西。以任务 `<TASK>`、profile `<PROFILE>` 为例
+（现有的齿轮装配用 `gear_assembly` + `epin0/epin10/epin20`）。
 
-Review these files before the first run:
+### 1. 采集好的原始数据
 
-| File | Settings to review |
-| --- | --- |
-| `policy/pi05/configs/collect.yaml` | expert checkpoint, output directory, workers, EGL device IDs |
-| `policy/pi05/configs/process_data.yaml` | raw source, LeRobot output, task text, FPS, action horizon |
-| `policy/pi05/configs/train_smoke.yaml` | base model, dataset, assets, batch size, checkpoint output |
-| `policy/pi05/configs/train_8gpu.yaml` | base model, dataset, GPU-scale batch size, steps, W&B, checkpoint output |
-| `policy/pi05/configs/serve.yaml` | fine-tuned checkpoint, raw dataset metadata, device, host, port |
-| `policy/pi05/configs/eval.yaml` | server endpoint, raw environment config, episodes, videos, output |
+`data/pi05/raw/<数据集名>/`，标准 InsertJoco raw v3 布局：
+`dataset_meta.json`、`source_params.yaml`、`manifest.jsonl`、`success/`。
+`source_params.yaml` 是随机化与环境参数的唯一权威，评测也从它读 `environment_config`。
 
-In particular, replace the machine-specific value in every training profile:
+### 2. 在 `contract.py` 注册契约
 
-```yaml
-base_checkpoint:
-  directory: <absolute-path-to-converted-pi05-base>
+契约冻结了状态/动作的维度与顺序、任务标识、图像规格。照 `_gear_assembly_contract()`
+的写法加一个：
+
+```python
+def _my_task_contract(profile: str) -> Pi05LeRobotContract:
+    return Pi05LeRobotContract(
+        **{
+            **PI05_LEROBOT_CONTRACT_V3.__dict__,
+            "repo_id": f"insertjoco/pi05_my_task_{profile}_7d",
+            "task_id": "my_task",
+            "task_variant": "my_task_v1",
+            "asset_id": "<资产 id>",
+            "task": "<给模型看的英文指令>",
+        }
+    )
 ```
 
-The server's `policy.dataset_meta` and evaluator's
-`benchmark.environment_config_path` must refer to `dataset_meta.json` and
-`source_params.yaml` from the same raw dataset. The evaluator compares their
-canonical environment hashes before creating MuJoCo.
+再把实例加进 `_NAMED_CONTRACTS_BY_REPO_ID`。`repo_id` 是主键——训练、推理、打包
+全靠它解析契约，**不要靠 task_mode**（多个数据集共用同一个 task_mode，会解析到错的契约）。
 
-### 4.3 Device selection
+V3 契约的状态是 14 维（关节 7 + 力/力矩 6 + 夹爪 1），动作是 7 维笛卡尔增量位姿。
+视觉基线用不到状态，但数据集里仍会存——`discrete_state_input: false` 时它不进模型。
 
-The launchers use the following variables:
+### 3. 三份配置
 
-| Variable | Meaning |
-| --- | --- |
-| `GPU_IDS` | comma-separated GPUs visible to distributed training |
-| `NUM_GPUS` | number of local DDP processes |
-| `GPU_ID` | GPU used by the policy server or evaluator process |
-| `EGL_DEVICE_ID` | EGL device used by MuJoCo rendering |
-| `CONDA_ENV` | Conda environment used for collection/evaluation |
+复制 `configs/` 里 gear_assembly 的三份改名改字段即可：
 
-`optimization.global_batch_size` must be divisible by `NUM_GPUS`.
+| 文件 | 作用 | 要改的字段 |
+|---|---|---|
+| `process_data_<TASK>_<PROFILE>.yaml` | raw → LeRobot | `source.dataset_dir`、`dataset.repo_id`、`output.dataset_dir`、`dataset.task` |
+| `train_<TASK>_<PROFILE>_8gpu.yaml` | 训练 | `experiment.config_name`、`experiment.name`、`dataset.repo_id`、`provenance.*` |
+| `eval_<TASK>_<PROFILE>_1k.yaml` | 评测 | `benchmark.task_id`、`benchmark.profile`、`environment_config_path`、`evaluation.output_dir` |
 
-## 5. Create the two environments
+三个实验的 `experiment.config_name` 必须互不相同——norm stats 和 checkpoint 都按它分目录，
+重名会互相覆盖。
 
-### 5.1 InsertJoco Conda environment
+---
 
-Create the repository's base environment:
+## 三、训练
 
 ```bash
-conda env create --name forcejoco -f envs/environment.yml
-export CONDA_ENV=forcejoco
+cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+bash policy/pi05/train_nostate.sh                  # 默认 epin0
+LEVEL=<PROFILE> bash policy/pi05/train_nostate.sh  # 换 profile
+STEPS=10000     bash policy/pi05/train_nostate.sh  # 覆盖训练步数
 ```
 
-The public launchers use `forcejoco` by default. Passing `--name forcejoco`
-overrides any site-local name embedded in the environment file and keeps the
-documented commands consistent.
+脚本按 `LEVEL` 拼出配置与产物路径，默认走 `gear_assembly` 的命名。**换任务时**改脚本顶部
+那几个变量（`PROCESS_CONFIG` / `TRAIN_CONFIG` / `RAW_DIR` / `REPO_ID` / `RUN_DIR`）即可，
+逻辑不用动。
 
-Verify the MuJoCo-side imports:
+三个阶段依次执行，每个都跳过已完成的工作：
+
+1. **LeRobot 转换** → `data/pi05/lerobot/<repo_id>`
+2. **norm stats** → `data/pi05/openpi_assets/<config_name>/<repo_id>/norm_stats.json`
+3. **8 卡训练**（带 `--resume`）
+
+**被抢占后重投同一条命令即可续训。** 但必须确认日志出现：
+
+```
+Resumed training from step N
+```
+
+没有这一行就是没接上、正在从 0 重训——立刻停，看它打印的字段不匹配信息。
+
+产出：
+
+```
+checkpoints/pi05/<config_name>/<experiment_name>/<step>/
+logs/pi05/train_<...>_no_state.log
+logs/pi05/train_<...>_no_state_curve.png      # 每 5 分钟刷新
+```
+
+### 训练超参
+
+| 字段 | 值 | 说明 |
+|---|---|---|
+| `model.discrete_state_input` | `false` | **视觉基线的定义，不要改** |
+| `model.action_horizon` | 10 | 动作块长度 |
+| `optimization.global_batch_size` | 256 | 8×A100 |
+| `optimization.warmup_steps` | 1000 | |
+| `optimization.peak_lr` / `decay_lr` | 5e-5 | 预热后恒定 |
+| `training.num_train_steps` | 3000 | 用 `STEPS=` 覆盖，不必改文件 |
+| `training.save_interval` | 500 | 抢占最多丢 500 步 |
+
+**resume 契约**：续训时只有
+`keep_period` / `log_interval` / `num_train_steps` / `overwrite` / `resume` /
+`save_interval` / `wandb_enabled`
+这七个字段可以变（见 `checkpoint.py` 的 `mutable_fields`）。改动其他任何字段，`--resume`
+都会拒绝加载已有 checkpoint。所以调步数请用 `STEPS=`，别改 YAML。
+
+吞吐参考：8×A100 约 7.5 s/it，10000 步约 21 小时。
+
+---
+
+## 四、评测
+
+先打包 checkpoint（写部署清单），再评测。**两步都要。**
 
 ```bash
-conda run --no-capture-output -n "${CONDA_ENV}" \
-  python -c "import mujoco, stable_baselines3, websockets"
-```
+cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+. /root/miniconda3/bin/activate && conda activate forcejoco-mjlab
 
-### 5.2 Install uv
+TRAIN_CFG=policy/pi05/configs/train_gear_assembly_epin0_8gpu.yaml
+EVAL_CFG=policy/pi05/configs/eval_gear_assembly_epin0_1k.yaml
+CKPT=checkpoints/pi05/pi05_insertjoco_gear_assembly_epin0/eight_gpu_full_finetune_no_state/3000
 
-OpenPI uses [uv](https://docs.astral.sh/uv/) for Python and dependency
-management. Install it wherever project tools belong on your machine. For
-example:
+python -m policy.pi05.package_checkpoint --config "${TRAIN_CFG}" --step 3000
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | \
-  env UV_INSTALL_DIR="<uv-install-directory>" \
-      UV_NO_MODIFY_PATH=1 \
-  sh
-```
-
-Set `PI05_UV_BIN` to the resulting executable and verify it:
-
-```bash
-"${PI05_UV_BIN}" --version
-```
-
-### 5.3 Create the π0.5 venv
-
-The vendored `.python-version` selects Python 3.11. Install that interpreter
-under the configured managed-Python directory:
-
-```bash
-UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR}" \
-UV_CACHE_DIR="${PI05_UV_CACHE_DIR}" \
-"${PI05_UV_BIN}" python install 3.11
-```
-
-Create and synchronize the venv from the vendored lock file:
-
-```bash
-GIT_LFS_SKIP_SMUDGE=1 \
-UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR}" \
-UV_CACHE_DIR="${PI05_UV_CACHE_DIR}" \
-UV_LINK_MODE=copy \
-UV_PROJECT_ENVIRONMENT="${PI05_VENV_DIR}" \
-"${PI05_UV_BIN}" sync \
-  --project policy/pi05/third_party/openpi \
-  --frozen
-```
-
-Important details:
-
-- `--frozen` prevents an implicit `uv.lock` update.
-- `GIT_LFS_SKIP_SMUDGE=1` avoids unnecessary LFS downloads from the pinned
-  LeRobot Git dependency.
-- `UV_LINK_MODE=copy` prevents the required Transformers patch from modifying
-  a shared uv cache through hardlinks.
-- `UV_PROJECT_ENVIRONMENT` places the environment at `PI05_VENV_DIR` instead
-  of OpenPI's default `.venv`.
-
-Verify the environment:
-
-```bash
-"${PI05_VENV_DIR}/bin/python" --version
-
-"${PI05_VENV_DIR}/bin/python" -c \
-  "import torch, transformers; print(torch.__version__, transformers.__version__)"
-```
-
-The pinned environment uses Python 3.11, PyTorch 2.7.1, and Transformers
-4.53.2. Manual activation is not required; every π0.5 launcher uses
-`uv run --frozen`.
-
-## 6. Prepare demonstrations
-
-### 6.1 Provide an RL expert
-
-The repository does not ship trained expert weights. Provide an SB3 checkpoint
-for the same task and environment used by
-`policy/pi05/configs/collect.yaml`.
-
-The collector also resolves the matching `params.yaml` and VecNormalize state.
-For a periodic SB3 checkpoint, the expected structure is:
-
-```text
-<expert-run>/
-├── params.yaml
-└── checkpoints/
-    ├── model_<step>_steps.zip
-    └── model_vecnormalize_<step>_steps.pkl
-```
-
-You may place local experts under `policy/pi05/expert_runs/`, which is ignored
-by Git, or keep them elsewhere.
-
-### 6.2 Collect successful raw episodes
-
-Set the checkpoint explicitly instead of relying on the launcher default:
-
-```bash
-CONDA_ENV="${CONDA_ENV}" \
-CHECKPOINT="<path-to-sb3-checkpoint>" \
-bash policy/pi05/collect_data.sh
-```
-
-The default profile collects successful episodes with `front` and `wrist`
-cameras and writes:
-
-```text
-data/pi05/raw/<dataset-name>/
-├── dataset_meta.json
-├── source_params.yaml
-├── manifest.jsonl
-└── success/
-    └── episode_<index>/
-```
-
-Before a long collection, review `target_success_episodes`,
-`max_steps_per_attempt`, `stable_success_steps`, `num_workers`, and
-`egl_device_ids` in `policy/pi05/configs/collect.yaml`.
-
-Run a one-episode contract check with:
-
-```bash
-CONDA_ENV="${CONDA_ENV}" \
-CHECKPOINT="<path-to-sb3-checkpoint>" \
-bash smoke/pi05_rl_collection_smoke.sh
-```
-
-### 6.3 Convert raw episodes to LeRobot
-
-Make sure `policy/pi05/configs/process_data.yaml` points to the collected raw
-dataset, then run:
-
-```bash
-bash policy/pi05/process_data.sh \
-  --config policy/pi05/configs/process_data.yaml
-```
-
-Use `--overwrite` only when the existing converted dataset may be replaced:
-
-```bash
-bash policy/pi05/process_data.sh \
-  --config policy/pi05/configs/process_data.yaml \
-  --overwrite
-```
-
-The default output is below `data/pi05/lerobot/`. A focused conversion smoke is
-available at:
-
-```bash
-bash smoke/pi05_lerobot_conversion_smoke.sh
-```
-
-## 7. Download and convert `pi05_base`
-
-The official fine-tuning checkpoint is:
-
-```text
-gs://openpi-assets/checkpoints/pi05_base
-```
-
-It is a JAX checkpoint. InsertJoco's PyTorch trainer requires a converted
-`model.safetensors`. First set `base_checkpoint.directory` in the selected
-training YAML to an absolute output directory, then run:
-
-```bash
-bash policy/pi05/prepare_base.sh \
-  --config policy/pi05/configs/train_8gpu.yaml
-```
-
-The launcher:
-
-1. downloads the official JAX checkpoint into
-   `${OPENPI_DATA_HOME}/openpi-assets/checkpoints/pi05_base`;
-2. installs the required Transformers patch into the π0.5 venv;
-3. validates the JAX-to-PyTorch parameter mapping;
-4. converts into a staging directory and publishes atomically;
-5. strict-loads the converted model;
-6. records the source revision and validation result.
-
-The configured output directory must contain:
-
-```text
-<converted-pi05-base>/
-├── model.safetensors
-├── config.json
-└── insertjoco_conversion_meta.json
-```
-
-Re-running without `--overwrite` reuses downloaded and converted content while
-re-validating the environment and model. To reconvert from the cached JAX
-checkpoint:
-
-```bash
-bash policy/pi05/prepare_base.sh \
-  --config policy/pi05/configs/train_8gpu.yaml \
-  --overwrite
-```
-
-The converted base is shared by `discrete_state_input=true` and `false`
-experiments.
-
-## 8. Compute normalization statistics
-
-After any dataset change, recompute statistics:
-
-```bash
-bash policy/pi05/compute_norm_stats.sh \
-  --config policy/pi05/configs/train_8gpu.yaml
-```
-
-The result is written below the configured `dataset.assets_base_dir` and
-contains mean, standard deviation, q01, and q99 for state and actions. All
-action-horizon positions participate in the calculation.
-
-Changing only `discrete_state_input` does not require new norm stats.
-
-## 9. Fine-tune π0.5
-
-### 9.1 Validate before training
-
-```bash
-bash policy/pi05/train_8gpu.sh --validate-config
-```
-
-Validation checks the dataset, base checkpoint, batch/world-size relationship,
-and output configuration without starting training.
-
-### 9.2 Short pipeline run
-
-For a single-GPU functional check:
-
-```bash
-GPU_IDS=0 \
-NUM_GPUS=1 \
-bash policy/pi05/train.sh \
-  --config policy/pi05/configs/train_smoke.yaml \
-  --global-batch-size 16 \
-  --num-train-steps 1 \
-  --no-wandb \
-  --no-checkpoint
-```
-
-This checks loading, batching, forward, backward, and optimizer execution. It
-does not validate multi-GPU scaling or training quality.
-
-### 9.3 Distributed training
-
-Review `policy/pi05/configs/train_8gpu.yaml`, especially:
-
-- `experiment.name`;
-- `model.discrete_state_input`;
-- `optimization.global_batch_size`;
-- `training.num_train_steps`;
-- checkpoint retention and output directory;
-- `training.wandb_enabled`.
-
-Then launch with device settings appropriate for the machine:
-
-```bash
-GPU_IDS="<comma-separated-gpu-ids>" \
-NUM_GPUS="<number-of-gpus>" \
-bash policy/pi05/train_8gpu.sh
-```
-
-If W&B is disabled for this run:
-
-```bash
-GPU_IDS="<comma-separated-gpu-ids>" \
-NUM_GPUS="<number-of-gpus>" \
-bash policy/pi05/train_8gpu.sh --no-wandb
-```
-
-Resume the latest complete checkpoint:
-
-```bash
-GPU_IDS="<comma-separated-gpu-ids>" \
-NUM_GPUS="<number-of-gpus>" \
-bash policy/pi05/train_8gpu.sh --resume
-```
-
-To start or resume the 30,000-step eight-GPU run with one command:
-
-```bash
-GPU_IDS=0,1,2,3,4,5,6,7 \
-NUM_GPUS=8 \
-bash policy/pi05/train_8gpu.sh \
-  --experiment-name eight_gpu_full_finetune_no_state_30k \
-  --num-train-steps 30000 \
-  --resume
-```
-
-`--overwrite` replaces the configured experiment directory. Use a new
-`experiment.name` when comparing configurations, and never combine
-`--overwrite` with a run that must be preserved.
-
-Each complete training checkpoint contains:
-
-```text
-<checkpoint-step>/
-├── model.safetensors
-├── optimizer.pt
-├── metadata.pt
-└── assets/
-```
-
-## 10. Serve and evaluate
-
-Evaluation deliberately uses two processes:
-
-- the policy server runs in the π0.5 uv environment;
-- the evaluator runs MuJoCo in the InsertJoco Conda environment.
-
-### 10.1 One-command evaluation
-
-Start the policy server and evaluator together on one GPU:
-
-```bash
 bash policy/pi05/eval_single_gpu.sh \
-  --gpu-id 0 \
-  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4500 \
-  --output-dir logs/pi05/evaluation_no_state_step4500
+  --gpu-id 0 --port 10093 --checkpoint "${CKPT}" \
+  --eval-config "${EVAL_CFG}" \
+  --output-dir logs/pi05/eval_epin0_3000
 ```
 
-For the step-4000 checkpoint:
+单卡，100 条约 3 小时。`policy_manifest.json` 已存在时会跳过打包。
 
-```bash
-bash policy/pi05/eval_single_gpu.sh \
-  --gpu-id 0 \
-  --checkpoint checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4000 \
-  --output-dir logs/pi05/evaluation_no_state_step4000
+- **同时跑多个评测必须换端口**：`--port 10094`。端口被占时脚本直接报错退出，不会静默
+  连到别人的策略服务器上。
+- **不想存视频**（省磁盘、绕开视频写入的偶发崩溃）用 `..._1k_novideo.yaml`。
+  `episodes.jsonl` 和 `steps.jsonl` 照常写，失败分析要的就是这两个。
+
+### 评测协议
+
+| 字段 | 值 |
+|---|---|
+| `episodes` | 100 |
+| `max_steps` | 1000（20 秒） |
+| `stable_success_steps` | 100（2.0 秒，与采集配置一致） |
+| `seed_start` | 200000（固定，保证跨配置可比） |
+
+几何判据来自资产的 `metadata.yaml`，配置改不动（齿轮装配为 XY < 0.75 mm、
+轴向 [−1.6, +1.5] mm、倾角 ≤ 2°）。
+
+> **协议一致性是硬要求。** 历史上用过 `max_steps: 500` / `stable_success_steps: 30`
+> 的旧协议，两套数字不可比较——同一个 checkpoint 在 1000 步预算下的成功 episode 有近一半
+> 超过 500 步。跨方法对比前先确认协议相同。
+
+### 结果文件
+
+```
+logs/pi05/<output-dir>/
+├── summary.json      成功率、Wilson 95% 区间、平均 return、失败标签统计
+├── episodes.jsonl    逐 episode：failure_boundary（最深点 XY / 进度 / 剩余深度）、力矩峰值
+└── steps.jsonl       逐步：alignment_error_m、insertion_progress_fraction、policy_action
 ```
 
-### 10.2 Start the policy server
+`steps.jsonl` 是失败分析的主力——能画出对准误差随时间的轨迹，区分"没对准"和"对准了插不进"。
 
-Choose a fine-tuned checkpoint and the matching raw dataset metadata:
+---
 
-```bash
-GPU_ID="<policy-gpu-id>" \
-bash policy/pi05/serve_policy.sh \
-  --config policy/pi05/configs/serve.yaml \
-  --checkpoint "<fine-tuned-checkpoint-directory>" \
-  --dataset-meta "<raw-dataset>/dataset_meta.json" \
-  --host 127.0.0.1 \
-  --port "<server-port>"
+## 五、目录速查
+
+```
+policy/pi05/
+├── train_nostate.sh          训练入口（唯一的训练脚本）
+├── eval_single_gpu.sh        评测入口（起策略服务器 + 跑评测客户端）
+├── prepare_base.sh           一次性：准备 pi05 基座权重
+├── process_data.sh           单独跑 LeRobot 转换
+├── compute_norm_stats.sh     单独跑归一化统计
+├── serve_policy.sh           单独起策略服务器
+│
+├── contract.py               冻结的数据契约：状态/动作维度与顺序、任务标识
+├── conversion.py             raw episode → LeRobot v2.1
+├── train.py                  训练入口（被 _train_pi05.sh 调用）
+├── checkpoint.py             原子写入、完整性校验、续训契约
+├── package_checkpoint.py     给 checkpoint 写部署清单
+├── serve_policy.py           WebSocket 策略服务器
+├── inference.py              从 checkpoint metadata 重建模型
+├── eval_policy.py            评测客户端
+├── openpi_adapter.py         InsertJoco 字段 ↔ OpenPI 观测契约
+├── openpi_config.py          pi05 配置 → OpenPI TrainConfig
+└── third_party/openpi/       vendored OpenPI（模型、训练循环、运行时）
 ```
 
-The server restores the model contract and norm stats from checkpoint metadata,
-performs preprocessing and inference, denormalizes actions, and returns one
-`[10, 6]` action chunk.
+`contract.py` 的 `pi05_state_from_fields()` 是**转换侧和推理侧共用**的状态装配函数。
+两边各拼各的是这里最难查的一类 bug——训练和部署都不报错，只表现为成功率上不去。
+改状态布局时只改这一处。
 
-### 10.3 Check the connection
+---
 
-In a second terminal:
+## 六、常见故障
 
-```bash
-CONDA_ENV="${CONDA_ENV}" \
-GPU_ID="<evaluation-gpu-id>" \
-EGL_DEVICE_ID="<egl-device-id>" \
-bash eval_policy.sh \
-  --config policy/pi05/configs/eval.yaml \
-  --host 127.0.0.1 \
-  --port "<server-port>" \
-  --environment-config-path "<raw-dataset>/source_params.yaml" \
-  --check-server
-```
+| 现象 | 原因与处理 |
+|---|---|
+| `set: pipefail: invalid option name` | .sh 带 CRLF。`sed -i 's/\r$//' policy/pi05/*.sh` |
+| `uv is not executable at ...` | 直接调 `train_nostate.sh` / `eval_single_gpu.sh`，别自己拼环境变量 |
+| `policy server already has an active session` | 已有评测在跑。换 `--port`，或 `pkill -f serve_policy` |
+| `TimeoutError: Policy server unavailable` | 权重 14.5 GB，存储繁忙时加载慢。评测配置里 `connect_timeout_s` 已放宽到 1800 s；仍超时看 `<output-dir>_server.log` |
+| `model_input_contract mismatch` | 训练与推理解析出的契约不同。确认训练配置的 `dataset.repo_id` 与 checkpoint 记录的一致 |
+| `resume training contract differs from checkpoint` | 改了 resume 契约的不可变字段。报错会指名字段；改回去，或换 `checkpoint_base_dir` 重训 |
+| 所有 episode 都 `censored` 且步数恰好等于某个值 | 环境的 `episode_length_s` 截断。`benchmark/mjlab_runtime.py` 已按 `max_steps` 抬高上限——确认代码是最新的 |
+| 日志没有 `Resumed training from step N` | 续训没接上，正在从 0 重训。立刻停 |
 
-### 10.4 Run evaluation
+---
 
-```bash
-CONDA_ENV="${CONDA_ENV}" \
-GPU_ID="<evaluation-gpu-id>" \
-EGL_DEVICE_ID="<egl-device-id>" \
-bash eval_policy.sh \
-  --config policy/pi05/configs/eval.yaml \
-  --host 127.0.0.1 \
-  --port "<server-port>" \
-  --environment-config-path "<raw-dataset>/source_params.yaml" \
-  --output-dir "<evaluation-output-directory>"
-```
+## 七、已知结果（gear_assembly）
 
-Use `--episodes`, `--max-steps`, `--video-policy`, or `--no-videos` to override
-the checked-in evaluation profile. Use `--resume` only with an output directory
-whose resolved configuration is compatible.
+| profile | checkpoint | 协议 | 成功率 |
+|---|---|---|---|
+| epin0 | `.../eight_gpu_full_finetune_no_state/3000` | 1000 步 / 100 步保持 | 19/68 ≈ 27.9%（Wilson 95% [18.7%, 39.6%]） |
+| epin10 | 待补 | | |
+| epin20 | 待补 | | |
 
-### 10.5 Receding-horizon execution
+同任务其他基线：ACT ≈ 28%、DP ≈ 28%、RDP ≈ 28%（协议待确认）。
 
-The default evaluator executes all ten actions before querying the policy
-again. To replan after the first `N` actions:
-
-```bash
-CONDA_ENV="${CONDA_ENV}" \
-GPU_ID="<evaluation-gpu-id>" \
-EGL_DEVICE_ID="<egl-device-id>" \
-bash eval_policy.sh \
-  --config policy/pi05/configs/eval.yaml \
-  --host 127.0.0.1 \
-  --port "<server-port>" \
-  --environment-config-path "<raw-dataset>/source_params.yaml" \
-  --action-execution receding_horizon \
-  --execution-horizon "<N>" \
-  --output-dir "<evaluation-output-directory>"
-```
-
-For the default π0.5 profile, `N` must satisfy `1 <= N <= 10`.
-
-Each completed evaluation directory contains the resolved configuration,
-server metadata, step and episode records, a summary, and optional videos.
-
-## 11. Local artifacts and Git
-
-The following are reproducibility inputs and belong in Git:
-
-- InsertJoco π0.5 source code and launchers;
-- YAML profiles;
-- vendored OpenPI source;
-- `.python-version`, `pyproject.toml`, and `uv.lock`;
-- upstream revision and licenses;
-- tests and smoke scripts.
-
-The following are local runtime artifacts and must not be pushed:
-
-- `policy/pi05/venv/`;
-- `policy/pi05/expert_runs/`;
-- `data/pi05/`;
-- `checkpoints/pi05/`;
-- `logs/pi05/`;
-- `smoke/runs/`;
-- W&B run directories;
-- uv and OpenPI caches;
-- JAX and converted PyTorch base models.
-
-The checked-in `.gitignore` files cover the repository-local forms of these
-outputs. Keep caches and base models outside the repository when possible.
-
-## 12. Validation
-
-Validate the public configurations:
-
-```bash
-bash policy/pi05/train_8gpu.sh --validate-config
-
-bash policy/pi05/serve_policy.sh \
-  --config policy/pi05/configs/serve.yaml \
-  --validate-config
-
-conda run --no-capture-output -n "${CONDA_ENV}" \
-  python -m script.eval_policy \
-  --config policy/pi05/configs/eval.yaml \
-  --validate-config
-```
-
-Run focused π0.5 regressions:
-
-```bash
-"${PI05_VENV_DIR}/bin/python" -m pytest -q \
-  test/policy/test_pi05_training_config.py \
-  test/policy/test_pi05_openpi_adapter.py \
-  test/policy/test_pi05_serving.py \
-  test/policy/test_pi05_prepare_base.py \
-  test/policy/test_pi05_vendored_openpi.py
-```
-
-Run repository-side policy and benchmark tests in the Conda environment:
-
-```bash
-conda run --no-capture-output -n "${CONDA_ENV}" \
-  pytest -q test/benchmark test/policy
-```
-
-Before committing:
-
-```bash
-ruff check policy/pi05 test/policy
-git diff --check
-```
-
-## 13. Troubleshooting
-
-### `uv is not executable`
-
-Set `PI05_UV_BIN` to the full path of the installed uv executable, or update
-the default in `runtime_env.sh`.
-
-### The venv was created in an unexpected directory
-
-Set `PI05_VENV_DIR` to an absolute path and run commands from the repository
-root. The launcher uses `UV_PROJECT_ENVIRONMENT` and does not use an activated
-environment.
-
-### Training cannot find `model.safetensors`
-
-Make sure `base_checkpoint.directory` is absolute and contains
-`model.safetensors`, `config.json`, and `insertjoco_conversion_meta.json`.
-
-### Training cannot find norm stats
-
-Verify that the LeRobot `repo_id`, `dataset.root`, and `assets_base_dir` match
-the configuration used by `compute_norm_stats.sh`, then recompute statistics.
-
-### Evaluation reports an environment identity mismatch
-
-Use `dataset_meta.json` and `source_params.yaml` from the same raw collection.
-Do not combine a checkpoint trained on one task/reset distribution with another
-evaluation environment.
-
-### CUDA or EGL initialization fails
-
-Verify the installed NVIDIA driver, the CUDA runtime used by the selected
-PyTorch wheel, and the mapping between `GPU_ID` and `EGL_DEVICE_ID`. Policy
-inference and MuJoCo rendering may use different devices.
-
-### Policy server connection fails
-
-Check that server and evaluator use the same host and port, that the server has
-finished loading the checkpoint, and that the port is reachable across the
-network when using separate machines.
-
-## 14. Upstream provenance
-
-- OpenPI repository: <https://github.com/Physical-Intelligence/openpi>
-- uv documentation: <https://docs.astral.sh/uv/>
-- pinned revision and licenses:
-  `policy/pi05/third_party/openpi/VENDORED.md`
+该任务的难度参考：齿轮孔半径 5.0 mm、轴半径 4.5 mm，径向间隙 **0.5 mm**；每局起始时齿轮
+偏离轴心中位 **24.4 mm**（范围 3.5–44.5），需在 20 秒内压到 **0.75 mm** 以内并稳定保持 2 秒。
+换任务时这些数字会变，从资产的 `metadata.yaml` 和 `source_params.yaml` 读。

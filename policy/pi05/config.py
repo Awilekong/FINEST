@@ -11,11 +11,10 @@ from benchmark.common import load_yaml
 
 from .contract import (
     PI05_LEROBOT_CONTRACT_V3,
-    PI05_LEROBOT_GRASP_CONTRACT_V3,
     PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
     PI05_REGULAR_INSERT_2MM_REPO_ID,
+    pi05_contract_for_repo_id,
     pi05_regular_insert_2mm_tasks,
-    pi05_contract_for_task_mode,
 )
 
 
@@ -39,11 +38,10 @@ class DatasetConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _frozen_contract(self) -> DatasetConfig:
-        if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V3.repo_id,
-            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
-        }:
-            raise ValueError("π0.5 repo_id does not match a frozen contract")
+        try:
+            pi05_contract_for_repo_id(self.repo_id)
+        except ValueError as error:
+            raise ValueError("π0.5 repo_id does not match a frozen contract") from error
         return self
 
 
@@ -62,9 +60,13 @@ class ConvertConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _task_contract(self) -> ConvertConfig:
-        contract = pi05_contract_for_task_mode(self.task_mode)
+        contract = pi05_contract_for_repo_id(self.dataset.repo_id)
+        if contract.task_mode != self.task_mode:
+            raise ValueError(
+                "π0.5 dataset contract task_mode mismatch: "
+                f"config={self.task_mode!r} contract={contract.task_mode!r}"
+            )
         values = {
-            "repo_id": contract.repo_id,
             "robot_type": contract.robot_type,
             "fps": contract.fps,
             "task": contract.task,
@@ -159,15 +161,17 @@ class TrainDatasetConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _frozen_contract(self) -> TrainDatasetConfig:
-        if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V3.repo_id,
-            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
+        if self.repo_id in {
             PI05_REGULAR_INSERT_2MM_REPO_ID,
             PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
         }:
+            return self
+        try:
+            pi05_contract_for_repo_id(self.repo_id)
+        except ValueError as error:
             raise ValueError(
                 "π0.5 training repo_id must match a frozen LeRobot contract"
-            )
+            ) from error
         return self
 
 
@@ -177,15 +181,40 @@ class TrainModelConfig(_ConfigModel):
     action_horizon: Literal[10] = 10
     max_token_len: Literal[200] = 200
     discrete_state_input: bool = True
+    # How many leading contract state dims get tokenized into the discrete
+    # prompt. 7 keeps joint_pos only; omitting it keeps the contract's full
+    # state (including the wrist wrench), which is the historical behaviour of
+    # this branch. Only meaningful when discrete_state_input is on, because
+    # π0.5 has no continuous state path at all.
+    discrete_state_dim: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _discrete_state_pairing(self) -> TrainModelConfig:
+        if not self.discrete_state_input and self.discrete_state_dim is not None:
+            raise ValueError(
+                "discrete_state_dim must be null when discrete_state_input=false"
+            )
+        return self
 
 
 class BaseCheckpointConfig(_ConfigModel):
     directory: str = Field(min_length=1)
 
 
+class ProvenanceConfig(_ConfigModel):
+    task_id: str = Field(min_length=1)
+    backend: str = Field(min_length=1)
+    training_profile: str = Field(min_length=1)
+
 class OptimizationConfig(_ConfigModel):
     precision: Literal["bfloat16", "float32"]
     global_batch_size: int = Field(gt=0)
+    # EMA is off unless a decay is given. When on, exactly one DDP rank owns
+    # the FP32 shadow and writes checkpoints: model.safetensors holds the EMA
+    # weights for inference and train_model.safetensors the online weights
+    # for exact resume.
+    ema_decay: float | None = Field(default=None, gt=0.0, lt=1.0)
+    ema_rank: int = Field(default=0, ge=0)
     warmup_steps: int = Field(ge=0)
     peak_lr: float = Field(gt=0.0)
     decay_steps: int = Field(gt=0)
@@ -233,20 +262,34 @@ class Pi05TrainConfig(_ConfigModel):
     base_checkpoint: BaseCheckpointConfig
     optimization: OptimizationConfig
     training: TrainRuntimeConfig
+    provenance: ProvenanceConfig | None = None
 
     @model_validator(mode="after")
     def _task_contract(self) -> Pi05TrainConfig:
-        contract = pi05_contract_for_task_mode(self.task_mode)
-        allowed_repo_ids = {
-            contract.repo_id,
-            (
-                PI05_REGULAR_INSERT_2MM_REPO_ID
-                if self.task_mode == "insert_only"
-                else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
-            ),
-        }
-        if self.dataset.repo_id not in allowed_repo_ids:
+        suite_repo_id = (
+            PI05_REGULAR_INSERT_2MM_REPO_ID
+            if self.task_mode == "insert_only"
+            else PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID
+        )
+        if self.dataset.repo_id == suite_repo_id:
+            return self
+        contract = pi05_contract_for_repo_id(self.dataset.repo_id)
+        if contract.task_mode != self.task_mode:
             raise ValueError("π0.5 training repo_id does not match task_mode")
+        discrete_state_dim = self.model.discrete_state_dim
+        if discrete_state_dim is not None and discrete_state_dim > contract.state_dim:
+            raise ValueError(
+                f"discrete_state_dim={discrete_state_dim} exceeds the contract "
+                f"state_dim={contract.state_dim} for repo_id={contract.repo_id!r}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _ema_rank_within_world(self) -> Pi05TrainConfig:
+        # world size is not known here, so only catch the obviously wrong case
+        # of naming an owner rank that no 8-GPU run could ever have.
+        if self.optimization.ema_decay is None and self.optimization.ema_rank != 0:
+            raise ValueError("ema_rank is meaningless when ema_decay is null")
         return self
 
 
@@ -304,8 +347,10 @@ __all__ = [
     "DatasetConfig",
     "OptimizationConfig",
     "OutputConfig",
+    "LoraConfig",
     "Pi05ServeConfig",
     "Pi05TrainConfig",
+    "ProvenanceConfig",
     "ServePolicyConfig",
     "ServeExecutionConfig",
     "ServeRuntimeConfig",

@@ -23,6 +23,7 @@ Multi-Node Training:
 
 """
 
+import copy
 import dataclasses
 import gc
 import logging
@@ -94,18 +95,19 @@ def init_wandb(config: _config.TrainConfig, *, resuming: bool, enabled: bool = T
 def setup_ddp():
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     use_ddp = world_size > 1
+    local_rank = int(os.environ.get("LOCAL_RANK", os.environ.get("RANK", "0")))
+    device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        torch.cuda.set_device(device)
     if use_ddp and not torch.distributed.is_initialized():
         backend = "nccl" if torch.cuda.is_available() else "gloo"
-        torch.distributed.init_process_group(backend=backend, init_method="env://")
+        init_kwargs = {"device_id": device} if backend == "nccl" else {}
+        torch.distributed.init_process_group(backend=backend, init_method="env://", **init_kwargs)
 
         # Set up debugging environment variables for DDP issues
         if os.environ.get("TORCH_DISTRIBUTED_DEBUG") is None:
             os.environ["TORCH_DISTRIBUTED_DEBUG"] = "INFO"
 
-    local_rank = int(os.environ.get("LOCAL_RANK", os.environ.get("RANK", "0")))
-    device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
-    if torch.cuda.is_available():
-        torch.cuda.set_device(device)
     return use_ddp, local_rank, device
 
 
@@ -146,6 +148,34 @@ def get_model_parameters(model):
     )
 
 
+def create_ema_model(model, *, ema_decay: float | None, is_owner: bool):
+    """Create the single-rank FP32 EMA shadow after loading the initial weights."""
+    if ema_decay is None or not is_owner:
+        return None
+    ema_model = copy.deepcopy(model).to(dtype=torch.float32)
+    ema_model.requires_grad_(requires_grad=False)
+    ema_model.eval()
+    return ema_model
+
+
+@torch.no_grad()
+def update_ema_model(ema_model, model, *, ema_decay: float) -> None:
+    """Update an FP32 EMA shadow without materializing a full FP32 model copy."""
+    online_model = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+    for ema_parameter, online_parameter in zip(
+        ema_model.parameters(),
+        online_model.parameters(),
+        strict=True,
+    ):
+        ema_parameter.mul_(ema_decay).add_(online_parameter.detach(), alpha=1.0 - ema_decay)
+    for ema_buffer, online_buffer in zip(
+        ema_model.buffers(),
+        online_model.buffers(),
+        strict=True,
+    ):
+        ema_buffer.copy_(online_buffer)
+
+
 def save_checkpoint(
     model,
     optimizer,
@@ -154,9 +184,13 @@ def save_checkpoint(
     is_main,
     data_config,
     data_cursor=None,
+    ema_model=None,
 ):
     """Save a checkpoint with model state, optimizer state, and metadata."""
-    if not is_main:
+    rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+    ema_enabled = config.ema_decay is not None
+    writer_rank = config.ema_rank if ema_enabled else 0
+    if rank != writer_rank:
         return
 
     # Only save if it's time to save or if it's the final step
@@ -170,9 +204,13 @@ def save_checkpoint(
             shutil.rmtree(tmp_ckpt_dir)
         tmp_ckpt_dir.mkdir(parents=True, exist_ok=True)
 
-        # Save model state using safetensors (handle shared tensors)
+        # Save inference weights and, when EMA is enabled, separate online weights for exact resume.
         model_to_save = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
-        safetensors.torch.save_model(model_to_save, tmp_ckpt_dir / "model.safetensors")
+        if ema_model is None:
+            safetensors.torch.save_model(model_to_save, tmp_ckpt_dir / "model.safetensors")
+        else:
+            safetensors.torch.save_model(model_to_save, tmp_ckpt_dir / "train_model.safetensors")
+            safetensors.torch.save_model(ema_model, tmp_ckpt_dir / "model.safetensors")
 
         # Save optimizer state using PyTorch format
         torch.save(optimizer.state_dict(), tmp_ckpt_dir / "optimizer.pt")
@@ -182,6 +220,17 @@ def save_checkpoint(
             "global_step": global_step,
             "config": dataclasses.asdict(config),
             "data_cursor": data_cursor,
+            "ema": (
+                None
+                if ema_model is None
+                else {
+                    "decay": float(config.ema_decay),
+                    "dtype": "float32",
+                    "owner_rank": writer_rank,
+                    "inference_weights": "model.safetensors",
+                    "training_weights": "train_model.safetensors",
+                }
+            ),
             "timestamp": time.time(),
         }
         torch.save(metadata, tmp_ckpt_dir / "metadata.pt")
@@ -199,7 +248,7 @@ def save_checkpoint(
         logging.info(f"Saved checkpoint at step {global_step} -> {final_ckpt_dir}")
 
         # Log checkpoint to wandb
-        if config.wandb_enabled:
+        if config.wandb_enabled and is_main:
             wandb.log({"checkpoint_step": global_step}, step=global_step)
 
 
@@ -211,6 +260,7 @@ def load_checkpoint(
     *,
     config=None,
     batches_per_epoch=None,
+    ema_model=None,
 ):
     """Load the latest checkpoint and return the global step."""
     checkpoint_steps = [
@@ -234,7 +284,11 @@ def load_checkpoint(
     try:
         # Load model state with error handling
         logging.info("Loading model state...")
-        safetensors_path = ckpt_dir / "model.safetensors"
+        safetensors_path = (
+            ckpt_dir / "train_model.safetensors"
+            if (ckpt_dir / "train_model.safetensors").is_file()
+            else ckpt_dir / "model.safetensors"
+        )
 
         if safetensors_path.exists():
             model_to_load = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
@@ -242,6 +296,14 @@ def load_checkpoint(
             logging.info("Loaded model state from safetensors format")
         else:
             raise FileNotFoundError(f"No model checkpoint found at {ckpt_dir}")
+
+        if ema_model is not None:
+            safetensors.torch.load_model(
+                ema_model,
+                ckpt_dir / "model.safetensors",
+                device=str(device),
+            )
+            logging.info("Loaded FP32 EMA state from safetensors format")
 
         torch.cuda.empty_cache()
         gc.collect()
@@ -325,7 +387,9 @@ def log_memory_usage(device, step, phase="unknown"):
 
 def train_loop(config: _config.TrainConfig):
     use_ddp, local_rank, device = setup_ddp()
-    is_main = (not use_ddp) or (dist.get_rank() == 0)
+    rank = dist.get_rank() if use_ddp else 0
+    is_main = rank == 0
+    is_ema_owner = config.ema_decay is not None and rank == config.ema_rank
     set_seed(config.seed, local_rank)
 
     # Initialize checkpoint directory and wandb
@@ -451,9 +515,8 @@ def train_loop(config: _config.TrainConfig):
         logging.info(f"Loading weights from: {config.pytorch_weight_path}")
 
         model_path = os.path.join(config.pytorch_weight_path, "model.safetensors")
-        safetensors.torch.load_model(
-            (model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model), model_path
-        )
+        target = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+        safetensors.torch.load_model(target, model_path)
         logging.info(f"Loaded PyTorch weights from {config.pytorch_weight_path}")
 
     # Optimizer + learning rate schedule from config
@@ -471,6 +534,12 @@ def train_loop(config: _config.TrainConfig):
         weight_decay=config.optimizer.weight_decay,
     )
 
+    ema_model = create_ema_model(
+        model,
+        ema_decay=config.ema_decay,
+        is_owner=is_ema_owner,
+    )
+
     # Load checkpoint if resuming
     global_step = 0
     if resuming:
@@ -481,6 +550,7 @@ def train_loop(config: _config.TrainConfig):
             device,
             config=config,
             batches_per_epoch=len(loader),
+            ema_model=ema_model,
         )
         logging.info(f"Resumed training from step {global_step}")
 
@@ -520,7 +590,14 @@ def train_loop(config: _config.TrainConfig):
         logging.info(
             f"Optimizer: {type(config.optimizer).__name__}, weight_decay={config.optimizer.weight_decay}, clip_norm={config.optimizer.clip_gradient_norm}"
         )
-        logging.info("EMA is not supported for PyTorch training")
+        logging.info(
+            "EMA: %s",
+            (
+                "disabled"
+                if config.ema_decay is None
+                else f"decay={config.ema_decay}, owner_rank={config.ema_rank}, dtype=float32"
+            ),
+        )
         logging.info(f"Training precision: {model_cfg.dtype}")
 
     # Training loop - iterate until we reach num_train_steps
@@ -574,6 +651,13 @@ def train_loop(config: _config.TrainConfig):
 
             # Optimizer step
             optim.step()
+            # 每次 optimizer.step() 之后，ema model 更新
+            if ema_model is not None:
+                update_ema_model(
+                    ema_model,
+                    model,
+                    ema_decay=config.ema_decay,
+                )
             optim.zero_grad(set_to_none=True)
 
             # Clear gradients more aggressively
@@ -644,6 +728,7 @@ def train_loop(config: _config.TrainConfig):
                     "global_batch_size": config.batch_size,
                     "sampler_seed": config.seed,
                 },
+                ema_model=ema_model,
             )
 
             # Update progress bar

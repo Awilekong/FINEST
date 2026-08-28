@@ -97,10 +97,35 @@ class InsertJocoOutputs(transforms.DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
+class SelectDiscreteState(transforms.DataTransformFn):
+    """Keep the leading normalized state dimensions used in the discrete prompt.
+
+    π0.5 has no continuous state projection (``state_proj`` only exists when
+    ``not pi05``), so the only way state reaches the model is as discrete
+    tokens appended to the prompt. This truncation chooses how much of the
+    contract's state vector gets tokenized — e.g. 7 keeps ``joint_pos`` alone
+    and drops the wrist wrench, while the full contract width keeps it.
+    """
+
+    state_dim: int
+    contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
+
+    def __call__(self, data: dict) -> dict:
+        state = np.asarray(data["state"])
+        if state.shape[-1] != self.contract.state_dim:
+            raise ValueError(
+                "π0.5 discrete-state selection requires normalized state shape "
+                f"(..., {self.contract.state_dim}), got {state.shape}"
+            )
+        return {**data, "state": state[..., : self.state_dim]}
+
+
+@dataclasses.dataclass(frozen=True)
 class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
     """Build the shared training/inference transforms for the InsertJoco dataset."""
 
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
+    discrete_state_dim: int | None = None
 
     @override
     def create(
@@ -131,6 +156,21 @@ class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
             outputs=[InsertJocoOutputs(contract=self.contract)],
         )
         model_transforms = openpi_config.ModelTransformFactory()(model_config)
+        if model_config.discrete_state_input and self.discrete_state_dim is not None:
+            model_transforms = transforms.Group(
+                inputs=[
+                    SelectDiscreteState(
+                        self.discrete_state_dim,
+                        contract=self.contract,
+                    ),
+                    *model_transforms.inputs,
+                ],
+                outputs=model_transforms.outputs,
+            )
+        elif self.discrete_state_dim is not None:
+            raise ValueError(
+                "π0.5 discrete_state_dim must be null when discrete state input is disabled"
+            )
         return dataclasses.replace(
             self.create_base_config(assets_dirs, model_config),
             repack_transforms=repack_transforms,
@@ -143,4 +183,5 @@ __all__ = [
     "InsertJocoInputs",
     "InsertJocoLeRobotDataConfig",
     "InsertJocoOutputs",
+    "SelectDiscreteState",
 ]

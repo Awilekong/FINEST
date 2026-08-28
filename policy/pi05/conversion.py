@@ -35,8 +35,11 @@ from benchmark.contract import (
 from .config import ConvertConfig, SuiteConvertConfig
 from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
+    PI05_STATE_SOURCE_FIELDS,
     Pi05LeRobotContract,
+    pi05_contract_for_repo_id,
     pi05_contract_for_task_mode,
+    pi05_state_from_fields,
     regular_insert_2mm_suite_metadata,
     validate_image,
     validate_state_action,
@@ -58,20 +61,31 @@ def _load_manifest(path: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _raw_contract_for(contract: Pi05LeRobotContract):
+    """Raw ``insertjoco.raw_episode`` contract a π0.5 contract consumes."""
+
+    try:
+        return {
+            1: BENCHMARK_DATASET_CONTRACT_V1,
+            2: BENCHMARK_DATASET_CONTRACT_V2,
+            3: BENCHMARK_DATASET_CONTRACT_V3,
+        }[contract.schema_version]
+    except KeyError as error:
+        raise ValueError(
+            f"π0.5 contract v{contract.schema_version} has no raw schema"
+        ) from error
+
+
 def _validate_dataset_identity(
     dataset_meta: dict[str, Any],
     *,
     expected_asset_id: str,
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1,
 ) -> None:
-    benchmark_contract = {
-        1: BENCHMARK_DATASET_CONTRACT_V1,
-        2: BENCHMARK_DATASET_CONTRACT_V2,
-        3: BENCHMARK_DATASET_CONTRACT_V3,
-    }[contract.schema_version]
+    benchmark_contract = _raw_contract_for(contract)
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
-        if contract.action_dim == 6
+        if contract.schema_version == 1
         else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
     )
     if dataset_meta.get("schema_name") != benchmark_contract.schema_name:
@@ -131,14 +145,10 @@ def _episode_records(
             )
         successes = successes[:max_episodes]
 
-    benchmark_contract = {
-        1: BENCHMARK_DATASET_CONTRACT_V1,
-        2: BENCHMARK_DATASET_CONTRACT_V2,
-        3: BENCHMARK_DATASET_CONTRACT_V3,
-    }[contract.schema_version]
+    benchmark_contract = _raw_contract_for(contract)
     action_spec = (
         SINGLE_ARM_DELTA_POSE_6D
-        if contract.action_dim == 6
+        if contract.schema_version == 1
         else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
     )
     identity = dataset_meta["environment_identity"]
@@ -225,16 +235,15 @@ def _load_episode_arrays(
     import zarr
 
     replay = zarr.open_group(str(episode_dir / "replay.zarr"), mode="r")
-    joint = np.asarray(replay["data/joint_pos"][:length], dtype=np.float32)
-    wrench = np.asarray(
-        replay["data/wrist_wrench_processed"][:length], dtype=np.float32
+    # Hand the raw fields to the same assembler the policy server uses, so
+    # training and serving cannot lay the state out differently.
+    state = pi05_state_from_fields(
+        {
+            name: np.asarray(replay[f"data/{name}"][:length])
+            for name in PI05_STATE_SOURCE_FIELDS
+        },
+        contract=contract,
     )
-    state_fields = [joint, wrench]
-    if contract.state_dim == 14:
-        state_fields.append(
-            np.asarray(replay["data/gripper_width"][:length], dtype=np.float32)
-        )
-    state = np.concatenate(state_fields, axis=1)
     action_dataset = (
         "applied_action"
         if contract.training_action_target == "applied_action"
@@ -543,7 +552,7 @@ def convert_dataset(
     *,
     event_callback: EventCallback | None = None,
 ) -> dict[str, Any]:
-    contract = pi05_contract_for_task_mode(config.task_mode)
+    contract = pi05_contract_for_repo_id(config.dataset.repo_id)
     source = _prepare_source(
         name="circle",
         task=config.dataset.task,

@@ -9,14 +9,18 @@ source "${POLICY_DIR}/runtime_env.sh"
 CONFIG_PATH="${POLICY_DIR}/deploy_policy.yaml"
 CHECKPOINT=""
 GPU_ID=""
+# Empty means "keep whatever deploy_policy.yaml declares"; set it to run
+# more than one policy server on the same host.
+PORT=""
 
 usage() {
   printf '%s\n' \
-    "Usage: bash policy/pi05/serve_policy.sh --checkpoint DIR --gpu-id ID" \
+    "Usage: bash policy/pi05/serve_policy.sh --checkpoint DIR --gpu-id ID [--port N]" \
     "" \
     "Options:" \
     "  --checkpoint DIR     Immutable packaged checkpoint directory." \
     "  --gpu-id ID          CUDA device exposed to the policy process." \
+    "  --port N             Listen here instead of deploy_policy.yaml's port." \
     "  -h, --help           Show this help message."
 }
 
@@ -30,6 +34,11 @@ while [[ $# -gt 0 ]]; do
     --gpu-id)
       [[ $# -ge 2 ]] || { echo "--gpu-id requires a value" >&2; exit 2; }
       GPU_ID="$2"
+      shift 2
+      ;;
+    --port)
+      [[ $# -ge 2 ]] || { echo "--port requires a value" >&2; exit 2; }
+      PORT="$2"
       shift 2
       ;;
     -h|--help)
@@ -62,6 +71,12 @@ done
 }
 mkdir -p "${PI05_UV_CACHE_DIR}" "${OPENPI_DATA_HOME}" "$(dirname "${PI05_VENV_DIR}")"
 
+PORT_ARGS=()
+if [[ -n "${PORT}" ]]; then
+  [[ "${PORT}" =~ ^[0-9]+$ ]] || { echo "--port must be an integer" >&2; exit 2; }
+  PORT_ARGS=(--port "${PORT}")
+fi
+
 cd "${PROJECT_ROOT}"
 CUDA_VISIBLE_DEVICES="${GPU_ID}" \
   JAX_PLATFORMS=cpu \
@@ -75,4 +90,5 @@ CUDA_VISIBLE_DEVICES="${GPU_ID}" \
   exec "${PI05_UV_BIN}" run --project "${OPENPI_PROJECT}" --frozen \
     python -m policy.pi05.serve_policy \
       --config "${CONFIG_PATH}" \
-      --checkpoint "${CHECKPOINT}"
+      --checkpoint "${CHECKPOINT}" \
+      ${PORT_ARGS[@]+"${PORT_ARGS[@]}"}

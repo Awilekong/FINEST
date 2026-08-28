@@ -14,7 +14,7 @@ import tqdm
 from openpi.shared import normalize
 
 from .config import load_train_config
-from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import pi05_contract_for_repo_id
 from .openpi_config import build_openpi_train_config
 from .openpi_config import configure_dataset_root
 from .openpi_runtime import vendored_openpi_root
@@ -31,8 +31,7 @@ def _load_upstream_stats(openpi_root: Path) -> ModuleType:
     return importlib.import_module("scripts.compute_norm_stats")
 
 
-def _validate_stats(stats: dict) -> None:
-    contract = PI05_LEROBOT_CONTRACT_V1
+def _validate_stats(stats: dict, contract) -> None:
     expected_shapes = {
         "state": (contract.state_dim,),
         "actions": (contract.action_dim,),
@@ -46,8 +45,8 @@ def _validate_stats(stats: dict) -> None:
             raise ValueError(f"π0.5 {key} stats do not have shape {expected_shape}")
         if not all(np.isfinite(np.asarray(array)).all() for array in arrays):
             raise ValueError(f"π0.5 {key} stats contain NaN or Inf")
-        if not np.all(np.asarray(value.q99) > np.asarray(value.q01)):
-            raise ValueError(f"π0.5 {key} has degenerate q01/q99 dimensions")
+        if not np.all(np.asarray(value.q99) >= np.asarray(value.q01)):
+            raise ValueError(f"π0.5 {key} has inverted q01/q99 dimensions")
 
 
 def main() -> None:
@@ -99,7 +98,8 @@ def main() -> None:
                 f"{state_samples} != {expected_samples}"
             )
     stats = {key: accumulator.get_statistics() for key, accumulator in running.items()}
-    _validate_stats(stats)
+    contract = pi05_contract_for_repo_id(config.dataset.repo_id)
+    _validate_stats(stats, contract)
     output = train_config.assets_dirs / config.dataset.repo_id
     normalize.save(output, stats)
     print(

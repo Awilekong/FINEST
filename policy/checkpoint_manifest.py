@@ -36,6 +36,9 @@ def package_checkpoint(
     dataset_metadata: dict[str, Any],
     prediction_horizon: int,
     observation_requirements: dict[str, list[str]],
+    task_id: str | None = None,
+    backend: str | None = None,
+    training_profile: str | None = None,
 ) -> Path:
     native = Path(native_weight).resolve()
     native_checkpoint = native if native.is_dir() else None
@@ -71,18 +74,35 @@ def package_checkpoint(
         )
     )
 
-    dataset_dir = repo_path(training_config["dataset"]["directory"])
-    parts = dataset_dir.parts
-    try:
-        marker = parts.index("processed_data")
-        task_id, backend_directory, profile, episode_text = parts[
-            marker + 1 : marker + 5
-        ]
-    except (ValueError, IndexError) as error:
-        raise ValueError(
-            "Processed dataset must match "
-            "policy/<baseline>/processed_data/<task>/<backend>/<profile>/<episodes>"
-        ) from error
+    explicit_provenance = (task_id, backend, training_profile)
+    if any(value is not None for value in explicit_provenance):
+        if any(value is None for value in explicit_provenance):
+            raise ValueError(
+                "task_id, backend, and training_profile must be provided together"
+            )
+        episode_count = dataset_metadata.get("episode_count")
+        if episode_count is None:
+            raise ValueError(
+                "dataset_metadata must include episode_count when task_id/backend/"
+                "training_profile are provided explicitly"
+            )
+    else:
+        dataset_dir = repo_path(training_config["dataset"]["directory"])
+        parts = dataset_dir.parts
+        try:
+            marker = parts.index("processed_data")
+            task_id, backend_directory, training_profile, episode_text = parts[
+                marker + 1 : marker + 5
+            ]
+        except (ValueError, IndexError) as error:
+            raise ValueError(
+                "Processed dataset must match "
+                "policy/<baseline>/processed_data/<task>/<backend>/<profile>/<episodes>"
+            ) from error
+        backend = "cpu_sb3" if backend_directory == "sb3" else backend_directory
+        episode_count = dataset_metadata.get("episode_count")
+        if episode_count is None:
+            episode_count = int(episode_text)
     identity = dataset_metadata.get("environment_identity")
     environment = dataset_metadata.get("environment_config")
     if not isinstance(identity, dict) or not isinstance(environment, dict):
@@ -93,7 +113,6 @@ def package_checkpoint(
         or training_config.get("task_mode")
         or ""
     )
-    backend = "cpu_sb3" if backend_directory == "sb3" else backend_directory
     manifest = PolicyManifest.model_validate(
         {
             "policy": {"name": policy_name, "revision": _revision()},
@@ -104,7 +123,7 @@ def package_checkpoint(
                 "asset_sha256": identity.get("asset_sha256"),
                 "environment_sha256": identity["environment_sha256"],
                 "backend": backend,
-                "training_profile": profile,
+                "training_profile": training_profile,
                 "task_mode": task_mode,
                 "control_dt_s": float(
                     dataset_metadata.get("control_dt")
@@ -119,9 +138,7 @@ def package_checkpoint(
                     dataset_metadata.get("source_dataset_meta_sha256")
                     or canonical_hash(dataset_metadata)
                 ),
-                "episode_count": int(
-                    dataset_metadata.get("episode_count") or int(episode_text)
-                ),
+                "episode_count": int(episode_count),
             },
             "contracts": {
                 "observation": {

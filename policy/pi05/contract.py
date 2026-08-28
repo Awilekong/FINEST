@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
@@ -133,6 +133,50 @@ PI05_LEROBOT_GRASP_CONTRACT_V3 = Pi05LeRobotContract(
     }
 )
 
+
+def _gear_assembly_contract(noise_level: str) -> Pi05LeRobotContract:
+    return Pi05LeRobotContract(
+        **{
+            **PI05_LEROBOT_CONTRACT_V3.__dict__,
+            "repo_id": f"insertjoco/pi05_gear_assembly_{noise_level}_7d",
+            "task_id": "gear_assembly",
+            "task_variant": "gear_assembly_v1",
+            "asset_id": "factory_gear_assembly_long_collar_v1",
+            "task": "insert the gear onto the center shaft",
+        }
+    )
+
+
+PI05_LEROBOT_GEAR_ASSEMBLY_EPIN0_CONTRACT_V3 = _gear_assembly_contract("epin0")
+PI05_LEROBOT_GEAR_ASSEMBLY_EPIN10_CONTRACT_V3 = _gear_assembly_contract("epin10")
+PI05_LEROBOT_GEAR_ASSEMBLY_EPIN20_CONTRACT_V3 = _gear_assembly_contract("epin20")
+
+PI05_LEROBOT_GEAR_ASSEMBLY_CONTRACTS = (
+    PI05_LEROBOT_GEAR_ASSEMBLY_EPIN0_CONTRACT_V3,
+    PI05_LEROBOT_GEAR_ASSEMBLY_EPIN10_CONTRACT_V3,
+    PI05_LEROBOT_GEAR_ASSEMBLY_EPIN20_CONTRACT_V3,
+)
+
+_NAMED_CONTRACTS_BY_REPO_ID = {
+    contract.repo_id: contract
+    for contract in (
+        PI05_LEROBOT_CONTRACT_V3,
+        PI05_LEROBOT_GRASP_CONTRACT_V3,
+        *PI05_LEROBOT_GEAR_ASSEMBLY_CONTRACTS,
+    )
+}
+
+
+def pi05_contract_for_repo_id(repo_id: str) -> Pi05LeRobotContract:
+    try:
+        return _NAMED_CONTRACTS_BY_REPO_ID[repo_id]
+    except KeyError as error:
+        raise ValueError(
+            f"π0.5 LeRobot repo_id={repo_id!r} does not match a frozen contract; "
+            f"expected one of {sorted(_NAMED_CONTRACTS_BY_REPO_ID)}"
+        ) from error
+
+
 _CONTRACTS = {
     PI05_LEROBOT_CONTRACT_V1.schema_version: PI05_LEROBOT_CONTRACT_V1,
     PI05_LEROBOT_CONTRACT_V2.schema_version: PI05_LEROBOT_CONTRACT_V2,
@@ -236,9 +280,6 @@ def pi05_dataset_contract_for_repo(
     repo_id: str,
     task_mode: str,
 ) -> dict[str, Any]:
-    contract = pi05_contract_for_task_mode(task_mode)
-    if repo_id == contract.repo_id:
-        return contract.to_metadata()
     suite_repo_id = (
         PI05_REGULAR_INSERT_2MM_REPO_ID
         if task_mode == "insert_only"
@@ -246,6 +287,10 @@ def pi05_dataset_contract_for_repo(
     )
     if repo_id == suite_repo_id:
         return regular_insert_2mm_suite_metadata(task_mode)
+    if repo_id in _NAMED_CONTRACTS_BY_REPO_ID:
+        contract = _NAMED_CONTRACTS_BY_REPO_ID[repo_id]
+        if contract.task_mode == task_mode:
+            return contract.to_metadata()
     raise ValueError(
         f"π0.5 dataset repo_id={repo_id!r} does not match task_mode={task_mode!r}"
     )
@@ -269,6 +314,59 @@ def pi05_task_specs_from_dataset_contract(
     if any(not task.asset_id or not task.task for task in result):
         raise ValueError("π0.5 single-task dataset contract is incomplete")
     return result
+
+
+#: Raw replay/benchmark fields the state vector is built from, in order.
+PI05_STATE_SOURCE_FIELDS: tuple[str, ...] = (
+    "joint_pos",
+    "wrist_wrench_processed",
+    "gripper_width",
+)
+
+
+def pi05_state_from_fields(
+    fields: Mapping[str, Any],
+    *,
+    contract: Pi05LeRobotContract,
+) -> np.ndarray:
+    """Assemble the contract's state vector from named raw fields.
+
+    The LeRobot conversion and the policy server both call this, so the two
+    sides cannot drift apart. That drift is the worst kind of bug here: it
+    trains and serves without error, and only shows up as a success rate that
+    refuses to move.
+
+    Works on a single frame ``(D,)`` or a whole episode ``(N, D)`` - every
+    piece is concatenated along the trailing axis.
+    """
+
+    missing = [name for name in PI05_STATE_SOURCE_FIELDS if name not in fields]
+    if missing:
+        raise ValueError(f"π0.5 state needs fields {missing}, got {sorted(fields)}")
+    parts = [
+        np.asarray(fields["joint_pos"], dtype=np.float32),
+        np.asarray(fields["wrist_wrench_processed"], dtype=np.float32),
+        np.atleast_1d(np.asarray(fields["gripper_width"], dtype=np.float32)),
+    ]
+    if contract.state_dim == 13:
+        # V1 predates the gripper dimension.
+        parts.pop()
+    state = np.ascontiguousarray(np.concatenate(parts, axis=-1), dtype=np.float32)
+    if state.shape[-1] != contract.state_dim:
+        raise ValueError(
+            f"π0.5 state must end in dimension {contract.state_dim}, got {state.shape}"
+        )
+    return state
+
+
+def pi05_validate_deployable(contract: Pi05LeRobotContract) -> None:
+    """Reject a contract the policy server cannot serve."""
+
+    if contract.action_dim != 7:
+        raise ValueError(
+            f"π0.5 checkpoint action_dim={contract.action_dim} is not the "
+            "deployable 7D action"
+        )
 
 
 def validate_state_action(
@@ -313,15 +411,23 @@ __all__ = [
     "PI05_LEROBOT_CONTRACT_V2",
     "PI05_LEROBOT_CONTRACT_V3",
     "PI05_LEROBOT_GRASP_CONTRACT_V3",
+    "PI05_LEROBOT_GEAR_ASSEMBLY_CONTRACTS",
+    "PI05_LEROBOT_GEAR_ASSEMBLY_EPIN0_CONTRACT_V3",
+    "PI05_LEROBOT_GEAR_ASSEMBLY_EPIN10_CONTRACT_V3",
+    "PI05_LEROBOT_GEAR_ASSEMBLY_EPIN20_CONTRACT_V3",
+    "PI05_STATE_SOURCE_FIELDS",
     "PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_REPO_ID",
     "PI05_REGULAR_INSERT_2MM_TASKS",
     "Pi05LeRobotContract",
     "Pi05TaskSpec",
+    "pi05_contract_for_repo_id",
     "pi05_contract_for_schema",
     "pi05_contract_for_task_mode",
     "pi05_dataset_contract_for_repo",
     "pi05_regular_insert_2mm_tasks",
+    "pi05_state_from_fields",
+    "pi05_validate_deployable",
     "pi05_task_specs_from_dataset_contract",
     "regular_insert_2mm_suite_metadata",
     "validate_image",

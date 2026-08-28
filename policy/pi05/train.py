@@ -30,13 +30,24 @@ DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_smoke.yaml"
 _RESUME_SELECTION_FILE = ".resume_selection.json"
 
 
+_PREPROCESSING_ONLY_MODEL_FIELDS = frozenset(
+    {
+        # Gates whether state is tokenized into the prompt at all.
+        "discrete_state_input",
+        # Chooses how many leading state dims get tokenized. Both change
+        # preprocessing only, so a base checkpoint stays compatible either way.
+        "discrete_state_dim",
+    }
+)
+
+
 def _weight_bearing_model_config(model_config: dict[str, object]) -> dict[str, object]:
     """Remove preprocessing-only fields from a model weight contract."""
 
     return {
         key: value
         for key, value in model_config.items()
-        if key != "discrete_state_input"
+        if key not in _PREPROCESSING_ONLY_MODEL_FIELDS
     }
 
 

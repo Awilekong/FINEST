@@ -12,7 +12,7 @@ from benchmark.common import repo_path
 
 from .config import Pi05TrainConfig
 from .contract import pi05_dataset_contract_for_repo
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_contract_for_repo_id
 
 if TYPE_CHECKING:
     from openpi.training.config import TrainConfig
@@ -60,7 +60,11 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
 
     from .openpi_adapter import InsertJocoLeRobotDataConfig
 
-    contract = pi05_contract_for_task_mode(config.task_mode)
+    # Resolve by repo_id, not task_mode: several datasets share a task_mode
+    # (every gear_assembly noise level is "insert_only"), so task_mode alone
+    # would hand back the regular-insert contract and bake its identity into
+    # the checkpoint's model_input_contract — which inference.py then rejects.
+    contract = pi05_contract_for_repo_id(config.dataset.repo_id)
     dataset_contract = _load_training_dataset_contract(config)
     model = pi0_config.Pi0Config(
         pi05=config.model.pi05,
@@ -73,12 +77,14 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
         repo_id=config.dataset.repo_id,
         base_config=openpi_config.DataConfig(prompt_from_task=True),
         contract=contract,
+        discrete_state_dim=config.model.discrete_state_dim,
     )
     return openpi_config.TrainConfig(
         name=config.experiment.config_name,
         project_name=config.experiment.project,
         exp_name=config.experiment.name,
         model=model,
+        ema_rank=config.optimization.ema_rank,
         pytorch_weight_path=str(
             Path(config.base_checkpoint.directory).expanduser().resolve()
         ),
@@ -96,7 +102,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
             weight_decay=config.optimization.weight_decay,
             clip_gradient_norm=config.optimization.clip_gradient_norm,
         ),
-        ema_decay=None,
+        ema_decay=config.optimization.ema_decay,
         data=data,
         assets_base_dir=str(repo_path(config.dataset.assets_base_dir)),
         checkpoint_base_dir=str(repo_path(config.training.checkpoint_base_dir)),
@@ -114,6 +120,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
             "policy_name": "pi05",
             "task_mode": config.task_mode,
             "state_dim": contract.state_dim,
+            "discrete_state_dim": config.model.discrete_state_dim,
             "action_dim": contract.action_dim,
             "action_horizon": contract.action_horizon,
             "action_execution": contract.action_execution,

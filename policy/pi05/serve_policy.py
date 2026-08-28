@@ -29,9 +29,11 @@ from policy.action_execution import SequentialChunkExecutor
 from .config import Pi05ServeConfig
 from .config import load_serve_config
 from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import PI05_STATE_SOURCE_FIELDS
 from .contract import Pi05LeRobotContract
 from .contract import Pi05TaskSpec
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_state_from_fields
+from .contract import pi05_validate_deployable
 from .contract import pi05_task_specs_from_dataset_contract
 from .contract import validate_image
 
@@ -59,8 +61,13 @@ class Pi05InferenceEngine(Protocol):
 
 
 def _action_spec(contract: Pi05LeRobotContract):
-    if contract.action_dim != 7:
-        raise ValueError("π0.5 checkpoint does not use the canonical 7D contract")
+    """What the server emits, which is always the environment's 7D delta.
+
+    A 10D absolute-pose contract predicts something else internally, but it is
+    converted before it leaves the server, so the advertised spec is unchanged.
+    """
+
+    pi05_validate_deployable(contract)
     return SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
 
@@ -147,8 +154,7 @@ class Pi05PolicyAdapter:
             raise ValueError("π0.5 engine action horizon does not match the contract")
         if engine.model_action_dim != 32:
             raise ValueError("π0.5 engine action dimension must be 32")
-        if contract.state_dim != 14 or contract.action_dim != 7:
-            raise ValueError("π0.5 checkpoint does not use its deployable 14D/7D contract")
+        pi05_validate_deployable(contract)
         self.engine = engine
         task_mode = str(dataset_metadata.get("demonstration_mode") or "")
         if task_mode not in {"insert_only", "grasp_then_insert"}:
@@ -169,11 +175,7 @@ class Pi05PolicyAdapter:
         observation_requirements = verified_observation_requirements(
             dataset_metadata.get("observation_requirements"),
             {
-                "state_fields": [
-                    "joint_pos",
-                    "wrist_wrench_processed",
-                    "gripper_width",
-                ],
+                "state_fields": list(PI05_STATE_SOURCE_FIELDS),
                 "image_fields": ["front", "wrist"],
             },
         )
@@ -256,18 +258,15 @@ class Pi05PolicyAdapter:
         if task.get("asset_id") != self.environment_identity["asset_id"]:
             raise ValueError("π0.5 asset differs from the training dataset")
         try:
-            model_state = np.concatenate(
-                (
-                    np.asarray(state["joint_pos"], dtype=np.float32),
-                    np.asarray(state["wrist_wrench_processed"], dtype=np.float32),
-                    *(
-                        (np.atleast_1d(
-                            np.asarray(state["gripper_width"], dtype=np.float32)
-                        ),)
-                        if contract.state_dim == 14
-                        else ()
-                    ),
-                )
+            # Same assembler the LeRobot conversion uses, fed from the
+            # benchmark's named state, so the served vector is laid out
+            # exactly like the one the model trained on.
+            model_state = pi05_state_from_fields(
+                {
+                    name: state[name]
+                    for name in PI05_STATE_SOURCE_FIELDS
+                },
+                contract=contract,
             )
             front = validate_image(
                 "front", np.asarray(images["front"]), contract=contract
@@ -346,7 +345,6 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
     manifest = load_policy_manifest(checkpoint)
     if manifest.policy.name != "pi05":
         raise ValueError("Checkpoint manifest policy is not π0.5")
-    selected_contract = pi05_contract_for_task_mode(manifest.task.task_mode)
 
     from .inference import load_inference_engine
 
@@ -356,7 +354,7 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
         flow_denoising_steps=config.policy.flow_denoising_steps,
         pytorch_compile_mode=config.policy.pytorch_compile_mode,
     )
-    if engine.contract != selected_contract:
+    if engine.contract.task_mode != manifest.task.task_mode:
         raise ValueError("π0.5 checkpoint contract does not match its manifest")
     manifest_metadata = deployment_metadata(manifest)
     dataset_metadata = {

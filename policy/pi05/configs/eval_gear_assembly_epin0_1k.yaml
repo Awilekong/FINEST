@@ -1,0 +1,54 @@
+# gear_assembly epin0 — protocol-corrected evaluation, randomization untouched.
+#
+# Two fixes relative to eval_gear_assembly_epin0.yaml, both of which bring the
+# protocol back in line with how the data was collected and how the RDP
+# baseline is scored. Neither is an experiment variable:
+#
+#   max_steps 500 -> 1000            the RDP number this is compared against
+#                                    uses a 1000-step budget, and the single
+#                                    success in the 4k-step run needed 421 of
+#                                    its 500 steps, so 500 was binding.
+#   stable_success_steps 30 -> 100   collection_config.yaml for this dataset
+#                                    used 100 (2.0 s), and so does the frozen
+#                                    success criterion. 30 was more lenient
+#                                    than the number we are reporting against.
+#
+# The geometric thresholds are not set here: they come from the asset
+# (factory_gear_assembly_long_collar_v1/metadata.yaml — success_xy_m 0.75 mm,
+# success_bottom_error_m 1.5 mm, bottom_overtravel_m 1.6 mm, success_tilt_deg
+# 2.0) and already match the frozen criterion.
+#
+# Pair with eval_gear_assembly_epin0_yaw30.yaml, which is this file plus the
+# socket-yaw restriction, so the yaw effect can be read off the difference.
+
+policy_endpoint:
+  host: 127.0.0.1
+  port: 10093
+  # 14.5 GB of FP32 EMA weights come off vePFS, and the 8-GPU training
+  # job is writing a 35 GB checkpoint every ~63 minutes on the same
+  # filesystem. 300 s was enough on an idle store and is not now.
+  connect_timeout_s: 1800.0
+
+benchmark:
+  task_id: gear_assembly
+  backend: mjlab
+  device: cuda:0
+  profile: mjlab/epin0
+  environment_config: null
+  environment_config_path: data/pi05/raw/gear_assembly_long_epin0/source_params.yaml
+  camera_keys: [front, wrist]
+
+evaluation:
+  task_mode: insert_only
+  seed_start: 200000
+  episodes: 100
+  max_steps: 1000
+  stable_success_steps: 100
+  stop_on_stable_success: true
+  save_videos: true
+  video_policy: all
+  video_every_n: 1
+  save_terminal_frame: true
+  video_crf: 23
+  output_dir: logs/pi05/evaluation_gear_assembly_epin0_1k
+  resume: false

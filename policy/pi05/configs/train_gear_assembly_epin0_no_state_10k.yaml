@@ -1,0 +1,74 @@
+# no_state, extended to 10k steps. The best configuration measured so far.
+#
+# Every variant that feeds proprioception collapses, and the mechanism is
+# measured rather than guessed: reset places the arm above the socket, so the
+# state already encodes roughly where the socket is, and the action is the
+# current pose plus a small increment — proprioception is by far the most
+# predictable input, so the model latches onto it. Swapping the entire image
+# then moves the prediction by 2-4% while swapping the state moves it by
+# 140-160%. That gets the gear to within a constant ~16 mm of the shaft and no
+# closer, because closing the last 16 mm needs the policy to actually look.
+# Removing the state is the only reliable way to block that shortcut.
+#
+# Deliberately field-for-field identical to train_gear_assembly_epin0_8gpu.yaml
+# apart from num_train_steps, save_interval, keep_period, max_to_keep and
+# wandb_enabled — all of which sit in the resume contract's mutable set
+# (policy/pi05/checkpoint.py). So --resume picks up from the step-5000
+# checkpoint that run already produced instead of restarting, saving ~15 h.
+#
+# EMA is deliberately NOT added: ema_decay is outside that mutable set, so
+# turning it on would force a restart from scratch. Its measured benefit
+# (~20% lower open-loop error) does not buy back 15 hours.
+task_mode: insert_only
+
+experiment:
+  config_name: pi05_insertjoco_gear_assembly_epin0
+  name: eight_gpu_full_finetune_no_state
+  project: insertjoco_pi05
+  seed: 42
+
+dataset:
+  root: data/pi05/lerobot
+  repo_id: insertjoco/pi05_gear_assembly_epin0_7d
+  assets_base_dir: data/pi05/openpi_assets
+
+model:
+  pi05: true
+  action_dim: 32
+  action_horizon: 10
+  max_token_len: 200
+  discrete_state_input: false
+
+base_checkpoint:
+  directory: checkpoints/pi05/base/pi05_base_pytorch
+
+optimization:
+  precision: bfloat16
+  global_batch_size: 256
+  warmup_steps: 1000
+  peak_lr: 0.00005
+  decay_steps: 100000
+  decay_lr: 0.00005
+  beta1: 0.9
+  beta2: 0.95
+  eps: 0.00000001
+  weight_decay: 0.0000000001
+  clip_gradient_norm: 1.0
+
+training:
+  num_workers: 2
+  num_train_steps: 10000
+  log_interval: 10
+  save_interval: 500
+  checkpoint_enabled: true
+  keep_period: 2000
+  max_to_keep: 3
+  checkpoint_base_dir: checkpoints/pi05
+  overwrite: false
+  resume: false
+  wandb_enabled: false
+
+provenance:
+  task_id: gear_assembly
+  backend: mjlab
+  training_profile: epin0

@@ -369,6 +369,7 @@ def _make_environment(
     backend: str,
     device: str,
     include_grasp_fixture: bool = False,
+    max_steps: int | None = None,
 ) -> Any:
     environment = dict(environment)
     environment.pop("task_mode", None)
@@ -382,6 +383,7 @@ def _make_environment(
             device=device,
             camera_keys=camera_keys,
             include_grasp_fixture=include_grasp_fixture,
+            max_steps=max_steps,
         )
 
     from envs.rl.sb3.environment import make_single_arm_environment
@@ -489,6 +491,7 @@ def evaluate_policy(
             backend=str(config["benchmark"].get("backend", "cpu_sb3")),
             device=str(config["benchmark"].get("device", "cpu")),
             include_grasp_fixture=grasp_then_insert,
+            max_steps=int(evaluation["max_steps"]),
         )
     except Exception:
         client.close()

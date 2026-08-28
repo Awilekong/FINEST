@@ -22,6 +22,7 @@ import openpi.shared.normalize as openpi_normalize
 
 
 _PAYLOAD_FILES = ("model.safetensors", "optimizer.pt", "metadata.pt")
+_TRAIN_MODEL_FILE = "train_model.safetensors"
 _MANIFEST_FILE = "checkpoint_manifest.json"
 _COMMIT_FILE = "COMMITTED"
 _CHECKPOINT_SCHEMA_VERSION = 1
@@ -42,21 +43,24 @@ def _capture_rng_state() -> dict:
     }
 
 
-def _gather_rng_states(is_main: bool) -> list[dict] | None:
+def _gather_rng_states(destination_rank: int) -> list[dict] | None:
     local_state = _capture_rng_state()
     if not torch.distributed.is_initialized():
+        if destination_rank != 0:
+            raise ValueError("single-process checkpoint destination must be rank 0")
         return [local_state]
     cpu_group = torch.distributed.new_group(backend="gloo")
     try:
+        rank = torch.distributed.get_rank(group=cpu_group)
         gathered = (
             [None] * torch.distributed.get_world_size(group=cpu_group)
-            if is_main
+            if rank == destination_rank
             else None
         )
         torch.distributed.gather_object(
             local_state,
             gathered,
-            dst=0,
+            dst=destination_rank,
             group=cpu_group,
         )
         return gathered
@@ -114,6 +118,36 @@ def _load_metadata(source: Path) -> dict[str, Any]:
     return metadata
 
 
+def _ema_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    ema = metadata.get("ema")
+    if ema is None:
+        return None
+    expected = {
+        "dtype": "float32",
+        "inference_weights": "model.safetensors",
+        "training_weights": _TRAIN_MODEL_FILE,
+    }
+    if not isinstance(ema, dict) or any(
+        ema.get(key) != value for key, value in expected.items()
+    ):
+        raise ValueError("checkpoint EMA metadata is invalid")
+    decay = ema.get("decay")
+    if isinstance(decay, bool) or not isinstance(decay, int | float) or not 0.0 < decay < 1.0:
+        raise ValueError("checkpoint EMA decay is invalid")
+    owner_rank = ema.get("owner_rank")
+    if isinstance(owner_rank, bool) or not isinstance(owner_rank, int) or owner_rank < 0:
+        raise ValueError("checkpoint EMA owner rank is invalid")
+    return ema
+
+
+def _validate_model_file(path: Path) -> None:
+    if not path.is_file():
+        raise ValueError(f"checkpoint payload is missing: {path.name}")
+    with safetensors.safe_open(path, framework="pt", device="cpu") as model_file:
+        if not list(model_file.keys()):
+            raise ValueError(f"{path.name} contains no tensors")
+
+
 def _validate_manifest(source: Path, step: int) -> None:
     manifest_path = source / _MANIFEST_FILE
     commit_path = source / _COMMIT_FILE
@@ -164,13 +198,11 @@ def validate_checkpoint(source: str | Path) -> dict[str, Any]:
 
     _validate_manifest(source, step)
 
-    with safetensors.safe_open(
-        source / "model.safetensors",
-        framework="pt",
-        device="cpu",
-    ) as model_file:
-        if not list(model_file.keys()):
-            raise ValueError("model.safetensors contains no tensors")
+    metadata = _load_metadata(source)
+    ema = _ema_metadata(metadata)
+    _validate_model_file(source / "model.safetensors")
+    if ema is not None:
+        _validate_model_file(source / _TRAIN_MODEL_FILE)
 
     optimizer_state = torch.load(
         source / "optimizer.pt",
@@ -186,7 +218,6 @@ def validate_checkpoint(source: str | Path) -> dict[str, Any]:
         raise ValueError("optimizer.pt has an invalid state dictionary")
     del optimizer_state
 
-    metadata = _load_metadata(source)
     if int(metadata.get("global_step", -1)) != step:
         raise ValueError("checkpoint metadata step does not match its directory")
     return metadata
@@ -245,11 +276,17 @@ class ManagedCheckpointIO:
         is_main,
         data_config,
         data_cursor=None,
+        ema_model=None,
     ) -> None:
         if not self.policy.enabled or not self._should_save(global_step, config):
             return
-        rng_states = _gather_rng_states(is_main)
-        if is_main:
+        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+        ema_enabled = getattr(config, "ema_decay", None) is not None
+        writer_rank = int(getattr(config, "ema_rank", 0)) if ema_enabled else 0
+        rng_states = _gather_rng_states(writer_rank)
+        if rank == writer_rank:
+            if ema_enabled and ema_model is None:
+                raise ValueError("EMA checkpoint writer does not own an EMA shadow")
             checkpoint_dir = Path(config.checkpoint_dir)
             checkpoint_dir.mkdir(parents=True, exist_ok=True)
             final_dir = checkpoint_dir / str(global_step)
@@ -258,10 +295,22 @@ class ManagedCheckpointIO:
                 shutil.rmtree(temporary_dir)
             temporary_dir.mkdir()
             try:
-                safetensors.torch.save_model(
-                    _model_without_ddp(model),
-                    temporary_dir / "model.safetensors",
-                )
+                online_model = _model_without_ddp(model)
+                if ema_model is None:
+                    safetensors.torch.save_model(
+                        online_model,
+                        temporary_dir / "model.safetensors",
+                    )
+                else:
+                    # 保存 checkpoint 时区分 2 套模型权重，online_model 用于续训，ema_model 用于推理
+                    safetensors.torch.save_model(
+                        online_model,
+                        temporary_dir / _TRAIN_MODEL_FILE,
+                    )
+                    safetensors.torch.save_model(
+                        ema_model,
+                        temporary_dir / "model.safetensors",
+                    )
                 torch.save(optimizer.state_dict(), temporary_dir / "optimizer.pt")
                 torch.save(
                     {
@@ -270,6 +319,17 @@ class ManagedCheckpointIO:
                         "config": dataclasses.asdict(config),
                         "data_cursor": data_cursor,
                         "rng_states": rng_states,
+                        "ema": (
+                            None
+                            if ema_model is None
+                            else {
+                                "decay": float(config.ema_decay),
+                                "dtype": "float32",
+                                "owner_rank": writer_rank,
+                                "inference_weights": "model.safetensors",
+                                "training_weights": _TRAIN_MODEL_FILE,
+                            }
+                        ),
                     },
                     temporary_dir / "metadata.pt",
                 )
@@ -308,12 +368,12 @@ class ManagedCheckpointIO:
 
             logging.info("Saved checkpoint at step %d -> %s", global_step, final_dir)
             self._prune(checkpoint_dir, config.keep_period)
-            if config.wandb_enabled:
-                import wandb
-
-                wandb.log({"checkpoint_step": global_step}, step=global_step)
         if torch.distributed.is_initialized():
             torch.distributed.barrier()
+        if is_main and config.wandb_enabled:
+            import wandb
+
+            wandb.log({"checkpoint_step": global_step}, step=global_step)
 
     @staticmethod
     def _commit_checkpoint(temporary_dir: Path, global_step: int) -> None:
@@ -360,6 +420,7 @@ class ManagedCheckpointIO:
         *,
         config=None,
         batches_per_epoch: int | None = None,
+        ema_model=None,
     ) -> int:
         checkpoint_dir = Path(checkpoint_dir)
         step = self.latest_step(checkpoint_dir)
@@ -367,6 +428,7 @@ class ManagedCheckpointIO:
             raise FileNotFoundError(f"No complete checkpoint found in {checkpoint_dir}")
         source = checkpoint_dir / str(step)
         metadata = _load_metadata(source)
+        ema = _ema_metadata(metadata)
         self._validate_resume_contract(
             metadata,
             config=config,
@@ -379,6 +441,16 @@ class ManagedCheckpointIO:
             if torch.distributed.is_initialized()
             else 1
         )
+        ema_owner_rank = int(ema["owner_rank"]) if ema is not None else None
+        if ema_owner_rank is not None and ema_owner_rank >= world_size:
+            raise ValueError("EMA checkpoint owner rank is outside the DDP world")
+        if ema_owner_rank == rank and ema_model is None:
+            raise ValueError("EMA checkpoint owner does not have an EMA shadow for resume")
+        if ema_owner_rank != rank and ema_model is not None:
+            raise ValueError("non-owner rank cannot restore an EMA shadow")
+        if ema is None and ema_model is not None:
+            raise ValueError("non-EMA checkpoint cannot restore an EMA shadow")
+        online_weights = source / (_TRAIN_MODEL_FILE if ema is not None else "model.safetensors")
         for loading_rank in range(world_size):
             if rank == loading_rank:
                 logging.warning(
@@ -388,9 +460,15 @@ class ManagedCheckpointIO:
                 )
                 safetensors.torch.load_model(
                     _model_without_ddp(model),
-                    source / "model.safetensors",
+                    online_weights,
                     device="cpu",
                 )
+                if rank == ema_owner_rank and ema_model is not None:
+                    safetensors.torch.load_model(
+                        ema_model,
+                        source / "model.safetensors",
+                        device="cpu",
+                    )
                 optimizer_state = torch.load(
                     source / "optimizer.pt",
                     map_location="cpu",

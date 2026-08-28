@@ -466,6 +466,7 @@ def make_mjlab_benchmark_environment(
     device: str,
     camera_keys: Sequence[str],
     include_grasp_fixture: bool = False,
+    max_steps: int | None = None,
 ) -> MjlabBenchmarkEnvironment:
     import torch
     from mjlab.utils.torch import configure_torch_backends
@@ -485,6 +486,18 @@ def make_mjlab_benchmark_environment(
         include_grasp_fixture=include_grasp_fixture,
     )
     env_cfg.auto_reset = False
+    # The task's own episode_length_s (10s = 500 steps at 50Hz) truncates
+    # episodes before a longer evaluation max_steps budget can ever be
+    # reached, which surfaces as "sim=10.000s censored" no matter how large
+    # max_steps is. Raise the ceiling to cover the requested budget, deriving
+    # the control period from this cfg rather than assuming 50Hz. Never lower
+    # it: a smaller budget should be enforced by the evaluator, not by
+    # silently shortening the task's own episode.
+    if max_steps is not None:
+        control_dt = float(env_cfg.sim.mujoco.timestep) * int(env_cfg.decimation)
+        required_s = int(max_steps) * control_dt
+        if required_s > float(env_cfg.episode_length_s):
+            env_cfg.episode_length_s = required_s
     env_cfg.viewer.width = 640
     env_cfg.viewer.height = 640
     env_cfg.viewer.env_idx = 0
