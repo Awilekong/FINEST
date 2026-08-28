@@ -16,21 +16,25 @@ InsertJoco Force IL Benchmark 中 **π0.5 视觉基线**的完整实现。适用
 
 ## 一、环境
 
-| 项 | 值 |
-|---|---|
-| 仓库根 | `/vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco` |
-| conda 环境 | `forcejoco-mjlab`（含 mjlab / mujoco-warp，评测必需） |
-| 工具目录 | `/vepfs-mlp2/mlp-public/haoce/wjz/tools` |
-| OpenPI 运行时 | `policy/pi05/third_party/openpi`，独立 uv venv 在 `policy/pi05/venv` |
+脚本不写死任何个人目录：**仓库根由脚本自身位置推导**，其余路径全部可用环境变量覆盖，
+统一在 `runtime_env.sh` 里解析。
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `PI05_TOOLS_DIR` | 仓库同级的 `../tools`，没有则退回 XDG 缓存 | 预置工具目录：uv 二进制、python 安装、uv/openpi/HF 缓存 |
+| `PI05_CONDA_ENV` | `forcejoco-mjlab` | 需含 mjlab / mujoco-warp，评测必需 |
+| `PI05_CONDA_SETUP` | 自动在 `/root/miniconda3`、`/opt/conda`、`~/miniconda3`、`~/anaconda3` 里找 | conda 的 activate 脚本 |
+| `PI05_VENV_DIR` | `policy/pi05/venv` | OpenPI 的 uv venv |
+
+集群上通常只需要设 `PI05_TOOLS_DIR`。**不设也能跑**，只是首次会自己下载 python 和依赖。
 
 自定义任务的入口命令**不要**预设 conda 已激活、`uv` 已在 PATH 上——
 `train_nostate.sh` 和 `eval_single_gpu.sh` 内部会自己设置好，直接调用即可。
-需要改路径时用环境变量：`REPO_ROOT` / `TOOLS_DIR` / `CONDA_ENV`。
 
 **一次性准备基座权重**（所有任务共用，已存在则跳过）：
 
 ```bash
-cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+cd <仓库根>
 bash policy/pi05/prepare_base.sh          # -> checkpoints/pi05/base/pi05_base_pytorch
 ```
 
@@ -90,7 +94,7 @@ V3 契约的状态是 14 维（关节 7 + 力/力矩 6 + 夹爪 1），动作是
 ## 三、训练
 
 ```bash
-cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+cd <仓库根>
 bash policy/pi05/train_nostate.sh                  # 默认 epin0
 LEVEL=<PROFILE> bash policy/pi05/train_nostate.sh  # 换 profile
 STEPS=10000     bash policy/pi05/train_nostate.sh  # 覆盖训练步数
@@ -149,8 +153,8 @@ logs/pi05/train_<...>_no_state_curve.png      # 每 5 分钟刷新
 先打包 checkpoint（写部署清单），再评测。**两步都要。**
 
 ```bash
-cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
-. /root/miniconda3/bin/activate && conda activate forcejoco-mjlab
+cd <仓库根>
+source policy/pi05/runtime_env.sh && pi05_activate_conda   # package_checkpoint 需要
 
 TRAIN_CFG=policy/pi05/configs/train_gear_assembly_epin0_8gpu.yaml
 EVAL_CFG=policy/pi05/configs/eval_gear_assembly_epin0_1k.yaml
@@ -227,34 +231,3 @@ policy/pi05/
 `contract.py` 的 `pi05_state_from_fields()` 是**转换侧和推理侧共用**的状态装配函数。
 两边各拼各的是这里最难查的一类 bug——训练和部署都不报错，只表现为成功率上不去。
 改状态布局时只改这一处。
-
----
-
-## 六、常见故障
-
-| 现象 | 原因与处理 |
-|---|---|
-| `set: pipefail: invalid option name` | .sh 带 CRLF。`sed -i 's/\r$//' policy/pi05/*.sh` |
-| `uv is not executable at ...` | 直接调 `train_nostate.sh` / `eval_single_gpu.sh`，别自己拼环境变量 |
-| `policy server already has an active session` | 已有评测在跑。换 `--port`，或 `pkill -f serve_policy` |
-| `TimeoutError: Policy server unavailable` | 权重 14.5 GB，存储繁忙时加载慢。评测配置里 `connect_timeout_s` 已放宽到 1800 s；仍超时看 `<output-dir>_server.log` |
-| `model_input_contract mismatch` | 训练与推理解析出的契约不同。确认训练配置的 `dataset.repo_id` 与 checkpoint 记录的一致 |
-| `resume training contract differs from checkpoint` | 改了 resume 契约的不可变字段。报错会指名字段；改回去，或换 `checkpoint_base_dir` 重训 |
-| 所有 episode 都 `censored` 且步数恰好等于某个值 | 环境的 `episode_length_s` 截断。`benchmark/mjlab_runtime.py` 已按 `max_steps` 抬高上限——确认代码是最新的 |
-| 日志没有 `Resumed training from step N` | 续训没接上，正在从 0 重训。立刻停 |
-
----
-
-## 七、已知结果（gear_assembly）
-
-| profile | checkpoint | 协议 | 成功率 |
-|---|---|---|---|
-| epin0 | `.../eight_gpu_full_finetune_no_state/3000` | 1000 步 / 100 步保持 | 19/68 ≈ 27.9%（Wilson 95% [18.7%, 39.6%]） |
-| epin10 | 待补 | | |
-| epin20 | 待补 | | |
-
-同任务其他基线：ACT ≈ 28%、DP ≈ 28%、RDP ≈ 28%（协议待确认）。
-
-该任务的难度参考：齿轮孔半径 5.0 mm、轴半径 4.5 mm，径向间隙 **0.5 mm**；每局起始时齿轮
-偏离轴心中位 **24.4 mm**（范围 3.5–44.5），需在 20 秒内压到 **0.75 mm** 以内并稳定保持 2 秒。
-换任务时这些数字会变，从资产的 `metadata.yaml` 和 `source_params.yaml` 读。

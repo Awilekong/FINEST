@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # π0.5 视觉基线训练入口：gear_assembly，一个噪声等级，从数据转换一路跑到训练结束。
 #
-#   cd /vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco
+#   cd <仓库根>
 #   bash policy/pi05/train_nostate.sh                    # epin0
 #   LEVEL=epin10 bash policy/pi05/train_nostate.sh       # 换等级
 #   STEPS=10000  bash policy/pi05/train_nostate.sh       # 覆盖训练步数
@@ -16,9 +16,12 @@
 # 校验这一点，配置被改动过就直接拒绝运行。
 set -uo pipefail
 
-REPO_ROOT="${REPO_ROOT:-/vepfs-mlp2/mlp-public/haoce/wjz/InsertJoco}"
-TOOLS_DIR="${TOOLS_DIR:-/vepfs-mlp2/mlp-public/haoce/wjz/tools}"
-CONDA_ENV="${CONDA_ENV:-forcejoco-mjlab}"
+POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# 仓库根从脚本自身位置推导，不写死任何个人目录。
+# 工具目录、conda 环境等一律走 runtime_env.sh，可用环境变量覆盖。
+# shellcheck source=runtime_env.sh
+source "${POLICY_DIR}/runtime_env.sh"
+REPO_ROOT="${PI05_PROJECT_ROOT}"
 LEVEL="${LEVEL:-epin0}"
 STEPS="${STEPS:-}"
 
@@ -40,18 +43,10 @@ cd "${REPO_ROOT}" || { echo "找不到仓库根目录: ${REPO_ROOT}" >&2; exit 1
 # WebIDE 里从 Windows 同步过来的 .sh 常带 CRLF，bash 会报 "invalid option name"
 find policy/pi05 -maxdepth 1 -name '*.sh' -exec sed -i 's/\r$//' {} +
 
-export PI05_UV_BIN="${TOOLS_DIR}/uv-bin/uv"
-export UV_PYTHON_INSTALL_DIR="${TOOLS_DIR}/uv-python"
-export PI05_UV_CACHE_DIR="${TOOLS_DIR}/uv-cache"
-export PI05_VENV_DIR="${REPO_ROOT}/policy/pi05/venv"
-export OPENPI_DATA_HOME="${TOOLS_DIR}/openpi_cache"
-export HF_HOME="${TOOLS_DIR}/hf_home"
-export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export UV_NO_SYNC=1
 mkdir -p "${PI05_UV_CACHE_DIR}" "${OPENPI_DATA_HOME}" "${HF_HOME}" "${LOG_DIR}"
 
-. /root/miniconda3/bin/activate
-conda activate "${CONDA_ENV}"
+pi05_activate_conda || exit 1
 
 # ---- 预检：缺东西就现在报，别等几小时后 ----
 FAILED=0
@@ -65,6 +60,7 @@ if ! grep -q 'discrete_state_input: false' "${TRAIN_CONFIG}" 2>/dev/null; then
 fi
 [[ "${FAILED}" -eq 0 ]] || exit 1
 echo "预检通过 · 等级 ${LEVEL} · 视觉基线（无 state 输入）"
+echo "仓库根 ${REPO_ROOT} · 工具目录 ${PI05_TOOLS_DIR:-<XDG 默认>} · conda ${PI05_CONDA_ENV}"
 
 echo "================ GPU 阵容 ================"
 nvidia-smi -L

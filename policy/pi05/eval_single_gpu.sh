@@ -1,37 +1,22 @@
 #!/usr/bin/env bash
-# Evaluate the no-state step-4500 checkpoint on one GPU with retry-safe output.
+# 单卡评测一个已打包的 checkpoint：起策略服务器 + 跑评测客户端。
+# --resume 让中断的评测按 episode 续跑，不会重头来。
 set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
 
-# Self-contained env setup: a custom-task entry command starts with no conda
-# env active and no `uv` on PATH, so don't rely on the caller having done
-# this already (see policy/pi05/train_epin0_20k.sh for the same pattern).
-TOOLS_DIR="/vepfs-mlp2/mlp-public/haoce/wjz/tools"
-export PI05_UV_BIN="${PI05_UV_BIN:-${TOOLS_DIR}/uv-bin/uv}"
-export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-${TOOLS_DIR}/uv-python}"
-export PI05_UV_CACHE_DIR="${PI05_UV_CACHE_DIR:-${TOOLS_DIR}/uv-cache}"
-export PI05_VENV_DIR="${PI05_VENV_DIR:-${PROJECT_ROOT}/policy/pi05/venv}"
-export OPENPI_DATA_HOME="${OPENPI_DATA_HOME:-${TOOLS_DIR}/openpi_cache}"
-export HF_HOME="${HF_HOME:-${TOOLS_DIR}/hf_home}"
-export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+# 路径与 conda 一律走 runtime_env.sh。自定义任务的入口命令拿到的是一个没激活
+# conda、PATH 上也没有 uv 的 shell，所以这里必须自己设置好，不能指望调用方。
+# shellcheck source=runtime_env.sh
+source "${POLICY_DIR}/runtime_env.sh"
 export UV_NO_SYNC=1
-if [[ -f /root/miniconda3/bin/activate ]]; then
-  # Bare `source` inherits this script's own positional params ($1, $2, ...)
-  # as if they were passed to the sourced file — clear them first or conda's
-  # activate script chokes on --gpu-id/--checkpoint/etc. as bogus arguments.
-  _eval_single_gpu_args=("$@")
-  set --
-  . /root/miniconda3/bin/activate
-  conda activate forcejoco-mjlab
-  set -- "${_eval_single_gpu_args[@]}"
-  unset _eval_single_gpu_args
-fi
+pi05_activate_conda "$@" || exit 1
 
-CHECKPOINT_DIR="checkpoints/pi05/pi05_insertjoco_regular_insert_circle_2mm/eight_gpu_full_finetune_no_state_30k/4500"
-OUTPUT_DIR="logs/pi05/evaluation_no_state_step4500"
-EVAL_CONFIG="policy/pi05/configs/eval.yaml"
+# checkpoint 与评测配置必须显式给出——默认值指向某个具体实验只会让人评错东西。
+CHECKPOINT_DIR=""
+EVAL_CONFIG=""
+OUTPUT_DIR=""
 PORT=10093
 GPU_ID=0
 
@@ -51,7 +36,7 @@ usage() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --gpu-id|--checkpoint|--output-dir|--eval-config|--port)
-      [[ $# -ge 2 ]] || { echo "$1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "$1 需要一个值" >&2; exit 2; }
       case "$1" in
         --gpu-id) GPU_ID="$2" ;;
         --checkpoint) CHECKPOINT_DIR="$2" ;;
@@ -66,7 +51,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "Unknown option: $1" >&2
+      echo "未知参数: $1" >&2
       usage >&2
       exit 2
       ;;
@@ -74,26 +59,22 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "${PORT}" =~ ^[0-9]+$ ]] || {
-  echo "--port must be a positive integer" >&2
+  echo "--port 必须是正整数" >&2
   exit 2
 }
 [[ "${GPU_ID}" =~ ^[0-9]+$ ]] || {
-  echo "--gpu-id must be a non-negative integer" >&2
+  echo "--gpu-id 必须是非负整数" >&2
   exit 2
 }
-[[ -n "${CHECKPOINT_DIR}" ]] || {
-  echo "--checkpoint must not be empty" >&2
-  exit 2
-}
-[[ -n "${OUTPUT_DIR}" ]] || {
-  echo "--output-dir must not be empty" >&2
-  exit 2
-}
+[[ -n "${CHECKPOINT_DIR}" ]] || { echo "缺少 --checkpoint" >&2; usage >&2; exit 2; }
+[[ -n "${EVAL_CONFIG}" ]]   || { echo "缺少 --eval-config" >&2; usage >&2; exit 2; }
+# 没给输出目录就按 checkpoint 推一个，免得两次评测写进同一个目录互相污染
+[[ -n "${OUTPUT_DIR}" ]] || OUTPUT_DIR="logs/pi05/eval_$(basename "$(dirname "${CHECKPOINT_DIR}")")_$(basename "${CHECKPOINT_DIR}")"
 SERVER_LOG="${OUTPUT_DIR%/}_server.log"
 
 cd "${PROJECT_ROOT}"
 [[ -d "${CHECKPOINT_DIR}" ]] || {
-  echo "Checkpoint directory does not exist: ${CHECKPOINT_DIR}" >&2
+  echo "checkpoint 目录不存在: ${CHECKPOINT_DIR}" >&2
   exit 1
 }
 mkdir -p "$(dirname "${SERVER_LOG}")"
