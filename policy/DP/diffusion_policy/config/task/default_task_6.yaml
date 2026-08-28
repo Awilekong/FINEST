@@ -6,6 +6,9 @@ shape_meta: &shape_meta
     head_cam:
       shape: *image_shape
       type: rgb
+    wrist_cam:
+      shape: *image_shape
+      type: rgb
     agent_pos:
       shape: [13]
       type: low_dim
