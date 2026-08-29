@@ -56,7 +56,10 @@ def _compose_robotwin_config(config: dict[str, Any], dataset_meta: dict[str, Any
     loader = config["dataloader"]
     experiment = config["experiment"]
     dataset = config["dataset"]
-    contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    contract = dp_contract_for_task_mode(
+        str(config["task_mode"]),
+        state_variant=str(model.get("state_variant", "force")),
+    )
 
     _set(cfg, "task.name", task_id)
     _set(cfg, "task_name", task_id)
@@ -122,7 +125,11 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
         raise FileNotFoundError(f"Converted DP metadata is missing: {dataset_meta_path}")
     dataset_meta = json.loads(dataset_meta_path.read_text(encoding="utf-8"))
     contract = validate_contract_metadata(dataset_meta.get("dp_contract", {}))
-    expected_contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    state_variant = str(config["model"].get("state_variant", "force"))
+    expected_contract = dp_contract_for_task_mode(
+        str(config["task_mode"]),
+        state_variant=state_variant,
+    )
     if contract != expected_contract:
         raise ValueError("DP training task_mode does not match converted dataset")
     if dataset_meta.get("demonstration_mode") != config["task_mode"]:
@@ -264,6 +271,15 @@ def main() -> None:
             repo_path(config["dataset"]["directory"]) / "dataset_meta.json"
         ).read_text(encoding="utf-8")
     )
+    contract = validate_contract_metadata(dataset_meta.get("dp_contract", {}))
+    state_variant = str(config["model"].get("state_variant", "force"))
+    state_fields = [
+        "eef_pos",
+        "eef_quat_wxyz",
+        "gripper_width",
+    ]
+    if state_variant == "force":
+        state_fields.insert(2, "wrist_wrench_processed")
     package_checkpoint(
         policy_name="dp",
         native_weight=metadata["checkpoint_path"],
@@ -272,13 +288,8 @@ def main() -> None:
         dataset_metadata=dataset_meta,
         prediction_horizon=int(config["model"]["n_action_steps"]),
         observation_requirements={
-            "state_fields": [
-                "eef_pos",
-                "eef_quat_wxyz",
-                "wrist_wrench_processed",
-                "gripper_width",
-            ],
-            "image_fields": ["front"],
+            "state_fields": state_fields,
+            "image_fields": list(contract.camera_names),
         },
     )
 
