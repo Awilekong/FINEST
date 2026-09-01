@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import concurrent.futures
 from itertools import groupby
 import json
@@ -393,6 +394,22 @@ def _environment_identity(source_params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _effective_reset_contract_metadata(task_mode: str) -> dict[str, Any] | None:
+    """Return the reset contract that is selected by runtime task_mode logic.
+
+    ``environment_config`` intentionally preserves the resolved input profile so
+    that its canonical hash stays stable.  For insert-only tasks the runtime
+    overrides that profile reset with INSERT_ONLY_BENCHMARK_RESET_V1, so record
+    the effective contract separately for provenance.
+    """
+
+    if task_mode != "insert_only":
+        return None
+    from envs.tasks.insertion.contract import INSERT_ONLY_BENCHMARK_RESET_V1
+
+    return asdict(INSERT_ONLY_BENCHMARK_RESET_V1)
+
+
 def _initialize_dataset(
     root: Path,
     config: dict[str, Any],
@@ -417,6 +434,7 @@ def _initialize_dataset(
         "stable_success_steps": int(config["collection"]["stable_success_steps"]),
         "environment_identity": _environment_identity(source_params),
         "environment_config": source_params["environment"],
+        "effective_reset_contract": _effective_reset_contract_metadata(mode),
         "policy_config": source_params["policy"],
         "expert_backend": expert_backend,
         "expert_checkpoint": str(paths["checkpoint"]),
@@ -449,6 +467,7 @@ def _initialize_dataset(
             "collection_seed_start",
             "stable_success_steps",
             "environment_identity",
+            "effective_reset_contract",
             "expert_backend",
             "expert_checkpoint_sha256",
             "expert_params_sha256",
@@ -988,6 +1007,9 @@ class RolloutWorker:
                 "stable_success_steps": int(
                     self.config["collection"]["stable_success_steps"]
                 ),
+                "effective_reset_contract": _effective_reset_contract_metadata(
+                    self.demonstration_mode
+                ),
                 "stable_success": success_tracker.stable_success_step is not None,
                 "termination_reason": termination_reason,
                 "capture_phase": contract.capture_phase,
@@ -1034,6 +1056,9 @@ class RolloutWorker:
                 "total_reward": total_reward,
                 "first_success_step": None,
                 "stable_success_step": None,
+                "effective_reset_contract": _effective_reset_contract_metadata(
+                    self.demonstration_mode
+                ),
                 "stable_success": False,
                 "termination_reason": error.reason,
                 "failure_detail": error.detail,

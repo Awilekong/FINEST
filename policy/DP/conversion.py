@@ -362,6 +362,9 @@ def convert_dataset(
             "dp_contract": contract.to_metadata(),
             "environment_identity": dataset_meta["environment_identity"],
             "environment_config": dataset_meta["environment_config"],
+            "effective_reset_contract": dataset_meta.get(
+                "effective_reset_contract"
+            ),
             "rollout_contract": rollout_contract,
             "source_dataset": str(source_dir),
             "source_dataset_meta_sha256": canonical_hash(dataset_meta),

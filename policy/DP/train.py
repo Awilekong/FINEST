@@ -189,6 +189,7 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
         "checkpoint_epoch": int(getattr(workspace, "epoch", 0)),
         "environment_identity": dataset_meta["environment_identity"],
         "environment_config": dataset_meta["environment_config"],
+        "effective_reset_contract": dataset_meta.get("effective_reset_contract"),
         "dataset_path": str(dataset_dir),
         "dataset_meta_sha256": canonical_hash(dataset_meta),
         "episode_count": int(dataset_meta["episode_count"]),

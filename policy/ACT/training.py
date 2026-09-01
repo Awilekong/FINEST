@@ -169,6 +169,15 @@ def train_act(
     dataset_meta = json.loads((dataset_root / "dataset_meta.json").read_text(encoding="utf-8"))
     contract = act_contract_for_schema(int(dataset_meta["schema_version"]))
     validate_contract_metadata(dataset_meta["act_contract"], contract)
+    expected_state_variant = "noforce" if contract.state_dim == 10 else "force"
+    configured_state_variant = str(
+        config.get("model", {}).get("state_variant", "force")
+    )
+    if configured_state_variant != expected_state_variant:
+        raise ValueError(
+            "ACT training state_variant does not match the converted dataset: "
+            f"config={configured_state_variant!r}, dataset={expected_state_variant!r}"
+        )
     expected_task_mode = (
         "grasp_then_insert" if contract.schema_version == 4 else "insert_only"
     )
@@ -269,6 +278,9 @@ def train_act(
             "config_sha256": canonical_hash(config),
             "split_sha256": split["split_sha256"],
             "environment_identity": dataset_meta["environment_identity"],
+            "effective_reset_contract": dataset_meta.get(
+                "effective_reset_contract"
+            ),
             "train_samples": len(train_dataset),
             "validation_samples": 0 if validation_dataset is None else len(validation_dataset),
             "train_steps_for_normalization": normalization["train_step_count"],

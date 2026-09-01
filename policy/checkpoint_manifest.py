@@ -74,14 +74,19 @@ def package_checkpoint(
     dataset_dir = repo_path(training_config["dataset"]["directory"])
     parts = dataset_dir.parts
     try:
-        marker = parts.index("processed_data")
+        marker = next(
+            index
+            for index, part in enumerate(parts)
+            if part in {"processed_data", "processed_data_noforce"}
+        )
         task_id, backend_directory, profile, episode_text = parts[
             marker + 1 : marker + 5
         ]
-    except (ValueError, IndexError) as error:
+    except (StopIteration, ValueError, IndexError) as error:
         raise ValueError(
             "Processed dataset must match "
-            "policy/<baseline>/processed_data/<task>/<backend>/<profile>/<episodes>"
+            "policy/<baseline>/(processed_data|processed_data_noforce)/"
+            "<task>/<backend>/<profile>/<episodes>"
         ) from error
     identity = dataset_metadata.get("environment_identity")
     environment = dataset_metadata.get("environment_config")
@@ -158,6 +163,9 @@ def package_checkpoint(
                 "provenance": {
                     "git_revision": _revision(),
                     "dataset_metadata_sha256": canonical_hash(dataset_metadata),
+                    "effective_reset_contract": dataset_metadata.get(
+                        "effective_reset_contract"
+                    ),
                 },
             },
         }

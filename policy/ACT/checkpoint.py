@@ -76,6 +76,7 @@ def save_checkpoint(
         "split_sha256": split_sha256,
         "environment_identity": dataset_meta["environment_identity"],
         "environment_config": dataset_meta["environment_config"],
+        "effective_reset_contract": dataset_meta.get("effective_reset_contract"),
         "dataset_meta": _cpu_copy(dataset_meta),
         "dataset_meta_sha256": canonical_hash(dataset_meta),
         "model": _cpu_copy(model.state_dict()),
