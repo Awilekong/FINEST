@@ -1,0 +1,91 @@
+{
+  "design_name": "Rizon 4s RDP-interface W-grip kinesthetic teaching handles",
+  "revision": "v8.0-organic-cosmetic-loft",
+  "units": "mm",
+  "reference": {
+    "robot": "Flexiv Rizon 4s",
+    "official_repository": "https://github.com/flexivrobotics/flexiv_description",
+    "official_commit": "92ef7865d76585e6e08d291bdfe652d32f7740f4",
+    "official_mesh_url": "https://github.com/flexivrobotics/flexiv_description/blob/humble-v1/meshes/Rizon4s/visual/link7.obj",
+    "official_mesh_sha256": "b16e1d1f6f18adf0b57a5f777690115679725539cc9eaa852ee84c79c6ff4afa",
+    "paper_url": "https://arxiv.org/html/2512.10946v2",
+    "paper_project_url": "https://implicit-rdp.github.io/",
+    "paper_repository": "https://github.com/Chen-Wendi/ImplicitRDP",
+    "rdp_repository": "https://github.com/xiaoxiaoxh/reactive_diffusion_policy",
+    "rdp_repository_commit": "824c5e8de1fd1811106907a04b5f0186e0138c0b",
+    "rdp_cad_folder": "https://drive.google.com/drive/folders/13tS5cMgPOnqIQvKm3XiM-n6DmyEc4qy2",
+    "rdp_reference_file": "reference/RDP_RealSense_mount_redesigned.STEP",
+    "rdp_reference_sha256": "c3e3e7380f8d35a7849a350def660cf8a7bfe7ae56d140632b27cda0553beadd"
+  },
+  "interface": {
+    "side_pad_plane_abs_x": 46.0,
+    "pad_center_z": 46.2,
+    "official_fastener_center_offsets": [-8.99, 8.99],
+    "rdp_fastener_center_offsets": [-9.0, 9.0],
+    "official_fastener_pitch": 17.98,
+    "rdp_fastener_pitch": 18.0,
+    "official_fastener_hole_diameter": 4.2,
+    "rdp_fastener_clearance_diameter": 5.3,
+    "rdp_fastener_counterbore_diameter": 9.8,
+    "rdp_counterbore_shoulder_x": 3.5,
+    "official_center_opening_diameter": 8.6,
+    "mount_foot_tangential_width": 36.0,
+    "mount_foot_axial_height": 22.0,
+    "mount_foot_thickness": 5.0,
+    "rdp_source_clip_bounds": {
+      "xmin": -18.01,
+      "xmax": 18.01,
+      "ymin": -0.01,
+      "ymax": 5.0,
+      "zmin": -22.01,
+      "zmax": 0.01
+    },
+    "rdp_to_local_z_offset": 11.0
+  },
+  "handle": {
+    "neck_service_loft_sections": [
+      {"x": 3.5, "z": 0.0, "tangential_radius": 3.4, "axial_radius": 10.0},
+      {"x": 6.0, "z": 0.0, "tangential_radius": 3.4, "axial_radius": 10.0},
+      {"x": 14.0, "z": 0.0, "tangential_radius": 3.4, "axial_radius": 10.5},
+      {"x": 22.0, "z": 0.0, "tangential_radius": 3.4, "axial_radius": 12.0},
+      {"x": 25.0, "z": 0.0, "tangential_radius": 3.5, "axial_radius": 13.0}
+    ],
+    "neck_flare_loft_sections": [
+      {"x": 24.0, "z": 0.0, "tangential_radius": 3.4, "axial_radius": 12.5},
+      {"x": 25.0, "z": 0.0, "tangential_radius": 3.5, "axial_radius": 13.0},
+      {"x": 28.0, "z": 0.0, "tangential_radius": 5.0, "axial_radius": 13.4},
+      {"x": 31.0, "z": 0.0, "tangential_radius": 8.0, "axial_radius": 13.9},
+      {"x": 34.0, "z": 0.0, "tangential_radius": 11.5, "axial_radius": 14.5},
+      {"x": 41.0, "z": 0.0, "tangential_radius": 18.0, "axial_radius": 14.0}
+    ],
+    "fastener_service_corridor_start_x": 5.2,
+    "fastener_service_corridor_end_x": 24.5,
+    "fastener_service_corridor_diameter": 10.0,
+    "grip_loft_key_sections": [
+      {"y": -83.0, "inner_x": 36.5, "outer_x": 37.5, "axial_height": 3.0, "corner_radius": 0.45},
+      {"y": -82.7, "inner_x": 34.6, "outer_x": 39.5, "axial_height": 10.0, "corner_radius": 2.2},
+      {"y": -82.2, "inner_x": 33.0, "outer_x": 41.1, "axial_height": 16.0, "corner_radius": 3.8},
+      {"y": -81.0, "inner_x": 31.0, "outer_x": 43.2, "axial_height": 21.0, "corner_radius": 5.8},
+      {"y": -78.0, "inner_x": 29.4, "outer_x": 44.8, "axial_height": 25.5, "corner_radius": 7.4},
+      {"y": -74.0, "inner_x": 28.5, "outer_x": 46.0, "axial_height": 27.0, "corner_radius": 7.5},
+      {"y": -58.0, "inner_x": 28.5, "outer_x": 47.4, "axial_height": 29.0, "corner_radius": 7.5},
+      {"y": -40.0, "inner_x": 32.5, "outer_x": 48.4, "axial_height": 30.0, "corner_radius": 7.2},
+      {"y": -18.0, "inner_x": 27.5, "outer_x": 48.9, "axial_height": 30.0, "corner_radius": 8.0},
+      {"y": 0.0, "inner_x": 26.5, "outer_x": 49.2, "axial_height": 30.0, "corner_radius": 8.0},
+      {"y": 18.0, "inner_x": 27.5, "outer_x": 48.9, "axial_height": 30.0, "corner_radius": 8.0},
+      {"y": 40.0, "inner_x": 32.5, "outer_x": 48.4, "axial_height": 30.0, "corner_radius": 7.2},
+      {"y": 58.0, "inner_x": 28.5, "outer_x": 47.4, "axial_height": 29.0, "corner_radius": 7.5},
+      {"y": 74.0, "inner_x": 28.5, "outer_x": 46.0, "axial_height": 27.0, "corner_radius": 7.5},
+      {"y": 78.0, "inner_x": 29.4, "outer_x": 44.8, "axial_height": 25.5, "corner_radius": 7.4},
+      {"y": 81.0, "inner_x": 31.0, "outer_x": 43.2, "axial_height": 21.0, "corner_radius": 5.8},
+      {"y": 82.2, "inner_x": 33.0, "outer_x": 41.1, "axial_height": 16.0, "corner_radius": 3.8},
+      {"y": 82.7, "inner_x": 34.6, "outer_x": 39.5, "axial_height": 10.0, "corner_radius": 2.2},
+      {"y": 83.0, "inner_x": 36.5, "outer_x": 37.5, "axial_height": 3.0, "corner_radius": 0.45}
+    ],
+    "grip_loft_sample_pitch": 2.0,
+    "grip_axial_height": 30.0,
+    "grip_center_z": 0.0,
+    "minimum_wrist_radial_clearance": 2.0,
+    "conservative_wrist_radius": 50.0
+  }
+}
