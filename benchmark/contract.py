@@ -145,7 +145,11 @@ def validate_benchmark_observation(
 def action_spec_for_task(task_id: str) -> ActionSpec:
     if str(task_id) == "bimanual_assembly":
         return DUAL_ARM_ABSOLUTE_POSE_16D
-    get_task_spec(task_id)
+    spec = get_task_spec(task_id)
+    if not spec.benchmark_enabled:
+        raise ValueError(
+            f"task_id={task_id!r} is intentionally outside the public benchmark boundary"
+        )
     return SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 
 

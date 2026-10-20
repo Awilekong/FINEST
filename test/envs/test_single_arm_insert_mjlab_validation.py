@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+# ruff: noqa: E402 -- repository-root imports follow the explicit sys.path setup.
+
 import copy
 import json
+import math
 import os
 import sys
 from collections import deque
@@ -44,6 +47,8 @@ from envs.rl.mjlab.eval import (
     _accumulate_reward_components,
     _checkpoint_step,
     _episode_summary,
+    _failure_reason,
+    _hole_observation_error_summary,
     _recordable_dones,
     _resolve_checkpoint,
     _reward_component_summary,
@@ -246,6 +251,8 @@ def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
             "approx_kl": 0.00873,
             "clip_fraction": 0.1179,
             "explained_variance": 0.9798,
+            "contact_teacher": 0.01234,
+            "contact_teacher_fraction": 0.0876,
             "value": 0.00255,
             "surrogate": -0.0104,
             "gradient_norm": 25.7,
@@ -260,6 +267,7 @@ def test_terminal_training_summary_is_compact_and_task_oriented() -> None:
     assert "[TASK]    SUCCESS 99.0% | raw return 1306.80" in text
     assert "[OPT]     KL 0.00873/0.00800" in text
     assert "[VALUE]   explained 98.0%" in text
+    assert "[AUX]     contact teacher 0.01234 | active samples 8.8%" in text
     assert "[PERF]    2,377 steps/s" in text
     assert "[PHYSICS] OK | invalid 0 | emergency 0 | peer truncations 0" in text
     assert "Mean reward" not in text
@@ -336,6 +344,8 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
                 "final_tip_xy_m": 0.0,
                 "final_tip_z_m": 0.0,
                 "final_yaw_error_rad": 0.0,
+                "final_center_error_m": 0.00002,
+                "final_roll_pitch_error_rad": 0.0,
                 "max_peg_socket_penetration_m": 0.0005,
                 "max_wrist_force_n": 2.0,
             },
@@ -351,6 +361,8 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
                 "final_tip_xy_m": 0.01,
                 "final_tip_z_m": 0.02,
                 "final_yaw_error_rad": 0.5,
+                "final_center_error_m": 0.00008,
+                "final_roll_pitch_error_rad": math.radians(1.0),
                 "max_peg_socket_penetration_m": 0.002,
                 "max_wrist_force_n": 40.0,
             },
@@ -362,6 +374,75 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
     assert summary["strict_success_rate"] == 0.5
     assert summary["invalid_physics_rate"] == 0.5
     assert summary["mean_episode_return"] == 2.0
+    assert summary["mean_final_center_error_m"] == pytest.approx(0.00005)
+    assert summary["mean_final_roll_pitch_error_deg"] == pytest.approx(0.5)
+
+
+def test_hole_observation_error_summary_reports_recovery_radius() -> None:
+    rows = [
+        {
+            "initial_hole_observation_error_xy_m": error_m,
+            "strict_success": success,
+        }
+        for error_m, success in (
+            (0.0005, True),
+            (0.0015, True),
+            (0.0018, False),
+            (0.0030, False),
+            (0.0050, True),
+            (0.0070, False),
+        )
+    ]
+    summary = _hole_observation_error_summary(rows)
+    bins = summary["hole_observation_error_recovery_bins"]
+    assert bins["0_to_1_mm"] == {
+        "episodes": 1,
+        "strict_successes": 1,
+        "strict_success_rate": 1.0,
+    }
+    assert bins["1_to_2_mm"] == {
+        "episodes": 2,
+        "strict_successes": 1,
+        "strict_success_rate": 0.5,
+    }
+    assert bins["2_to_4_mm"]["strict_success_rate"] == 0.0
+    assert bins["4_to_6_mm"]["strict_success_rate"] == 1.0
+    assert bins["6_mm_and_above"]["strict_success_rate"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"final_center_error_m": 0.000059}, "xy_not_aligned"),
+        ({"final_roll_pitch_error_rad": 0.01}, "roll_pitch_not_aligned"),
+        ({"final_yaw_error_rad": 0.01, "yaw_threshold_rad": 0.0075}, "yaw_not_aligned"),
+        ({"final_insertion_depth_m": 0.019}, "not_fully_inserted"),
+        ({}, "success_hold_not_completed"),
+    ],
+)
+def test_sim2real_failure_reason_uses_strict_insertion_metrics(
+    overrides: dict[str, float], expected: str
+) -> None:
+    values = {
+        "legacy_success": False,
+        "strict_success": False,
+        "final_root_xy_m": 0.0,
+        "final_root_z_m": 0.01,
+        "final_yaw_error_rad": 0.0,
+        "phase_tolerance_rad": math.inf,
+        "max_penetration_m": 0.0,
+        "invalid_physics": False,
+        "final_insertion_depth_m": 0.021,
+        "final_center_error_m": 0.000049,
+        "final_roll_pitch_error_rad": 0.008,
+        "insertion_depth_threshold_m": 0.020,
+        "center_error_threshold_m": 0.00005,
+        "roll_pitch_threshold_rad": math.radians(0.5),
+        "yaw_threshold_rad": None,
+    }
+    values.update(overrides)
+
+    assert _failure_reason(**values) == expected
 
 
 def test_gpu_eval_records_invalid_world_but_retries_emergency_reset_peers() -> None:
@@ -465,6 +546,20 @@ def test_explicit_gpu_evaluation_milestones_align_with_checkpoints() -> None:
     expected = {155, 310, 465, 620, 775, 806, 837, 868, 899}
     assert all(runner._should_evaluate(index) for index in expected)
     assert not runner._should_evaluate(915)
+
+
+def test_training_video_is_deferred_for_multi_gpu_runs() -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.forcebench_config = {"video": {"enabled": True}}
+    runner.gpu_world_size = 1
+    assert runner._should_run_training_video()
+
+    runner.gpu_world_size = 2
+    assert not runner._should_run_training_video()
+
+    runner.forcebench_config["video"]["enabled"] = False
+    runner.gpu_world_size = 1
+    assert not runner._should_run_training_video()
 
 
 def test_gpu_checkpoint_interval_can_be_requested_in_timesteps() -> None:
@@ -778,6 +873,14 @@ def test_gpu_wandb_uses_cpu_metric_names_and_true_environment_steps(
         == "rollout/invalid_qacc_limit"
     )
     assert cpu_metric_name("Loss/approx_kl") == "train/approx_kl"
+    assert (
+        cpu_metric_name("Loss/contact_teacher")
+        == "train/contact_teacher_loss"
+    )
+    assert (
+        cpu_metric_name("Loss/contact_teacher_fraction")
+        == "train/contact_teacher_active_fraction"
+    )
     assert cpu_metric_name("EvalGPU/success_rate") == "eval/success_rate"
     assert cpu_metric_name("Train/mean_reward/time") is None
     assert cpu_metric_name("Perf/collection_time") is None
@@ -1108,3 +1211,431 @@ def test_recurrent_model_uses_sb3_orthogonal_mlp_gains() -> None:
     assert linear_layers[1].weight.norm().item() == pytest.approx(8**0.5)
     assert linear_layers[-1].weight.norm().item() == pytest.approx(2**0.5 * 0.01)
     assert all(torch.count_nonzero(layer.bias) == 0 for layer in linear_layers)
+
+
+def test_recurrent_model_can_initialize_a_task_local_output_bias() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import LayerNormRNNModel
+
+    observations = TensorDict({"actor": torch.zeros(4, 3)}, batch_size=[4])
+    model = LayerNormRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        2,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        output_init_bias=(0.0, -0.25),
+    )
+    output_layer = [
+        module for module in model.mlp if isinstance(module, torch.nn.Linear)
+    ][-1]
+    torch.testing.assert_close(output_layer.bias, torch.tensor([0.0, -0.25]))
+
+
+def test_contact_residual_is_exactly_zero_without_lateral_contact() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import (
+        ContactGatedResidualRNNModel,
+        LayerNormRNNModel,
+    )
+
+    observations = TensorDict({"actor": torch.zeros(4, 25)}, batch_size=[4])
+    model_args = (
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+    )
+    torch.manual_seed(37)
+    nominal = LayerNormRNNModel(
+        *model_args,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    torch.manual_seed(37)
+    residual = ContactGatedResidualRNNModel(
+        *model_args,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    residual.contact_residual[-1].bias.data.fill_(0.5)
+
+    torch.testing.assert_close(nominal(observations), residual(observations))
+
+
+def test_contact_teacher_direction_is_unscaled_and_ungated() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(2, 25)
+    observations = TensorDict({"actor": values}, batch_size=[2])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_residual_action_scale=(0.05, 0.05, 0.0, 0.0, 0.0, 0.0),
+    )
+    model.contact_residual[-1].weight.data.zero_()
+    model.contact_residual[-1].bias.data.fill_(math.atanh(0.5))
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+
+    model.reset()
+    combined = model(observations)
+    teacher_direction = model.last_contact_teacher_output()
+    model.reset()
+    nominal = model.mlp(model.get_latent(observations))
+
+    # No contact means the physical actor remains the exact nominal policy,
+    # while the teacher still sees the full unit-scale direction prediction.
+    torch.testing.assert_close(combined, nominal)
+    torch.testing.assert_close(
+        teacher_direction, torch.full_like(teacher_direction, 0.5)
+    )
+
+
+def test_contact_residual_uses_observable_lateral_wrench_and_exports() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(1, 25)
+    values[:, 13] = 3.0
+    observations = TensorDict({"actor": values}, batch_size=[1])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    model.contact_residual[-1].bias.data.fill_(0.5)
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+    model.reset()
+    expected = model(observations)
+    model.reset()
+    scripted = torch.jit.script(model.as_jit())
+    actual = scripted(values)
+
+    assert torch.count_nonzero(expected) > 0
+    torch.testing.assert_close(actual, expected)
+    scripted.reset()
+
+
+def test_contact_residual_can_shift_wrench_moment_to_peg_tip() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(1, 25)
+    values[:, 13:19] = torch.tensor([[3.0, 2.0, 0.0, 0.1, 0.2, 0.0]])
+    observations = TensorDict({"actor": values}, batch_size=[1])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_residual_wrench_tip_offset_m=0.06,
+    )
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+
+    shifted = model._contact_residual_observation(values)
+
+    torch.testing.assert_close(shifted[..., :16], values[..., :16])
+    assert shifted[0, 16].item() == pytest.approx(-0.02)
+    assert shifted[0, 17].item() == pytest.approx(0.38)
+    torch.testing.assert_close(shifted[..., 18:], values[..., 18:])
+
+    model.reset()
+    expected = model(observations)
+    model.reset()
+    scripted = torch.jit.script(model.as_jit())
+    torch.testing.assert_close(scripted(values), expected)
+
+
+def test_contact_residual_output_reset_makes_warm_start_an_exact_noop() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(2, 25)
+    values[:, 13] = 4.0
+    observations = TensorDict({"actor": values}, batch_size=[2])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_axial_branch_enabled=True,
+    )
+    model.contact_residual[-1].weight.data.fill_(0.2)
+    model.contact_residual[-1].bias.data.fill_(0.3)
+    model.contact_axial_branch[-1].weight.data.fill_(0.4)
+    model.contact_axial_branch[-1].bias.data.fill_(0.5)
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+
+    model.reset_contact_residual_output()
+    model.reset()
+    output = model(observations)
+    model.reset()
+    nominal = model.mlp(model.get_latent(observations))
+
+    torch.testing.assert_close(output, nominal)
+    assert torch.count_nonzero(model.contact_residual[-1].weight) == 0
+    assert torch.count_nonzero(model.contact_axial_branch[-1].weight) == 0
+
+
+def test_contact_residual_tilt_reset_preserves_planar_projection() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    observations = TensorDict({"actor": torch.zeros(2, 25)}, batch_size=[2])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    output = model.contact_residual[-1]
+    output.weight.data.copy_(
+        torch.arange(output.weight.numel()).reshape_as(output.weight)
+    )
+    output.bias.data.copy_(torch.arange(6))
+    weight_before = output.weight.detach().clone()
+    bias_before = output.bias.detach().clone()
+
+    parameters = model.reset_contact_residual_tilt_output()
+
+    assert parameters == (output.weight, output.bias)
+    torch.testing.assert_close(output.weight[:3], weight_before[:3])
+    torch.testing.assert_close(output.weight[5:], weight_before[5:])
+    torch.testing.assert_close(output.bias[:3], bias_before[:3])
+    torch.testing.assert_close(output.bias[5:], bias_before[5:])
+    assert torch.count_nonzero(output.weight[3:5]) == 0
+    assert torch.count_nonzero(output.bias[3:5]) == 0
+
+
+def test_contact_residual_can_gate_from_observable_axial_force() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(1, 25)
+    # Axial force is allowed to open the gate only during an observable planar
+    # search command and outside the near-contact hold region.  This avoids
+    # perturbing an otherwise aligned nominal descent.
+    values[:, 2] = 0.10
+    values[:, 15] = 3.0
+    values[:, 19] = 0.20
+    observations = TensorDict({"actor": values}, batch_size=[1])
+    common = dict(
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    default_model = ContactGatedResidualRNNModel(
+        observations, {"actor": ("actor",)}, "actor", 6, **common
+    )
+    axial_model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        contact_residual_include_axial_force_in_gate=True,
+        **common,
+    )
+    axial_model.load_state_dict(default_model.state_dict())
+    default_model.contact_residual[-1].bias.data.fill_(0.5)
+    axial_model.contact_residual[-1].bias.data.fill_(0.5)
+    for model in (default_model, axial_model):
+        model.configure_contact_gate_normalization(
+            torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+        )
+        model.reset()
+
+    default_output = default_model(observations)
+    axial_output = axial_model(observations)
+    default_model.reset()
+    nominal = default_model.mlp(default_model.get_latent(observations))
+
+    torch.testing.assert_close(default_output, nominal)
+    assert torch.count_nonzero(axial_output - nominal) > 0
+    axial_model.reset()
+    scripted = torch.jit.script(axial_model.as_jit())
+    torch.testing.assert_close(scripted(values), axial_output)
+
+
+def test_axial_contact_residual_can_cancel_descent_and_request_lift() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(1, 25)
+    values[:, 13] = 3.0
+    observations = TensorDict({"actor": values}, batch_size=[1])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_residual_action_scale=(1.0, 1.0, 2.0, 1.0, 1.0, 0.0),
+    )
+    output_layer = [
+        layer for layer in model.mlp if isinstance(layer, torch.nn.Linear)
+    ][-1]
+    output_layer.weight.data.zero_()
+    output_layer.bias.data.zero_()
+    output_layer.bias.data[2] = -1.0
+    model.contact_residual[-1].weight.data.zero_()
+    model.contact_residual[-1].bias.data.zero_()
+    model.contact_residual[-1].bias.data[2] = math.atanh(0.75)
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+
+    model.reset()
+    output = model(observations)
+    assert output[0, 2].item() == pytest.approx(0.5)
+    model.reset()
+    scripted = torch.jit.script(model.as_jit())
+    torch.testing.assert_close(scripted(values), output)
+
+
+def test_dedicated_axial_branch_changes_only_z_and_exports() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(1, 25)
+    values[:, 13] = 3.0
+    observations = TensorDict({"actor": values}, batch_size=[1])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_axial_branch_enabled=True,
+        contact_axial_branch_hidden_dim=8,
+        contact_axial_branch_action_scale=2.0,
+    )
+    model.contact_axial_branch[-1].weight.data.zero_()
+    model.contact_axial_branch[-1].bias.data.fill_(math.atanh(0.75))
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+
+    model.reset()
+    output = model(observations)
+    model.reset()
+    nominal = model.mlp(model.get_latent(observations))
+    delta = output - nominal
+
+    assert delta[0, 2].item() == pytest.approx(1.5)
+    torch.testing.assert_close(delta[0, [0, 1, 3, 4, 5]], torch.zeros(5))
+    assert model.contact_axial_branch_parameters()
+    model.reset()
+    scripted = torch.jit.script(model.as_jit())
+    torch.testing.assert_close(scripted(values), output)
+
+
+def test_contact_residual_holds_during_near_contact_planar_motion() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    values = torch.zeros(2, 25)
+    values[:, 2] = torch.tensor([0.060, 0.070])
+    values[:, 19] = 0.20
+    observations = TensorDict({"actor": values}, batch_size=[2])
+    model = ContactGatedResidualRNNModel(
+        observations,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+    )
+    model.contact_residual[-1].bias.data.fill_(0.5)
+    model.configure_contact_gate_normalization(
+        torch.zeros(25), torch.ones(25), epsilon=1.0e-8
+    )
+    model.reset()
+    output = model(observations)
+    model.reset()
+    nominal = model.mlp(model.get_latent(observations))
+
+    assert torch.count_nonzero(output[0] - nominal[0]) > 0
+    torch.testing.assert_close(output[1], nominal[1])
+
+
+def test_contact_residual_tracks_independent_recurrent_state() -> None:
+    from tensordict import TensorDict
+
+    from envs.rl.mjlab.model import ContactGatedResidualRNNModel
+
+    initial = TensorDict({"actor": torch.zeros(4, 25)}, batch_size=[4])
+    model = ContactGatedResidualRNNModel(
+        initial,
+        {"actor": ("actor",)},
+        "actor",
+        6,
+        hidden_dims=(8, 4),
+        rnn_hidden_dim=6,
+        rnn_num_layers=1,
+        contact_residual_hidden_dim=8,
+    )
+    assert model(initial).shape == (4, 6)
+    hidden = model.get_hidden_state()
+    assert isinstance(hidden, tuple)
+    assert [value.shape for value in hidden] == [(1, 4, 14), (1, 4, 14)]
+
+    trajectories = TensorDict(
+        {"actor": torch.zeros(2, 4, 25)}, batch_size=[2, 4]
+    )
+    zeros = tuple(torch.zeros_like(value) for value in hidden)
+    noncontiguous = tuple(
+        torch.cat((value, value), dim=-1)[..., ::2] for value in zeros
+    )
+    assert not noncontiguous[0].is_contiguous()
+    output = model(
+        trajectories,
+        masks=torch.ones(2, 4, dtype=torch.bool),
+        hidden_state=noncontiguous,
+    )
+    assert output.shape == (2, 4, 6)

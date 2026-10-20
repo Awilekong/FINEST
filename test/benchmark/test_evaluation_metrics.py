@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# ruff: noqa: E402
+
 import json
 import sys
 from pathlib import Path
@@ -22,12 +24,12 @@ from benchmark.evaluation_metrics import (
     summarize_evaluation_metrics,
     write_metric_distributions,
 )
-from envs.tasks import list_rl_tasks
+from envs.tasks import list_benchmark_tasks
 
 
 def test_every_registered_single_arm_task_has_canonical_evaluation_metrics() -> None:
     assert INSERTION_TASK_IDS == frozenset(
-        task.task_id for task in list_rl_tasks()
+        task.task_id for task in list_benchmark_tasks()
     )
 
 

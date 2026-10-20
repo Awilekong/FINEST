@@ -8,6 +8,31 @@
 
 ### 新增
 
+- 新增与 `regular_insert` 隔离的 MJLab-only `sim2real_insert`：提供 0.1 mm
+  圆孔/方孔两个 30M profile、25D TacInsert 风格力策略、三阶段 domain
+  randomization、非对称 LSTM PPO、严格姿态成功条件、后期高载荷软惩罚、三集合 checkpoint
+  资格评估、确定性 TorchScript 导出和 Flexiv RDK 1.7–1.9 的 50 Hz 真机部署入口。
+- `sim2real_insert` 直接使用 PPO 学习接触搜索，不启用 privileged teacher、residual
+  或手写搜索状态机。完整 6DoF 纠偏从第一个 episode 起开放；2 mm 孔位 episode
+  noise、TCP/wrench 与夹持误差在 5–15M 线性加入，15–30M 只加入 TacInsert 等级
+  的相关 peg–hole 摩擦、平移/旋转 Kp 和死区。质量/惯量、独立阻尼、动作增益、
+  控制命令延迟及额外摩擦缩放均关闭。每种形状固定一张 GPU 和 256 个环境，
+  不使用多卡数据并行。
+- 紧配合 XY dense reward 复用已有 episode-noise profile 的 fine 项，并按 0.05 mm
+  径向公差缩放；粗项与 fine 项的合计峰值仍与 TacInsert 原始 XY 奖励一致。8.159M
+  之前的直接 PPO checkpoint 可在不改变策略、优化器或课程时钟的前提下显式续训。
+- 仿真不因力或力矩终止；0–15M 不惩罚 wrench，15M 后只对超过 50 N/2 Nm 的部分
+  随 full-physics 课程加入二次软惩罚。资格评估仍要求 20 mm 插入深度、50 µm
+  中心误差和姿态门槛连续保持 13 个 50 Hz step。
+- `sim2real_insert` 训练入口强制校验 MuJoCo Warp EPA horizon 为 128，避免默认
+  24 阶接触求解不足时仍静默训练紧配合策略。
+- Sim2Real checkpoint 诊断录像新增成功/失败筛选、nominal/full/stress 集合覆盖、
+  逐帧位置/力/动作/保持计数叠加和同轨迹直接采集模式；录像摘要同时记录峰值
+  力、力矩、qacc、扫描行程和接触纠偏方向一致性，避免紧配合接触的非确定性
+  重放造成标签漂移。
+- 冻结 2026-09-01 真机候选：圆孔 `model_4712` 的 full-DR 4096 回合成功率为
+  88.9404%，方孔 `model_4743` 为 79.4434%，两者物理无效回合均为 0；部署包写入
+  actor/checkpoint SHA-256 与资格摘要，并新增无机器人 CPU 延迟检查和只读在线 preflight。
 - IL 公共交付边界统一为具名结构化 raw v3 / 7D action、严格
   `policy_manifest.json`、单 session WebSocket v2 协议和策略服务端动作执行；
   ACT、DP、RDP、ViTacFormer 与 π0.5 共用 profile 驱动的 process/train/serve
@@ -44,6 +69,27 @@
 
 ### 变更
 
+- Flexiv 真机入口在模式切换后设置当前 null-space 姿态、关闭六轴力控并写入
+  `SetMaxContactWrench`；非有限策略输出、异常和 Ctrl-C 均禁止继续下发，尝试保持
+  当前位置后调用 `Stop()`。实际运动额外要求悬空和工具 TCP 显式确认。
+
+- 修复 `sim2real_insert` checkpoint 恢复时课程样本数被重复累计：checkpoint
+  编号已经提供全局样本偏移后，不再同时保留 RSL-RL 恢复的进程局部
+  `common_step_counter`。5M/10M/15M/20M/25M 边界现在按真实训练样本触发，且
+  `regular_insert` 等原任务的恢复时钟保持不变。
+- `sim2real_insert.v1` 仿真与真机动作增量统一改为以每周期实测 TCP
+  位姿为参考，并在导出 manifest 记录 `measured_tcp`；避免紧配合接触阻挡
+  动作时累积未执行命令、形成控制 windup。
+- Sim2Real MJLab 实测-TCP 增量伺服经 50 Hz 扫参改为 3200/960 名义位置/姿态
+  增益，保留原 0.5--1.5 控制 DR；名义 warm-up 保留 25% 非轴向纠偏权，避免
+  settling 残差让 0.05 mm 严格成功门槛不可达。
+- 移除可在接触阻塞时持续刷分的轴向“命令信用”；轴向正奖励仅来自实测插入
+  进展，避免超时失败轨迹回报高于提前成功轨迹。
+- 名义 reset 在刚性 weld settling 后共同平移并旋转 hand–peg 刚体对，消除大于
+  圆孔 0.05 mm 径向间隙的平面漂移及 roll/pitch 漂移；校正保持完整夹持变换，
+  按孔位课程淡出，完整 DR 时为零。
+- Sim2Real 从训练开始即放行完整非轴向纠偏权限并使用严格 0.05 mm 成功门槛；
+  圆孔 yaw 始终 mask。
 - 公共 observation 升级为 `benchmark_observation.v3`，checkpoint manifest 升级为
   v2，服务 metadata 升级为 v4；移除平台级 14D state 与未执行的
   `model_input_mapping`，改由每个策略声明并由协议实际校验具名

@@ -107,6 +107,7 @@ class Sb3VecNormalizeWrapper:
         self.gamma = float(gamma)
         self.epsilon = float(epsilon)
         self.training = True
+        self.frozen_observation_groups: set[str] = set()
         self.device = torch.device(env.device)
         initial = env.get_observations()
         self.obs_rms = {
@@ -125,7 +126,15 @@ class Sb3VecNormalizeWrapper:
         if not self.training or not self.norm_obs:
             return
         for key, normalizer in self.obs_rms.items():
+            if key in self.frozen_observation_groups:
+                continue
             normalizer.update(observations[key])
+
+    def freeze_observation_group(self, group: str) -> None:
+        """Keep one observation transform fixed while other statistics adapt."""
+        if group not in self.obs_rms:
+            raise KeyError(f"Unknown observation normalization group: {group!r}")
+        self.frozen_observation_groups.add(group)
 
     def normalize_observations(self, observations: TensorDict) -> TensorDict:
         if not self.norm_obs:

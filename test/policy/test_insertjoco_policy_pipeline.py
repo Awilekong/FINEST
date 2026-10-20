@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# ruff: noqa: E402
+
 import json
 import socket
 import sys
@@ -39,11 +41,14 @@ from benchmark.video_artifacts import (
     validate_completed_videos,
 )
 from envs.assets import load_insert_asset
-from envs.tasks import list_rl_tasks
+from envs.tasks import list_benchmark_tasks
 
 
 def test_every_registered_task_has_a_benchmark_action_contract() -> None:
-    task_ids = ("bimanual_assembly", *(spec.task_id for spec in list_rl_tasks()))
+    task_ids = (
+        "bimanual_assembly",
+        *(spec.task_id for spec in list_benchmark_tasks()),
+    )
     assert all(action_spec_for_task(task_id).shape for task_id in task_ids)
 
 

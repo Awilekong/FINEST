@@ -9,24 +9,29 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D, action_spec_for_task
-from envs.tasks import (
+from benchmark.contract import (  # noqa: E402
+    SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
+    action_spec_for_task,
+)
+from envs.tasks import (  # noqa: E402
     BackendId,
     TaskFamily,
     get_task_spec,
+    list_benchmark_tasks,
     list_rl_tasks,
     resolve_task,
     resolve_task_for_asset,
 )
-from envs.tasks.insertion import RegularInsertionEnv
+from envs.tasks.insertion import RegularInsertionEnv  # noqa: E402
 
 ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
 
-def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
+def test_catalog_has_isolated_sim2real_task_across_the_four_rl_task_families() -> None:
     specs = list_rl_tasks()
     assert tuple(spec.task_id for spec in specs) == (
         "regular_insert",
+        "sim2real_insert",
         "connector_insert",
         "charger_insert",
         "gear_insert",
@@ -34,6 +39,13 @@ def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
     )
     assert tuple(dict.fromkeys(spec.family for spec in specs)) == tuple(TaskFamily)
     assert len({spec.task_variant for spec in specs}) == len(specs)
+    assert tuple(spec.task_id for spec in list_benchmark_tasks()) == (
+        "regular_insert",
+        "connector_insert",
+        "charger_insert",
+        "gear_insert",
+        "gear_assembly",
+    )
 
 
 def test_task_specs_and_resolved_tasks_are_immutable() -> None:
@@ -92,8 +104,12 @@ def test_every_asset_resolves_through_the_single_catalog() -> None:
 
 def test_benchmark_action_contract_is_the_canonical_il_boundary() -> None:
     for spec in list_rl_tasks():
+        if spec.task_id == "sim2real_insert":
+            continue
         assert action_spec_for_task(spec.task_id) is SINGLE_ARM_DELTA_POSE_GRIPPER_7D
         assert spec.action_spec.shape == (6,)
+    with pytest.raises(ValueError, match="outside the public benchmark"):
+        action_spec_for_task("sim2real_insert")
 
 
 def test_task_subclasses_cannot_override_final_lifecycle_methods() -> None:

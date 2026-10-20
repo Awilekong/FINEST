@@ -1341,9 +1341,7 @@ class SingleArmInsertState:
                     + self.initial_hand_pos
                     + hand_noise
                 )
-                target_yaw = (
-                    self.socket_yaw[unresolved] + self.hand_yaw_offset + yaw_noise
-                )
+                target_yaw = self._reset_hand_target_yaw(unresolved, yaw_noise)
             target_quat = down_quat(target_yaw)
             self.current_yaw[unresolved] = target_yaw
             self._ik(unresolved, grasp_target, target_quat, iterations=250)
@@ -1756,6 +1754,14 @@ class SingleArmInsertState:
 
     def grasp_reference_position(self, env_ids: torch.Tensor) -> torch.Tensor:
         return self.fixed_pos_obs_frame[env_ids]
+
+    def _reset_hand_target_yaw(
+        self,
+        env_ids: torch.Tensor,
+        yaw_noise: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return the legacy hand yaw target used during reset."""
+        return self.socket_yaw[env_ids] + self.hand_yaw_offset + yaw_noise
 
     def critic_observation(self) -> torch.Tensor:
         self.prepare_post_step()

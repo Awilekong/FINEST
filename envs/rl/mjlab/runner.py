@@ -43,6 +43,8 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_DIAGNOSTIC_METRICS_KEY,
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
+    diagnostic_metric_keys,
+    reward_component_keys,
 )
 from envs.rl.mjlab.layout import checkpoints_dir
 from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
@@ -62,6 +64,11 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         extension = train_cfg.get("forcebench") or {}
         self.forcebench_config = dict(extension.get("config") or {})
         self.training_plan = dict(extension.get("training_plan") or {})
+        task_id = str(
+            self.forcebench_config.get("environment", {}).get("task_id", "")
+        )
+        self._reward_component_keys = reward_component_keys(task_id)
+        self._diagnostic_metric_keys = diagnostic_metric_keys(task_id)
         self._target_iterations = int(train_cfg.get("max_iterations", MAX_ITERATIONS))
         env = Sb3VecNormalizeWrapper(
             env,
@@ -73,16 +80,21 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             epsilon=1.0e-8,
         )
         super().__init__(env, train_cfg, log_dir, device)
+        self.alg.configure_contact_teacher(
+            self.forcebench_config,
+            self.env.obs_rms["critic"],
+            self.env.obs_rms["actor"],
+        )
         self._run_dir = Path(str(log_dir)).resolve() if log_dir else None
         self._evaluated_checkpoints: set[Path] = set()
         self._rollout_metric_sums = torch.zeros(
-            len(REWARD_COMPONENT_KEYS),
+            len(self._reward_component_keys),
             device=self.device,
             dtype=torch.float64,
         )
         self._rollout_metric_count = 0
         self._diagnostic_metric_sums = torch.zeros(
-            len(DIAGNOSTIC_METRIC_KEYS),
+            len(self._diagnostic_metric_keys),
             device=self.device,
             dtype=torch.float64,
         )
@@ -116,12 +128,168 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 strict=True,
                 map_location=device,
             )
+            self._reset_sim2real_warm_start_progress()
             if not isinstance(infos, dict) or "vecnormalize" not in infos:
                 raise ValueError(
                     "MJLab warm-start checkpoint is missing the "
                     "task-calibrated VecNormalize state"
                 )
             self.env.load_normalization_state_dict(infos["vecnormalize"])
+            if bool(
+                self.forcebench_config.get("run", {}).get(
+                    "warm_start_reset_contact_residual_output", False
+                )
+            ):
+                reset_output = getattr(
+                    self.alg.get_policy(), "reset_contact_residual_output", None
+                )
+                if reset_output is None:
+                    raise RuntimeError(
+                        "Configured contact residual reset requires a compatible "
+                        "Sim2Real actor"
+                    )
+                residual_config = self.forcebench_config.get("training", {}).get(
+                    "contact_residual", {}
+                )
+                reset_output(
+                    initial_axial_output=float(
+                        residual_config.get("axial_branch_initial_output", 0.0)
+                    )
+                )
+            axial_output_override = self.forcebench_config.get("run", {}).get(
+                "warm_start_axial_branch_output_override"
+            )
+            if axial_output_override is not None:
+                reset_axial_output = getattr(
+                    self.alg.get_policy(), "reset_contact_axial_output", None
+                )
+                if reset_axial_output is None:
+                    raise RuntimeError(
+                        "Configured axial output override requires a compatible "
+                        "Sim2Real actor"
+                    )
+                reset_axial_output(float(axial_output_override))
+        # A fresh Sim2Real run must optimize the actor during the 0--5M
+        # nominal-sensor curriculum.  Only an explicit warm start freezes a
+        # transferred actor until additive hole-pose noise begins; treating a
+        # fresh actor as a warm start silently produced critic-only training.
+        self._sync_sim2real_actor_normalization()
+        self._sync_sim2real_contact_action_scales()
+
+    def _sync_sim2real_actor_normalization(self) -> None:
+        algorithm = getattr(self, "alg", None)
+        normalizers = getattr(getattr(self, "env", None), "obs_rms", None)
+        if algorithm is None or normalizers is None:
+            return
+        policy = algorithm.get_policy()
+        configure = getattr(policy, "configure_contact_gate_normalization", None)
+        if configure is None:
+            return
+        normalizer = self.env.obs_rms["actor"]
+        configure(
+            normalizer.mean,
+            normalizer.var,
+            epsilon=float(self.env.epsilon),
+        )
+
+    def _sync_sim2real_contact_action_scales(self) -> None:
+        """Reapply configured non-learned residual scales after checkpoint load.
+
+        Contact residual and axial scale tensors are checkpoint buffers.  A
+        diagnosed warm start may intentionally enable the already-present
+        axial branch, so loading an older checkpoint must not silently restore
+        its disabled (all-zero) scale buffer.
+        """
+        environment = self.forcebench_config.get("environment", {})
+        if environment.get("task_id") != "sim2real_insert":
+            return
+        residual = self.forcebench_config.get("training", {}).get(
+            "contact_residual", {}
+        )
+        if not bool(residual.get("enabled", False)):
+            return
+        policy = self.alg.get_policy()
+        action_scale = getattr(policy, "contact_residual_action_scale", None)
+        axial_scale = getattr(policy, "contact_axial_action_scale", None)
+        if action_scale is None or axial_scale is None:
+            raise RuntimeError(
+                "Sim2Real contact residual config requires action scale buffers"
+            )
+        configured_action_scale = torch.as_tensor(
+            residual["action_scale"],
+            device=action_scale.device,
+            dtype=action_scale.dtype,
+        )
+        if configured_action_scale.shape != action_scale.shape:
+            raise ValueError("Configured contact residual action scale shape changed")
+        configured_axial_scale = torch.zeros_like(axial_scale)
+        axial_enabled = bool(residual.get("axial_branch_enabled", False))
+        if axial_enabled:
+            configured_axial_scale[2] = float(
+                residual.get("axial_branch_action_scale", 2.0)
+            )
+        with torch.no_grad():
+            action_scale.copy_(configured_action_scale)
+            axial_scale.copy_(configured_axial_scale)
+        policy.contact_axial_branch_enabled = axial_enabled
+
+    def _sync_sim2real_auxiliary_learning_rates(self) -> None:
+        """Keep configured adapter rates authoritative after checkpoint resume.
+
+        PyTorch optimizer state dictionaries include each parameter group's
+        learning rate.  Restoring them without this resynchronization silently
+        ignores an explicitly configured residual or axial rate, which makes a
+        resumed Sim2Real screening run indistinguishable from the old run.
+        """
+        environment = self.forcebench_config.get("environment", {})
+        if environment.get("task_id") != "sim2real_insert":
+            return
+        residual = self.forcebench_config.get("training", {}).get(
+            "contact_residual", {}
+        )
+        if not bool(residual.get("enabled", False)):
+            return
+        for optimizer_name, config_key in (
+            ("contact_residual_optimizer", "learning_rate"),
+            ("contact_axial_branch_optimizer", "axial_branch_learning_rate"),
+        ):
+            optimizer = getattr(self.alg, optimizer_name, None)
+            configured_rate = residual.get(config_key)
+            if optimizer is None or configured_rate is None:
+                continue
+            for parameter_group in optimizer.param_groups:
+                parameter_group["lr"] = float(configured_rate)
+
+    def _reset_sim2real_warm_start_progress(self) -> None:
+        """Freeze a fresh or transferred actor until contact search starts."""
+        environment = self.forcebench_config.get("environment", {})
+        if environment.get("task_id") != "sim2real_insert":
+            return
+        # MJLab's base runner restores env_state even when iteration loading is
+        # disabled. A warm start is a new run, so retaining that clock would
+        # silently skip the hole-pose and sensor curricula.
+        self.env.unwrapped.common_step_counter = 0
+        exploration = environment["sim2real"]["exploration"]
+        initial_std = float(exploration["initial_action_std"])
+        policy = self.alg.get_policy()
+        log_std = policy.distribution.log_std_param
+        with torch.no_grad():
+            log_std.fill_(math.log(initial_std))
+        self.alg.optimizer.state.pop(log_std, None)
+        freeze_nominal = getattr(policy, "freeze_nominal_actor", None)
+        if freeze_nominal is None:
+            for parameter in policy.parameters():
+                parameter.requires_grad_(False)
+        else:
+            freeze_nominal(residual_trainable=False)
+        self._sim2real_warm_start_actor_frozen = True
+        initial_learning_rate = float(exploration["initial_learning_rate"])
+        # A frozen actor reports zero KL. Leaving the adaptive scheduler active
+        # would repeatedly raise the critic learning rate for the wrong reason.
+        self.alg.schedule = "fixed"
+        self.alg.learning_rate = initial_learning_rate
+        for parameter_group in self.alg.optimizer.param_groups:
+            parameter_group["lr"] = initial_learning_rate
 
     def load(
         self,
@@ -137,18 +305,65 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                 "MJLab checkpoint is missing the task-calibrated VecNormalize state"
             )
         self.env.load_normalization_state_dict(infos["vecnormalize"])
+        self._sync_sim2real_actor_normalization()
+        environment = self.forcebench_config.get("environment", {})
+        if environment.get("task_id") == "sim2real_insert":
+            # ``resume_transition`` already represents all samples completed by
+            # the checkpoint. RSL-RL also restores ``common_step_counter`` from
+            # ``infos.env_state``; retaining both clocks double-counts the
+            # pre-resume samples and advances every Sim2Real curriculum boundary
+            # early. Keep the explicit checkpoint offset and restart only the
+            # per-process environment clock. Legacy tasks retain their original
+            # restore behavior.
+            self.env.unwrapped.common_step_counter = 0
         self.current_learning_iteration += 1
+        self._sync_sim2real_contact_action_scales()
+        self._sync_sim2real_auxiliary_learning_rates()
+        self._reset_sim2real_resume_tilt_output()
         return infos
+
+    def _reset_sim2real_resume_tilt_output(self) -> None:
+        """Make newly enabled roll/pitch residual rows start as an exact no-op."""
+        run = self.forcebench_config.get("run", {})
+        if not bool(run.get("resume_reset_contact_residual_tilt_output", False)):
+            return
+        policy = self.alg.get_policy()
+        reset_output = getattr(
+            policy, "reset_contact_residual_tilt_output", None
+        )
+        if reset_output is None:
+            raise RuntimeError(
+                "Configured tilt-output reset requires a compatible Sim2Real actor"
+            )
+        parameters = reset_output()
+        optimizer = getattr(self.alg, "contact_residual_optimizer", None)
+        if optimizer is None:
+            raise RuntimeError(
+                "Configured tilt-output reset requires the contact residual optimizer"
+            )
+        # Adam keeps full-tensor moments. Clear just the two reset rows so x/y
+        # history and the recurrent feature extractor remain continuous.
+        for parameter in parameters:
+            for value in optimizer.state.get(parameter, {}).values():
+                if not torch.is_tensor(value) or value.shape != parameter.shape:
+                    continue
+                value[3:5].zero_()
 
     def _log_raw_environment_rewards(self) -> None:
         process_env_step = self.logger.process_env_step
         log_iteration = self.logger.log
+        component_keys = getattr(
+            self, "_reward_component_keys", REWARD_COMPONENT_KEYS
+        )
+        diagnostic_keys = getattr(
+            self, "_diagnostic_metric_keys", DIAGNOSTIC_METRIC_KEYS
+        )
 
         def process_raw_reward(rewards, dones, extras, intrinsic_rewards=None):
             step_metrics = extras.get(FORCEBENCH_STEP_METRICS_KEY, {})
             if step_metrics:
                 values = torch.stack(
-                    [step_metrics[key].detach() for key in REWARD_COMPONENT_KEYS]
+                    [step_metrics[key].detach() for key in component_keys]
                 )
                 self._rollout_metric_sums += values.to(torch.float64).sum(dim=1)
                 self._rollout_metric_count += int(values.shape[1])
@@ -162,7 +377,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                         )
                         .detach()
                         .to(device=self.device, dtype=torch.float64)
-                        for key in DIAGNOSTIC_METRIC_KEYS
+                        for key in diagnostic_keys
                     ]
                 )
 
@@ -325,7 +540,7 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             diagnostic_totals = {
                 key: float(value.item())
                 for key, value in zip(
-                    DIAGNOSTIC_METRIC_KEYS,
+                    diagnostic_keys,
                     self._diagnostic_metric_sums,
                     strict=True,
                 )
@@ -335,12 +550,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
                     {
                         **{
                             f"ForceBench_Rollout/{key}": totals[index] / count
-                            for index, key in enumerate(REWARD_COMPONENT_KEYS)
+                            for index, key in enumerate(component_keys)
                         },
                         **{
                             f"ForceBench_Rollout/{key}": value.clone()
                             for key, value in zip(
-                                DIAGNOSTIC_METRIC_KEYS,
+                                diagnostic_keys,
                                 self._diagnostic_metric_sums,
                                 strict=True,
                             )
@@ -596,10 +811,575 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
         if remaining == 0:
             return
         self._configure_git_snapshot_sources()
+        self._install_sim2real_exploration_transition()
         super().learn(
             num_learning_iterations=remaining,
             init_at_random_ep_len=init_at_random_ep_len,
         )
+
+    def _install_sim2real_exploration_transition(self) -> None:
+        """Apply the one-off search and deterministic-mean consolidation stages."""
+        environment = self.forcebench_config.get("environment", {})
+        if environment.get("task_id") != "sim2real_insert":
+            return
+        sim2real = environment["sim2real"]
+        if bool(
+            sim2real.get("reward", {}).get("direct_tacinsert_mode", False)
+        ):
+            # Direct PPO keeps one optimizer/exploration regime throughout
+            # the DR curriculum, matching TacInsert.  DR levels still advance
+            # in the environment; only the old adapter-era optimizer resets
+            # and observation-normalizer freeze are bypassed.
+            base_learning_rate = float(
+                sim2real["exploration"]["initial_learning_rate"]
+            )
+            # A warm start temporarily freezes the transferred actor while
+            # resetting checkpoint progress.  The adapter-era schedule below
+            # used to release that freeze at its DR boundary, but direct PPO
+            # returns before reaching it.  Direct-policy transfers must be
+            # trainable immediately; otherwise only the critic changes and KL
+            # remains identically zero for the whole continuation.
+            if bool(
+                self.forcebench_config.get("run", {}).get(
+                    "warm_start_checkpoint"
+                )
+            ):
+                policy = self.alg.get_policy()
+                for parameter in policy.parameters():
+                    parameter.requires_grad_(True)
+                    self.alg.optimizer.state.pop(parameter, None)
+                self._sim2real_warm_start_actor_frozen = False
+                for parameter_group in self.alg.optimizer.param_groups:
+                    parameter_group["lr"] = base_learning_rate
+                self.alg.learning_rate = base_learning_rate
+                self.alg.schedule = "adaptive"
+            self.alg.forcebench_min_learning_rate = base_learning_rate / 10.0
+            self.alg.forcebench_max_learning_rate = base_learning_rate
+            run = self.forcebench_config.get("run", {})
+            explicit_overrides = {
+                key: run.get(key)
+                for key in (
+                    "resume_learning_rate_override",
+                    "resume_action_std_override",
+                )
+                if run.get(key) is not None
+            }
+            if explicit_overrides:
+                runtime = (
+                    self.env.unwrapped.forcebench_state.sim2real_cfg.get(
+                        "_runtime", {}
+                    )
+                )
+                if int(runtime.get("resume_transition", 0)) <= 0:
+                    raise ValueError(
+                        "Explicit resume optimizer/exploration overrides require a "
+                        "resume checkpoint"
+                    )
+            learning_rate = explicit_overrides.get(
+                "resume_learning_rate_override"
+            )
+            if learning_rate is not None:
+                learning_rate = float(learning_rate)
+                if not math.isfinite(learning_rate) or learning_rate <= 0.0:
+                    raise ValueError(
+                        "run.resume_learning_rate_override must be finite and "
+                        "positive"
+                    )
+                self.alg.learning_rate = learning_rate
+                for parameter_group in self.alg.optimizer.param_groups:
+                    parameter_group["lr"] = learning_rate
+                self.alg.forcebench_min_learning_rate = learning_rate / 10.0
+                self.alg.forcebench_max_learning_rate = learning_rate * 50.0
+                self.alg.schedule = "fixed"
+                if self.gpu_global_rank == 0:
+                    console.print(
+                        "[ForceBench/MJLab] direct PPO resume optimizer "
+                        "retuned without resetting state; fixed learning rate "
+                        f"set to {learning_rate:.2e}",
+                        style="info",
+                    )
+            action_std = explicit_overrides.get("resume_action_std_override")
+            if action_std is not None:
+                policy = self.alg.get_policy()
+                log_std = policy.distribution.log_std_param
+                target_std = torch.as_tensor(
+                    action_std, device=self.device, dtype=torch.float32
+                )
+                if target_std.shape != log_std.shape or not bool(
+                    torch.isfinite(target_std).all() and (target_std > 0.0).all()
+                ):
+                    raise ValueError(
+                        "run.resume_action_std_override must contain six finite "
+                        "positive values"
+                    )
+                with torch.no_grad():
+                    log_std.copy_(torch.log(target_std))
+                self.alg.optimizer.state.pop(log_std, None)
+                if self.gpu_global_rank == 0:
+                    std_message = ", ".join(
+                        f"{value:.3f}" for value in target_std.tolist()
+                    )
+                    console.print(
+                        "[ForceBench/MJLab] direct PPO resume exploration "
+                        f"retuned; action std set to [{std_message}]",
+                        style="info",
+                    )
+            return
+        exploration = sim2real["exploration"]
+        additive_std = torch.as_tensor(
+            exploration["additive_stage_action_std"],
+            device=self.device,
+            dtype=torch.float32,
+        )
+        additive_learning_rate = float(
+            exploration["additive_stage_learning_rate"]
+        )
+        additive_std_ramp_steps_value = exploration.get(
+            "additive_stage_action_std_ramp_steps"
+        )
+        additive_std_ramp_steps = (
+            int(additive_std_ramp_steps_value)
+            if additive_std_ramp_steps_value is not None
+            else None
+        )
+        initial_std = torch.full_like(
+            additive_std, float(exploration.get("initial_action_std", 0.05))
+        )
+        target_mean_z = exploration.get("additive_stage_action_mean_z")
+        if target_mean_z is not None:
+            target_mean_z = float(target_mean_z)
+        additive_boundary = int(
+            sim2real["curriculum"]["transition_boundaries"][0]
+        )
+        consolidation_boundary_value = exploration.get(
+            "consolidation_transition"
+        )
+        consolidation_std_value = exploration.get("consolidation_action_std")
+        consolidation_learning_rate_value = exploration.get(
+            "consolidation_learning_rate"
+        )
+        has_consolidation = consolidation_boundary_value is not None
+        consolidation_boundary = (
+            int(consolidation_boundary_value) if has_consolidation else None
+        )
+        consolidation_std = (
+            torch.as_tensor(
+                consolidation_std_value,
+                device=self.device,
+                dtype=torch.float32,
+            )
+            if has_consolidation
+            else None
+        )
+        consolidation_learning_rate = (
+            float(consolidation_learning_rate_value)
+            if has_consolidation
+            else None
+        )
+        state = self.env.unwrapped.forcebench_state
+        runtime = state.sim2real_cfg.get("_runtime", {})
+        resume_transition = int(runtime.get("resume_transition", 0))
+        resume_exploration_migration = bool(
+            runtime.get("resume_exploration_migration", False)
+        )
+        is_warm_start = bool(
+            self.forcebench_config.get("run", {}).get("warm_start_checkpoint")
+        )
+        transitions_per_step = int(
+            runtime.get("transitions_per_step", self.env.num_envs)
+        )
+        additive_transitioned = False
+        consolidation_transitioned = False
+        additive_ramp_completed = (
+            additive_std_ramp_steps is None
+            or resume_transition
+            >= additive_boundary + additive_std_ramp_steps
+        )
+        original_act = self.alg.act
+
+        def additive_std_at(transitions: int) -> torch.Tensor:
+            if additive_std_ramp_steps is None:
+                return additive_std
+            alpha = min(
+                1.0,
+                max(
+                    0.0,
+                    (transitions - additive_boundary)
+                    / float(additive_std_ramp_steps),
+                ),
+            )
+            return torch.exp(
+                torch.log(initial_std)
+                + alpha * (torch.log(additive_std) - torch.log(initial_std))
+            )
+
+        def configure_adaptive_scheduler(base_learning_rate: float) -> None:
+            self.alg.forcebench_min_learning_rate = base_learning_rate / 10.0
+            self.alg.forcebench_max_learning_rate = base_learning_rate * 50.0
+            self.alg.schedule = (
+                "adaptive"
+                if bool(
+                    exploration.get(
+                        "adaptive_learning_rate_enabled", True
+                    )
+                )
+                else "fixed"
+            )
+
+        def unfreeze_warm_start_actor(*, reset_optimizer_state: bool) -> None:
+            """Enable learning after a warm start has crossed the DR boundary."""
+            if not getattr(self, "_sim2real_warm_start_actor_frozen", False):
+                return
+            policy = self.alg.get_policy()
+            freeze_nominal = getattr(policy, "freeze_nominal_actor", None)
+            if freeze_nominal is None:
+                for parameter in policy.parameters():
+                    parameter.requires_grad_(True)
+                    if reset_optimizer_state:
+                        self.alg.optimizer.state.pop(parameter, None)
+            else:
+                residual_mode = str(
+                    self.forcebench_config.get("training", {})
+                    .get("contact_residual", {})
+                    .get("optimizer_mode", "joint")
+                )
+                if residual_mode == "teacher_only":
+                    # Teacher-only transfer preserves the validated nominal
+                    # actor and releases just the tactile adapter.
+                    freeze_nominal(residual_trainable=True)
+                else:
+                    # Joint Sim2Real continuation must let PPO update the
+                    # nominal recurrent actor from return.  Residual parameters
+                    # remain isolated in their dedicated optimizer.
+                    for parameter in policy.parameters():
+                        parameter.requires_grad_(True)
+                        if reset_optimizer_state:
+                            self.alg.optimizer.state.pop(parameter, None)
+            self._sim2real_warm_start_actor_frozen = False
+
+        def freeze_actor_observation_normalization() -> None:
+            """Keep deployable actor features checkpoint-stationary after 5M."""
+            # The contact gate and analytic wrench guidance reconstruct
+            # physical 25D fields from normalized actor observations. Freezing
+            # only actor statistics keeps rollout and PPO replay transforms
+            # identical; critic and reward normalization continue adapting.
+            freeze_group = getattr(self.env, "freeze_observation_group", None)
+            if freeze_group is None and hasattr(self.env, "obs_rms"):
+                raise RuntimeError(
+                    "Sim2Real additive DR requires group-wise observation "
+                    "normalization freezing"
+                )
+            if freeze_group is not None:
+                freeze_group("actor")
+                ForceBenchOnPolicyRunner._sync_sim2real_actor_normalization(self)
+
+        def apply_transition(
+            *,
+            label: str,
+            target_std: torch.Tensor,
+            target_learning_rate: float,
+            reset_mean_z: float | None = None,
+        ) -> None:
+            policy = self.alg.get_policy()
+            if label == "additive DR started":
+                freeze_actor_observation_normalization()
+            unfreeze_warm_start_actor(reset_optimizer_state=True)
+            log_std = policy.distribution.log_std_param
+            if target_std.shape != log_std.shape:
+                raise ValueError(
+                    "Sim2Real additive-stage action std must match the 6D action"
+                )
+            with torch.no_grad():
+                log_std.copy_(torch.log(target_std))
+            self.alg.optimizer.state.pop(log_std, None)
+            self.alg.learning_rate = target_learning_rate
+            # The repository-wide 1e-5--3e-4 bounds target legacy tasks. Tight
+            # contact needs a safe sub-1e-5 boundary update and must never jump
+            # upward when a high-KL batch asks the scheduler to reduce its LR.
+            configure_adaptive_scheduler(target_learning_rate)
+            for parameter_group in self.alg.optimizer.param_groups:
+                parameter_group["lr"] = target_learning_rate
+            if reset_mean_z is not None:
+                output_layer = [
+                    module
+                    for module in policy.mlp
+                    if isinstance(module, torch.nn.Linear)
+                ][-1]
+                with torch.no_grad():
+                    output_layer.bias[2] = reset_mean_z
+                self.alg.optimizer.state.pop(output_layer.bias, None)
+            if self.gpu_global_rank == 0:
+                mean_message = (
+                    f", z mean reset to {reset_mean_z:.3f}"
+                    if reset_mean_z is not None
+                    else ""
+                )
+                std_message = ", ".join(f"{value:.3f}" for value in target_std)
+                console.print(
+                    f"[ForceBench/MJLab] {label}; "
+                    f"action std reset to [{std_message}], "
+                    f"learning rate set to {target_learning_rate:.2e}"
+                    f"{mean_message}",
+                    style="info",
+                )
+
+        def preserve_optimizer(base_learning_rate: float) -> None:
+            # A post-boundary warm start preserves exploration and optimizer
+            # state, but it must still release the actor freeze installed by
+            # _reset_sim2real_warm_start_progress(). Without this, a run can
+            # report teacher loss for millions of steps while updating no
+            # actor parameters at all.
+            freeze_actor_observation_normalization()
+            unfreeze_warm_start_actor(reset_optimizer_state=False)
+            learning_rates = {
+                float(group["lr"])
+                for group in self.alg.optimizer.param_groups
+            }
+            if len(learning_rates) != 1:
+                raise ValueError(
+                    "Sim2Real resume requires one shared optimizer learning rate"
+                )
+            self.alg.learning_rate = learning_rates.pop()
+            configure_adaptive_scheduler(base_learning_rate)
+
+        def retune_optimizer(target_learning_rate: float) -> None:
+            if not math.isfinite(target_learning_rate) or target_learning_rate <= 0.0:
+                raise ValueError(
+                    "run.resume_learning_rate_override must be finite and positive"
+                )
+            self.alg.learning_rate = target_learning_rate
+            for parameter_group in self.alg.optimizer.param_groups:
+                parameter_group["lr"] = target_learning_rate
+            configure_adaptive_scheduler(target_learning_rate)
+            # An explicit resume override is a diagnosed stabilization action,
+            # not a new adaptive-scheduler seed. Keep the requested rate fixed.
+            self.alg.schedule = "fixed"
+            if self.gpu_global_rank == 0:
+                console.print(
+                    "[ForceBench/MJLab] resume optimizer retuned without "
+                    "resetting state; fixed learning rate set to "
+                    f"{target_learning_rate:.2e}",
+                    style="info",
+                )
+
+        def retune_action_mean_z(target_mean_z: float) -> None:
+            if not math.isfinite(target_mean_z) or not -1.0 <= target_mean_z <= 0.0:
+                raise ValueError(
+                    "run.resume_action_mean_z_override must be finite and in [-1, 0]"
+                )
+            policy = self.alg.get_policy()
+            output_layer = [
+                module
+                for module in policy.mlp
+                if isinstance(module, torch.nn.Linear)
+            ][-1]
+            with torch.no_grad():
+                output_layer.bias[2] = target_mean_z
+            # Preserve all learned weights and recurrent state, but discard the
+            # stale optimizer moment for the deliberately recalibrated bias.
+            self.alg.optimizer.state.pop(output_layer.bias, None)
+            if self.gpu_global_rank == 0:
+                console.print(
+                    "[ForceBench/MJLab] resume axial action recalibrated; "
+                    f"z output bias set to {target_mean_z:.3f}",
+                    style="info",
+                )
+
+        def retune_action_mean_xy(target_values: object) -> None:
+            target_xy = torch.as_tensor(
+                target_values, device=self.device, dtype=torch.float32
+            )
+            if target_xy.shape != (2,) or not bool(
+                torch.isfinite(target_xy).all()
+                and (target_xy >= -1.0).all()
+                and (target_xy <= 1.0).all()
+            ):
+                raise ValueError(
+                    "run.resume_action_mean_xy_override must contain two finite "
+                    "values in [-1, 1]"
+                )
+            policy = self.alg.get_policy()
+            output_layer = [
+                module
+                for module in policy.mlp
+                if isinstance(module, torch.nn.Linear)
+            ][-1]
+            with torch.no_grad():
+                output_layer.bias[:2] = target_xy
+            # Preserve every learned recurrent/output weight. Only the stale
+            # optimizer moment for the deliberately changed bias is removed.
+            self.alg.optimizer.state.pop(output_layer.bias, None)
+            if self.gpu_global_rank == 0:
+                console.print(
+                    "[ForceBench/MJLab] resume planar search symmetry broken; "
+                    f"xy output bias set to [{target_xy[0]:.3f}, "
+                    f"{target_xy[1]:.3f}]",
+                    style="info",
+                )
+
+        def retune_action_std(target_values: object) -> None:
+            target_std = torch.as_tensor(
+                target_values, device=self.device, dtype=torch.float32
+            )
+            policy = self.alg.get_policy()
+            log_std = policy.distribution.log_std_param
+            if target_std.shape != log_std.shape or not bool(
+                torch.isfinite(target_std).all() and (target_std > 0.0).all()
+            ):
+                raise ValueError(
+                    "run.resume_action_std_override must contain six finite "
+                    "positive values"
+                )
+            with torch.no_grad():
+                log_std.copy_(torch.log(target_std))
+            self.alg.optimizer.state.pop(log_std, None)
+            if self.gpu_global_rank == 0:
+                std_message = ", ".join(
+                    f"{value:.3f}" for value in target_std.tolist()
+                )
+                console.print(
+                    "[ForceBench/MJLab] resume exploration retuned; "
+                    f"action std set to [{std_message}]",
+                    style="info",
+                )
+
+        # A strict post-boundary resume preserves the learned distribution and
+        # optimizer LR. A compatibility migration at/after consolidation resets
+        # only the global log-std and learning rate; the actor/critic, optimizer
+        # moments and normalization statistics remain checkpoint-continuous.
+        if (
+            has_consolidation
+            and consolidation_boundary is not None
+            and resume_transition >= consolidation_boundary
+        ):
+            if resume_exploration_migration or is_warm_start:
+                assert consolidation_std is not None
+                assert consolidation_learning_rate is not None
+                apply_transition(
+                    label="deterministic-mean consolidation started",
+                    target_std=consolidation_std,
+                    target_learning_rate=consolidation_learning_rate,
+                )
+            else:
+                assert consolidation_learning_rate is not None
+                preserve_optimizer(consolidation_learning_rate)
+            additive_transitioned = True
+            consolidation_transitioned = True
+        elif resume_transition >= additive_boundary:
+            if resume_exploration_migration or is_warm_start:
+                apply_transition(
+                    label="additive DR started",
+                    target_std=additive_std_at(resume_transition),
+                    target_learning_rate=additive_learning_rate,
+                    reset_mean_z=target_mean_z,
+                )
+            else:
+                preserve_optimizer(additive_learning_rate)
+            additive_transitioned = True
+
+        resume_learning_rate_override = self.forcebench_config.get("run", {}).get(
+            "resume_learning_rate_override"
+        )
+        if resume_learning_rate_override is not None:
+            if resume_transition <= 0:
+                raise ValueError(
+                    "run.resume_learning_rate_override requires a resume checkpoint"
+                )
+            retune_optimizer(float(resume_learning_rate_override))
+
+        resume_action_mean_z_override = self.forcebench_config.get("run", {}).get(
+            "resume_action_mean_z_override"
+        )
+        if resume_action_mean_z_override is not None:
+            if resume_transition <= 0:
+                raise ValueError(
+                    "run.resume_action_mean_z_override requires a resume checkpoint"
+                )
+            retune_action_mean_z(float(resume_action_mean_z_override))
+
+        resume_action_mean_xy_override = self.forcebench_config.get("run", {}).get(
+            "resume_action_mean_xy_override"
+        )
+        if resume_action_mean_xy_override is not None:
+            if resume_transition <= 0:
+                raise ValueError(
+                    "run.resume_action_mean_xy_override requires a resume checkpoint"
+                )
+            retune_action_mean_xy(resume_action_mean_xy_override)
+
+        resume_action_std_override = self.forcebench_config.get("run", {}).get(
+            "resume_action_std_override"
+        )
+        if resume_action_std_override is not None:
+            if resume_transition <= 0:
+                raise ValueError(
+                    "run.resume_action_std_override requires a resume checkpoint"
+                )
+            retune_action_std(resume_action_std_override)
+
+        def reapply_resume_overrides() -> None:
+            """Keep explicit stabilization overrides authoritative at boundaries."""
+            if resume_learning_rate_override is not None:
+                retune_optimizer(float(resume_learning_rate_override))
+            if resume_action_mean_z_override is not None:
+                retune_action_mean_z(float(resume_action_mean_z_override))
+            if resume_action_mean_xy_override is not None:
+                retune_action_mean_xy(resume_action_mean_xy_override)
+            if resume_action_std_override is not None:
+                retune_action_std(resume_action_std_override)
+
+        def act_with_curriculum(observations):
+            nonlocal additive_ramp_completed
+            nonlocal additive_transitioned, consolidation_transitioned
+            transitions = resume_transition + (
+                int(state.env.common_step_counter) * transitions_per_step
+            )
+            ForceBenchOnPolicyRunner._sync_sim2real_actor_normalization(self)
+            if (
+                not additive_transitioned
+                and transitions >= additive_boundary
+            ):
+                apply_transition(
+                    label="additive DR started",
+                    target_std=additive_std_at(transitions),
+                    target_learning_rate=additive_learning_rate,
+                    reset_mean_z=target_mean_z,
+                )
+                reapply_resume_overrides()
+                additive_transitioned = True
+            if (
+                additive_transitioned
+                and additive_std_ramp_steps is not None
+                and not additive_ramp_completed
+                and not consolidation_transitioned
+            ):
+                policy = self.alg.get_policy()
+                log_std = policy.distribution.log_std_param
+                with torch.no_grad():
+                    log_std.copy_(torch.log(additive_std_at(transitions)))
+                self.alg.optimizer.state.pop(log_std, None)
+                additive_ramp_completed = (
+                    transitions
+                    >= additive_boundary + additive_std_ramp_steps
+                )
+            if (
+                has_consolidation
+                and not consolidation_transitioned
+                and consolidation_boundary is not None
+                and transitions >= consolidation_boundary
+            ):
+                assert consolidation_std is not None
+                assert consolidation_learning_rate is not None
+                apply_transition(
+                    label="deterministic-mean consolidation started",
+                    target_std=consolidation_std,
+                    target_learning_rate=consolidation_learning_rate,
+                )
+                reapply_resume_overrides()
+                consolidation_transitioned = True
+            return original_act(observations)
+
+        self.alg.act = act_with_curriculum
 
     def _configure_git_snapshot_sources(self) -> None:
         """Limit RSL-RL's code snapshot to the checked-out product repository."""
@@ -653,8 +1433,24 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             color=console.is_terminal,
         )
         console.print(Text.from_ansi(rendered) if console.is_terminal else rendered)
-        if bool(self.forcebench_config["video"]["enabled"]):
+        # Rank-zero evaluation is synchronous while the remaining DDP ranks
+        # wait at the next collective.  Rendering five full-length videos can
+        # push that wait past NCCL's watchdog timeout, so multi-GPU runs defer
+        # videos to the post-training/model-selection pass.
+        if self._should_run_training_video():
             self._run_video(checkpoint=checkpoint, iteration=iteration)
+        elif bool(self.forcebench_config["video"]["enabled"]):
+            console.print(
+                "[VIDEO]   deferred for multi-GPU training; render the selected "
+                "checkpoint after training",
+                style="warning",
+            )
+
+    def _should_run_training_video(self) -> bool:
+        return (
+            bool(self.forcebench_config["video"]["enabled"])
+            and self.gpu_world_size == 1
+        )
 
     def _should_evaluate(self, iteration: int) -> bool:
         config = self.forcebench_config["evaluation"]
@@ -825,7 +1621,12 @@ class ForceBenchOnPolicyRunner(MjlabOnPolicyRunner):
             "strict_success_rate",
             "mean_episode_return",
             "invalid_physics_rate",
-            *(f"{name}_mean" for name in REWARD_COMPONENT_KEYS),
+            *(
+                f"{name}_mean"
+                for name in getattr(
+                    self, "_reward_component_keys", REWARD_COMPONENT_KEYS
+                )
+            ),
         ):
             writer.add_scalar(f"EvalGPU/{key}", float(summary[key]), iteration)
 

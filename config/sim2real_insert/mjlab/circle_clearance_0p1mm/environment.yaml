@@ -1,0 +1,35 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/sim2real_insert@_global_
+- /_shared/mjlab/environment@_global_
+- _self_
+environment:
+  asset_id: circle_clearance_0p1mm_rect_fixture_rlscale1p5_v2
+  sim2real:
+    shape: circle
+  reset_randomization:
+    table_height_m: [-0.010, 0.040]
+    socket_position_m:
+      low: [-0.050, -0.050, 0.0]
+      high: [0.050, 0.050, 0.0]
+    socket_yaw_rad: [0.0, 0.0]
+    hand_position_m:
+      low: [0.0, 0.0, -0.013]
+      high: [0.0, 0.0, -0.009]
+    hand_yaw_rad: [0.0, 0.0]
+    held_peg_position_m:
+      low: [0.0, 0.0, 0.0]
+      high: [0.0, 0.0, 0.0]
+  observation_noise:
+    socket_position_m:
+      episode_bias_std: [0.002, 0.002, 0.0]
+      step_noise_std: [0.0, 0.0, 0.0]
+    relative_yaw_rad:
+      episode_bias_std: 0.0
+      step_noise_std: 0.0
+  reward:
+    tacinsert:
+      phase_gating:
+        z_gate_enabled: false
+        milestone_gate_enabled: false

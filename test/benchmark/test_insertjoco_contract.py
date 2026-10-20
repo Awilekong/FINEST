@@ -1,3 +1,5 @@
+# ruff: noqa: E402
+
 import os
 import sys
 from pathlib import Path
@@ -11,7 +13,7 @@ from envs.tasks import (
     BackendId,
     create_bimanual_environment,
     create_cpu_environment,
-    list_rl_tasks,
+    list_benchmark_tasks,
     resolve_task,
 )
 
@@ -100,9 +102,10 @@ def _assert_env_contract(task_id):
 
 
 def main():
-    assert {"bimanual_assembly", *(spec.task_id for spec in list_rl_tasks())} == set(
-        EXPECTED
-    )
+    assert {
+        "bimanual_assembly",
+        *(spec.task_id for spec in list_benchmark_tasks()),
+    } == set(EXPECTED)
     for task_id in EXPECTED:
         _assert_env_contract(task_id)
 

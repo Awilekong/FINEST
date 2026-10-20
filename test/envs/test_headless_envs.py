@@ -1,3 +1,5 @@
+# ruff: noqa: E402
+
 import os
 import sys
 from pathlib import Path
@@ -12,7 +14,7 @@ from envs.tasks import (
     BackendId,
     create_bimanual_environment,
     create_cpu_environment,
-    list_rl_tasks,
+    list_benchmark_tasks,
     resolve_task,
 )
 
@@ -35,7 +37,10 @@ def zero_action(env):
 
 
 def main():
-    task_ids = ("bimanual_assembly", *(spec.task_id for spec in list_rl_tasks()))
+    task_ids = (
+        "bimanual_assembly",
+        *(spec.task_id for spec in list_benchmark_tasks()),
+    )
     for env_name in task_ids:
         console.print(f"Testing environment: {env_name}", style="heading")
         if env_name == "bimanual_assembly":

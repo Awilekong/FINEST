@@ -1,0 +1,10 @@
+name: insertjoco-sim2real
+channels:
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - flexivrdk==1.9.1
+      - numpy==1.26.4
+      - torch==2.12.1

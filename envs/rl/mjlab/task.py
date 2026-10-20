@@ -15,8 +15,13 @@ from envs.rl.mjlab.config import (
     TASK_ID,
     WANDB_PROJECT,
     WANDB_TAGS,
+    adaptive_learning_rate_enabled,
     checkpoint_interval_iterations,
     derive_training_plan,
+    initial_action_mean,
+    initial_action_std,
+    initial_actor_output_gain,
+    initial_learning_rate,
     task_config,
     training_recipe,
     wandb_product_config,
@@ -29,6 +34,44 @@ from envs.rl.mjlab.layout import run_dir_from_checkpoint
 class ForceBenchModelCfg(RslRlModelCfg):
     layer_norm_enabled: bool = True
     output_init_gain: float = 1.0
+    output_init_bias: tuple[float, ...] | None = None
+
+
+@dataclass
+class ContactResidualModelCfg(ForceBenchModelCfg):
+    contact_residual_hidden_dim: int = 128
+    contact_residual_action_scale: tuple[float, ...] = (
+        1.0,
+        1.0,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+    )
+    contact_residual_include_axial_force_in_gate: bool = False
+    contact_residual_wrench_tip_offset_m: float = 0.0
+    contact_residual_force_threshold_n: float = 1.0
+    contact_residual_force_width_n: float = 2.0
+    contact_residual_torque_threshold_nm: float = 0.01
+    contact_residual_torque_width_nm: float = 0.03
+    contact_residual_hold_action_threshold: float = 0.03
+    contact_residual_hold_action_width: float = 0.10
+    contact_residual_axial_hold_action_threshold: float = 1.0
+    contact_residual_axial_hold_action_width: float = 0.10
+    contact_residual_blocked_downward_action_threshold: float = -0.25
+    contact_residual_blocked_downward_action_width: float = 0.10
+    contact_residual_blocked_vertical_velocity_threshold_m_s: float = -0.008
+    contact_residual_blocked_vertical_velocity_width_m_s: float = 0.004
+    contact_residual_hold_max_relative_z_m: float = 0.065
+    contact_residual_analytic_tip_guidance_enabled: bool = False
+    contact_residual_analytic_tip_guidance_override_planar: bool = False
+    contact_residual_analytic_tip_guidance_offset_m: float = 0.06
+    contact_residual_analytic_tip_guidance_threshold_nm: float = 0.005
+    contact_residual_analytic_tip_guidance_width_nm: float = 0.01
+    contact_residual_analytic_tip_guidance_action_magnitude: float = 0.25
+    contact_axial_branch_enabled: bool = False
+    contact_axial_branch_hidden_dim: int = 32
+    contact_axial_branch_action_scale: float = 2.0
 
 
 @dataclass
@@ -46,6 +89,8 @@ def make_runner_cfg(
     if max_iterations is None:
         max_iterations = plan.max_iterations
     recipe = training_recipe(config)
+    init_std = initial_action_std(config)
+    residual = dict(config.get("training", {}).get("contact_residual") or {})
     logging = config["logging"]
     resume_checkpoint = config["run"].get("resume_checkpoint")
     if str(logging["mode"]) == "disabled":
@@ -91,21 +136,120 @@ def make_runner_cfg(
         load_checkpoint="model_.*.pt",
         clip_actions=1.0,
         upload_model=False,
-        actor=ForceBenchModelCfg(
-            class_name="envs.rl.mjlab.model:LayerNormRNNModel",
-            hidden_dims=recipe.hidden_dims,
-            activation="elu",
-            obs_normalization=False,
-            rnn_type="lstm",
-            rnn_hidden_dim=recipe.rnn_hidden_dim,
-            rnn_num_layers=recipe.rnn_num_layers,
-            layer_norm_enabled=True,
-            output_init_gain=0.01,
-            distribution_cfg={
-                "class_name": "GaussianDistribution",
-                "init_std": 1.0,
-                "std_type": "log",
-            },
+        actor=(
+            ContactResidualModelCfg(
+                class_name=(
+                    "envs.rl.mjlab.model:ContactGatedResidualRNNModel"
+                ),
+                hidden_dims=recipe.hidden_dims,
+                activation="elu",
+                obs_normalization=False,
+                rnn_type="lstm",
+                rnn_hidden_dim=recipe.rnn_hidden_dim,
+                rnn_num_layers=recipe.rnn_num_layers,
+                layer_norm_enabled=True,
+                output_init_gain=initial_actor_output_gain(config),
+                output_init_bias=initial_action_mean(config),
+                distribution_cfg={
+                    "class_name": "GaussianDistribution",
+                    "init_std": init_std,
+                    "std_type": "log",
+                },
+                contact_residual_hidden_dim=int(residual["hidden_dim"]),
+                contact_residual_action_scale=tuple(residual["action_scale"]),
+                contact_residual_include_axial_force_in_gate=bool(
+                    residual.get("include_axial_force_in_gate", False)
+                ),
+                contact_residual_wrench_tip_offset_m=float(
+                    residual.get("wrench_tip_offset_m", 0.0)
+                ),
+                contact_residual_force_threshold_n=float(
+                    residual["lateral_force_threshold_n"]
+                ),
+                contact_residual_force_width_n=float(
+                    residual["lateral_force_width_n"]
+                ),
+                contact_residual_torque_threshold_nm=float(
+                    residual["lateral_torque_threshold_nm"]
+                ),
+                contact_residual_torque_width_nm=float(
+                    residual["lateral_torque_width_nm"]
+                ),
+                contact_residual_hold_action_threshold=float(
+                    residual["hold_action_threshold"]
+                ),
+                contact_residual_hold_action_width=float(
+                    residual["hold_action_width"]
+                ),
+                contact_residual_axial_hold_action_threshold=float(
+                    residual.get("axial_hold_action_threshold", 1.0)
+                ),
+                contact_residual_axial_hold_action_width=float(
+                    residual.get("axial_hold_action_width", 0.10)
+                ),
+                contact_residual_blocked_downward_action_threshold=float(
+                    residual.get("blocked_downward_action_threshold", -0.25)
+                ),
+                contact_residual_blocked_downward_action_width=float(
+                    residual.get("blocked_downward_action_width", 0.10)
+                ),
+                contact_residual_blocked_vertical_velocity_threshold_m_s=float(
+                    residual.get(
+                        "blocked_vertical_velocity_threshold_m_s", -0.008
+                    )
+                ),
+                contact_residual_blocked_vertical_velocity_width_m_s=float(
+                    residual.get("blocked_vertical_velocity_width_m_s", 0.004)
+                ),
+                contact_residual_hold_max_relative_z_m=float(
+                    residual["hold_max_relative_z_m"]
+                ),
+                contact_residual_analytic_tip_guidance_enabled=bool(
+                    residual.get("analytic_tip_guidance_enabled", False)
+                ),
+                contact_residual_analytic_tip_guidance_override_planar=bool(
+                    residual.get("analytic_tip_guidance_override_planar", False)
+                ),
+                contact_residual_analytic_tip_guidance_offset_m=float(
+                    residual.get("analytic_tip_guidance_offset_m", 0.06)
+                ),
+                contact_residual_analytic_tip_guidance_threshold_nm=float(
+                    residual.get("analytic_tip_guidance_threshold_nm", 0.005)
+                ),
+                contact_residual_analytic_tip_guidance_width_nm=float(
+                    residual.get("analytic_tip_guidance_width_nm", 0.01)
+                ),
+                contact_residual_analytic_tip_guidance_action_magnitude=float(
+                    residual.get("analytic_tip_guidance_action_magnitude", 0.25)
+                ),
+                contact_axial_branch_enabled=bool(
+                    residual.get("axial_branch_enabled", False)
+                ),
+                contact_axial_branch_hidden_dim=int(
+                    residual.get("axial_branch_hidden_dim", 32)
+                ),
+                contact_axial_branch_action_scale=float(
+                    residual.get("axial_branch_action_scale", 2.0)
+                ),
+            )
+            if bool(residual.get("enabled", False))
+            else ForceBenchModelCfg(
+                class_name="envs.rl.mjlab.model:LayerNormRNNModel",
+                hidden_dims=recipe.hidden_dims,
+                activation="elu",
+                obs_normalization=False,
+                rnn_type="lstm",
+                rnn_hidden_dim=recipe.rnn_hidden_dim,
+                rnn_num_layers=recipe.rnn_num_layers,
+                layer_norm_enabled=True,
+                output_init_gain=initial_actor_output_gain(config),
+                output_init_bias=initial_action_mean(config),
+                distribution_cfg={
+                    "class_name": "GaussianDistribution",
+                    "init_std": init_std,
+                    "std_type": "log",
+                },
+            )
         ),
         critic=ForceBenchModelCfg(
             class_name="envs.rl.mjlab.model:LayerNormRNNModel",
@@ -126,8 +270,14 @@ def make_runner_cfg(
             entropy_coef=recipe.entropy_coef,
             num_learning_epochs=plan.num_learning_epochs,
             num_mini_batches=plan.num_mini_batches,
-            learning_rate=recipe.learning_rate,
-            schedule="adaptive",
+            learning_rate=initial_learning_rate(
+                config, default=recipe.learning_rate
+            ),
+            schedule=(
+                "adaptive"
+                if adaptive_learning_rate_enabled(config)
+                else "fixed"
+            ),
             gamma=0.995,
             lam=0.95,
             desired_kl=recipe.desired_kl,
@@ -150,7 +300,7 @@ def register_task(
     plan = derive_training_plan(config, world_size=world_size)
     num_envs = plan.num_envs_per_gpu
     seed = int(config["runtime"]["seed"])
-    contract = task_config(config)
+    contract = task_config(config, runtime_context=True)
     env_cfg = make_single_arm_insert_env_cfg(contract, num_envs=num_envs, seed=seed)
     play_cfg = make_single_arm_insert_env_cfg(contract, num_envs=1, seed=seed)
     from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner

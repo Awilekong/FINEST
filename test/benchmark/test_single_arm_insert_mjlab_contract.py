@@ -284,6 +284,7 @@ def test_mjlab_timeout_exposes_terminal_metrics(gpu_env) -> None:
     assert extras["terminal_root_to_socket_z_m"].shape == (8,)
     assert extras["terminal_tip_to_socket_xy_m"].shape == (8,)
     assert extras["terminal_tip_to_socket_z_m"].shape == (8,)
+    assert extras["terminal_wrist_torque_nm"].shape == (8,)
     assert extras["terminal_invalid_physics"].shape == (8,)
     assert extras["terminal_invalid_reason_code"].shape == (8,)
     assert all(torch.isfinite(value).all() for value in observations.values())

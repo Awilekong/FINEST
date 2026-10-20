@@ -18,6 +18,9 @@ __pycache__/
 /_replay_test/
 /test_headless_videos/
 /logs/
+/diagnostics/
+/evaluation/
+/artifacts/
 /render_insertjoco_env/
 /docs/pics/generated_insert_assets/
 /docs/reports/**/runs/

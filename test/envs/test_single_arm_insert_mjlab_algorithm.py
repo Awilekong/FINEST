@@ -99,6 +99,28 @@ def test_vecnormalize_tracks_discounted_returns_and_preserves_raw_reward() -> No
     assert torch.equal(restored.ret_rms.var, env.ret_rms.var)
 
 
+def test_vecnormalize_can_freeze_only_actor_observation_statistics() -> None:
+    env = Sb3VecNormalizeWrapper(
+        _FakeEnv(),
+        norm_obs=True,
+        norm_reward=True,
+        clip_obs=5.0,
+        clip_reward=float("inf"),
+        gamma=0.5,
+    )
+    env.get_observations()
+    actor_count = env.obs_rms["actor"].count.clone()
+    critic_count = env.obs_rms["critic"].count.clone()
+    env.freeze_observation_group("actor")
+
+    env.get_observations()
+
+    assert torch.equal(env.obs_rms["actor"].count, actor_count)
+    assert env.obs_rms["critic"].count > critic_count
+    with pytest.raises(KeyError, match="Unknown observation normalization group"):
+        env.freeze_observation_group("missing")
+
+
 def test_gpu_native_kl_schedule_obeys_rsl_rl_bounds() -> None:
     algorithm = object.__new__(ForceBenchPPO)
     algorithm.schedule = "adaptive"
@@ -117,6 +139,26 @@ def test_gpu_native_kl_schedule_obeys_rsl_rl_bounds() -> None:
         algorithm._adapt_learning_rate(0.1)
     assert algorithm.learning_rate == pytest.approx(1.0e-5)
     assert algorithm.optimizer.param_groups[0]["lr"] == pytest.approx(1.0e-5)
+
+
+def test_gpu_native_kl_schedule_obeys_task_local_bounds() -> None:
+    parameter = torch.nn.Parameter(torch.zeros(()))
+    algorithm = object.__new__(ForceBenchPPO)
+    algorithm.schedule = "adaptive"
+    algorithm.desired_kl = 0.008
+    algorithm.is_multi_gpu = False
+    algorithm.learning_rate = 1.0e-7
+    algorithm.forcebench_min_learning_rate = 1.0e-8
+    algorithm.forcebench_max_learning_rate = 5.0e-6
+    algorithm.optimizer = torch.optim.Adam([parameter], lr=1.0e-7)
+
+    for _ in range(20):
+        algorithm._adapt_learning_rate(0.001)
+    assert algorithm.learning_rate == pytest.approx(5.0e-6)
+    for _ in range(20):
+        algorithm._adapt_learning_rate(0.1)
+    assert algorithm.learning_rate == pytest.approx(1.0e-8)
+    assert algorithm.optimizer.param_groups[0]["lr"] == pytest.approx(1.0e-8)
 
 
 def test_terminal_value_uses_matching_recurrent_hidden_states() -> None:

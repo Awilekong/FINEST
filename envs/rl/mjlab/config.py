@@ -27,6 +27,14 @@ from envs.rl.common.schema import (
 )
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
+from envs.tasks.sim2real_insert.contract import (
+    SIM2REAL_CONTACT_GUIDANCE_DEFAULTS,
+    SIM2REAL_CONTACT_SEARCH_ADAPTER_DEFAULTS,
+    SIM2REAL_INSERT_CONTRACT_V1,
+    SIM2REAL_ORIENTATION_STABILIZER_DEFAULTS,
+    SIM2REAL_RIM_MOMENT_MODEL_DEFAULTS,
+    validate_sim2real_settings,
+)
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
 TASK_CONTRACT_VERSION = f"{INSERTION_CONTRACT_V2.contract_id}.mjlab"
@@ -312,6 +320,7 @@ class _EnvironmentInput(_ConfigModel):
     observation_noise: _ObservationNoise
     phase_observation: _PhaseObservation
     reward: _MjlabRewardConfig
+    sim2real: dict[str, Any] | None = None
 
 
 class _Experiment(_ConfigModel):
@@ -321,7 +330,26 @@ class _Experiment(_ConfigModel):
 class _TrainRun(_ConfigModel):
     log_root: str = Field(min_length=1)
     resume_checkpoint: str | None = None
+    resume_transition_offset_timesteps: int = Field(default=0, ge=0)
+    resume_learning_rate_override: float | None = Field(default=None, gt=0.0)
+    resume_action_std_override: list[float] | None = None
+    resume_action_mean_z_override: float | None = Field(
+        default=None, ge=-1.0, le=0.0
+    )
+    resume_action_mean_xy_override: list[float] | None = None
+    resume_reset_contact_residual_tilt_output: StrictBool = False
+    resume_hole_pose_frontier_cap: float | None = Field(
+        default=None, ge=0.0, le=1.0
+    )
     warm_start_checkpoint: str | None = None
+    warm_start_transition_timesteps: int | None = Field(default=None, ge=0)
+    warm_start_observation_migration: Literal[
+        "base_to_tcp_local_wrench_v1"
+    ] | None = None
+    warm_start_reset_contact_residual_output: StrictBool = False
+    warm_start_axial_branch_output_override: float | None = Field(
+        default=None, ge=-0.95, le=0.95
+    )
 
     @model_validator(mode="after")
     def _non_empty_checkpoint(self) -> "_TrainRun":
@@ -333,6 +361,111 @@ class _TrainRun(_ConfigModel):
             raise ValueError(
                 "resume_checkpoint and warm_start_checkpoint are mutually exclusive"
             )
+        if (
+            self.resume_transition_offset_timesteps > 0
+            and self.resume_checkpoint is None
+        ):
+            raise ValueError(
+                "resume_transition_offset_timesteps requires resume_checkpoint"
+            )
+        if (
+            self.warm_start_transition_timesteps is not None
+            and self.warm_start_checkpoint is None
+        ):
+            raise ValueError(
+                "warm_start_transition_timesteps requires warm_start_checkpoint"
+            )
+        if (
+            self.warm_start_observation_migration is not None
+            and self.warm_start_checkpoint is None
+        ):
+            raise ValueError(
+                "warm_start_observation_migration requires warm_start_checkpoint"
+            )
+        if (
+            self.warm_start_reset_contact_residual_output
+            and self.warm_start_checkpoint is None
+        ):
+            raise ValueError(
+                "warm_start_reset_contact_residual_output requires "
+                "warm_start_checkpoint"
+            )
+        if self.warm_start_axial_branch_output_override is not None:
+            if self.warm_start_checkpoint is None:
+                raise ValueError(
+                    "warm_start_axial_branch_output_override requires "
+                    "warm_start_checkpoint"
+                )
+            if self.warm_start_reset_contact_residual_output:
+                raise ValueError(
+                    "warm_start_axial_branch_output_override and "
+                    "warm_start_reset_contact_residual_output are mutually "
+                    "exclusive"
+                )
+        if self.resume_learning_rate_override is not None:
+            if not math.isfinite(self.resume_learning_rate_override):
+                raise ValueError(
+                    "resume_learning_rate_override must be finite when configured"
+                )
+            if self.resume_checkpoint is None:
+                raise ValueError(
+                    "resume_learning_rate_override requires resume_checkpoint"
+                )
+        if self.resume_action_mean_z_override is not None:
+            if not math.isfinite(self.resume_action_mean_z_override):
+                raise ValueError(
+                    "resume_action_mean_z_override must be finite when configured"
+                )
+            if self.resume_checkpoint is None:
+                raise ValueError(
+                    "resume_action_mean_z_override requires resume_checkpoint"
+                )
+        if self.resume_action_mean_xy_override is not None:
+            values = [float(value) for value in self.resume_action_mean_xy_override]
+            if len(values) != 2 or not all(
+                math.isfinite(value) and -1.0 <= value <= 1.0 for value in values
+            ):
+                raise ValueError(
+                    "resume_action_mean_xy_override must contain two finite values "
+                    "in [-1, 1]"
+                )
+            if self.resume_checkpoint is None:
+                raise ValueError(
+                    "resume_action_mean_xy_override requires resume_checkpoint"
+                )
+        if self.resume_action_std_override is not None:
+            values = [float(value) for value in self.resume_action_std_override]
+            if len(values) != 6 or not all(
+                math.isfinite(value) and value > 0.0 for value in values
+            ):
+                raise ValueError(
+                    "resume_action_std_override must contain six finite positive values"
+                )
+            if self.resume_checkpoint is None:
+                raise ValueError(
+                    "resume_action_std_override requires resume_checkpoint"
+                )
+        if (
+            self.resume_reset_contact_residual_tilt_output
+            and self.resume_checkpoint is None
+        ):
+            raise ValueError(
+                "resume_reset_contact_residual_tilt_output requires "
+                "resume_checkpoint"
+            )
+        if self.resume_hole_pose_frontier_cap is not None:
+            if not math.isfinite(self.resume_hole_pose_frontier_cap):
+                raise ValueError(
+                    "resume_hole_pose_frontier_cap must be finite when configured"
+                )
+            if (
+                self.resume_checkpoint is None
+                and self.warm_start_checkpoint is None
+            ):
+                raise ValueError(
+                    "resume_hole_pose_frontier_cap requires a resume or "
+                    "warm-start checkpoint"
+                )
         return self
 
 
@@ -359,10 +492,184 @@ class _Runtime(_ConfigModel):
         return self
 
 
+class _ContactSearch(_ConfigModel):
+    enabled: StrictBool = False
+    include_nominal: StrictBool = False
+    pattern: Literal["archimedean", "square_spiral"] = "archimedean"
+    minimum_probe_radius_m: float = Field(default=0.0, ge=0.0)
+    local_capture_radius_m: float = Field(default=0.00075, gt=0.0)
+    pitch_m: float = Field(default=0.0015, gt=0.0)
+    action_magnitude: float = Field(default=1.0, gt=0.0, le=1.0)
+    min_radius_m: float = Field(default=0.00005, ge=0.0)
+    max_radius_m: float = Field(default=0.012, gt=0.0)
+    capture_hold_tcp_relative_z_m: float = Field(default=0.055, gt=0.0)
+    hold_action_threshold: float = Field(default=0.03, ge=0.0)
+    hold_max_tcp_relative_z_m: float = Field(default=0.065, gt=0.0)
+
+    @model_validator(mode="after")
+    def _ordered_radii(self) -> "_ContactSearch":
+        if self.min_radius_m >= self.max_radius_m:
+            raise ValueError("contact search min_radius_m must be below max_radius_m")
+        if self.local_capture_radius_m >= self.max_radius_m:
+            raise ValueError(
+                "contact search local_capture_radius_m must be below max_radius_m"
+            )
+        if self.minimum_probe_radius_m >= self.max_radius_m:
+            raise ValueError(
+                "contact search minimum_probe_radius_m must be below max_radius_m"
+            )
+        return self
+
+
+class _FirstContactTeacher(_ConfigModel):
+    """Quality gate for unambiguous, actor-observable first-contact samples."""
+
+    enabled: StrictBool = False
+    memory_steps: int = Field(default=1, ge=1, le=TASK_EPISODE_STEPS)
+    max_contact_force_n: float = Field(default=12.0, gt=0.0)
+    max_planar_speed_m_s: float = Field(default=0.003, gt=0.0)
+    max_previous_planar_action: float = Field(default=0.15, ge=0.0, le=1.0)
+    blocked_downward_action_threshold: float = Field(
+        default=-0.25, ge=-1.0, lt=0.0
+    )
+    blocked_vertical_velocity_threshold_m_s: float = Field(
+        default=-0.008, gt=-0.1, lt=0.0
+    )
+    torque_direction_threshold_nm: float = Field(default=0.01, ge=0.0)
+    minimum_torque_alignment_cosine: float = Field(
+        default=0.3, ge=-1.0, le=1.0
+    )
+
+
+class _ContactTeacher(_ConfigModel):
+    enabled: StrictBool = False
+    loss_coefficient: float = Field(default=0.1, gt=0.0)
+    separate_optimizer_learning_rate: float | None = Field(default=None, gt=0.0)
+    separate_optimizer_max_grad_norm: float = Field(default=1.0, gt=0.0)
+    separate_optimizer_scope: Literal["all_actor", "action_head"] = "all_actor"
+    active_planar_weight: float = Field(default=1.0, ge=0.0)
+    active_orientation_weight: float = Field(default=0.0, ge=0.0)
+    active_axial_weight: float = Field(default=0.0, ge=0.0)
+    axial_alignment_center_m: float = Field(default=0.00005, ge=0.0)
+    axial_alignment_orientation_rad: float = Field(
+        default=math.radians(0.25), ge=0.0
+    )
+    axial_contact_lift_action: float = Field(default=0.5, ge=0.0, le=1.0)
+    axial_unloaded_hold_action: float = Field(default=0.0, ge=-1.0, le=1.0)
+    axial_aligned_descent_action: float = Field(default=-1.0, ge=-1.0, le=0.0)
+    stage_planar_after_unload: StrictBool = False
+    neutral_planar_weight: float = Field(default=0.0, ge=0.0)
+    neutral_orientation_weight: float = Field(default=0.0, ge=0.0)
+    neutral_axial_weight: float = Field(default=0.0, ge=0.0)
+    nominal_planar_weight: float = Field(default=0.0, ge=0.0)
+    nominal_orientation_weight: float = Field(default=0.0, ge=0.0)
+    nominal_axial_weight: float = Field(default=0.0, ge=0.0)
+    neutral_include_nominal: StrictBool = False
+    target_mode: Literal["privileged_correction", "torque_guidance"] = (
+        "privileged_correction"
+    )
+    correction_scale_m: float = Field(default=0.0005, gt=0.0)
+    torque_guidance_threshold_nm: float = Field(default=0.01, ge=0.0)
+    torque_guidance_width_nm: float = Field(default=0.01, gt=0.0)
+    torque_guidance_action_magnitude: float = Field(
+        default=0.25, gt=0.0, le=1.0
+    )
+    contact_force_threshold_n: float = Field(default=2.0, ge=0.0)
+    contact_force_width_n: float = Field(default=0.5, gt=0.0)
+    center_deadband_m: float = Field(default=0.00005, ge=0.0)
+    huber_delta: float = Field(default=0.1, gt=0.0)
+    memory_steps: int = Field(default=1, ge=1, le=TASK_EPISODE_STEPS)
+    privileged_rollout_probability_start: float = Field(
+        default=0.0, ge=0.0, le=1.0
+    )
+    privileged_rollout_probability_end: float = Field(
+        default=0.0, ge=0.0, le=1.0
+    )
+    privileged_rollout_decay_steps: int = Field(default=1, ge=1)
+    search: _ContactSearch = Field(default_factory=_ContactSearch)
+    first_contact: _FirstContactTeacher = Field(
+        default_factory=_FirstContactTeacher
+    )
+
+    @model_validator(mode="after")
+    def _valid_teacher_modes(self) -> "_ContactTeacher":
+        if self.first_contact.max_contact_force_n <= self.contact_force_threshold_n:
+            raise ValueError(
+                "first-contact maximum force must exceed the contact threshold"
+            )
+        if (
+            self.privileged_rollout_probability_end
+            > self.privileged_rollout_probability_start
+        ):
+            raise ValueError(
+                "privileged contact rollout probability must not increase"
+            )
+        return self
+
+
+class _ContactResidual(_ConfigModel):
+    enabled: StrictBool = False
+    hidden_dim: int = Field(default=128, gt=0)
+    learning_rate: float = Field(default=3.0e-5, gt=0.0)
+    max_grad_norm: float = Field(default=1.0, gt=0.0)
+    optimizer_mode: Literal["joint", "teacher_only", "frozen"] = "joint"
+    optimizer_scope: Literal["full", "output_head"] = "full"
+    accumulate_teacher_gradients: StrictBool = False
+    teacher_update_kl_limit: float | None = Field(default=None, gt=0.0)
+    action_scale: list[float] = Field(
+        default_factory=lambda: [1.0, 1.0, 0.5, 0.5, 0.5, 0.5]
+    )
+    include_axial_force_in_gate: StrictBool = False
+    wrench_tip_offset_m: float = Field(default=0.0, ge=0.0, le=0.2)
+    lateral_force_threshold_n: float = Field(default=1.0, gt=0.0)
+    lateral_force_width_n: float = Field(default=2.0, gt=0.0)
+    lateral_torque_threshold_nm: float = Field(default=0.01, gt=0.0)
+    lateral_torque_width_nm: float = Field(default=0.03, gt=0.0)
+    hold_action_threshold: float = Field(default=0.03, ge=0.0)
+    hold_action_width: float = Field(default=0.10, gt=0.0)
+    axial_hold_action_threshold: float = Field(default=1.0, ge=-1.0, le=1.0)
+    axial_hold_action_width: float = Field(default=0.10, gt=0.0)
+    blocked_downward_action_threshold: float = Field(
+        default=-0.25, ge=-1.0, lt=0.0
+    )
+    blocked_downward_action_width: float = Field(default=0.10, gt=0.0)
+    blocked_vertical_velocity_threshold_m_s: float = Field(default=-0.008)
+    blocked_vertical_velocity_width_m_s: float = Field(default=0.004, gt=0.0)
+    hold_max_relative_z_m: float = Field(default=0.065, gt=0.0)
+    analytic_tip_guidance_enabled: StrictBool = False
+    analytic_tip_guidance_override_planar: StrictBool = False
+    analytic_tip_guidance_offset_m: float = Field(default=0.06, gt=0.0, le=0.2)
+    analytic_tip_guidance_threshold_nm: float = Field(default=0.005, ge=0.0)
+    analytic_tip_guidance_width_nm: float = Field(default=0.01, gt=0.0)
+    analytic_tip_guidance_action_magnitude: float = Field(
+        default=0.25, ge=0.0, le=1.0
+    )
+    axial_branch_enabled: StrictBool = False
+    axial_branch_hidden_dim: int = Field(default=32, gt=0)
+    axial_branch_optimizer_scope: Literal["full", "output_head"] = "full"
+    axial_branch_learning_rate: float = Field(default=2.0e-7, gt=0.0)
+    axial_branch_max_grad_norm: float = Field(default=1.0, gt=0.0)
+    axial_branch_action_scale: float = Field(default=2.0, gt=0.0, le=2.0)
+    axial_branch_initial_output: float = Field(default=0.0, ge=-0.95, le=0.95)
+
+    @model_validator(mode="after")
+    def _valid_action_scale(self) -> "_ContactResidual":
+        if len(self.action_scale) != 6 or not all(
+            math.isfinite(value) and 0.0 <= value <= 2.0
+            for value in self.action_scale
+        ):
+            raise ValueError(
+                "contact residual action_scale must contain six values in [0, 2]"
+            )
+        return self
+
+
 class _Training(_ConfigModel):
     total_timesteps: int = Field(gt=0)
     recipe: str = "factory_v1"
     checkpoint_every_timesteps: int | None = Field(default=None, gt=0)
+    contact_teacher: _ContactTeacher = Field(default_factory=_ContactTeacher)
+    contact_residual: _ContactResidual = Field(default_factory=_ContactResidual)
 
     @model_validator(mode="after")
     def _known_recipe(self) -> "_Training":
@@ -795,6 +1102,103 @@ def training_recipe(config: Mapping[str, Any]) -> PpoRecipe:
         ) from error
 
 
+def initial_action_std(config: Mapping[str, Any]) -> float:
+    """Return task-local exploration while preserving every legacy profile."""
+    environment = config.get("environment", {})
+    sim2real = (
+        environment.get("sim2real", {})
+        if isinstance(environment, Mapping)
+        else {}
+    )
+    exploration = (
+        sim2real.get("exploration", {}) if isinstance(sim2real, Mapping) else {}
+    )
+    value = float(exploration.get("initial_action_std", 1.0))
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError("initial_action_std must be finite and positive")
+    return value
+
+
+def initial_learning_rate(
+    config: Mapping[str, Any], *, default: float
+) -> float:
+    """Return a task-local PPO start rate without changing legacy recipes."""
+    environment = config.get("environment", {})
+    sim2real = (
+        environment.get("sim2real", {})
+        if isinstance(environment, Mapping)
+        else {}
+    )
+    exploration = (
+        sim2real.get("exploration", {}) if isinstance(sim2real, Mapping) else {}
+    )
+    value = float(exploration.get("initial_learning_rate", default))
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError("initial_learning_rate must be finite and positive")
+    return value
+
+
+def adaptive_learning_rate_enabled(config: Mapping[str, Any]) -> bool:
+    """Return the initial task-local PPO scheduler switch."""
+    environment = config.get("environment", {})
+    sim2real = (
+        environment.get("sim2real", {})
+        if isinstance(environment, Mapping)
+        else {}
+    )
+    exploration = (
+        sim2real.get("exploration", {}) if isinstance(sim2real, Mapping) else {}
+    )
+    value = exploration.get(
+        "initial_adaptive_learning_rate_enabled",
+        exploration.get("adaptive_learning_rate_enabled", True),
+    )
+    if not isinstance(value, bool):
+        raise ValueError(
+            "initial_adaptive_learning_rate_enabled must be a boolean"
+        )
+    return value
+
+
+def initial_action_mean(config: Mapping[str, Any]) -> tuple[float, ...]:
+    """Return an optional task-local actor output bias."""
+    environment = config.get("environment", {})
+    sim2real = (
+        environment.get("sim2real", {})
+        if isinstance(environment, Mapping)
+        else {}
+    )
+    exploration = (
+        sim2real.get("exploration", {}) if isinstance(sim2real, Mapping) else {}
+    )
+    values = tuple(
+        float(item)
+        for item in exploration.get("initial_action_mean", (0.0,) * 6)
+    )
+    if len(values) != 6 or not all(math.isfinite(item) for item in values):
+        raise ValueError("initial_action_mean must contain six finite values")
+    if any(abs(item) > 1.0 for item in values):
+        raise ValueError("initial_action_mean values must be within [-1, 1]")
+    return values
+
+
+def initial_actor_output_gain(config: Mapping[str, Any]) -> float:
+    """Return the task-local actor output-layer initialization gain."""
+    environment = config.get("environment", {})
+    sim2real = (
+        environment.get("sim2real", {})
+        if isinstance(environment, Mapping)
+        else {}
+    )
+    exploration = (
+        sim2real.get("exploration", {}) if isinstance(sim2real, Mapping) else {}
+    )
+    value = float(exploration.get("actor_output_init_gain", 0.01))
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError("actor_output_init_gain must be finite and non-negative")
+    return value
+
+
 def derive_training_plan(
     config: Mapping[str, Any],
     *,
@@ -941,6 +1345,13 @@ def resolved_config(
     if mode == "train":
         value["environment"] = _canonical_environment(value.get("environment"))
         _validate_train(value)
+        if (
+            value["environment"].get("task_id") == "sim2real_insert"
+            and len(value["runtime"]["gpu_ids"]) != 1
+        ):
+            raise ValueError(
+                "sim2real_insert training requires exactly one GPU per policy"
+            )
     elif mode == "eval":
         _validate_eval(value)
     else:
@@ -948,12 +1359,129 @@ def resolved_config(
     return value
 
 
-def task_config(config: Mapping[str, Any]) -> dict[str, Any]:
+def task_config(
+    config: Mapping[str, Any],
+    *,
+    evaluation: bool = False,
+    runtime_context: bool = False,
+) -> dict[str, Any]:
     environment = copy.deepcopy(dict(config["environment"]))
+    policy = copy.deepcopy(POLICY_CONTRACT)
+    contract_version = TASK_CONTRACT_VERSION
+    if environment.get("task_id") == "sim2real_insert":
+        contract_version = f"{SIM2REAL_INSERT_CONTRACT_V1.contract_id}.mjlab"
+        policy["asymmetric"]["critic_state_order"] = list(
+            SIM2REAL_INSERT_CONTRACT_V1.critic_state_order
+        )
+        if runtime_context or evaluation:
+            sim2real = environment["sim2real"]
+            resume_checkpoint = config.get("run", {}).get("resume_checkpoint")
+            resume_transition = 0
+            if resume_checkpoint:
+                stem = Path(str(resume_checkpoint)).stem
+                try:
+                    completed_iteration = int(stem.rsplit("_", 1)[1]) + 1
+                except (IndexError, ValueError):
+                    completed_iteration = 0
+                resume_transition = (
+                    completed_iteration
+                    * int(config["runtime"]["num_envs"])
+                    * NUM_STEPS_PER_ENV
+                )
+                resume_transition += int(
+                    config.get("run", {}).get(
+                        "resume_transition_offset_timesteps", 0
+                    )
+                )
+            warm_start_transition = config.get("run", {}).get(
+                "warm_start_transition_timesteps"
+            )
+            if resume_checkpoint is None and warm_start_transition is not None:
+                resume_transition = int(warm_start_transition)
+            sim2real["_runtime"] = {
+                "transitions_per_step": int(config["runtime"]["num_envs"]),
+                "resume_transition": resume_transition,
+                # TacInsert keeps training episodes at the fixed 10 s horizon
+                # so contact exploration continues after the first insertion.
+                # Qualification and deployment still require the 13-cycle
+                # stable-success terminal condition.
+                "success_termination_enabled": bool(evaluation),
+                "resume_exploration_migration": bool(
+                    config.get("run", {}).get(
+                        "_resume_exploration_migration", False
+                    )
+                ),
+                "curriculum_override_level": 1.0 if evaluation else None,
+                "hole_pose_frontier_cap": (
+                    None
+                    if evaluation
+                    else config.get("run", {}).get(
+                        "resume_hole_pose_frontier_cap"
+                    )
+                ),
+            }
+            teacher = config.get("training", {}).get("contact_teacher", {})
+            rollout_start = float(
+                teacher.get("privileged_rollout_probability_start", 0.0)
+            )
+            if runtime_context and not evaluation and rollout_start > 0.0:
+                staged_planar_after_unload = bool(
+                    teacher.get("stage_planar_after_unload", False)
+                )
+                runtime = sim2real["_runtime"]
+                runtime.update(
+                    {
+                        "contact_teacher_oracle_rollout_enabled": True,
+                        "contact_teacher_oracle_probability_start": rollout_start,
+                        "contact_teacher_oracle_probability_end": float(
+                            teacher.get(
+                                "privileged_rollout_probability_end", 0.0
+                            )
+                        ),
+                        "contact_teacher_oracle_probability_decay_steps": int(
+                            teacher.get("privileged_rollout_decay_steps", 1)
+                        ),
+                        "contact_teacher_oracle_transition_origin": (
+                            resume_transition
+                        ),
+                        "contact_search_continuous_slide": (
+                            not staged_planar_after_unload
+                        ),
+                        "contact_search_force_target_n": 5.0,
+                        "contact_search_force_gain": 0.20,
+                        "contact_search_axial_action_limit": 0.50,
+                        "contact_search_oracle_position_denominator_m": 0.00025,
+                        "contact_search_oracle_rotation_denominator_scale": 1.0,
+                    }
+                )
+                # This adapter is a rollout-data generator only. Evaluation
+                # reconstructs the environment without runtime_context and
+                # therefore always measures the standalone 25D actor.
+                adapter = sim2real["contact_search_adapter"]
+                adapter.update(
+                    {
+                        "enabled": True,
+                        # The rollout oracle must latch before the student-side
+                        # contact residual unloads the rim.  These lower
+                        # thresholds exist only in the training environment;
+                        # evaluation and deployment rebuild the profile without
+                        # runtime_context and retain the production contact gate.
+                        "contact_force_threshold_n": 0.5,
+                        "probe_release_force_threshold_n": 0.25,
+                        "blocked_vertical_velocity_threshold_m_s": -0.03,
+                        "search_downward_action": (
+                            0.5 if staged_planar_after_unload else -0.2
+                        ),
+                        "action_magnitude": 0.0,
+                        "torque_guidance_scale": 1.0,
+                        "residual_planar_scale": 0.0,
+                        "residual_orientation_scale": 0.0,
+                    }
+                )
     return {
-        "contract_version": TASK_CONTRACT_VERSION,
+        "contract_version": contract_version,
         "environment": environment,
-        "policy": copy.deepcopy(POLICY_CONTRACT),
+        "policy": policy,
     }
 
 
@@ -966,6 +1494,7 @@ def _fingerprint_contract(
         "agent": task_calibrated_agent_contract(
             plan,
             recipe=training_recipe(config),
+            init_std=initial_action_std(config),
         ),
         # Keep topology in the fingerprint because it changes the recurrent
         # minibatch layout even though total environments are user-configurable.
@@ -1011,6 +1540,7 @@ def warm_start_fingerprint(
     agent = task_calibrated_agent_contract(
         plan,
         recipe=training_recipe(config),
+        init_std=initial_action_std(config),
     )
     compatible_agent = {
         key: agent[key]
@@ -1030,6 +1560,7 @@ def task_calibrated_agent_contract(
     plan: TrainingPlan | None = None,
     *,
     recipe: PpoRecipe | None = None,
+    init_std: float = 1.0,
 ) -> dict[str, Any]:
     if plan is None:
         plan = derive_training_plan(
@@ -1054,7 +1585,7 @@ def task_calibrated_agent_contract(
             "rnn_num_layers": recipe.rnn_num_layers,
             "layer_norm_enabled": True,
             "output_init_gain": 0.01,
-            "distribution": {"init_std": 1.0, "std_type": "log"},
+            "distribution": {"init_std": float(init_std), "std_type": "log"},
         },
         "critic": {
             "hidden_dims": list(recipe.hidden_dims),
@@ -1109,11 +1640,14 @@ def wandb_product_config(
 ) -> dict[str, Any]:
     """Build the CPU-shaped, user-facing W&B configuration for a GPU run."""
     recipe = training_recipe(config)
-    agent = task_calibrated_agent_contract(plan, recipe=recipe)
+    init_std = initial_action_std(config)
+    agent = task_calibrated_agent_contract(
+        plan, recipe=recipe, init_std=init_std
+    )
     checkpoint_every_iterations = checkpoint_interval_iterations(config, plan)
     algorithm = agent["algorithm"]
     policy = copy.deepcopy(POLICY_CONTRACT)
-    policy.update({"log_std_init": 0.0, "use_sde": False})
+    policy.update({"log_std_init": math.log(init_std), "use_sde": False})
     resume_checkpoint = config["run"].get("resume_checkpoint")
     warm_start_checkpoint = config["run"].get("warm_start_checkpoint")
     return {
@@ -1151,7 +1685,9 @@ def wandb_product_config(
             "num_mini_batches": plan.num_mini_batches,
             "n_epochs": plan.num_learning_epochs,
             "optimizer_steps_per_iteration": plan.optimizer_steps_per_iteration,
-            "learning_rate": algorithm["learning_rate"],
+            "learning_rate": initial_learning_rate(
+                config, default=float(algorithm["learning_rate"])
+            ),
             "gamma": algorithm["gamma"],
             "gae_lambda": algorithm["lam"],
             "clip_range": algorithm["clip_param"],
@@ -1212,7 +1748,11 @@ def wandb_product_config(
     }
 
 
-def load_run_config(run_dir: Path) -> dict[str, Any]:
+def load_run_config(
+    run_dir: Path,
+    *,
+    allow_sim2real_wrench_frame_migration: bool = False,
+) -> dict[str, Any]:
     if not (run_dir / RUN_MANIFEST_NAME).is_file():
         raise RuntimeError(f"Current MJLab run requires {RUN_MANIFEST_NAME}: {run_dir}")
     path = run_dir / "params" / "forcebench.yaml"
@@ -1225,7 +1765,18 @@ def load_run_config(run_dir: Path) -> dict[str, Any]:
         value,
         backend=BackendId.MJLAB,
         strict_config=True,
+        allow_sim2real_wrench_frame_migration=(
+            allow_sim2real_wrench_frame_migration
+        ),
     )
+    # Resume compatibility is decided before launching the workers and the
+    # resulting flag is intentionally included in the immutable run snapshot.
+    # It is runtime-only state, however, rather than part of the public Hydra
+    # schema.  Strip it only after manifest validation so persisted resume runs
+    # remain both tamper-evident and loadable by evaluation/export tooling.
+    run = value.get("run")
+    if isinstance(run, dict):
+        run.pop("_resume_exploration_migration", None)
     config = resolved_config(value, mode="train")
     return config
 
@@ -1300,6 +1851,15 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
         mode="python",
         exclude_unset=True,
     )
+    if task_id == "sim2real_insert":
+        if parsed.sim2real is None or resolved_task.asset is None:
+            raise ValueError("sim2real_insert requires environment.sim2real and an asset")
+        expanded["sim2real"] = validate_sim2real_settings(
+            parsed.sim2real,
+            asset_shape=resolved_task.asset.shape,
+        )
+    elif parsed.sim2real is not None:
+        raise ValueError("environment.sim2real is only valid for sim2real_insert")
     expanded["randomization"]["reset"] = {
         "table_height": {
             "enabled": True,
@@ -1421,6 +1981,10 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             },
         },
     }
+    if value.get("task_id") == "sim2real_insert":
+        if "sim2real" not in value:
+            raise ValueError("Stored sim2real_insert environment is missing sim2real")
+        compact["sim2real"] = copy.deepcopy(value["sim2real"])
     reset_mode = str(reset.get("mode", "socket_anchored_random_hand_v1"))
     if reset_mode == "fixed_peg_random_socket_v1":
         fixed = reset.get("fixed_peg_random_socket")
@@ -1479,6 +2043,7 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
         "reset_mode",
         "physics_diagnostics_enabled",
         "action",
+        "sim2real",
     }
     if minimal_keys <= keys <= minimal_keys | optional_minimal_keys:
         minimal = copy.deepcopy(dict(mapping))
@@ -1493,6 +2058,31 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
     # identical and must stay evaluable without weakening any other contract
     # comparison.
     resolved["reward"]["tacinsert"].setdefault("xy_progress_scale", 0.0)
+    if resolved.get("task_id") == "sim2real_insert":
+        resolved["sim2real"]["reward"].setdefault(
+            "contact_guidance",
+            copy.deepcopy(SIM2REAL_CONTACT_GUIDANCE_DEFAULTS),
+        )
+        resolved["sim2real"].setdefault(
+            "contact_search_adapter",
+            copy.deepcopy(SIM2REAL_CONTACT_SEARCH_ADAPTER_DEFAULTS),
+        )
+        resolved["sim2real"].setdefault(
+            "orientation_stabilizer",
+            copy.deepcopy(SIM2REAL_ORIENTATION_STABILIZER_DEFAULTS),
+        )
+        for key, default in SIM2REAL_RIM_MOMENT_MODEL_DEFAULTS.items():
+            resolved["sim2real"]["wrench"].setdefault(
+                key, copy.deepcopy(default)
+            )
+        adapter = resolved["sim2real"].get("contact_search_adapter")
+        if isinstance(adapter, dict):
+            adapter.setdefault(
+                "translate_dwell_steps",
+                SIM2REAL_CONTACT_SEARCH_ADAPTER_DEFAULTS[
+                    "translate_dwell_steps"
+                ],
+            )
     if resolved != expected:
         raise ValueError(
             "Stored MJLab environment does not exactly match the current "

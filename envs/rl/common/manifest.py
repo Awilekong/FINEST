@@ -14,6 +14,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from envs.tasks import BackendId, resolve_task
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
+from envs.tasks.sim2real_insert.contract import SIM2REAL_INSERT_CONTRACT_V1
 
 
 RUN_MANIFEST_SCHEMA = "insertjoco.rl_run.v1"
@@ -86,6 +87,9 @@ def build_run_manifest(
     else:
         seed = int(value["runtime"]["seed"])
     experiment = str(value.get("experiment", {}).get("name", "default"))
+    observation_contract = INSERTION_CONTRACT_V2
+    if resolved.task_id == "sim2real_insert":
+        observation_contract = SIM2REAL_INSERT_CONTRACT_V1
     return {
         "schema": RUN_MANIFEST_SCHEMA,
         "created_at": datetime.now(UTC).isoformat(),
@@ -101,9 +105,9 @@ def build_run_manifest(
         "config_fingerprint": _config_fingerprint(value),
         "action_contract": resolved.spec.action_spec.to_metadata(),
         "observation_contract": {
-            "contract_id": INSERTION_CONTRACT_V2.contract_id,
-            "policy_order": list(INSERTION_CONTRACT_V2.policy_observation_order),
-            "critic_state_order": list(INSERTION_CONTRACT_V2.critic_state_order),
+            "contract_id": observation_contract.contract_id,
+            "policy_order": list(observation_contract.policy_observation_order),
+            "critic_state_order": list(observation_contract.critic_state_order),
         },
         "code": _git_version(),
     }
@@ -139,6 +143,7 @@ def validate_run_manifest(
     *,
     backend: BackendId,
     strict_config: bool = False,
+    allow_sim2real_wrench_frame_migration: bool = False,
 ) -> Path:
     path = run_dir / RUN_MANIFEST_NAME
     if not path.is_file():
@@ -155,7 +160,19 @@ def validate_run_manifest(
     if strict_config:
         keys.extend(("seed", "experiment", "config_fingerprint"))
     for key in keys:
-        if existing.get(key) != expected.get(key):
+        matches = existing.get(key) == expected.get(key)
+        if (
+            not matches
+            and key == "observation_contract"
+            and allow_sim2real_wrench_frame_migration
+            and expected.get("task", {}).get("task_id") == "sim2real_insert"
+        ):
+            legacy_contract = dict(expected["observation_contract"])
+            legacy_order = list(legacy_contract["policy_order"])
+            legacy_order[4] = "tcp_wrench_base[13:19]"
+            legacy_contract["policy_order"] = legacy_order
+            matches = existing.get(key) == legacy_contract
+        if not matches:
             raise ValueError(f"Run manifest mismatch for {key!r}: {path}")
     return path
 

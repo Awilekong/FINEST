@@ -9,7 +9,8 @@ from pathlib import Path
 PACKAGE_NAME = "mujoco-warp"
 EXPECTED_VERSION = "3.10.0.2"
 DEFAULT_HORIZON = 24
-TARGET_HORIZON = 64
+LEGACY_TARGET_HORIZON = 64
+TARGET_HORIZON = 128
 ASSIGNMENT = re.compile(r"^MJ_MAX_EPAHORIZON = (?P<value>\d+)$", re.MULTILINE)
 
 
@@ -41,10 +42,11 @@ def apply_patch() -> Path:
     current = _current_horizon(source)
     if current == TARGET_HORIZON:
         return path
-    if current != DEFAULT_HORIZON:
+    if current not in {DEFAULT_HORIZON, LEGACY_TARGET_HORIZON}:
         raise RuntimeError(
             "Refusing to patch an unexpected MJ_MAX_EPAHORIZON value: "
-            f"expected {DEFAULT_HORIZON}, found {current}"
+            f"expected one of {DEFAULT_HORIZON}/{LEGACY_TARGET_HORIZON}, "
+            f"found {current}"
         )
     updated = ASSIGNMENT.sub(
         f"MJ_MAX_EPAHORIZON = {TARGET_HORIZON}", source, count=1

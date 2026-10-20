@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# ruff: noqa: E402 -- repository-root imports follow the explicit sys.path setup.
+
 import sys
 from pathlib import Path
 

@@ -1,0 +1,36 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: sim2real_circle_clearance_0p1mm_raw_wrench_single_gpu_30m
+run:
+  resume_checkpoint: null
+  resume_transition_offset_timesteps: 0
+  warm_start_checkpoint: null
+  warm_start_transition_timesteps: null
+runtime:
+  seed: 0
+  gpu_ids: [0]
+  # Keep the proven single-A100 setting used by the 2 mm episode-noise
+  # experiments. More worlds or data-parallel GPUs change the
+  # PPO update distribution and previously reduced policy quality.
+  num_envs: 256
+training:
+  total_timesteps: 30000000
+  recipe: factory_v1
+  checkpoint_every_timesteps: 1000000
+  # Direct PPO only. These explicit switches guard against accidentally
+  # restoring the experimental teacher/residual path from an old checkpoint.
+  contact_residual:
+    enabled: false
+  contact_teacher:
+    enabled: false
+evaluation:
+  enabled: false
+  evaluations_per_training: 6
+  milestone_timesteps: [5000000, 10000000, 15000000, 20000000, 25000000, 30000000]
+video:
+  enabled: false

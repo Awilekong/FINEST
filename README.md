@@ -11,7 +11,7 @@ assets/                     MuJoCo 资产、标定、资产规格与生成缓存
 benchmark/                  策略无关的数据采集、评测、协议与存储
 data/                       本地数据输出边界（内容默认忽略）
 envs/                       环境、任务注册、控制器与 RL expert
-  tasks/catalog.py          五个 RL 任务与资产/后端支持的唯一注册表
+  tasks/catalog.py          通用 RL 与隔离 Sim2Real 任务的唯一注册表
   tasks/insertion/          单臂插入环境继承体系与版本化公共契约
   rl/common/                公共配置 schema、profile loader 与 run manifest
   rl/sb3/                   CPU/SB3 训练和评测
@@ -81,10 +81,16 @@ bash eval_policy.sh \
 CPU 环境，MJLab `.pt` 自动进入 `forcejoco-mjlab` GPU 环境，不做跨后端策略适配。
 
 同一 backend 的所有任务都使用统一 launcher，只需传入对应 profile 的
-`train.yaml` 或 `eval.yaml`。五个任务是 `regular_insert`、`connector_insert`、
+`train.yaml` 或 `eval.yaml`。五个通用任务是 `regular_insert`、`connector_insert`、
 `charger_insert`、`gear_insert` 和 `gear_assembly`；Connector 同时包含 USB-A
 与 Type-C。任务、资产类别、动作合同和后端支持都只在
 `envs/tasks/catalog.py` 定义。
+
+0.1 mm 圆孔/方孔的独立 MJLab→Flexiv 真机路线使用显式任务
+`sim2real_insert`，不参与资产自动任务推断。训练、资格评估、TorchScript 导出和
+RDK 1.x 部署命令见 [`docs/sim2real_insert.md`](docs/sim2real_insert.md)；
+2026-09-01 冻结模型的上机步骤见
+[`docs/sim2real_real_experiment_20260901.md`](docs/sim2real_real_experiment_20260901.md)。
 
 IL 的公共/私有边界、制品布局和五个 baseline 的统一命令见
 [`docs/il_product_workflow.md`](docs/il_product_workflow.md)。完整 RL 组织逻辑见

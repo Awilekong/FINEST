@@ -51,6 +51,15 @@ REWARD_COMPONENT_KEYS = (
     "reward_strict_descent",
     "reward_aerial_yaw",
 )
+SIM2REAL_REWARD_COMPONENT_KEYS = (
+    "reward_keypoint_alignment",
+    "reward_roll_pitch_alignment",
+    "reward_square_yaw_alignment",
+    "reward_axial_action",
+    "reward_time_penalty",
+    "reward_torque_limit",
+    "reward_sim2real_hard_failure",
+)
 INVALID_REASON_METRIC_KEYS = (
     "invalid_non_finite_state",
     "invalid_non_finite_reward",
@@ -61,6 +70,9 @@ INVALID_REASON_METRIC_KEYS = (
     "invalid_peg_table_penetration",
     "invalid_peg_tilt",
     "invalid_grasp_separation",
+)
+SIM2REAL_INVALID_REASON_METRIC_KEYS = (
+    "invalid_sim2real_workspace",
 )
 PHYSICS_DIAGNOSTIC_METRIC_KEYS = (
     "physics_world_steps",
@@ -95,9 +107,33 @@ DIAGNOSTIC_METRIC_KEYS = (
 )
 
 
+def reward_component_keys(task_id: str) -> tuple[str, ...]:
+    if task_id == "sim2real_insert":
+        return REWARD_COMPONENT_KEYS + SIM2REAL_REWARD_COMPONENT_KEYS
+    return REWARD_COMPONENT_KEYS
+
+
+def invalid_reason_metric_keys(task_id: str) -> tuple[str, ...]:
+    if task_id == "sim2real_insert":
+        return INVALID_REASON_METRIC_KEYS + SIM2REAL_INVALID_REASON_METRIC_KEYS
+    return INVALID_REASON_METRIC_KEYS
+
+
+def diagnostic_metric_keys(task_id: str) -> tuple[str, ...]:
+    return (
+        "actual_invalid_envs",
+        "batch_emergency_resets",
+        "peer_truncations",
+        "reset_invariant_violations",
+        *invalid_reason_metric_keys(task_id),
+        *PHYSICS_DIAGNOSTIC_METRIC_KEYS,
+    )
+
+
 def _task_spec(
     asset_id: str | None = None,
     include_grasp_fixture: bool = False,
+    rigid_grip: Mapping[str, Any] | None = None,
 ) -> mujoco.MjSpec:
     asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
     if include_grasp_fixture and asset is not None:
@@ -116,6 +152,22 @@ def _task_spec(
         else _XML_PATH
     )
     spec = mujoco.MjSpec.from_file(str(xml_path))
+    if rigid_grip is not None and bool(rigid_grip.get("enabled", False)):
+        if asset is None:
+            raise ValueError("Sim2Real rigid grip requires an explicit insert asset")
+        spec.add_equality(
+            name=str(rigid_grip["equality_name"]),
+            type=mujoco.mjtEq.mjEQ_WELD,
+            # The episode-specific relative pose is written after reset.  The
+            # constraint must stay disabled while the free peg is positioned.
+            data=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            active=0,
+            name1="panda_hand",
+            name2=str(asset.names["peg_body"]),
+            objtype=mujoco.mjtObj.mjOBJ_BODY,
+            solref=list(rigid_grip["solref"]),
+            solimp=list(rigid_grip["solimp"]),
+        )
     # MuJoCo Warp initializes static geom transforms once when the GPU model is
     # created.  Runtime writes to model.body_pos/body_quat therefore move the
     # rendered body without moving its collision geometry.  The socket and
@@ -225,6 +277,25 @@ def reset_single_arm_insert(env: Any, env_ids: torch.Tensor) -> None:
     env.forcebench_state.reset(env_ids)
 
 
+@requires_model_fields(
+    "body_mass",
+    "body_inertia",
+    "body_gravcomp",
+    "geom_size",
+    "geom_solref",
+    "geom_solimp",
+    "geom_friction",
+    "actuator_gainprm",
+    "actuator_biasprm",
+    "actuator_forcerange",
+    "eq_data",
+    recompute=RecomputeLevel.set_const,
+)
+def reset_sim2real_insert(env: Any, env_ids: torch.Tensor) -> None:
+    """Reset Sim2Real worlds with episode-specific rigid-grip weld data."""
+    env.forcebench_state.reset(env_ids)
+
+
 def actor_observation(env: Any) -> torch.Tensor:
     return env.forcebench_state.actor_observation()
 
@@ -241,6 +312,17 @@ def task_reward(env: Any) -> torch.Tensor:
 
 def invalid_physics(env: Any) -> torch.Tensor:
     return env.forcebench_state.invalid_physics()
+
+
+def sim2real_success(env: Any) -> torch.Tensor:
+    runtime = env.forcebench_state.sim2real_cfg.get("_runtime", {})
+    if not bool(runtime.get("success_termination_enabled", True)):
+        return torch.zeros(
+            env.forcebench_state.num_envs,
+            device=env.forcebench_state.device,
+            dtype=torch.bool,
+        )
+    return env.forcebench_state.success_termination()
 
 
 def peer_invalid_time_out(env: Any) -> torch.Tensor:
@@ -298,6 +380,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
         return self._offline_renderer.render()
 
     def step(self, action: torch.Tensor):
+        task_id = str(self.forcebench_state.cfg["task_id"])
+        component_keys = reward_component_keys(task_id)
+        invalid_keys = invalid_reason_metric_keys(task_id)
+        diagnostic_keys = diagnostic_metric_keys(task_id)
         for key in (
             "terminal_env_ids",
             "terminal_observation",
@@ -312,7 +398,12 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_tip_to_socket_xy_m",
             "terminal_tip_to_socket_z_m",
             "terminal_peg_tilt_deg",
+            "terminal_insertion_depth_m",
+            "terminal_center_error_m",
+            "terminal_roll_pitch_error_rad",
+            "terminal_yaw_error_rad",
             "terminal_wrist_force_n",
+            "terminal_wrist_torque_nm",
             "terminal_invalid_physics",
             "terminal_invalid_reason_code",
             "terminal_episode_physics_diagnostics",
@@ -326,7 +417,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 key,
                 torch.zeros(self.num_envs, device=self.device),
             )
-            for key in REWARD_COMPONENT_KEYS
+            for key in component_keys
         }
         terminal_invalid = self.extras.get("terminal_invalid_physics")
         if terminal_invalid is None:
@@ -348,7 +439,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
         terminal_reason = self.extras.get("terminal_invalid_reason_code")
         if terminal_reason is None:
             invalid_reason_counts = torch.zeros(
-                len(INVALID_REASON_METRIC_KEYS), device=self.device
+                len(invalid_keys), device=self.device
             )
         else:
             invalid_reason_counts = torch.stack(
@@ -356,7 +447,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                     torch.count_nonzero(terminal_reason == code).to(
                         torch.float32
                     )
-                    for code in range(1, len(INVALID_REASON_METRIC_KEYS) + 1)
+                    for code in range(1, len(invalid_keys) + 1)
                 ]
             )
         diagnostics = {
@@ -369,7 +460,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             **{
                 key: count
                 for key, count in zip(
-                    INVALID_REASON_METRIC_KEYS,
+                    invalid_keys,
                     invalid_reason_counts,
                     strict=True,
                 )
@@ -381,7 +472,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
         zero = torch.zeros((), device=self.device)
         self.extras[FORCEBENCH_DIAGNOSTIC_METRICS_KEY] = {
             key: diagnostics.get(key, zero)
-            for key in DIAGNOSTIC_METRIC_KEYS
+            for key in diagnostic_keys
         }
         return result
 
@@ -426,6 +517,13 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             and int(self.common_step_counter) > 0
             and hasattr(self, "forcebench_state")
         ):
+            task_id = str(self.forcebench_state.cfg["task_id"])
+            if task_id == "sim2real_insert":
+                terminal_success = self.forcebench_state.success_termination()
+                terminal_strict_success = terminal_success
+            else:
+                terminal_success = self.forcebench_state.success()
+                terminal_strict_success = self.forcebench_state.strict_success()
             self.extras["terminal_env_ids"] = env_ids.clone()
             self.extras["terminal_observation"] = TensorDict(
                 {
@@ -435,12 +533,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 batch_size=[len(env_ids)],
                 device=self.device,
             )
-            self.extras["terminal_success"] = (
-                self.forcebench_state.success()[env_ids].clone()
-            )
-            self.extras["terminal_strict_success"] = (
-                self.forcebench_state.strict_success()[env_ids].clone()
-            )
+            self.extras["terminal_success"] = terminal_success[env_ids].clone()
+            self.extras["terminal_strict_success"] = terminal_strict_success[
+                env_ids
+            ].clone()
             root_xy, root_z = self.forcebench_state.root_to_socket_metrics()
             tip_xy, tip_z = self.forcebench_state.tip_to_socket_metrics()
             terminal_metrics = {
@@ -463,7 +559,22 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
                 "terminal_wrist_force_n": torch.linalg.vector_norm(
                     self.forcebench_state.processed_wrist_wrench[:, :3], dim=-1
                 ),
+                "terminal_wrist_torque_nm": torch.linalg.vector_norm(
+                    self.forcebench_state.processed_wrist_wrench[:, 3:], dim=-1
+                ),
             }
+            if hasattr(self.forcebench_state, "insertion_alignment_metrics"):
+                depth, center, roll_pitch, yaw = (
+                    self.forcebench_state.insertion_alignment_metrics()
+                )
+                terminal_metrics.update(
+                    {
+                        "terminal_insertion_depth_m": depth,
+                        "terminal_center_error_m": center,
+                        "terminal_roll_pitch_error_rad": roll_pitch,
+                        "terminal_yaw_error_rad": yaw,
+                    }
+                )
             self.extras.update(
                 {
                     key: value[env_ids].clone()
@@ -528,6 +639,20 @@ def make_single_arm_insert_env_cfg(
         njmax = int(parameters["mjlab_njmax"])
         impratio = float(parameters["mjlab_impratio"])
         cone = str(parameters["mjlab_cone"])
+    elif resolved_task.task_id == "sim2real_insert":
+        from envs.rl.mjlab.sim2real_state import Sim2RealInsertState
+
+        state_cls = Sim2RealInsertState
+    rigid_grip = (
+        config["environment"]["sim2real"]["rigid_grip"]
+        if resolved_task.task_id == "sim2real_insert"
+        else None
+    )
+    reset_func = (
+        reset_sim2real_insert
+        if resolved_task.task_id == "sim2real_insert"
+        else reset_single_arm_insert
+    )
     independent_resets = (
         config["environment"].get("reset_mode", "synchronized") == "independent"
     )
@@ -541,6 +666,12 @@ def make_single_arm_insert_env_cfg(
             time_out=True,
         ),
     }
+    if resolved_task.task_id == "sim2real_insert":
+        terminations["stable_success"] = TerminationTermCfg(
+            func=sim2real_success,
+            time_out=False,
+        )
+    component_keys = reward_component_keys(resolved_task.task_id)
     if not independent_resets:
         terminations["peer_invalid_time_out"] = TerminationTermCfg(
             func=peer_invalid_time_out,
@@ -557,6 +688,7 @@ def make_single_arm_insert_env_cfg(
                         _task_spec,
                         asset_id=asset_id,
                         include_grasp_fixture=include_grasp_fixture,
+                        rigid_grip=rigid_grip,
                     ),
                     # MJLab rewrites the root body pose from ``init_state`` while
                     # attaching an entity.  Preserve the Panda base transform
@@ -578,7 +710,7 @@ def make_single_arm_insert_env_cfg(
             )
         },
         events={
-            "reset_task": EventTermCfg(func=reset_single_arm_insert, mode="reset")
+            "reset_task": EventTermCfg(func=reset_func, mode="reset")
         },
         rewards={"task": RewardTermCfg(func=task_reward, weight=1.0)},
         # Synchronized mode preserves the historical emergency-reset contract.
@@ -594,7 +726,7 @@ def make_single_arm_insert_env_cfg(
                     func=reward_component_metric,
                     params={"key": key},
                 )
-                for key in REWARD_COMPONENT_KEYS
+                for key in component_keys
             },
         },
         viewer=ViewerConfig(

@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/eval@_global_
+- _self_
+evaluation:
+  episodes: 4096

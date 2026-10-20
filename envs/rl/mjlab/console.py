@@ -108,6 +108,20 @@ def format_training_summary(
         f"| policy loss {float(losses.get('surrogate', float('nan'))):.5f} "
         f"| grad pre-clip {float(losses.get('gradient_norm', float('nan'))):.2f}"
     )
+    if "contact_teacher" in losses:
+        teacher_line = (
+            f"[AUX]     contact teacher "
+            f"{float(losses['contact_teacher']):.5f} | active samples "
+            f"{float(losses.get('contact_teacher_fraction', 0.0)):.1%}"
+        )
+        if "contact_teacher_step_kl" in losses:
+            teacher_line += (
+                " | proposed KL "
+                f"{float(losses['contact_teacher_step_kl']):.5f}"
+                " ×"
+                f"{float(losses['contact_teacher_step_scale']):.3f}"
+            )
+        lines.append(teacher_line)
     iteration_seconds = collection_seconds + learning_seconds
     lines.append(
         f"[PERF]    {fps:,} steps/s | collect {collection_seconds:.2f}s | "

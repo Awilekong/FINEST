@@ -1,0 +1,281 @@
+# @package _global_
+environment:
+  task_id: sim2real_insert
+  reset_mode: independent
+  physics_diagnostics_enabled: true
+  action:
+    position_threshold_m: [0.0005, 0.0005, 0.0005]
+  reward:
+    tacinsert:
+      # Match TacInsert's broad training milestones. Qualification and episode
+      # success remain on the independent strict 0.05 mm geometry contract.
+      # Preserve the same 0.5 maximum XY reward as TacInsert, but split it
+      # between its coarse term and the fine term already proven by the
+      # regular_insert episode-noise profiles.  The 10x sharper coefficient is
+      # the direct scale conversion from their 0.5 mm clearance to this
+      # task's 0.05 mm radial tolerance.
+      xy_dist_scale: 1.0
+      # A tight-clearance policy cannot infer the hidden hole error from an
+      # almost-flat absolute XY reward.  Reward signed true-center progress
+      # during training so PPO can associate its actor-visible wrench/history
+      # with a useful correction; the true center is never added to the 25D
+      # actor observation or the deployment interface.
+      xy_progress_scale: 0.0
+      xy_fine_dist_coef: [20000.0, 2.0]
+      xy_fine_dist_scale: 1.0
+      xy_fine_activation_depths: 1.15
+      xy_fine_activation_width_depths: 0.05
+      milestone_xy_threshold_m: 0.0025
+      action_penalty_scale: 0.008
+      action_gradient_penalty_scale: 0.05
+      # TacInsert trains the terminal insertion bonus on its broad 2.5 mm
+      # milestone.  Keep the 0.05 mm / 13-cycle contract for termination and
+      # qualification, but do not make that deployment gate the only sampled
+      # success bonus seen by PPO.
+      strict_success_reward_enabled: false
+      force_limit:
+        # Sim2RealInsertState begins this penalty at 15M and scales it through
+        # the 15--30M full-physics curriculum. Wrench never terminates an episode.
+        enabled: false
+        threshold_n: 50.0
+        excess_squared_scale: 0.02
+      orientation:
+        enabled: false
+        mode: none
+        scale: 0.0
+      phase_gating:
+        milestone_gate_enabled: true
+        milestone_gate_mode: asset_tolerance
+  sim2real:
+    contract_id: sim2real_insert.v1
+    shape: circle
+    rigid_grip:
+      enabled: true
+      equality_name: sim2real_held_peg_weld
+      solref: [0.005, 1.0]
+      solimp: [0.95, 0.99, 0.001, 0.5, 2.0]
+      settle_steps: 125
+      post_weld_settle_steps: 10
+    exploration:
+      # TacInsert PPO uses unit initial sigma and a 1e-4 adaptive learning
+      # rate. Keep that direct regime unchanged while DR is introduced.
+      initial_action_std: 1.0
+      additive_stage_action_std: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      additive_stage_learning_rate: 0.0001
+      consolidation_transition: 10000000
+      consolidation_action_std: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      consolidation_learning_rate: 0.0001
+      additive_stage_action_mean_z: null
+      initial_learning_rate: 0.0001
+      initial_adaptive_learning_rate_enabled: true
+      adaptive_learning_rate_enabled: true
+      # Measured-TCP referencing does not accumulate unexecuted targets.  Use
+      # the full bounded axial increment so the deterministic policy can cover
+      # the 8--12 mm takeover gap plus 20 mm insertion within 500 control steps.
+      initial_action_mean: [0.0, 0.0, -1.0, 0.0, 0.0, 0.0]
+      actor_output_init_gain: 0.0
+    contact_search_adapter:
+      # Diagnostic-only fallback. A/B rollouts showed that overriding the
+      # recurrent actor after contact reduced offset-hole success, so the
+      # shipped policy and deployment path leave this disabled.
+      enabled: false
+      contact_force_threshold_n: 2.0
+      probe_release_force_threshold_n: 1.0
+      probe_dwell_steps: 20
+      translate_dwell_steps: 4
+      probe_downward_action: -1.0
+      # Partial support over the bore shifts the contact centre. The reaction
+      # moment supplies an optional local missing-support direction.
+      torque_guidance_threshold_nm: 0.01
+      torque_guidance_scale: 1.0
+      torque_reversal_cos_threshold: -0.25
+      blocked_downward_action_threshold: -0.25
+      # Latch as soon as contact is sensed during the bounded 25 mm/s descent;
+      # tight rim compliance need not first slow below 8 mm/s.
+      blocked_vertical_velocity_threshold_m_s: -0.03
+      capture_hold_tcp_relative_z_m: 0.055
+      # Scan lines stay tighter than the physical 0.1 mm clearance, otherwise
+      # a visually plausible spiral can step past the bore without capture.
+      pitch_m: 0.00008
+      # The controller follows an explicit Archimedean waypoint phase; this
+      # remains stable under action EMA and measured-TCP referencing.
+      phase_increment_rad: 0.3
+      planar_action_scale_m: 0.0005
+      action_magnitude: 1.0
+      # Unload contact before the short lateral translation. The separate
+      # probe action below restores contact at the new planar waypoint.
+      search_downward_action: 0.5
+      residual_planar_scale: 0.05
+      residual_orientation_scale: 0.05
+      capture_planar_scale: 0.0
+      min_radius_m: 0.00005
+      max_radius_m: 0.012
+    orientation_stabilizer:
+      # Off by default for historical checkpoints. The two delivery profiles
+      # enable the same observable roll/pitch stabilizer in simulation and on
+      # hardware after their qualification A/B passes.
+      enabled: false
+      roll_pitch_gain: 1.0
+      residual_roll_pitch_scale: 0.0
+    curriculum:
+      transition_boundaries: [5000000, 15000000, 30000000]
+      # 0--5M: reset physics only. 5--15M: linearly introduce hole pose,
+      # TCP/wrench and grip errors. 15--30M: linearly introduce only the
+      # TacInsert dynamics terms: correlated peg-hole friction, translational
+      # and rotational Cartesian Kp, and the configured dead zone. The late
+      # >50 N/2 Nm soft cost follows the same stage.
+      # First learn the nominal insertion, then introduce the episode-static
+      # hole-pose error together with the other sensing errors.  The final
+      # distribution is unchanged; only its 5--15M curriculum is gradual.
+      hole_pose_ramp: [5000000, 15000000]
+      sensor_grip_ramp: [5000000, 15000000]
+      full_physics_ramp: [15000000, 30000000]
+      episode_level_sampling: frontier
+      stage_zero_tip_alignment_enabled: true
+      stage_zero_tip_alignment_passes: 4
+      stage_zero_tip_alignment_max_m: 0.001
+      stage_zero_orientation_alignment_max_rad: 0.01745329252
+      # TacInsert-style axial bootstrap: exact-pose episodes only execute z.
+      # xy/rotation authority then opens continuously with the global
+      # hole-pose DR frontier (including for nominal episodes).
+      stage_zero_corrective_action_scale: 1.0
+      success_center_error_start_m: 0.00005
+      success_center_error_end_steps: 5000000
+      # Each reset samples a nominal anchor, a continuous difficulty ladder,
+      # or the exact step-based frontier. The ladder shifts from easy to hard
+      # as the frontier advances; qualification always bypasses this sampler.
+      easy_anchor_fraction_start: 0.0
+      easy_anchor_fraction_end: 0.0
+      # Once contact search is active, keep half the batch exactly at the
+      # current frontier.  The earlier 25% mix left too few maximum-error episodes for
+      # the LSTM to associate wrench history with a corrective direction.
+      frontier_fraction: 0.50
+      ladder_power_start: 2.0
+      ladder_power_end: 0.5
+    peg_grip_error:
+      position_low_m: [-0.0005, -0.0005, -0.001]
+      position_high_m: [0.0005, 0.0005, 0.001]
+      rotation_low_rad: [-0.00872664626, -0.00872664626, -0.01745329252]
+      rotation_high_rad: [0.00872664626, 0.00872664626, 0.01745329252]
+    tcp_noise:
+      position_step_std_m: [0.00005, 0.00005, 0.00005]
+      orientation_step_std_rad: [0.000872664626, 0.000872664626, 0.000872664626]
+      linear_velocity_step_std_m_s: [0.005, 0.005, 0.005]
+      angular_velocity_step_std_rad_s: [0.01, 0.01, 0.01]
+    wrench:
+      episode_bias_std: [0.2, 0.2, 0.3, 0.01, 0.01, 0.015]
+      step_noise_std: [0.1, 0.1, 0.1, 0.005, 0.005, 0.005]
+      scale_low: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]
+      scale_high: [1.1, 1.1, 1.1, 1.1, 1.1, 1.1]
+      frame_error_low_rad: [-0.01745329252, -0.01745329252, -0.01745329252]
+      frame_error_high_rad: [0.01745329252, 0.01745329252, 0.01745329252]
+      delay_max_steps: 2
+      ema_alpha: 0.25
+      deadzone_high: [0.2, 0.2, 0.2, 0.04, 0.04, 0.04]
+      dropout_enabled: false
+      # Keep the actor input identical to the deployable sensor contract.  In
+      # particular, do not synthesize a direction from the simulator's true
+      # hole pose: hardware only provides the measured TCP wrench.
+      rim_moment_blend: 0.0
+      rim_moment_tcp_to_tip_m: 0.06
+      rim_moment_contact_force_threshold_n: 1.0
+      rim_moment_arm_max_m: 0.006
+      rim_moment_model_gain_range: [1.0, 1.0]
+      rim_moment_roll_pitch_force_gain: 5.0
+      rim_moment_yaw_torque_gain: 10.0
+    friction:
+      # One episode sample is written to both peg and hole, matching
+      # TacInsert's correlated material randomization.
+      peg_hole_sliding: [0.3, 0.6]
+    dynamics:
+      contact_parameter_randomization_enabled: false
+    controller:
+      # Calibrated for the measured-TCP delta contract at 50 Hz. The shared
+      # 200/60 Franka preset cannot reach contact within one 10 s episode.
+      nominal_position_gains: [3200.0, 3200.0, 3200.0]
+      nominal_orientation_gains: [960.0, 960.0, 960.0]
+      # Isaac Lab's absolute 100--300 / 30--50 gains do not share MuJoCo's
+      # units. Preserve their relative spread around the calibrated nominal
+      # values; Kd is always recomputed as critical damping from sampled Kp.
+      translation_stiffness_scale: [0.5, 1.5]
+      rotation_stiffness_scale: [0.75, 1.25]
+    success:
+      insertion_depth_m: 0.020
+      center_error_m: 0.00005
+      roll_pitch_error_rad: 0.00872664626
+      square_yaw_tolerance_mode: asset
+      hold_steps: 13
+    safety:
+      soft_force_n: 50.0
+      soft_torque_nm: 2.0
+      # Deployment-only defaults. The CLI can override them after the real
+      # robot/tool safety review; they never terminate a simulated episode.
+      hard_force_n: 60.0
+      hard_torque_nm: 2.5
+      workspace_low_m: [-0.06, -0.06, -0.02]
+      workspace_high_m: [0.06, 0.06, 0.10]
+      timeout_s: 10.0
+    reward:
+      # Use only the TacInsert-style XY/Z/orientation/action reward implemented
+      # by the base state. The detailed fields below remain checkpoint-schema
+      # compatible but are inactive in this direct PPO profile.
+      direct_tacinsert_mode: true
+      # TacInsert clamps roll/pitch in its controller. This task executes the
+      # full 6DoF action contract, so the equivalent constraint is learned
+      # through one bounded dense orientation term instead.
+      direct_roll_pitch_scale: 3.0
+      direct_roll_pitch_coef: [50.0, 2.0]
+      # A 0.1 mm correct probe must stand out from the common-mode position
+      # error.  This is privileged reward shaping only: actor observations do
+      # not receive the true hole pose.
+      center_progress_scale: 100000.0
+      center_error_scale: 3000.0
+      roll_pitch_progress_scale: 1000.0
+      # Fixed-set square failures accumulated 20--24 deg of tilt while wrench
+      # stayed below the late 50 N / 2 Nm soft threshold. Penalize that pose
+      # drift directly instead of suppressing the contact force needed to probe.
+      roll_pitch_error_scale: 100.0
+      square_yaw_progress_scale: 500.0
+      square_yaw_error_scale: 50.0
+      contact_guidance:
+        # Training-only privileged action target. The actor never observes the
+        # true correction and must infer it from the noisy wrench/history.
+        # All terms are non-positive and activate only after physical contact.
+        contact_force_threshold_n: 2.0
+        contact_force_width_n: 0.5
+        planar_action_scale: 25.0
+        roll_pitch_action_scale: 50.0
+        square_yaw_action_scale: 50.0
+      # Non-positive aligned-contact target: after the pose enters the smooth
+      # bore-capture gate, keep downward probing pressure instead of hovering
+      # over the opening. This never rewards or terminates on wrench magnitude.
+      axial_action_scale: 10.0
+      # Prevent unobserved corrective outputs from drifting during the axial
+      # warm-up. This fades to zero as those DoFs open from 5M to 15M.
+      nominal_nonaxial_action_scale: 10.0
+      insertion_depth_error_scale: 100.0
+      unaligned_depth_error_m: 0.032
+      alignment_capture:
+        center_threshold_m: 0.001
+        center_width_m: 0.00025
+        roll_pitch_threshold_rad: 0.03490658504
+        roll_pitch_width_rad: 0.00872664626
+        square_yaw_threshold_rad: 0.05235987756
+        square_yaw_width_rad: 0.01745329252
+      time_penalty_scale: 0.1
+      # Dense credit for remaining inside the strict insertion tolerance makes
+      # the 13-step hold learnable. The larger terminal bonus is still paid
+      # only after the complete hold, so a one-step pass is not a success.
+      success_hold_step_scale: 50.0
+      # Give the recurrent actor increasing credit for settling toward the
+      # required 13-step hold, not merely crossing the strict gate once.
+      success_hold_progress_scale: 5.0
+      # Once every strict pose/depth gate is satisfied, discourage motion that
+      # would knock the peg back out during the 13-step confirmation window.
+      # Before strict insertion this term is exactly zero, preserving forceful
+      # contact search and all six corrective action dimensions.
+      strict_hold_action_scale: 10.0
+      stable_success_scale: 500.0
+      force_excess_squared_scale: 0.02
+      torque_excess_squared_scale: 0.5
+      hard_failure_scale: 1000.0

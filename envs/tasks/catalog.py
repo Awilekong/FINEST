@@ -52,6 +52,12 @@ SINGLE_ARM_DELTA_POSE_6D = ActionSpec(
     order=("x", "y", "z", "roll_unused", "pitch_unused", "yaw"),
     semantics="task_scaled_delta_pose_without_eval_clipping_or_ema",
 )
+SIM2REAL_CARTESIAN_DELTA_POSE_6D = ActionSpec(
+    spec_id="sim2real_cartesian_delta_pose_6d",
+    shape=(6,),
+    order=("x", "y", "z", "roll", "pitch", "yaw"),
+    semantics="base_frame_filtered_cartesian_delta_pose",
+)
 SINGLE_ARM_DELTA_POSE_GRIPPER_7D = ActionSpec(
     spec_id="single_arm_delta_pose_gripper_7d",
     shape=(7,),
@@ -93,6 +99,8 @@ class TaskSpec:
     accepted_asset_shapes: frozenset[str] = frozenset()
     default_asset_id: str | None = None
     asset_required: bool = False
+    auto_resolve_from_asset: bool = True
+    benchmark_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,19 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
                 {BackendId.CPU_SB3, BackendId.MJLAB}
             ),
             accepted_asset_families=frozenset({"circular", "regular_polygon"}),
+        ),
+        "sim2real_insert": TaskSpec(
+            task_id="sim2real_insert",
+            task_variant="sim2real_insert_v1",
+            family=TaskFamily.REGULAR,
+            environment_class=RegularInsertionEnv,
+            action_spec=SIM2REAL_CARTESIAN_DELTA_POSE_6D,
+            supported_backends=frozenset({BackendId.MJLAB}),
+            accepted_asset_families=frozenset({"circular", "regular_polygon"}),
+            accepted_asset_shapes=frozenset({"circle", "square"}),
+            asset_required=True,
+            auto_resolve_from_asset=False,
+            benchmark_enabled=False,
         ),
         "connector_insert": TaskSpec(
             task_id="connector_insert",
@@ -185,6 +206,11 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
 
 def list_rl_tasks() -> tuple[TaskSpec, ...]:
     return tuple(_TASKS.values())
+
+
+def list_benchmark_tasks() -> tuple[TaskSpec, ...]:
+    """Return only tasks supported by the public 7D benchmark/IL boundary."""
+    return tuple(spec for spec in _TASKS.values() if spec.benchmark_enabled)
 
 
 def get_task_spec(task_id: str) -> TaskSpec:
@@ -267,7 +293,8 @@ def resolve_task_for_asset(
     matches = tuple(
         spec
         for spec in _TASKS.values()
-        if selected_backend in spec.supported_backends
+        if spec.auto_resolve_from_asset
+        and selected_backend in spec.supported_backends
         and asset.family in spec.accepted_asset_families
         and (
             not spec.accepted_asset_shapes
@@ -350,6 +377,7 @@ __all__ = [
     "BackendId",
     "DUAL_ARM_ABSOLUTE_POSE_16D",
     "ResolvedTask",
+    "SIM2REAL_CARTESIAN_DELTA_POSE_6D",
     "SINGLE_ARM_DELTA_POSE_6D",
     "SINGLE_ARM_DELTA_POSE_GRIPPER_7D",
     "TaskFamily",
@@ -357,6 +385,7 @@ __all__ = [
     "create_bimanual_environment",
     "create_cpu_environment",
     "get_task_spec",
+    "list_benchmark_tasks",
     "list_rl_tasks",
     "resolve_task",
     "resolve_task_for_asset",

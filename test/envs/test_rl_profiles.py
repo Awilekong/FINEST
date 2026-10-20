@@ -10,7 +10,7 @@ from omegaconf import OmegaConf
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from envs.rl.common.profile import compose_profile, list_profiles
+from envs.rl.common.profile import compose_profile, list_profiles  # noqa: E402
 
 BASELINE = ROOT / "test" / "fixtures" / "rl_profile_baseline_v2.json"
 
@@ -30,7 +30,11 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles)
+    new_profiles = [
+        profile for profile in profiles if profile.task_id == "sim2real_insert"
+    ]
+    assert len(new_profiles) == 2
+    assert baseline["profile_count"] + len(new_profiles) == len(profiles)
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -45,7 +49,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
             actual[key] = _fingerprint(
                 OmegaConf.to_container(config, resolve=False)
             )
-    assert actual == baseline["hashes"]
+    assert {key: actual[key] for key in baseline["hashes"]} == baseline["hashes"]
 
 
 def test_profiles_compose_through_the_shared_recipes() -> None:

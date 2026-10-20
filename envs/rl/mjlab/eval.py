@@ -30,10 +30,11 @@ from envs.rl.mjlab.config import (
     task_config,
 )
 from envs.rl.mjlab.env import (
-    INVALID_REASON_METRIC_KEYS,
     REWARD_COMPONENT_KEYS,
     ForceBenchManagerBasedRlEnv,
+    invalid_reason_metric_keys,
     make_single_arm_insert_env_cfg,
+    reward_component_keys,
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.layout import (
@@ -54,6 +55,7 @@ TERMINAL_DIAGNOSTIC_KEYS = {
     "penetration_m": "terminal_peg_socket_penetration_m",
     "peg_tilt_deg": "terminal_peg_tilt_deg",
     "wrist_force_n": "terminal_wrist_force_n",
+    "wrist_torque_nm": "terminal_wrist_torque_nm",
 }
 EPISODE_PHYSICS_DIAGNOSTIC_DTYPES = {
     "episode_steps": torch.int64,
@@ -83,8 +85,17 @@ EPISODE_PHYSICS_DIAGNOSTIC_DTYPES = {
 }
 
 
-def _load_training_params(run_dir: Path) -> dict[str, Any]:
-    return load_run_config(run_dir)
+def _load_training_params(
+    run_dir: Path,
+    *,
+    allow_sim2real_wrench_frame_migration: bool = False,
+) -> dict[str, Any]:
+    return load_run_config(
+        run_dir,
+        allow_sim2real_wrench_frame_migration=(
+            allow_sim2real_wrench_frame_migration
+        ),
+    )
 
 
 def _resolve_checkpoint(run_dir: Path, value: str | None) -> Path:
@@ -146,7 +157,7 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     strict_success = torch.tensor(
         [row["strict_success"] for row in rows], dtype=torch.float64
     )
-    return {
+    summary = {
         "episodes": len(rows),
         "successes": int(success.sum().item()),
         "success_rate": float(success.mean().item()),
@@ -183,6 +194,67 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         "max_wrist_force_n": float(max(row["max_wrist_force_n"] for row in rows)),
     }
+    if all("max_wrist_torque_nm" in row for row in rows):
+        summary["max_wrist_torque_nm"] = float(
+            max(row["max_wrist_torque_nm"] for row in rows)
+        )
+    if all("final_center_error_m" in row for row in rows):
+        summary["mean_final_center_error_m"] = float(
+            torch.tensor(
+                [row["final_center_error_m"] for row in rows]
+            ).mean().item()
+        )
+    if all("final_roll_pitch_error_rad" in row for row in rows):
+        summary["mean_final_roll_pitch_error_deg"] = float(
+            torch.rad2deg(
+                torch.tensor(
+                    [row["final_roll_pitch_error_rad"] for row in rows]
+                )
+            )
+            .mean()
+            .item()
+        )
+    return summary
+
+
+def _hole_observation_error_summary(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Summarize deterministic recovery as a function of episode pose error."""
+    if not rows or "initial_hole_observation_error_xy_m" not in rows[0]:
+        return {}
+    errors_mm = [
+        1000.0 * float(row["initial_hole_observation_error_xy_m"])
+        for row in rows
+    ]
+    bins = (
+        ("0_to_1_mm", 0.0, 1.0),
+        ("1_to_2_mm", 1.0, 2.0),
+        ("2_to_4_mm", 2.0, 4.0),
+        ("4_to_6_mm", 4.0, 6.0),
+        ("6_mm_and_above", 6.0, math.inf),
+    )
+    recovery_bins = {}
+    for label, low, high in bins:
+        selected = [
+            row
+            for row, error_mm in zip(rows, errors_mm, strict=True)
+            if low <= error_mm < high
+        ]
+        successes = sum(bool(row["strict_success"]) for row in selected)
+        recovery_bins[label] = {
+            "episodes": len(selected),
+            "strict_successes": successes,
+            "strict_success_rate": (
+                successes / len(selected) if selected else None
+            ),
+        }
+    ordered = sorted(errors_mm)
+    return {
+        "hole_observation_error_xy_mean_mm": sum(errors_mm) / len(errors_mm),
+        "hole_observation_error_xy_median_mm": ordered[len(ordered) // 2],
+        "hole_observation_error_recovery_bins": recovery_bins,
+    }
 
 
 def _failure_reason(
@@ -195,11 +267,39 @@ def _failure_reason(
     phase_tolerance_rad: float,
     max_penetration_m: float,
     invalid_physics: bool,
+    final_insertion_depth_m: float | None = None,
+    final_center_error_m: float | None = None,
+    final_roll_pitch_error_rad: float | None = None,
+    insertion_depth_threshold_m: float | None = None,
+    center_error_threshold_m: float | None = None,
+    roll_pitch_threshold_rad: float | None = None,
+    yaw_threshold_rad: float | None = None,
 ) -> str:
     if strict_success:
         return "strict_success"
     if invalid_physics:
         return "invalid_physics"
+    sim2real_metrics = (
+        final_insertion_depth_m,
+        final_center_error_m,
+        final_roll_pitch_error_rad,
+        insertion_depth_threshold_m,
+        center_error_threshold_m,
+        roll_pitch_threshold_rad,
+    )
+    if all(value is not None for value in sim2real_metrics):
+        if float(final_center_error_m) > float(center_error_threshold_m):
+            return "xy_not_aligned"
+        if float(final_roll_pitch_error_rad) > float(roll_pitch_threshold_rad):
+            return "roll_pitch_not_aligned"
+        if (
+            yaw_threshold_rad is not None
+            and final_yaw_error_rad > float(yaw_threshold_rad)
+        ):
+            return "yaw_not_aligned"
+        if float(final_insertion_depth_m) < float(insertion_depth_threshold_m):
+            return "not_fully_inserted"
+        return "success_hold_not_completed"
     if legacy_success and final_yaw_error_rad > phase_tolerance_rad:
         return "legacy_false_positive_yaw"
     if legacy_success and max_penetration_m > CONNECTOR_STRICT_PENETRATION_THRESHOLD_M:
@@ -211,13 +311,16 @@ def _failure_reason(
     return "other_failure"
 
 
-def _reward_component_summary(rows: list[dict[str, Any]]) -> dict[str, float]:
+def _reward_component_summary(
+    rows: list[dict[str, Any]],
+    keys: Sequence[str] = REWARD_COMPONENT_KEYS,
+) -> dict[str, float]:
     total_steps = max(1, sum(int(row["length"]) for row in rows))
     return {
         f"{key}_mean": (
             sum(float(row[key]) * int(row["length"]) for row in rows) / total_steps
         )
-        for key in REWARD_COMPONENT_KEYS
+        for key in keys
     }
 
 
@@ -255,13 +358,54 @@ def evaluate_checkpoint(
     max_steps: int,
     seed: int,
     device: str,
+    qualification_suite: str | None = None,
+    sim2real_actor_wrench_frame_override: str | None = None,
+    diagnostic_contact_guidance_scale: float | None = None,
+    diagnostic_contact_translate_steps: int | None = None,
+    diagnostic_contact_spiral_action: float | None = None,
+    diagnostic_contact_cop_position_scale: float | None = None,
+    diagnostic_contact_reversal_cosine: float | None = None,
+    diagnostic_contact_local_arc_step_m: float | None = None,
+    diagnostic_contact_fixed_step_m: float | None = None,
+    diagnostic_contact_unload_action: float | None = None,
+    diagnostic_contact_release_force_n: float | None = None,
+    diagnostic_analytic_tip_guidance_magnitude: float | None = None,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     if int(episodes) <= 0:
         raise ValueError("episodes must be positive")
     if int(num_envs) <= 0:
         raise ValueError("num_envs must be positive")
-    params = _load_training_params(run_dir)
+    if sim2real_actor_wrench_frame_override not in {None, "base", "tcp_local"}:
+        raise ValueError(
+            "sim2real actor wrench frame override must be base or tcp_local"
+        )
+    params = _load_training_params(
+        run_dir,
+        allow_sim2real_wrench_frame_migration=(
+            sim2real_actor_wrench_frame_override == "base"
+        ),
+    )
+    if diagnostic_analytic_tip_guidance_magnitude is not None:
+        magnitude = float(diagnostic_analytic_tip_guidance_magnitude)
+        if not 0.0 <= magnitude <= 1.0:
+            raise ValueError(
+                "Diagnostic analytic tip-guidance magnitude must be in [0, 1]"
+            )
+        residual = params["training"]["contact_residual"]
+        residual["analytic_tip_guidance_enabled"] = True
+        residual["analytic_tip_guidance_override_planar"] = True
+        residual["analytic_tip_guidance_action_magnitude"] = magnitude
+    task_id = str(params["environment"]["task_id"])
+    sim2real_safety = params["environment"].get("sim2real", {}).get("safety", {})
+    wrench_penalty_force_threshold_n = float(
+        sim2real_safety.get("soft_force_n", math.inf)
+    )
+    wrench_penalty_torque_threshold_nm = float(
+        sim2real_safety.get("soft_torque_nm", math.inf)
+    )
+    component_keys = reward_component_keys(task_id)
+    invalid_keys = invalid_reason_metric_keys(task_id)
     synchronized_resets = (
         params["environment"].get("reset_mode", "synchronized") != "independent"
     )
@@ -278,8 +422,95 @@ def evaluate_checkpoint(
     configure_torch_backends()
 
     vector_width = min(int(episodes), int(num_envs))
+    runtime_task = task_config(params, evaluation=True)
+    if sim2real_actor_wrench_frame_override is not None:
+        runtime_task["environment"]["sim2real"]["actor_wrench_frame_override"] = (
+            sim2real_actor_wrench_frame_override
+        )
+    if qualification_suite is not None:
+        from envs.rl.mjlab.sim2real_qualification import (
+            qualification_environment,
+        )
+
+        runtime_task["environment"] = qualification_environment(
+            runtime_task["environment"], qualification_suite
+        )
+    if diagnostic_contact_guidance_scale is not None:
+        if diagnostic_contact_guidance_scale < 0.0:
+            raise ValueError("Diagnostic contact-guidance scale must be non-negative")
+        runtime_task["environment"]["sim2real"]["contact_search_adapter"][
+            "torque_guidance_scale"
+        ] = float(diagnostic_contact_guidance_scale)
+    contact_adapter = runtime_task["environment"]["sim2real"][
+        "contact_search_adapter"
+    ]
+    if diagnostic_contact_translate_steps is not None:
+        if diagnostic_contact_translate_steps <= 0:
+            raise ValueError("Diagnostic contact translate steps must be positive")
+        contact_adapter["translate_dwell_steps"] = int(
+            diagnostic_contact_translate_steps
+        )
+    if diagnostic_contact_spiral_action is not None:
+        if diagnostic_contact_spiral_action < 0.0:
+            raise ValueError("Diagnostic spiral action must be non-negative")
+        contact_adapter["action_magnitude"] = float(
+            diagnostic_contact_spiral_action
+        )
+    if diagnostic_contact_cop_position_scale is not None:
+        if diagnostic_contact_cop_position_scale <= 0.0:
+            raise ValueError(
+                "Diagnostic contact CoP position scale must be positive"
+            )
+        runtime = runtime_task["environment"]["sim2real"].setdefault(
+            "_runtime", {}
+        )
+        runtime["contact_search_cop_offset_m"] = 0.06
+        runtime["contact_search_cop_position_scale"] = float(
+            diagnostic_contact_cop_position_scale
+        )
+        # The default 0.01 Nm gate was tuned for coarse first-contact
+        # direction only.  A CoP displacement controller must keep refreshing
+        # below roughly 1 mm; otherwise it reuses the stale coarse direction
+        # and walks past the bore after the first correction.
+        contact_adapter["torque_guidance_threshold_nm"] = 0.0005
+    if diagnostic_contact_reversal_cosine is not None:
+        cosine = float(diagnostic_contact_reversal_cosine)
+        if not -1.0 <= cosine <= 1.0:
+            raise ValueError("Diagnostic reversal cosine must be within [-1, 1]")
+        contact_adapter["torque_reversal_cos_threshold"] = cosine
+    if diagnostic_contact_local_arc_step_m is not None:
+        arc_step = float(diagnostic_contact_local_arc_step_m)
+        if arc_step <= 0.0:
+            raise ValueError("Diagnostic local arc step must be positive")
+        runtime = runtime_task["environment"]["sim2real"].setdefault(
+            "_runtime", {}
+        )
+        runtime["contact_search_local_spiral_arc_step_m"] = arc_step
+    if diagnostic_contact_fixed_step_m is not None:
+        fixed_step = float(diagnostic_contact_fixed_step_m)
+        if fixed_step <= 0.0:
+            raise ValueError("Diagnostic fixed contact step must be positive")
+        runtime = runtime_task["environment"]["sim2real"].setdefault(
+            "_runtime", {}
+        )
+        runtime["contact_search_fixed_step_m"] = fixed_step
+    if diagnostic_contact_unload_action is not None:
+        unload = float(diagnostic_contact_unload_action)
+        if not -1.0 <= unload <= 1.0:
+            raise ValueError("Diagnostic contact unload action must be in [-1, 1]")
+        contact_adapter["search_downward_action"] = unload
+    if diagnostic_contact_release_force_n is not None:
+        release = float(diagnostic_contact_release_force_n)
+        if release < 0.0:
+            raise ValueError("Diagnostic release force must be non-negative")
+        contact_adapter["probe_release_force_threshold_n"] = release
+        # Re-contact at 2 N occurs while the wrench EMA is still dominated by
+        # free-space samples.  Continue the downward probe to a light 4 N
+        # support load before latching the CoP estimate.  This is an
+        # information-quality threshold, not a force penalty or termination.
+        contact_adapter["contact_force_threshold_n"] = 4.0
     env_cfg = make_single_arm_insert_env_cfg(
-        task_config(params),
+        runtime_task,
         num_envs=vector_width,
         seed=int(seed),
     )
@@ -336,6 +567,7 @@ def evaluate_checkpoint(
                 vector_width, device=torch_device, dtype=torch.float32
             )
             max_wrist_force = torch.zeros_like(max_penetration)
+            max_wrist_torque = torch.zeros_like(max_penetration)
             max_peg_qacc = torch.zeros_like(max_penetration)
             contact_steps = torch.zeros_like(episode_length)
             contact_totals = torch.zeros_like(max_penetration)
@@ -355,15 +587,27 @@ def evaluate_checkpoint(
                     "penetration_m",
                     "peg_tilt_deg",
                     "wrist_force_n",
+                    "wrist_torque_nm",
                 )
             }
+            if task_id == "sim2real_insert":
+                final_metrics.update(
+                    {
+                        key: torch.zeros_like(max_penetration)
+                        for key in (
+                            "insertion_depth_m",
+                            "center_error_m",
+                            "roll_pitch_error_rad",
+                        )
+                    }
+                )
             episode_components = {
                 key: torch.zeros(
                     vector_width,
                     device=torch_device,
                     dtype=torch.float64,
                 )
-                for key in REWARD_COMPONENT_KEYS
+                for key in component_keys
             }
             episode_physics_diagnostics = {
                 key: torch.zeros(
@@ -375,6 +619,13 @@ def evaluate_checkpoint(
             }
             observations, _ = env.reset()
             episode_start = torch.ones_like(episode_success)
+            initial_hole_error_xy = None
+            initial_hole_error_yaw = None
+            if task_id == "sim2real_insert":
+                initial_hole_error_xy = state.fixed_pos_obs_noise[:, :2].clone()
+                initial_hole_error_yaw = state.episode_noise[
+                    "relative_yaw"
+                ][:, 0].clone()
 
             for _ in range(max_steps):
                 active = ~finished
@@ -394,10 +645,16 @@ def evaluate_checkpoint(
                     active,
                 )
 
-                step_success = environment.forcebench_state.success().clone()
-                step_strict_success = (
-                    environment.forcebench_state.strict_success().clone()
-                )
+                if task_id == "sim2real_insert":
+                    step_success = (
+                        environment.forcebench_state.success_termination().clone()
+                    )
+                    step_strict_success = step_success.clone()
+                else:
+                    step_success = environment.forcebench_state.success().clone()
+                    step_strict_success = (
+                        environment.forcebench_state.strict_success().clone()
+                    )
                 step_invalid = environment.forcebench_state.invalid_physics().clone()
                 step_invalid_reason = state.invalid_reason_code.clone()
                 step_peg_qacc = (
@@ -457,7 +714,23 @@ def evaluate_checkpoint(
                         environment.forcebench_state.processed_wrist_wrench[:, :3],
                         dim=-1,
                     ),
+                    "wrist_torque_nm": torch.linalg.vector_norm(
+                        environment.forcebench_state.processed_wrist_wrench[:, 3:],
+                        dim=-1,
+                    ),
                 }
+                if task_id == "sim2real_insert":
+                    insertion_depth, center_error, roll_pitch_error, yaw_error = (
+                        environment.forcebench_state.insertion_alignment_metrics()
+                    )
+                    step_metrics.update(
+                        {
+                            "insertion_depth_m": insertion_depth,
+                            "center_error_m": center_error,
+                            "roll_pitch_error_rad": roll_pitch_error,
+                            "yaw_error_rad": yaw_error,
+                        }
+                    )
                 terminal_ids = extras.get("terminal_env_ids")
                 terminal_invalid_mask = torch.zeros_like(step_invalid)
                 if terminal_ids is not None:
@@ -481,6 +754,19 @@ def evaluate_checkpoint(
                         step_metrics[key][terminal_ids] = extras[terminal_key].to(
                             torch_device
                         )
+                    if task_id == "sim2real_insert":
+                        for key, terminal_key in (
+                            ("insertion_depth_m", "terminal_insertion_depth_m"),
+                            ("center_error_m", "terminal_center_error_m"),
+                            (
+                                "roll_pitch_error_rad",
+                                "terminal_roll_pitch_error_rad",
+                            ),
+                            ("yaw_error_rad", "terminal_yaw_error_rad"),
+                        ):
+                            step_metrics[key][terminal_ids] = extras[terminal_key].to(
+                                torch_device
+                            )
                     terminal_physics = extras.get(
                         "terminal_episode_physics_diagnostics", {}
                     )
@@ -546,6 +832,14 @@ def evaluate_checkpoint(
                     max_wrist_force,
                     torch.where(active, step_metrics["wrist_force_n"], max_wrist_force),
                 )
+                max_wrist_torque = torch.maximum(
+                    max_wrist_torque,
+                    torch.where(
+                        active,
+                        step_metrics["wrist_torque_nm"],
+                        max_wrist_torque,
+                    ),
+                )
                 for key, value in step_metrics.items():
                     final_metrics[key][active] = value[active]
                 finished |= active & dones
@@ -578,6 +872,7 @@ def evaluate_checkpoint(
             }
             host_max_penetration = max_penetration.cpu().tolist()
             host_max_wrist_force = max_wrist_force.cpu().tolist()
+            host_max_wrist_torque = max_wrist_torque.cpu().tolist()
             host_max_peg_qacc = max_peg_qacc.cpu().tolist()
             host_contact_steps = contact_steps.cpu().tolist()
             host_contact_totals = contact_totals.cpu().tolist()
@@ -590,6 +885,16 @@ def evaluate_checkpoint(
                 peg_profile_contact_totals.cpu().tolist()
             )
             host_max_peg_profile_contacts = max_peg_profile_contacts.cpu().tolist()
+            host_initial_hole_error_xy = (
+                initial_hole_error_xy.cpu().tolist()
+                if initial_hole_error_xy is not None
+                else None
+            )
+            host_initial_hole_error_yaw = (
+                initial_hole_error_yaw.cpu().tolist()
+                if initial_hole_error_yaw is not None
+                else None
+            )
             for accepted_offset, local_index in enumerate(accepted_indices):
                 length = int(host_length[local_index])
                 row = {
@@ -601,7 +906,7 @@ def evaluate_checkpoint(
                     "invalid_physics": bool(host_invalid[local_index]),
                     "invalid_reason_code": int(host_invalid_reason[local_index]),
                     "invalid_reason": (
-                        INVALID_REASON_METRIC_KEYS[
+                        invalid_keys[
                             int(host_invalid_reason[local_index]) - 1
                         ]
                         if int(host_invalid_reason[local_index]) > 0
@@ -620,6 +925,17 @@ def evaluate_checkpoint(
                         host_max_penetration[local_index]
                     ),
                     "max_wrist_force_n": float(host_max_wrist_force[local_index]),
+                    "max_wrist_torque_nm": float(
+                        host_max_wrist_torque[local_index]
+                    ),
+                    "wrench_penalty_force_threshold_exceeded": bool(
+                        host_max_wrist_force[local_index]
+                        >= wrench_penalty_force_threshold_n
+                    ),
+                    "wrench_penalty_torque_threshold_exceeded": bool(
+                        host_max_wrist_torque[local_index]
+                        >= wrench_penalty_torque_threshold_nm
+                    ),
                     "max_peg_qacc": float(host_max_peg_qacc[local_index]),
                     "mean_active_contacts": float(
                         host_contact_totals[local_index]
@@ -645,6 +961,20 @@ def evaluate_checkpoint(
                         for key, values in host_episode_physics.items()
                     },
                 }
+                if host_initial_hole_error_xy is not None:
+                    error_x, error_y = host_initial_hole_error_xy[local_index]
+                    row.update(
+                        {
+                            "initial_hole_observation_error_x_m": float(error_x),
+                            "initial_hole_observation_error_y_m": float(error_y),
+                            "initial_hole_observation_error_xy_m": math.hypot(
+                                float(error_x), float(error_y)
+                            ),
+                            "initial_hole_observation_error_yaw_rad": float(
+                                host_initial_hole_error_yaw[local_index]
+                            ),
+                        }
+                    )
                 row["physics_invalid_after_prior_success"] = bool(
                     row["invalid_physics"]
                     and row["physics_terminal_success_before_step"]
@@ -662,6 +992,42 @@ def evaluate_checkpoint(
                     phase_tolerance_rad=phase_tolerance_rad,
                     max_penetration_m=row["max_peg_socket_penetration_m"],
                     invalid_physics=row["invalid_physics"],
+                    final_insertion_depth_m=(
+                        row["final_insertion_depth_m"]
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    final_center_error_m=(
+                        row["final_center_error_m"]
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    final_roll_pitch_error_rad=(
+                        row["final_roll_pitch_error_rad"]
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    insertion_depth_threshold_m=(
+                        float(state.sim2real_cfg["success"]["insertion_depth_m"])
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    center_error_threshold_m=(
+                        float(state.sim2real_cfg["success"]["center_error_m"])
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    roll_pitch_threshold_rad=(
+                        float(state.sim2real_cfg["success"]["roll_pitch_error_rad"])
+                        if task_id == "sim2real_insert"
+                        else None
+                    ),
+                    yaw_threshold_rad=(
+                        phase_tolerance_rad
+                        if task_id == "sim2real_insert"
+                        and math.isfinite(phase_tolerance_rad)
+                        else None
+                    ),
                 )
                 rows.append(row)
             episode_offset += len(accepted_indices)
@@ -705,8 +1071,11 @@ def evaluate_checkpoint(
             sum(row["length"] for row in rows) / elapsed if elapsed > 0.0 else 0.0
         ),
         **_episode_summary(rows),
-        **_reward_component_summary(rows),
+        **_hole_observation_error_summary(rows),
+        **_reward_component_summary(rows, component_keys),
     }
+    if qualification_suite is not None:
+        summary["qualification_suite"] = qualification_suite
     summary.update(
         {
             "invalid_reason_counts": {
@@ -751,6 +1120,31 @@ def evaluate_checkpoint(
     summary["valid_strict_success_rate"] = (
         summary["valid_strict_successes"] / len(rows)
     )
+    if task_id == "sim2real_insert":
+        force_exceeded = sum(
+            bool(row["wrench_penalty_force_threshold_exceeded"]) for row in rows
+        )
+        torque_exceeded = sum(
+            bool(row["wrench_penalty_torque_threshold_exceeded"]) for row in rows
+        )
+        summary.update(
+            {
+                "wrench_penalty_force_threshold_n": (
+                    wrench_penalty_force_threshold_n
+                ),
+                "wrench_penalty_torque_threshold_nm": (
+                    wrench_penalty_torque_threshold_nm
+                ),
+                "wrench_penalty_force_threshold_exceeded_episodes": force_exceeded,
+                "wrench_penalty_force_threshold_exceeded_rate": force_exceeded
+                / len(rows),
+                "wrench_penalty_torque_threshold_exceeded_episodes": (
+                    torque_exceeded
+                ),
+                "wrench_penalty_torque_threshold_exceeded_rate": torque_exceeded
+                / len(rows),
+            }
+        )
     physics_diagnostics_enabled = bool(
         params["environment"].get("physics_diagnostics_enabled", False)
     )
@@ -821,7 +1215,12 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         run_dir,
         None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
-    params = _load_training_params(run_dir)
+    params = _load_training_params(
+        run_dir,
+        allow_sim2real_wrench_frame_migration=(
+            options.get("sim2real_actor_wrench_frame_override") == "base"
+        ),
+    )
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
         Path(str(run["output_dir"])).expanduser().resolve()
@@ -837,6 +1236,40 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         max_steps=TASK_EPISODE_STEPS,
         seed=EVAL_SEED,
         device=EVAL_DEVICE,
+        qualification_suite=options.get("qualification_suite"),
+        sim2real_actor_wrench_frame_override=options.get(
+            "sim2real_actor_wrench_frame_override"
+        ),
+        diagnostic_contact_guidance_scale=options.get(
+            "diagnostic_contact_guidance_scale"
+        ),
+        diagnostic_contact_translate_steps=options.get(
+            "diagnostic_contact_translate_steps"
+        ),
+        diagnostic_contact_spiral_action=options.get(
+            "diagnostic_contact_spiral_action"
+        ),
+        diagnostic_contact_cop_position_scale=options.get(
+            "diagnostic_contact_cop_position_scale"
+        ),
+        diagnostic_contact_reversal_cosine=options.get(
+            "diagnostic_contact_reversal_cosine"
+        ),
+        diagnostic_contact_local_arc_step_m=options.get(
+            "diagnostic_contact_local_arc_step_m"
+        ),
+        diagnostic_contact_fixed_step_m=options.get(
+            "diagnostic_contact_fixed_step_m"
+        ),
+        diagnostic_contact_unload_action=options.get(
+            "diagnostic_contact_unload_action"
+        ),
+        diagnostic_contact_release_force_n=options.get(
+            "diagnostic_contact_release_force_n"
+        ),
+        diagnostic_analytic_tip_guidance_magnitude=options.get(
+            "diagnostic_analytic_tip_guidance_magnitude"
+        ),
     )
 
 
@@ -849,6 +1282,87 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--episodes", type=int, default=TRAIN_EVAL_EPISODES)
     parser.add_argument("--num-envs", type=int, default=EVAL_NUM_ENVS)
+    parser.add_argument(
+        "--qualification-suite",
+        choices=(
+            "nominal",
+            "full_dr",
+            "stress_1p25",
+            "diagnostic_additive_only",
+            "diagnostic_full_only",
+            "diagnostic_wrench_full_only",
+            "diagnostic_physics_full_only",
+            "diagnostic_controller_full_only",
+            "diagnostic_hole_pose_0p05",
+            "diagnostic_hole_pose_0p10",
+            "diagnostic_hole_pose_0p25",
+            "diagnostic_hole_pose_0p50",
+            "diagnostic_hole_pose_0p75",
+            "diagnostic_hole_pose_only",
+            "diagnostic_full_true_hole",
+            "diagnostic_true_hole_search_adapter",
+            "diagnostic_full_dr_search_adapter",
+            "diagnostic_full_dr_policy_probe",
+            "diagnostic_full_dr_torque_probe",
+            "diagnostic_full_dr_filtered_torque_probe",
+            "diagnostic_full_dr_settled_cop_probe",
+            "diagnostic_full_dr_orientation_stabilizer",
+            "diagnostic_full_dr_policy_admittance",
+            "diagnostic_calibrated_settled_cop_probe",
+            "diagnostic_tared_settled_cop_probe",
+            "diagnostic_calibrated_wrench",
+            "diagnostic_full_dr_continuous_search",
+            "diagnostic_full_dr_fast_spiral",
+            "diagnostic_full_dr_cop_guided",
+            "diagnostic_full_dr_oracle_guided",
+        ),
+    )
+    parser.add_argument(
+        "--sim2real-actor-wrench-frame-override",
+        choices=("base", "tcp_local"),
+        help=(
+            "Diagnostic-only actor wrench frame override. base also "
+            "permits loading the legacy sim2real_insert observation manifest."
+        ),
+    )
+    parser.add_argument(
+        "--diagnostic-contact-guidance-scale",
+        type=float,
+        help=(
+            "Diagnostic-only scale for the observable contact-search guidance."
+        ),
+    )
+    parser.add_argument(
+        "--diagnostic-contact-translate-steps",
+        type=int,
+        help="Diagnostic-only number of unloaded lateral-translation steps.",
+    )
+    parser.add_argument(
+        "--diagnostic-contact-spiral-action",
+        type=float,
+        help="Diagnostic-only spiral component magnitude.",
+    )
+    parser.add_argument(
+        "--diagnostic-contact-cop-position-scale",
+        type=float,
+        help=(
+            "Diagnostic-only scale for the tip-compensated CoP displacement "
+            "estimate."
+        ),
+    )
+    parser.add_argument("--diagnostic-contact-reversal-cosine", type=float)
+    parser.add_argument("--diagnostic-contact-local-arc-step-m", type=float)
+    parser.add_argument("--diagnostic-contact-fixed-step-m", type=float)
+    parser.add_argument("--diagnostic-contact-unload-action", type=float)
+    parser.add_argument("--diagnostic-contact-release-force-n", type=float)
+    parser.add_argument(
+        "--diagnostic-analytic-tip-guidance-magnitude",
+        type=float,
+        help=(
+            "Diagnostic-only actor tip-wrench guidance magnitude; also gives "
+            "the observable cue planar authority."
+        ),
+    )
     args = parser.parse_args(argv)
     evaluate_from_config(
         {
@@ -860,6 +1374,40 @@ def main(argv: Sequence[str] | None = None) -> None:
             "evaluation": {
                 "episodes": int(args.episodes),
                 "num_envs": int(args.num_envs),
+                "qualification_suite": args.qualification_suite,
+                "sim2real_actor_wrench_frame_override": (
+                    args.sim2real_actor_wrench_frame_override
+                ),
+                "diagnostic_contact_guidance_scale": (
+                    args.diagnostic_contact_guidance_scale
+                ),
+                "diagnostic_contact_translate_steps": (
+                    args.diagnostic_contact_translate_steps
+                ),
+                "diagnostic_contact_spiral_action": (
+                    args.diagnostic_contact_spiral_action
+                ),
+                "diagnostic_contact_cop_position_scale": (
+                    args.diagnostic_contact_cop_position_scale
+                ),
+                "diagnostic_contact_reversal_cosine": (
+                    args.diagnostic_contact_reversal_cosine
+                ),
+                "diagnostic_contact_local_arc_step_m": (
+                    args.diagnostic_contact_local_arc_step_m
+                ),
+                "diagnostic_contact_fixed_step_m": (
+                    args.diagnostic_contact_fixed_step_m
+                ),
+                "diagnostic_contact_unload_action": (
+                    args.diagnostic_contact_unload_action
+                ),
+                "diagnostic_contact_release_force_n": (
+                    args.diagnostic_contact_release_force_n
+                ),
+                "diagnostic_analytic_tip_guidance_magnitude": (
+                    args.diagnostic_analytic_tip_guidance_magnitude
+                ),
             },
         }
     )
