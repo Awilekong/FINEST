@@ -42,7 +42,10 @@ def _interrupt_wrapper(
     tmp_path: Path,
     process_signal: signal.Signals,
     *,
+    grandchild_ignores_term: bool = False,
+    repeat_signal: bool = False,
     signal_before_group: bool = False,
+    stubborn_grandchild: bool = False,
 ):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -70,8 +73,13 @@ def _interrupt_wrapper(
         "def stop(signum, _frame):\n"
         "    with signals.open('a') as stream: stream.write(f'grandchild:{signum}\\n')\n"
         "    raise SystemExit(128 + signum)\n"
-        "signal.signal(signal.SIGINT, stop)\n"
-        "signal.signal(signal.SIGTERM, stop)\n"
+        "if os.environ.get('TEST_STUBBORN_GRANDCHILD') == '1':\n"
+        "    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "else:\n"
+        "    signal.signal(signal.SIGINT, stop)\n"
+        "    term = signal.SIG_IGN if os.environ.get('TEST_IGNORE_TERM') == '1' else stop\n"
+        "    signal.signal(signal.SIGTERM, term)\n"
         "while True: time.sleep(0.05)\n",
         encoding="utf-8",
     )
@@ -122,9 +130,11 @@ def _interrupt_wrapper(
             "PATH": f"{bin_dir}:{environment['PATH']}",
             "TEST_GRANDCHILD_PATH": str(grandchild),
             "TEST_GROUP_START_PATH": str(group_start_path),
+            "TEST_IGNORE_TERM": "1" if grandchild_ignores_term else "0",
             "TEST_LAUNCHER_PATH": str(launcher_process),
             "TEST_PROCESS_PATH": str(process_path),
             "TEST_SIGNAL_PATH": str(signal_path),
+            "TEST_STUBBORN_GRANDCHILD": "1" if stubborn_grandchild else "0",
         }
     )
     process = subprocess.Popen(
@@ -137,12 +147,16 @@ def _interrupt_wrapper(
         start_new_session=True,
     )
     process_records = {}
+    training_group_pid = _wait_for_child_pid(process.pid)
     try:
         if signal_before_group:
             _wait_for_path(group_start_path)
         else:
             process_records = _wait_for_process_records(process_path, 3)
         os.kill(process.pid, process_signal)
+        if repeat_signal:
+            time.sleep(0.02)
+            os.kill(process.pid, process_signal)
         stdout, stderr = process.communicate(timeout=8.0)
         if process_path.is_file():
             process_records = _read_process_records(process_path)
@@ -153,6 +167,13 @@ def _interrupt_wrapper(
             stderr,
         ), process_records, signal_path
     finally:
+        try:
+            os.killpg(training_group_pid, signal.SIGKILL)
+        except ProcessLookupError:
+            try:
+                os.kill(training_group_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         if process_path.is_file():
             process_records.update(_read_process_records(process_path))
         for pid in process_records.values():
@@ -224,6 +245,20 @@ def _wait_for_path(path: Path) -> None:
     raise AssertionError(f"Timed out waiting for {path}")
 
 
+def _wait_for_child_pid(parent_pid: int) -> int:
+    path = Path(f"/proc/{parent_pid}/task/{parent_pid}/children")
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        try:
+            children = path.read_text(encoding="utf-8").split()
+        except FileNotFoundError:
+            children = []
+        if children:
+            return int(children[0])
+        time.sleep(0.01)
+    raise AssertionError("Timed out waiting for the training session leader")
+
+
 def test_launcher_terminates_real_descendant_tree(tmp_path):
     script = tmp_path / "process_tree.py"
     records = tmp_path / "pids.txt"
@@ -279,6 +314,49 @@ def test_launcher_signals_deepest_first_and_kills_survivors(monkeypatch):
         *((pid, signal.SIGTERM) for pid in expected_order),
         *((pid, signal.SIGKILL) for pid in expected_order),
     ]
+
+
+def test_launcher_parses_proc_stat_with_closing_parenthesis_in_comm():
+    fields = ["S", "7", *("0" for _ in range(17)), "987"]
+
+    process_stat = launcher._parse_process_stat(
+        123,
+        f"123 (worker) name) {' '.join(fields)}",
+    )
+
+    assert process_stat.identity == launcher._ProcessIdentity(123, 987)
+    assert process_stat.parent_pid == 7
+    assert process_stat.state == "S"
+
+
+def test_launcher_does_not_signal_reused_pid(monkeypatch):
+    original = launcher._ProcessIdentity(123, 100)
+    changed = launcher._ProcessStat(
+        identity=launcher._ProcessIdentity(123, 200),
+        parent_pid=1,
+        state="S",
+    )
+    signals = []
+    monkeypatch.setattr(launcher, "_read_process_stat", lambda pid: changed)
+    monkeypatch.setattr(
+        launcher.os,
+        "kill",
+        lambda pid, process_signal: signals.append((pid, process_signal)),
+    )
+
+    launcher._signal_running_processes((original,), signal.SIGKILL)
+
+    assert signals == []
+
+
+def test_launcher_reports_procfs_permission_error(monkeypatch):
+    def deny_read(*args, **kwargs):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(launcher.Path, "read_text", deny_read)
+
+    with pytest.raises(RuntimeError, match="Permission denied reading /proc/123/stat"):
+        launcher._read_process_stat(123)
 
 
 def test_launcher_reraises_keyboard_interrupt_after_tree_cleanup(monkeypatch):
@@ -371,20 +449,22 @@ def test_gpu_wrapper_rejects_more_workers_than_visible_devices(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("process_signal", "expected_status"),
+    ("process_signal", "expected_status", "ignore_term"),
     [
-        (signal.SIGINT, 128 + signal.SIGINT),
-        (signal.SIGTERM, 128 + signal.SIGTERM),
+        (signal.SIGINT, 128 + signal.SIGINT, False),
+        (signal.SIGTERM, 128 + signal.SIGTERM, True),
     ],
 )
 def test_gpu_wrapper_forwards_signal_and_returns_compatible_status(
     tmp_path,
     process_signal,
     expected_status,
+    ignore_term,
 ):
     completed, processes, signal_path = _interrupt_wrapper(
         tmp_path,
         process_signal,
+        grandchild_ignores_term=ignore_term,
     )
 
     assert completed.returncode == expected_status, completed.stderr
@@ -393,9 +473,9 @@ def test_gpu_wrapper_forwards_signal_and_returns_compatible_status(
         for line in signal_path.read_text(encoding="utf-8").splitlines()
     }
     assert observed_signals == {
-        "conda": process_signal,
-        "launcher": process_signal,
-        "grandchild": process_signal,
+        "conda": signal.SIGINT,
+        "launcher": signal.SIGINT,
+        "grandchild": signal.SIGINT,
     }
     assert not [pid for pid in processes.values() if _live_pid(pid)]
 
@@ -408,4 +488,21 @@ def test_gpu_wrapper_replays_signal_after_process_group_startup_race(tmp_path):
     )
 
     assert completed.returncode == 128 + signal.SIGINT, completed.stderr
+    assert not [pid for pid in processes.values() if _live_pid(pid)]
+
+
+def test_gpu_wrapper_ignores_repeated_int_and_kills_stubborn_group(tmp_path):
+    completed, processes, signal_path = _interrupt_wrapper(
+        tmp_path,
+        signal.SIGINT,
+        repeat_signal=True,
+        stubborn_grandchild=True,
+    )
+
+    assert completed.returncode == 128 + signal.SIGINT, completed.stderr
+    observed_roles = {
+        line.split(":", 1)[0]
+        for line in signal_path.read_text(encoding="utf-8").splitlines()
+    }
+    assert observed_roles == {"conda", "launcher"}
     assert not [pid for pid in processes.values() if _live_pid(pid)]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import signal
@@ -23,58 +24,142 @@ from dexjoco.training.simulation_backend import (  # noqa: E402
 from dexjoco.training.single_arm_insert_config import validate_config  # noqa: E402
 
 
+@dataclass(frozen=True)
+class _ProcessIdentity:
+    pid: int
+    start_time_ticks: int
+
+
+@dataclass(frozen=True)
+class _ProcessStat:
+    identity: _ProcessIdentity
+    parent_pid: int
+    state: str
+
+
+def _require_linux_procfs() -> None:
+    if sys.platform != "linux" or not Path("/proc/self/stat").is_file():
+        raise RuntimeError("GPU training process cleanup requires Linux procfs at /proc")
+
+
+def _parse_process_stat(pid: int, text: str) -> _ProcessStat:
+    opening_parenthesis = text.find("(")
+    closing_parenthesis = text.rfind(")")
+    try:
+        recorded_pid = int(text[:opening_parenthesis].strip())
+        fields = text[closing_parenthesis + 1 :].split()
+        state = fields[0]
+        parent_pid = int(fields[1])
+        start_time_ticks = int(fields[19])
+    except (IndexError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"Malformed /proc/{pid}/stat") from exc
+    if opening_parenthesis < 1 or closing_parenthesis <= opening_parenthesis:
+        raise RuntimeError(f"Malformed /proc/{pid}/stat")
+    if recorded_pid != pid:
+        raise RuntimeError(
+            f"Unexpected PID {recorded_pid} recorded in /proc/{pid}/stat"
+        )
+    return _ProcessStat(
+        identity=_ProcessIdentity(pid=pid, start_time_ticks=start_time_ticks),
+        parent_pid=parent_pid,
+        state=state,
+    )
+
+
+def _read_process_stat(pid: int) -> _ProcessStat | None:
+    path = Path(f"/proc/{pid}/stat")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    except PermissionError as exc:
+        raise RuntimeError(f"Permission denied reading {path}") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Failed reading {path}: {exc}") from exc
+    return _parse_process_stat(pid, text)
+
+
 def _child_pids(pid: int) -> tuple[int, ...]:
     path = Path(f"/proc/{pid}/task/{pid}/children")
     try:
-        return tuple(int(value) for value in path.read_text().split())
+        return tuple(int(value) for value in path.read_text(encoding="utf-8").split())
     except (FileNotFoundError, ProcessLookupError):
         return ()
+    except PermissionError as exc:
+        raise RuntimeError(f"Permission denied reading {path}") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Failed reading {path}: {exc}") from exc
 
 
-def _descendants_deepest_first(root_pid: int) -> tuple[int, ...]:
-    ordered: list[int] = []
-    visited: set[int] = set()
+def _matching_process_stat(identity: _ProcessIdentity) -> _ProcessStat | None:
+    process_stat = _read_process_stat(identity.pid)
+    if process_stat is None or process_stat.identity != identity:
+        return None
+    return process_stat
 
-    def visit(pid: int) -> None:
-        for child_pid in _child_pids(pid):
-            if child_pid in visited:
+
+def _descendants_deepest_first(
+    root: _ProcessIdentity,
+) -> tuple[_ProcessIdentity, ...]:
+    ordered: list[_ProcessIdentity] = []
+    visited: set[_ProcessIdentity] = {root}
+
+    def visit(parent: _ProcessIdentity) -> None:
+        if _matching_process_stat(parent) is None:
+            return
+        for child_pid in _child_pids(parent.pid):
+            child_stat = _read_process_stat(child_pid)
+            if (
+                child_stat is None
+                or child_stat.parent_pid != parent.pid
+                or child_stat.identity in visited
+                or _matching_process_stat(parent) is None
+            ):
                 continue
-            visited.add(child_pid)
-            visit(child_pid)
-            ordered.append(child_pid)
+            visited.add(child_stat.identity)
+            visit(child_stat.identity)
+            ordered.append(child_stat.identity)
 
-    visit(root_pid)
+    visit(root)
     return tuple(ordered)
 
 
-def _pid_is_running(pid: int) -> bool:
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return bool(fields) and fields[0] != "Z"
+def _identity_is_running(identity: _ProcessIdentity) -> bool:
+    process_stat = _matching_process_stat(identity)
+    return process_stat is not None and process_stat.state != "Z"
 
 
-def _signal_running_processes(pids: Sequence[int], process_signal: int) -> None:
-    for pid in pids:
-        if not _pid_is_running(pid):
+def _signal_running_processes(
+    identities: Sequence[_ProcessIdentity],
+    process_signal: int,
+) -> None:
+    for identity in identities:
+        if not _identity_is_running(identity):
             continue
         try:
-            os.kill(pid, process_signal)
+            os.kill(identity.pid, process_signal)
         except ProcessLookupError:
             pass
+        except PermissionError as exc:
+            raise RuntimeError(
+                f"Permission denied signalling process {identity.pid}"
+            ) from exc
 
 
 def terminate_process_tree(pid: int, *, grace_seconds: float = 5.0) -> None:
     """Terminate one Linux process tree deepest-first without touching its group."""
-    targets = (*_descendants_deepest_first(int(pid)), int(pid))
+    _require_linux_procfs()
+    root_stat = _read_process_stat(int(pid))
+    if root_stat is None:
+        return
+    targets = (*_descendants_deepest_first(root_stat.identity), root_stat.identity)
     _signal_running_processes(targets, signal.SIGTERM)
     deadline = time.monotonic() + max(0.0, float(grace_seconds))
     while time.monotonic() < deadline:
-        if not any(_pid_is_running(target) for target in targets):
+        if not any(_identity_is_running(target) for target in targets):
             return
         time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
-    survivors = tuple(target for target in targets if _pid_is_running(target))
+    survivors = tuple(target for target in targets if _identity_is_running(target))
     _signal_running_processes(survivors, signal.SIGKILL)
 
 

@@ -64,6 +64,8 @@ LAUNCHER_PID=""
 LAUNCHER_PGID=""
 FORWARDED_SIGNAL=""
 FORWARDED_STATUS=0
+GROUP_WATCHDOG_PID=""
+GROUP_GRACE_SECONDS=2
 
 signal_launcher_group() {
   local signal_name="$1"
@@ -72,21 +74,56 @@ signal_launcher_group() {
   fi
 }
 
-forward_signal() {
-  local signal_name="$1"
-  local signal_status="$2"
-  if [[ "${FORWARDED_STATUS}" -eq 0 ]]; then
-    FORWARDED_SIGNAL="${signal_name}"
-    FORWARDED_STATUS="${signal_status}"
+process_group_has_live_members() {
+  local member_pgid member_status
+  if [[ -z "${LAUNCHER_PGID}" ]]; then
+    return 1
   fi
-  signal_launcher_group "${signal_name}"
+  while read -r member_pgid member_status; do
+    if [[ "${member_pgid}" == "${LAUNCHER_PGID}" && "${member_status:0:1}" != "Z" ]]; then
+      return 0
+    fi
+  done < <(ps -eo pgid=,stat= 2>/dev/null || true)
+  return 1
 }
 
-trap 'forward_signal INT 130' INT
-trap 'forward_signal TERM 143' TERM
+kill_launcher_group_after_grace() {
+  sleep "${GROUP_GRACE_SECONDS}"
+  if process_group_has_live_members; then
+    signal_launcher_group KILL
+  fi
+}
+
+start_group_watchdog() {
+  if [[ -n "${LAUNCHER_PGID}" && -z "${GROUP_WATCHDOG_PID}" ]]; then
+    kill_launcher_group_after_grace &
+    GROUP_WATCHDOG_PID=$!
+  fi
+}
+
+forward_signal() {
+  local original_signal="$1"
+  local signal_status="$2"
+  local cleanup_signal="$3"
+  if [[ "${FORWARDED_STATUS}" -ne 0 ]]; then
+    return
+  fi
+  FORWARDED_SIGNAL="${cleanup_signal}"
+  FORWARDED_STATUS="${signal_status}"
+  trap '' INT TERM
+  signal_launcher_group "${cleanup_signal}"
+  start_group_watchdog
+}
+
+trap 'forward_signal INT 130 INT' INT
+trap 'forward_signal TERM 143 INT' TERM
 
 if ! command -v setsid >/dev/null 2>&1; then
   echo "setsid is required to isolate the GPU training process group." >&2
+  exit 1
+fi
+if ! command -v ps >/dev/null 2>&1; then
+  echo "ps is required to monitor the GPU training process group." >&2
   exit 1
 fi
 
@@ -117,6 +154,7 @@ if [[ -z "${LAUNCHER_PGID}" ]] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
 fi
 if [[ -n "${FORWARDED_SIGNAL}" ]]; then
   signal_launcher_group "${FORWARDED_SIGNAL}"
+  start_group_watchdog
 fi
 
 set +e
@@ -127,6 +165,18 @@ while kill -0 "${LAUNCHER_PID}" 2>/dev/null; do
   CHILD_STATUS=$?
 done
 set -e
+
+if [[ -n "${GROUP_WATCHDOG_PID}" ]]; then
+  if process_group_has_live_members; then
+    wait "${GROUP_WATCHDOG_PID}" 2>/dev/null || true
+  else
+    kill "${GROUP_WATCHDOG_PID}" 2>/dev/null || true
+    wait "${GROUP_WATCHDOG_PID}" 2>/dev/null || true
+  fi
+fi
+if process_group_has_live_members; then
+  signal_launcher_group KILL
+fi
 trap - INT TERM
 
 if [[ "${FORWARDED_STATUS}" -ne 0 ]]; then
