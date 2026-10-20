@@ -251,6 +251,32 @@ def reward_component_metric(env: Any, key: str) -> torch.Tensor:
 class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
     """MJLab environment with terminal metrics and named-camera rendering."""
 
+    def configure_terminal_frame_capture(
+        self,
+        cameras: Mapping[str, str],
+    ) -> None:
+        """Capture named cameras immediately before a rendered world resets."""
+        if self.render_mode != "rgb_array" or self._offline_renderer is None:
+            raise RuntimeError(
+                "Terminal-frame capture requires render_mode='rgb_array'"
+            )
+        if self.num_envs != 1:
+            raise ValueError(
+                "Terminal-frame capture supports the single-world video renderer only"
+            )
+        if not cameras or any(not key or not value for key, value in cameras.items()):
+            raise ValueError("Terminal-frame cameras must be a non-empty name mapping")
+        self._terminal_frame_cameras = dict(cameras)
+
+    def _capture_terminal_camera_frames(self) -> None:
+        cameras = getattr(self, "_terminal_frame_cameras", None)
+        if not cameras:
+            return
+        self.extras["terminal_camera_frames"] = {
+            key: np.asarray(self.render_camera(camera)).copy()
+            for key, camera in cameras.items()
+        }
+
     def render_camera(self, camera: str) -> np.ndarray:
         """Render one named MuJoCo camera from the selected GPU world."""
         if self.render_mode != "rgb_array" or self._offline_renderer is None:
@@ -283,6 +309,7 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             "terminal_wrist_force_n",
             "terminal_invalid_physics",
             "terminal_invalid_reason_code",
+            "terminal_camera_frames",
         ):
             self.extras.pop(key, None)
         result = super().step(action)
@@ -380,6 +407,10 @@ class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
             and int(self.common_step_counter) > 0
             and hasattr(self, "forcebench_state")
         ):
+            # ManagerBasedRlEnv resets inside step().  Preserve the actual
+            # terminal pixels before the reset so rollout videos never append
+            # the next episode's initial pose as terminal evidence.
+            self._capture_terminal_camera_frames()
             self.extras["terminal_env_ids"] = env_ids.clone()
             self.extras["terminal_observation"] = TensorDict(
                 {
@@ -468,6 +499,15 @@ def make_single_arm_insert_env_cfg(
         from envs.rl.mjlab.gear_assembly import GearAssemblyState
 
         state_cls = GearAssemblyState
+        parameters = resolved_task.asset.task_parameters
+        nconmax = int(parameters["mjlab_nconmax"])
+        njmax = int(parameters["mjlab_njmax"])
+        impratio = float(parameters["mjlab_impratio"])
+        cone = str(parameters["mjlab_cone"])
+    elif resolved_task.task_id == "snap_fit_insert":
+        from envs.rl.mjlab.snap_fit import SnapFitState
+
+        state_cls = SnapFitState
         parameters = resolved_task.asset.task_parameters
         nconmax = int(parameters["mjlab_nconmax"])
         njmax = int(parameters["mjlab_njmax"])

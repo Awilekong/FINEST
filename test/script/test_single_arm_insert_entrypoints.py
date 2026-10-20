@@ -20,6 +20,7 @@ PROFILES = [
     ("sb3", "config/charger_insert/sb3/default/train.yaml"),
     ("sb3", "config/gear_insert/sb3/default/train.yaml"),
     ("sb3", "config/gear_assembly/sb3/default/train.yaml"),
+    ("sb3", "config/snap_fit_insert/sb3/default/train.yaml"),
     (
         "sb3",
         "config/regular_insert/sb3/"
@@ -37,6 +38,7 @@ PROFILES = [
     ),
     ("mjlab", "config/regular_insert/mjlab/default/train.yaml"),
     ("mjlab", "config/gear_assembly/mjlab/default/train.yaml"),
+    ("mjlab", "config/snap_fit_insert/mjlab/default/train.yaml"),
     (
         "mjlab",
         "config/connector_insert/mjlab/"

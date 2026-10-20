@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: snap_fit_insert_mjlab_v1
+reward_recipe: snap_fit_v1
+runtime:
+  num_envs: 256
+training:
+  total_timesteps: 12000000
+  recipe: factory_fast_explore_v1
+logging:
+  mode: disabled

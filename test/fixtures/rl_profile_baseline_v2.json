@@ -83,9 +83,15 @@
     "regular_insert/sb3/square_clearance_2mm_step_noise_4mm_20m/train": "a6d7e7de44fa5d48376323863fe70f498768fc04033bd1f559eb7caa1052638c",
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/environment": "85cef3db086e39f88adb9b2186ce84caf1b46e595f6d380860b672256dacdf31",
     "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/eval": "7289f677fc9ae353d1de67966c41c30a20a4c4475a390c6f72d6a4da19dad89c",
-    "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/train": "61543eaa7653cabeaa5e5c1a51ee7fca2a24cebf069748ebbd4f5c27ac89113e"
+    "regular_insert/sb3/triangle_clearance_2mm_step_noise_4mm_20m/train": "61543eaa7653cabeaa5e5c1a51ee7fca2a24cebf069748ebbd4f5c27ac89113e",
+    "snap_fit_insert/mjlab/default/environment": "b38b73754117a7222326794701ebf7ae6f2c3b066b39aa87a9ebfc45abbc833b",
+    "snap_fit_insert/mjlab/default/eval": "ad22d02cfaeed77da40b3ab50e00e0f3eed99f5f64996d273350524f09de0b46",
+    "snap_fit_insert/mjlab/default/train": "a78ad8217fd1b0da8a39870c908d7b6547815565353180048db8a898db4c8127",
+    "snap_fit_insert/sb3/default/environment": "70f7ccbf37b0cef7645d998b7c6c754e09c654fa90e113f96beff3983cea9e10",
+    "snap_fit_insert/sb3/default/eval": "88c9db74b17fcf5f6cb8e87914e7e31e143c69ce6048dd27561304de687093bb",
+    "snap_fit_insert/sb3/default/train": "3e184789486f50fd1cfe9b03d9153ec70c2c7696ce29fe46b472cd501e41fef3"
   },
-  "profile_count": 28,
+  "profile_count": 30,
   "schema": "insertjoco.rl_profile_baseline.v2",
   "source_version": "single_arm_insertion.v2"
 }

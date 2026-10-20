@@ -36,4 +36,20 @@ class GearMetrics(InsertionMetrics):
     gear_teeth: int
 
 
-__all__ = ["ChargerMetrics", "GearMetrics", "InsertionMetrics"]
+@dataclass(frozen=True)
+class SnapFitMetrics(InsertionMetrics):
+    insertion_depth_m: float
+    axial_force_n: float
+    lateral_force_n: float
+    left_latched: bool
+    right_latched: bool
+    retention_dwell_steps: int
+    damaged: bool
+
+
+__all__ = [
+    "ChargerMetrics",
+    "GearMetrics",
+    "InsertionMetrics",
+    "SnapFitMetrics",
+]

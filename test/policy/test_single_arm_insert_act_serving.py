@@ -240,6 +240,7 @@ def test_v5_adapter_uses_tcp_state_and_advertises_seven_dimensional_actions() ->
         "charger_insert",
         "gear_insert",
         "gear_assembly",
+        "snap_fit_insert",
     ],
 )
 def test_v5_adapter_advertises_the_checkpoint_task(task_id: str) -> None:

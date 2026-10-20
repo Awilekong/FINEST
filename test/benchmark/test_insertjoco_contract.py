@@ -47,6 +47,11 @@ EXPECTED = {
         "obs_shape": (21,),
         "image_keys": set(),
     },
+    "snap_fit_insert": {
+        "action_shape": (6,),
+        "obs_shape": (27,),
+        "image_keys": set(),
+    },
 }
 
 
@@ -56,6 +61,7 @@ SINGLE_ARM_TASKS = {
     "charger_insert",
     "gear_insert",
     "gear_assembly",
+    "snap_fit_insert",
 }
 
 

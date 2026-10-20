@@ -8,7 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -17,6 +17,7 @@ import torch
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.torch import configure_torch_backends
 
+from benchmark.common import file_sha256
 from benchmark.console import error_console
 from envs.rl.mjlab.config import (
     EVAL_DEVICE,
@@ -34,6 +35,10 @@ from envs.rl.mjlab.env import (
 )
 from envs.rl.mjlab.state import (
     CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
+)
+from envs.rl.mjlab.snap_fit import (
+    SNAP_FIT_ACTOR_OBSERVATION_DIM,
+    SNAP_FIT_TASK_ID,
 )
 from envs.rl.mjlab.inference import MjlabInferencePolicy
 from envs.rl.mjlab.layout import (
@@ -53,6 +58,27 @@ TERMINAL_DIAGNOSTIC_KEYS = {
     "peg_tilt_deg": "terminal_peg_tilt_deg",
     "wrist_force_n": "terminal_wrist_force_n",
 }
+
+SNAP_FIT_WRIST_WRENCH_SLICE = slice(15, 21)
+SNAP_FIT_EPISODE_FLAG_KEYS = (
+    "seat_reached",
+    "both_latched",
+    "analytical_drop_detected",
+    "measured_peak_reached",
+    "measured_drop_detected",
+    "retention_complete",
+    "damaged",
+    "released",
+)
+_SNAP_FIT_CURRENT_FLAG_KEYS = frozenset(
+    {
+        "both_latched",
+        "analytical_drop_detected",
+        "measured_peak_reached",
+        "measured_drop_detected",
+        "retention_complete",
+    }
+)
 
 
 def _load_training_params(run_dir: Path) -> dict[str, Any]:
@@ -107,6 +133,119 @@ def _checkpoint_step(checkpoint: Path, params: dict[str, Any]) -> int:
     return (iteration + 1) * num_envs * int(metadata["num_steps_per_env"])
 
 
+def _checkpoint_provenance(checkpoint: Path) -> dict[str, str]:
+    path = checkpoint.expanduser().resolve()
+    return {
+        "checkpoint": str(path),
+        "checkpoint_sha256": file_sha256(path),
+    }
+
+
+def _predict_policy_actions(
+    policy: MjlabInferencePolicy,
+    observations: Any,
+    *,
+    episode_start: torch.Tensor,
+    zero_wrist_wrench: bool,
+) -> torch.Tensor:
+    if not zero_wrist_wrench:
+        return policy.predict_tensor(
+            observations,
+            episode_start=episode_start,
+        )
+    with torch.inference_mode():
+        policy.model.reset(episode_start.to(dtype=torch.bool))
+        normalized = policy.runner.env.normalize_observations(observations)
+        actor = normalized["actor"]
+        if actor.ndim != 2 or actor.shape[-1] != SNAP_FIT_ACTOR_OBSERVATION_DIM:
+            raise ValueError(
+                "snap-fit wrist-wrench ablation requires a batched 27D actor "
+                f"observation, got shape {tuple(actor.shape)}"
+            )
+        ablated = normalized.clone()
+        ablated["actor"][..., SNAP_FIT_WRIST_WRENCH_SLICE] = 0.0
+        return policy.model(ablated)
+
+
+def _snap_fit_step_diagnostics(
+    diagnostics: Mapping[str, torch.Tensor],
+    *,
+    force_peak_threshold_n: float,
+    terminal_diagnostics: Mapping[str, torch.Tensor] | None,
+    terminal_ids: torch.Tensor | None,
+) -> dict[str, torch.Tensor]:
+    def terminal_aware(key: str) -> torch.Tensor:
+        value = diagnostics[key].clone()
+        if terminal_ids is None or terminal_ids.numel() == 0:
+            return value
+        if terminal_diagnostics is None or key not in terminal_diagnostics:
+            raise RuntimeError(
+                f"snap-fit terminal diagnostics are missing required key {key!r}"
+            )
+        value[terminal_ids] = terminal_diagnostics[key].to(value)
+        return value
+
+    left_latched = terminal_aware("snap_fit_left_latched") > 0.5
+    right_latched = terminal_aware("snap_fit_right_latched") > 0.5
+    snap_loading_peak_force_n = terminal_aware("snap_fit_snap_loading_peak_force_n")
+    global_measured_peak_force_n = terminal_aware("snap_fit_measured_peak_force_n")
+    return {
+        "seat_reached": terminal_aware("snap_fit_seat_reached") > 0.5,
+        "both_latched": left_latched & right_latched,
+        "analytical_drop_detected": (
+            terminal_aware("snap_fit_force_drop_detected") > 0.5
+        ),
+        "measured_peak_reached": (
+            snap_loading_peak_force_n >= float(force_peak_threshold_n)
+        ),
+        "measured_drop_detected": (
+            terminal_aware("snap_fit_measured_force_drop_detected") > 0.5
+        ),
+        "retention_complete": (
+            terminal_aware("snap_fit_retention_dwell_fraction") >= 1.0
+        ),
+        "damaged": terminal_aware("snap_fit_damaged") > 0.5,
+        "released": terminal_aware("snap_fit_released") > 0.5,
+        "snap_loading_peak_force_n": snap_loading_peak_force_n,
+        "global_measured_peak_force_n": global_measured_peak_force_n,
+    }
+
+
+def _update_snap_fit_episode_flags(
+    episode_flags: Mapping[str, torch.Tensor],
+    step_flags: Mapping[str, torch.Tensor],
+    *,
+    active: torch.Tensor,
+) -> None:
+    """Keep terminal gates current while accumulating irreversible evidence."""
+
+    for key in SNAP_FIT_EPISODE_FLAG_KEYS:
+        if key in _SNAP_FIT_CURRENT_FLAG_KEYS:
+            episode_flags[key][active] = step_flags[key][active]
+        else:
+            episode_flags[key] |= active & step_flags[key]
+
+
+def _update_episode_success(
+    episode_success: torch.Tensor,
+    episode_strict_success: torch.Tensor,
+    *,
+    active: torch.Tensor,
+    step_success: torch.Tensor,
+    step_strict_success: torch.Tensor,
+    is_snap_fit: bool,
+) -> None:
+    if is_snap_fit:
+        # Snap-fit qualification must remain valid at the final state.  A
+        # transient retention plateau does not survive a later release or
+        # damage event.
+        episode_success[active] = step_success[active]
+        episode_strict_success[active] = step_strict_success[active]
+        return
+    episode_success |= active & step_success
+    episode_strict_success |= active & step_strict_success
+
+
 def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     returns = torch.tensor([row["return"] for row in rows], dtype=torch.float64)
     lengths = torch.tensor([row["length"] for row in rows], dtype=torch.float64)
@@ -118,7 +257,7 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     strict_success = torch.tensor(
         [row["strict_success"] for row in rows], dtype=torch.float64
     )
-    return {
+    summary = {
         "episodes": len(rows),
         "successes": int(success.sum().item()),
         "success_rate": float(success.mean().item()),
@@ -155,6 +294,29 @@ def _episode_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         "max_wrist_force_n": float(max(row["max_wrist_force_n"] for row in rows)),
     }
+    if "snap_fit_seat_reached" not in rows[0]:
+        return summary
+    for key in SNAP_FIT_EPISODE_FLAG_KEYS:
+        values = torch.tensor(
+            [row[f"snap_fit_{key}"] for row in rows], dtype=torch.float64
+        )
+        summary[f"snap_fit_{key}_episodes"] = int(values.sum().item())
+        summary[f"snap_fit_{key}_rate"] = float(values.mean().item())
+    measured_peaks = torch.tensor(
+        [row["snap_fit_max_global_measured_peak_force_n"] for row in rows],
+        dtype=torch.float64,
+    )
+    summary["snap_fit_max_global_measured_peak_force_n"] = float(measured_peaks.max())
+    summary["snap_fit_mean_global_measured_peak_force_n"] = float(measured_peaks.mean())
+    snap_loading_peaks = torch.tensor(
+        [row["snap_fit_max_snap_loading_peak_force_n"] for row in rows],
+        dtype=torch.float64,
+    )
+    summary["snap_fit_max_snap_loading_peak_force_n"] = float(snap_loading_peaks.max())
+    summary["snap_fit_mean_snap_loading_peak_force_n"] = float(
+        snap_loading_peaks.mean()
+    )
+    return summary
 
 
 def _failure_reason(
@@ -167,11 +329,30 @@ def _failure_reason(
     phase_tolerance_rad: float,
     max_penetration_m: float,
     invalid_physics: bool,
+    snap_fit_diagnostics: Mapping[str, Any] | None = None,
 ) -> str:
     if strict_success:
         return "strict_success"
     if invalid_physics:
         return "invalid_physics"
+    if snap_fit_diagnostics is not None:
+        if snap_fit_diagnostics["snap_fit_damaged"]:
+            return "snap_fit_damaged"
+        if snap_fit_diagnostics["snap_fit_released"]:
+            return "snap_fit_released"
+        if not snap_fit_diagnostics["snap_fit_both_latched"]:
+            return "snap_fit_not_both_latched_at_terminal"
+        if not snap_fit_diagnostics["snap_fit_seat_reached"]:
+            return "snap_fit_seat_not_reached"
+        if not snap_fit_diagnostics["snap_fit_analytical_drop_detected"]:
+            return "snap_fit_analytical_drop_missing"
+        if not snap_fit_diagnostics["snap_fit_measured_peak_reached"]:
+            return "snap_fit_measured_peak_missing"
+        if not snap_fit_diagnostics["snap_fit_measured_drop_detected"]:
+            return "snap_fit_measured_drop_missing"
+        if not snap_fit_diagnostics["snap_fit_retention_complete"]:
+            return "snap_fit_retention_incomplete"
+        return "snap_fit_other_failure"
     if legacy_success and final_yaw_error_rad > phase_tolerance_rad:
         return "legacy_false_positive_yaw"
     if legacy_success and max_penetration_m > CONNECTOR_STRICT_PENETRATION_THRESHOLD_M:
@@ -203,9 +384,16 @@ def evaluate_checkpoint(
     max_steps: int,
     seed: int,
     device: str,
+    zero_wrist_wrench: bool = False,
 ) -> dict[str, Any]:
     """Evaluate an MJLab policy in-domain with vectorized GPU simulation."""
     params = _load_training_params(run_dir)
+    task_id = str(params["environment"]["task_id"])
+    is_snap_fit = task_id == SNAP_FIT_TASK_ID
+    if zero_wrist_wrench and not is_snap_fit:
+        raise ValueError(
+            "--zero-wrist-wrench is only valid for the snap_fit_insert task"
+        )
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir.mkdir(parents=True, exist_ok=True)
     torch_device = torch.device(device)
@@ -227,9 +415,7 @@ def evaluate_checkpoint(
     environment = ForceBenchManagerBasedRlEnv(cfg=env_cfg, device=str(torch_device))
     phase_tolerance_deg = environment.forcebench_state.asset.phase_tolerance_deg
     phase_tolerance_rad = (
-        math.inf
-        if phase_tolerance_deg is None
-        else math.radians(phase_tolerance_deg)
+        math.inf if phase_tolerance_deg is None else math.radians(phase_tolerance_deg)
     )
     env = RslRlVecEnvWrapper(environment, clip_actions=1.0)
     policy = MjlabInferencePolicy(
@@ -262,6 +448,16 @@ def evaluate_checkpoint(
                 vector_width, device=torch_device, dtype=torch.float32
             )
             max_wrist_force = torch.zeros_like(max_penetration)
+            episode_snap_fit_flags = (
+                {
+                    key: torch.zeros_like(episode_success)
+                    for key in SNAP_FIT_EPISODE_FLAG_KEYS
+                }
+                if is_snap_fit
+                else {}
+            )
+            max_snap_fit_measured_peak_force = torch.zeros_like(max_penetration)
+            max_snap_fit_snap_loading_peak_force = torch.zeros_like(max_penetration)
             final_metrics = {
                 key: torch.zeros_like(max_penetration)
                 for key in (
@@ -290,9 +486,11 @@ def evaluate_checkpoint(
                 active = ~finished
                 if not bool(active.any()):
                     break
-                actions = policy.predict_tensor(
+                actions = _predict_policy_actions(
+                    policy,
                     observations,
                     episode_start=episode_start,
+                    zero_wrist_wrench=zero_wrist_wrench,
                 )
                 observations, rewards, dones, extras = env.step(actions)
                 dones = dones.to(torch.bool)
@@ -345,8 +543,44 @@ def evaluate_checkpoint(
                         step_metrics[key][terminal_ids] = extras[terminal_key].to(
                             torch_device
                         )
-                episode_success |= active & step_success
-                episode_strict_success |= active & step_strict_success
+                if is_snap_fit:
+                    step_snap_fit = _snap_fit_step_diagnostics(
+                        environment.forcebench_state.task_diagnostics(),
+                        force_peak_threshold_n=float(
+                            environment.forcebench_state.force_target_band_n[0]
+                        ),
+                        terminal_diagnostics=extras.get("terminal_task_diagnostics"),
+                        terminal_ids=terminal_ids,
+                    )
+                    _update_snap_fit_episode_flags(
+                        episode_snap_fit_flags,
+                        step_snap_fit,
+                        active=active,
+                    )
+                    max_snap_fit_measured_peak_force = torch.maximum(
+                        max_snap_fit_measured_peak_force,
+                        torch.where(
+                            active,
+                            step_snap_fit["global_measured_peak_force_n"],
+                            max_snap_fit_measured_peak_force,
+                        ),
+                    )
+                    max_snap_fit_snap_loading_peak_force = torch.maximum(
+                        max_snap_fit_snap_loading_peak_force,
+                        torch.where(
+                            active,
+                            step_snap_fit["snap_loading_peak_force_n"],
+                            max_snap_fit_snap_loading_peak_force,
+                        ),
+                    )
+                _update_episode_success(
+                    episode_success,
+                    episode_strict_success,
+                    active=active,
+                    step_success=step_success,
+                    step_strict_success=step_strict_success,
+                    is_snap_fit=is_snap_fit,
+                )
                 invalid_physics |= active & step_invalid
                 max_penetration = torch.maximum(
                     max_penetration,
@@ -378,6 +612,16 @@ def evaluate_checkpoint(
             }
             host_max_penetration = max_penetration[:batch_size].cpu().tolist()
             host_max_wrist_force = max_wrist_force[:batch_size].cpu().tolist()
+            host_snap_fit_flags = {
+                key: values[:batch_size].cpu().tolist()
+                for key, values in episode_snap_fit_flags.items()
+            }
+            host_snap_fit_measured_peak_force = (
+                max_snap_fit_measured_peak_force[:batch_size].cpu().tolist()
+            )
+            host_snap_fit_snap_loading_peak_force = (
+                max_snap_fit_snap_loading_peak_force[:batch_size].cpu().tolist()
+            )
             for local_index in range(batch_size):
                 length = int(host_length[local_index])
                 row = {
@@ -401,6 +645,19 @@ def evaluate_checkpoint(
                     ),
                     "max_wrist_force_n": float(host_max_wrist_force[local_index]),
                 }
+                if is_snap_fit:
+                    row.update(
+                        {
+                            f"snap_fit_{key}": bool(values[local_index])
+                            for key, values in host_snap_fit_flags.items()
+                        }
+                    )
+                    row["snap_fit_max_global_measured_peak_force_n"] = float(
+                        host_snap_fit_measured_peak_force[local_index]
+                    )
+                    row["snap_fit_max_snap_loading_peak_force_n"] = float(
+                        host_snap_fit_snap_loading_peak_force[local_index]
+                    )
                 row["failure_reason"] = _failure_reason(
                     legacy_success=row["success"],
                     strict_success=row["strict_success"],
@@ -410,6 +667,7 @@ def evaluate_checkpoint(
                     phase_tolerance_rad=phase_tolerance_rad,
                     max_penetration_m=row["max_peg_socket_penetration_m"],
                     invalid_physics=row["invalid_physics"],
+                    snap_fit_diagnostics=row if is_snap_fit else None,
                 )
                 rows.append(row)
             episode_offset += batch_size
@@ -434,12 +692,13 @@ def evaluate_checkpoint(
     elapsed = time.perf_counter() - start_time
     summary = {
         "backend": "mjlab_gpu",
-        "checkpoint": str(checkpoint),
+        **_checkpoint_provenance(checkpoint),
         "checkpoint_timesteps": checkpoint_step,
         "device": str(torch_device),
         "num_envs": vector_width,
         "seed": int(seed),
         "max_steps": int(max_steps),
+        "zero_wrist_wrench": bool(zero_wrist_wrench),
         "asset_id": params["environment"].get("asset_id"),
         "strict_connector_applicable": connector_applicable,
         "insertion_depth_m": insertion_depth_m,
@@ -496,8 +755,9 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         episodes=int(options["episodes"]),
         num_envs=EVAL_NUM_ENVS,
         max_steps=TASK_EPISODE_STEPS,
-        seed=EVAL_SEED,
+        seed=int(options.get("seed", EVAL_SEED)),
         device=EVAL_DEVICE,
+        zero_wrist_wrench=bool(options.get("zero_wrist_wrench", False)),
     )
 
 
@@ -509,6 +769,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--episodes", type=int, default=TRAIN_EVAL_EPISODES)
+    parser.add_argument("--seed", type=int, default=EVAL_SEED)
+    parser.add_argument(
+        "--zero-wrist-wrench",
+        action="store_true",
+        help="Zero snap-fit actor wrist-wrench features during policy inference.",
+    )
     args = parser.parse_args(argv)
     evaluate_from_config(
         {
@@ -517,7 +783,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "checkpoint": str(args.checkpoint),
                 "output_dir": str(args.output_dir),
             },
-            "evaluation": {"episodes": int(args.episodes)},
+            "evaluation": {
+                "episodes": int(args.episodes),
+                "seed": int(args.seed),
+                "zero_wrist_wrench": bool(args.zero_wrist_wrench),
+            },
         }
     )
 

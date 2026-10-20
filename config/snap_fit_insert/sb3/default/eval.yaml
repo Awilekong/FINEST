@@ -1,0 +1,12 @@
+# @package _global_
+defaults:
+- /_shared/sb3/eval@_global_
+- environment@_global_
+- _self_
+sweep:
+  output_dir: logs/snap_fit_insert/controller_sweep
+diagnostics:
+  output_dir: logs/snap_fit_insert/diagnostics
+hydra:
+  run:
+    dir: outputs/snap_fit_insert_tools/${now:%Y%m%d_%H%M%S}

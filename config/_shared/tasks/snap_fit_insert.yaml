@@ -1,0 +1,4 @@
+# @package _global_
+environment:
+  task_id: snap_fit_insert
+  asset_id: dual_latch_snap_fit_v1

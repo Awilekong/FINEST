@@ -27,7 +27,7 @@ from envs.tasks.insertion import RegularInsertionEnv
 ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
 
-def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
+def test_catalog_has_six_tasks_across_the_five_rl_task_families() -> None:
     specs = list_rl_tasks()
     assert tuple(spec.task_id for spec in specs) == (
         "regular_insert",
@@ -35,6 +35,7 @@ def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:
         "charger_insert",
         "gear_insert",
         "gear_assembly",
+        "snap_fit_insert",
     )
     assert tuple(dict.fromkeys(spec.family for spec in specs)) == tuple(TaskFamily)
     assert len({spec.task_variant for spec in specs}) == len(specs)
@@ -67,17 +68,21 @@ def test_connector_catalog_supports_usb_a_and_type_c_on_both_backends(
 
 @pytest.mark.parametrize(
     "task_id",
-    ("charger_insert", "gear_insert", "gear_assembly"),
+    ("charger_insert", "gear_insert", "gear_assembly", "snap_fit_insert"),
 )
 def test_specialized_tasks_resolve_on_both_backends(task_id: str) -> None:
     for backend in BackendId:
         resolved = resolve_task(task_id, None, backend)
-        assert resolved.spec.family in {TaskFamily.CHARGER, TaskFamily.GEAR}
+        assert resolved.spec.family in {
+            TaskFamily.CHARGER,
+            TaskFamily.GEAR,
+            TaskFamily.SNAP_FIT,
+        }
 
 
 def test_every_asset_resolves_through_the_single_catalog() -> None:
     asset_ids = sorted(path.parent.name for path in ASSET_ROOT.glob("*/metadata.yaml"))
-    assert len(asset_ids) == 40
+    assert len(asset_ids) == 41
     resolved = [
         resolve_task_for_asset(asset_id, BackendId.CPU_SB3)
         for asset_id in asset_ids

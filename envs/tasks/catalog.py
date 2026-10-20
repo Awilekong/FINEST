@@ -16,6 +16,7 @@ from .insertion import (
     GearInsertionEnv,
     RegularInsertionEnv,
     SingleArmInsertionEnv,
+    SnapFitInsertionEnv,
 )
 
 
@@ -29,6 +30,7 @@ class TaskFamily(StrEnum):
     CONNECTOR = "connector"
     CHARGER = "charger"
     GEAR = "gear"
+    SNAP_FIT = "snap_fit"
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,20 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             accepted_asset_families=frozenset({"specialized_insertion"}),
             accepted_asset_shapes=frozenset({"gear_assembly"}),
             default_asset_id="factory_gear_assembly_v1",
+            asset_required=True,
+        ),
+        "snap_fit_insert": TaskSpec(
+            task_id="snap_fit_insert",
+            task_variant="dual_latch_snap_fit_v1",
+            family=TaskFamily.SNAP_FIT,
+            environment_class=SnapFitInsertionEnv,
+            action_spec=SINGLE_ARM_DELTA_POSE_6D,
+            supported_backends=frozenset(
+                {BackendId.CPU_SB3, BackendId.MJLAB}
+            ),
+            accepted_asset_families=frozenset({"specialized_insertion"}),
+            accepted_asset_shapes=frozenset({"dual_latch_snap_fit"}),
+            default_asset_id="dual_latch_snap_fit_v1",
             asset_required=True,
         ),
     }

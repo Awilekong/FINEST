@@ -39,6 +39,155 @@ def _to_numpy(value: Any) -> np.ndarray:
     return np.asarray(value)
 
 
+def _snap_fit_metric_overrides(
+    *,
+    task_parameters: Mapping[str, Any],
+    diagnostics: Mapping[str, float | bool],
+    seat_depth_m: float,
+    phase_success: bool,
+) -> dict[str, Any]:
+    """Build force-aware canonical metrics from snap-fit diagnostics.
+
+    This helper is simulator-independent so the benchmark contract can be
+    regression-tested without importing MJLab or requiring a GPU.
+    """
+
+    depth = float(diagnostics["snap_fit_depth_m"])
+    xy_error = float(diagnostics["snap_fit_xy_error_m"])
+    yaw_error_rad = abs(float(diagnostics["snap_fit_yaw_error_rad"]))
+    modeled_axial_force = abs(float(diagnostics["snap_fit_axial_force_n"]))
+    signed_measured_axial_force = float(
+        diagnostics["snap_fit_signed_measured_axial_force_n"]
+    )
+    axial_force = abs(signed_measured_axial_force)
+    measured_compressive_force = float(
+        diagnostics["snap_fit_compressive_measured_force_n"]
+    )
+    measured_retention_force = max(signed_measured_axial_force, 0.0)
+    lateral_force = abs(float(diagnostics["snap_fit_lateral_force_n"]))
+    modeled_retention_force = abs(float(diagnostics["snap_fit_retention_force_n"]))
+    retention_force = measured_retention_force
+    retention_fraction = float(
+        np.clip(
+            diagnostics["snap_fit_retention_dwell_fraction"],
+            0.0,
+            1.0,
+        )
+    )
+    snap_loading_peak_force = max(
+        float(diagnostics["snap_fit_snap_loading_peak_force_n"]),
+        0.0,
+    )
+    global_measured_peak_force = abs(
+        float(diagnostics["snap_fit_measured_peak_force_n"])
+    )
+    left_latched = bool(diagnostics["snap_fit_left_latched"])
+    right_latched = bool(diagnostics["snap_fit_right_latched"])
+    analytical_force_drop_detected = bool(diagnostics["snap_fit_force_drop_detected"])
+    measured_force_drop_detected = bool(
+        diagnostics["snap_fit_measured_force_drop_detected"]
+    )
+    force_drop_detected = bool(
+        analytical_force_drop_detected and measured_force_drop_detected
+    )
+    seat_reached = bool(diagnostics["snap_fit_seat_reached"])
+    damaged = bool(diagnostics["snap_fit_damaged"])
+    success_latch = bool(diagnostics["snap_fit_success_latch"])
+
+    success_xy = float(task_parameters["success_xy_m"])
+    success_yaw_rad = np.deg2rad(float(task_parameters["success_yaw_deg"]))
+    retention_release = float(task_parameters["retention_release_distance_m"])
+    retained_depth = max(float(seat_depth_m) - retention_release, 0.0)
+    force_low, force_high = (
+        float(value) for value in task_parameters["force_target_band_n"]
+    )
+    retention_low, retention_high = (
+        float(value) for value in task_parameters["retention_force_band_n"]
+    )
+
+    xy_aligned = xy_error <= success_xy
+    yaw_aligned = yaw_error_rad <= success_yaw_rad
+    depth_reached = depth >= retained_depth
+    both_latched = left_latched and right_latched
+    force_target_met = force_low <= measured_compressive_force <= force_high
+    force_peak_reached = snap_loading_peak_force >= force_low
+    measured_retention_force_in_band = (
+        retention_low <= retention_force <= retention_high
+    )
+    modeled_retention_force_in_band = (
+        retention_low <= modeled_retention_force <= retention_high
+    )
+    retention_force_in_band = bool(
+        measured_retention_force_in_band and modeled_retention_force_in_band
+    )
+    retention_test_complete = retention_fraction >= 1.0
+    undamaged = not damaged
+    geometry_valid = bool(xy_aligned and yaw_aligned and depth_reached)
+    snap_fit_complete = bool(
+        geometry_valid
+        and seat_reached
+        and both_latched
+        and force_peak_reached
+        and force_drop_detected
+        and retention_force_in_band
+        and retention_test_complete
+        and success_latch
+        and undamaged
+    )
+    insertion_scale = max(float(seat_depth_m), 1.0e-12)
+    return {
+        "alignment_error_m": xy_error,
+        "remaining_depth_m": float(seat_depth_m) - depth,
+        "insertion_progress_fraction": float(
+            np.clip(depth / insertion_scale, 0.0, 1.0)
+        ),
+        "yaw_error_deg": float(np.rad2deg(yaw_error_rad)),
+        "axial_force_n": axial_force,
+        "axial_force_signed_n": signed_measured_axial_force,
+        "measured_axial_force_signed_n": signed_measured_axial_force,
+        "measured_compressive_force_n": measured_compressive_force,
+        "modeled_axial_force_n": modeled_axial_force,
+        "lateral_force_n": lateral_force,
+        "insertion_depth_m": depth,
+        "peak_force_n": snap_loading_peak_force,
+        "snap_loading_peak_force_n": snap_loading_peak_force,
+        "global_measured_peak_force_n": global_measured_peak_force,
+        "retention_force_n": retention_force,
+        "measured_retention_force_n": measured_retention_force,
+        "modeled_retention_force_n": modeled_retention_force,
+        "measured_retention_force_in_band": (measured_retention_force_in_band),
+        "modeled_retention_force_in_band": (modeled_retention_force_in_band),
+        "retention_dwell_fraction": retention_fraction,
+        "left_latched": left_latched,
+        "right_latched": right_latched,
+        "force_drop_detected": force_drop_detected,
+        "analytical_force_drop_detected": analytical_force_drop_detected,
+        "measured_force_drop_detected": measured_force_drop_detected,
+        "seat_reached": seat_reached,
+        "damaged": damaged,
+        "conditions": {
+            "xy_aligned": xy_aligned,
+            "depth_reached": depth_reached,
+            "phase_aligned": bool(phase_success and yaw_aligned),
+            "task_geometry_valid": geometry_valid,
+            "seat_reached": seat_reached,
+            "left_latched": left_latched,
+            "right_latched": right_latched,
+            "both_latched": both_latched,
+            "force_target_met": force_target_met,
+            "force_peak_reached": force_peak_reached,
+            "force_drop_detected": force_drop_detected,
+            "measured_retention_force_in_band": (measured_retention_force_in_band),
+            "modeled_retention_force_in_band": (modeled_retention_force_in_band),
+            "retention_force_in_band": retention_force_in_band,
+            "retention_test_complete": retention_test_complete,
+            "undamaged": undamaged,
+            "yaw_aligned": yaw_aligned,
+            "snap_fit_complete": snap_fit_complete,
+        },
+    }
+
+
 def _resolve_camera_name(environment: Any, key: str) -> str:
     requested = _CAMERA_ALIASES.get(key, key)
     model = environment.sim.mj_model
@@ -53,8 +202,7 @@ def _resolve_camera_name(environment: Any, key: str) -> str:
     if len(matches) == 1:
         return str(matches[0])
     raise KeyError(
-        f"MJLab model has no camera for {key!r} ({requested!r}); "
-        f"available={available}"
+        f"MJLab model has no camera for {key!r} ({requested!r}); available={available}"
     )
 
 
@@ -95,9 +243,7 @@ class MjlabBenchmarkEnvironment:
         self._camera_names = {
             key: _resolve_camera_name(environment, key) for key in self.camera_keys
         }
-        self.metadata = {
-            "render_fps": max(1, round(1.0 / float(environment.step_dt)))
-        }
+        self.metadata = {"render_fps": max(1, round(1.0 / float(environment.step_dt)))}
         self.action_space = gym.spaces.Box(
             -1.0, 1.0, shape=(INSERTION_CONTRACT_V2.action_dim,), dtype=np.float32
         )
@@ -253,9 +399,7 @@ class MjlabBenchmarkEnvironment:
         alignment_error = float(root_xy[index].item())
         remaining_depth = float(root_z[index].item())
         insertion_depth = max(float(state.insertion_depth_m), 1.0e-12)
-        progress = float(
-            np.clip(1.0 - remaining_depth / insertion_depth, 0.0, 1.0)
-        )
+        progress = float(np.clip(1.0 - remaining_depth / insertion_depth, 0.0, 1.0))
         reward_cfg = state.cfg["reward"]["tacinsert"]
         xy_threshold = (
             float(reward_cfg["milestone_xy_threshold_m"])
@@ -270,6 +414,7 @@ class MjlabBenchmarkEnvironment:
         xy_aligned = alignment_error < xy_threshold
         depth_reached = remaining_depth < insertion_depth * success_fraction
         extra_conditions: dict[str, bool] = {}
+        extra_metrics: dict[str, Any] = {}
         task_id = str(state.cfg["task_id"])
         diagnostics = state.task_diagnostics()
         if task_id == "charger_insert":
@@ -277,9 +422,7 @@ class MjlabBenchmarkEnvironment:
             left_depth = float(diagnostics["left_depth_m"][index].item())
             right_depth = float(diagnostics["right_depth_m"][index].item())
             min_depth = min(left_depth, right_depth)
-            alignment_error = float(
-                diagnostics["max_tip_xy_error_m"][index].item()
-            )
+            alignment_error = float(diagnostics["max_tip_xy_error_m"][index].item())
             target_depth = float(parameters["success_depth_m"])
             remaining_depth = target_depth - min_depth
             progress = float(
@@ -301,25 +444,40 @@ class MjlabBenchmarkEnvironment:
             )
         elif task_id == "gear_assembly":
             parameters = state.task_parameters
-            depth_reached = (
-                remaining_depth < float(parameters["success_bottom_error_m"])
+            depth_reached = remaining_depth < float(
+                parameters["success_bottom_error_m"]
             )
             extra_conditions = {
                 "not_overtravelled": bool(
-                    remaining_depth
-                    >= -float(parameters["bottom_overtravel_m"])
+                    remaining_depth >= -float(parameters["bottom_overtravel_m"])
                 ),
                 "tilt_aligned": bool(
                     state.peg_tilt_deg()[index].item()
                     <= float(parameters["success_tilt_deg"])
                 ),
             }
+        elif task_id == "snap_fit_insert":
+            scalar_diagnostics = {
+                key: value[index].item() for key, value in diagnostics.items()
+            }
+            seat_depth = float(state.seat_depth_m[index].item())
+            snap_metrics = _snap_fit_metric_overrides(
+                task_parameters=state.task_parameters,
+                diagnostics=scalar_diagnostics,
+                seat_depth_m=seat_depth,
+                phase_success=phase_success,
+            )
+            alignment_error = float(snap_metrics["alignment_error_m"])
+            remaining_depth = float(snap_metrics["remaining_depth_m"])
+            progress = float(snap_metrics["insertion_progress_fraction"])
+            xy_aligned = bool(snap_metrics["conditions"]["xy_aligned"])
+            depth_reached = bool(snap_metrics["conditions"]["depth_reached"])
+            extra_conditions = dict(snap_metrics.pop("conditions"))
+            extra_metrics = snap_metrics
         yaw_error_deg = (
             None
             if state.asset is None or state.asset.yaw_symmetry_order == 0
-            else float(
-                np.rad2deg(state.symmetry_yaw_error_rad()[index].item())
-            )
+            else float(np.rad2deg(state.symmetry_yaw_error_rad()[index].item()))
         )
         return {
             "wrist_force_n": float(
@@ -332,12 +490,13 @@ class MjlabBenchmarkEnvironment:
             "remaining_depth_m": remaining_depth,
             "insertion_progress_fraction": progress,
             "yaw_error_deg": yaw_error_deg,
+            **extra_metrics,
             "conditions": {
                 "xy_aligned": bool(xy_aligned),
                 "depth_reached": bool(depth_reached),
                 "phase_aligned": bool(phase_success),
-                **extra_conditions,
                 "task_geometry_valid": bool(task_geometry_success),
+                **extra_conditions,
             },
         }
 
@@ -369,12 +528,14 @@ class MjlabBenchmarkEnvironment:
         camera_fovy: dict[str, float] = {}
         for key, name in self._camera_names.items():
             camera_id = int(model.camera(name).id)
-            camera_positions[key] = _to_numpy(
-                data.cam_xpos[index, camera_id]
-            ).astype(np.float32, copy=True)
-            camera_rotmats[key] = _to_numpy(
-                data.cam_xmat[index, camera_id]
-            ).reshape(9).astype(np.float32, copy=True)
+            camera_positions[key] = _to_numpy(data.cam_xpos[index, camera_id]).astype(
+                np.float32, copy=True
+            )
+            camera_rotmats[key] = (
+                _to_numpy(data.cam_xmat[index, camera_id])
+                .reshape(9)
+                .astype(np.float32, copy=True)
+            )
             camera_fovy[key] = float(model.cam_fovy[camera_id])
         fixed_true = state.fixed_pos_obs_frame[index]
         fixed_observed = fixed_true + state.fixed_pos_obs_noise[index]
@@ -405,12 +566,8 @@ class MjlabBenchmarkEnvironment:
                 np.float32, copy=True
             ),
             eef_quat_wxyz=_to_numpy(eef_quat).astype(np.float32, copy=True),
-            eef_linvel=_to_numpy(state.ee_linvel[index]).astype(
-                np.float32, copy=True
-            ),
-            eef_angvel=_to_numpy(state.ee_angvel[index]).astype(
-                np.float32, copy=True
-            ),
+            eef_linvel=_to_numpy(state.ee_linvel[index]).astype(np.float32, copy=True),
+            eef_angvel=_to_numpy(state.ee_angvel[index]).astype(np.float32, copy=True),
             wrist_wrench_raw=_to_numpy(state.raw_wrist_wrench()[index]).astype(
                 np.float32, copy=True
             ),
@@ -441,9 +598,7 @@ class MjlabBenchmarkEnvironment:
                     _to_numpy(data.xquat[index, state.socket_body_id]),
                 )
             ).astype(np.float32, copy=False),
-            fixed_position_true=_to_numpy(fixed_true).astype(
-                np.float32, copy=True
-            ),
+            fixed_position_true=_to_numpy(fixed_true).astype(np.float32, copy=True),
             fixed_position_observed=_to_numpy(fixed_observed).astype(
                 np.float32, copy=True
             ),
@@ -527,12 +682,8 @@ class MjlabCollectionVecAdapter:
     @staticmethod
     def _mapping(observation: Any) -> dict[str, np.ndarray]:
         return {
-            "policy": _to_numpy(observation["actor"]).astype(
-                np.float32, copy=True
-            ),
-            "critic": _to_numpy(observation["critic"]).astype(
-                np.float32, copy=True
-            ),
+            "policy": _to_numpy(observation["actor"]).astype(np.float32, copy=True),
+            "critic": _to_numpy(observation["critic"]).astype(np.float32, copy=True),
         }
 
     def seed(self, seed: int) -> None:
@@ -568,9 +719,7 @@ class MjlabCollectionVecAdapter:
         self._original = {
             key: np.asarray(value).copy() for key, value in observation.items()
         }
-        self._normalized_tensor = self.policy.runner.env.normalize_observations(
-            tensor
-        )
+        self._normalized_tensor = self.policy.runner.env.normalize_observations(tensor)
         return self._mapping(self._normalized_tensor)
 
     def step(
@@ -583,9 +732,7 @@ class MjlabCollectionVecAdapter:
         normalized = self._set_observation(observation)
         terminated = self.environment.reset_terminated
         truncated = self.environment.reset_time_outs
-        info = self.raw_env._info(
-            extras, terminated=terminated, truncated=truncated
-        )
+        info = self.raw_env._info(extras, terminated=terminated, truncated=truncated)
         return (
             normalized,
             _to_numpy(rewards).astype(np.float32, copy=True),
@@ -723,8 +870,7 @@ class MjlabGraspThenInsertAdapter:
             index
             for index, name in enumerate(names)
             if name.rsplit("/", 1)[-1].startswith(("link", "panda_"))
-            or name.rsplit("/", 1)[-1]
-            in {"attachment", "left_finger", "right_finger"}
+            or name.rsplit("/", 1)[-1] in {"attachment", "left_finger", "right_finger"}
         }
         self._body_ids = {
             "peg": peg,
@@ -743,9 +889,7 @@ class MjlabGraspThenInsertAdapter:
         snapshot = self.env.rollout_snapshot()
         hand_position = np.asarray(snapshot.eef_pos, dtype=np.float64)
         peg_position = np.asarray(snapshot.held_pose_wxyz[:3], dtype=np.float64)
-        sampled_hand_rotation = R.from_quat(
-            snapshot.eef_quat_wxyz, scalar_first=True
-        )
+        sampled_hand_rotation = R.from_quat(snapshot.eef_quat_wxyz, scalar_first=True)
         relative_position = sampled_hand_rotation.inv().apply(
             peg_position - hand_position
         )
@@ -753,9 +897,7 @@ class MjlabGraspThenInsertAdapter:
         hand_rotation = R.from_euler("z", hand_yaw) * R.from_euler("x", np.pi)
         hand_quaternion = hand_rotation.as_quat(scalar_first=True)
         peg_rotation = R.identity()
-        canonical_peg_position = hand_position + hand_rotation.apply(
-            relative_position
-        )
+        canonical_peg_position = hand_position + hand_rotation.apply(relative_position)
         return HandoffTarget(
             hand_position=hand_position.copy(),
             hand_quaternion_wxyz=hand_quaternion,
@@ -840,9 +982,7 @@ class MjlabGraspThenInsertAdapter:
                 dtype=torch.float32,
             )
             self.environment.sim.forward()
-        tip_local_z = float(
-            self.state.model.site_pos[self.state.peg_tip_site_id, 2]
-        )
+        tip_local_z = float(self.state.model.site_pos[self.state.peg_tip_site_id, 2])
         peg_position = np.asarray(
             [
                 xy[0],
@@ -908,9 +1048,7 @@ class MjlabGraspThenInsertAdapter:
         for _ in range(settle_steps):
             state.apply_control(reset_controller=True)
             self.environment.sim.step()
-            positions.append(
-                _to_numpy(state.data.xpos[0, state.peg_body_id]).copy()
-            )
+            positions.append(_to_numpy(state.data.xpos[0, state.peg_body_id]).copy())
         self.environment.sim.forward()
         if len(positions) >= 2:
             window = min(
@@ -932,11 +1070,10 @@ class MjlabGraspThenInsertAdapter:
         peg_velocity = _to_numpy(
             state.data.qvel[0, state.peg_qvel_adr : state.peg_qvel_adr + 6]
         )
-        if (
-            np.linalg.norm(peg_velocity[:3])
-            > float(self.config["linear_velocity_tolerance_m_s"])
-            or np.linalg.norm(peg_velocity[3:])
-            > float(self.config["angular_velocity_tolerance_rad_s"])
+        if np.linalg.norm(peg_velocity[:3]) > float(
+            self.config["linear_velocity_tolerance_m_s"]
+        ) or np.linalg.norm(peg_velocity[3:]) > float(
+            self.config["angular_velocity_tolerance_rad_s"]
         ):
             raise PlanningFailure("placement_unstable", "table object is still moving")
         tilt = float(state.peg_tilt_deg()[0].item())
@@ -944,12 +1081,12 @@ class MjlabGraspThenInsertAdapter:
             raise PlanningFailure(
                 "placement_unstable", f"table placement tilt is {tilt:.3f} deg"
             )
-        settled_peg = _to_numpy(
-            state.data.xpos[0, state.peg_body_id]
-        ).astype(np.float64)
-        settled_quat = _to_numpy(
-            state.data.xquat[0, state.peg_body_id]
-        ).astype(np.float64)
+        settled_peg = _to_numpy(state.data.xpos[0, state.peg_body_id]).astype(
+            np.float64
+        )
+        settled_quat = _to_numpy(state.data.xquat[0, state.peg_body_id]).astype(
+            np.float64
+        )
         settled_rotation = R.from_quat(settled_quat, scalar_first=True)
         hand_rotation = settled_rotation * self.target.hand_to_peg_rotation.inv()
         self._grasp_position = settled_peg - hand_rotation.apply(
@@ -1003,18 +1140,14 @@ class MjlabGraspThenInsertAdapter:
         yaw_scale = float(self.state.rot_action_threshold[2].item())
         for value in progress:
             position = start_position + value * (end_position - start_position)
-            yaw = _wrap_angle(
-                start_yaw + value * _wrap_angle(end_yaw - start_yaw)
-            )
+            yaw = _wrap_angle(start_yaw + value * _wrap_angle(end_yaw - start_yaw))
             desired = np.zeros(6, dtype=np.float64)
             desired[:3] = (position - previous_position) / pos_scale
             desired[5] = _wrap_angle(yaw - previous_yaw) / yaw_scale
             command = (desired - (1.0 - alpha) * applied) / alpha
             command = np.clip(command, -1.0, 1.0)
             applied = alpha * command + (1.0 - alpha) * applied
-            width = gripper_start + float(value) * (
-                gripper_end - gripper_start
-            )
+            width = gripper_start + float(value) * (gripper_end - gripper_start)
             result.append(
                 PlannedStep(
                     action=np.asarray([*command, width], dtype=np.float32),
@@ -1071,7 +1204,10 @@ class MjlabGraspThenInsertAdapter:
             DemonstrationPhase.DESCEND,
             open_width,
             open_width,
-            max(1, round(float(self.config["alignment_timeout_s"]) / self.env.control_dt)),
+            max(
+                1,
+                round(float(self.config["alignment_timeout_s"]) / self.env.control_dt),
+            ),
         )
         close_ramp = max(
             1, round(float(self.config["close_ramp_s"]) / self.env.control_dt)
@@ -1111,10 +1247,7 @@ class MjlabGraspThenInsertAdapter:
             closed_width,
             max(
                 1,
-                round(
-                    float(self.config["alignment_timeout_s"])
-                    / self.env.control_dt
-                ),
+                round(float(self.config["alignment_timeout_s"]) / self.env.control_dt),
             ),
         )
         add(
@@ -1137,7 +1270,9 @@ class MjlabGraspThenInsertAdapter:
             DemonstrationPhase.HANDOFF,
             closed_width,
             closed_width,
-            max(1, round(float(self.config["handoff_timeout_s"]) / self.env.control_dt)),
+            max(
+                1, round(float(self.config["handoff_timeout_s"]) / self.env.control_dt)
+            ),
         )
         if len(steps) > int(self.config["max_planning_steps"]):
             raise PlanningFailure(
@@ -1164,9 +1299,9 @@ class MjlabGraspThenInsertAdapter:
             self.state.data.site_xpos[0, self.state.pinch_site_id]
         )
         command = np.zeros(6, dtype=np.float64)
-        command[:3] = (
-            np.asarray(step.target_position) - current_position
-        ) / _to_numpy(self.state.pos_action_threshold)
+        command[:3] = (np.asarray(step.target_position) - current_position) / _to_numpy(
+            self.state.pos_action_threshold
+        )
         command[5] = _wrap_angle(
             float(step.target_yaw) - float(self.state.current_yaw[0].item())
         ) / float(self.state.rot_action_threshold[2].item())
@@ -1180,10 +1315,13 @@ class MjlabGraspThenInsertAdapter:
 
         contact = self.state.data.contact
         geom = contact.geom
-        active = torch.arange(
-            contact.type.shape[0],
-            device=self.state.device,
-        ) < self.state.data.nacon[0]
+        active = (
+            torch.arange(
+                contact.type.shape[0],
+                device=self.state.device,
+            )
+            < self.state.data.nacon[0]
+        )
         valid = active & (contact.type > 0) & (contact.worldid == 0)
         safe = geom.clamp(0, self.state.model.ngeom - 1)
         body0 = self._geom_body[safe[:, 0]]
@@ -1213,39 +1351,26 @@ class MjlabGraspThenInsertAdapter:
             raise RuntimeError("MJLab handoff target was not captured")
         snapshot = self.env.rollout_snapshot()
         hand_position = np.asarray(snapshot.eef_pos, dtype=np.float64)
-        hand_rotation = R.from_quat(
-            snapshot.eef_quat_wxyz, scalar_first=True
-        )
+        hand_rotation = R.from_quat(snapshot.eef_quat_wxyz, scalar_first=True)
         peg_position = np.asarray(snapshot.held_pose_wxyz[:3], dtype=np.float64)
-        peg_rotation = R.from_quat(
-            snapshot.held_pose_wxyz[3:], scalar_first=True
-        )
-        relative_position = hand_rotation.inv().apply(
-            peg_position - hand_position
-        )
+        peg_rotation = R.from_quat(snapshot.held_pose_wxyz[3:], scalar_first=True)
+        relative_position = hand_rotation.inv().apply(peg_position - hand_position)
         relative_rotation = hand_rotation.inv() * peg_rotation
         return (
             float(np.linalg.norm(hand_position - self.target.hand_position)),
             float(
                 np.rad2deg(
                     (
-                        R.from_quat(
-                            self.target.hand_quaternion_wxyz, scalar_first=True
-                        )
+                        R.from_quat(self.target.hand_quaternion_wxyz, scalar_first=True)
                         * hand_rotation.inv()
                     ).magnitude()
                 )
             ),
-            float(
-                np.linalg.norm(
-                    relative_position - self.target.hand_to_peg_position
-                )
-            ),
+            float(np.linalg.norm(relative_position - self.target.hand_to_peg_position)),
             float(
                 np.rad2deg(
                     (
-                        self.target.hand_to_peg_rotation
-                        * relative_rotation.inv()
+                        self.target.hand_to_peg_rotation * relative_rotation.inv()
                     ).magnitude()
                 )
             ),
@@ -1255,14 +1380,15 @@ class MjlabGraspThenInsertAdapter:
         import torch
 
         contact = self.state.data.contact
-        active = torch.arange(
-            contact.type.shape[0],
-            device=self.state.device,
-        ) < self.state.data.nacon[0]
+        active = (
+            torch.arange(
+                contact.type.shape[0],
+                device=self.state.device,
+            )
+            < self.state.data.nacon[0]
+        )
         valid = active & (
-            (contact.type > 0)
-            & (contact.worldid == 0)
-            & (contact.dist <= 1.0e-5)
+            (contact.type > 0) & (contact.worldid == 0) & (contact.dist <= 1.0e-5)
         )
         safe = contact.geom.clamp(0, self.state.model.ngeom - 1)
         body0 = self._geom_body[safe[:, 0]]
@@ -1280,8 +1406,7 @@ class MjlabGraspThenInsertAdapter:
                 | ((body1 == peg) & (body0 == support))
             )
         return bool(
-            len(self._finger_contacts()) >= 2
-            and not bool(torch.any(supported))
+            len(self._finger_contacts()) >= 2 and not bool(torch.any(supported))
         )
 
     def phase_requires_completion(self, phase: DemonstrationPhase) -> bool:
@@ -1296,9 +1421,7 @@ class MjlabGraspThenInsertAdapter:
 
     def phase_complete(self, phase: DemonstrationPhase) -> bool:
         if phase == DemonstrationPhase.DESCEND:
-            position = _to_numpy(
-                self.state.data.site_xpos[0, self.state.pinch_site_id]
-            )
+            position = _to_numpy(self.state.data.site_xpos[0, self.state.pinch_site_id])
             ready = (
                 np.linalg.norm(position - self._grasp_position)
                 <= float(self.config["position_tolerance_m"])
@@ -1324,9 +1447,7 @@ class MjlabGraspThenInsertAdapter:
             lift = self._grasp_position + np.asarray(
                 [0.0, 0.0, float(self.config["lift_clearance_m"])]
             )
-            position = _to_numpy(
-                self.state.data.site_xpos[0, self.state.pinch_site_id]
-            )
+            position = _to_numpy(self.state.data.site_xpos[0, self.state.pinch_site_id])
             ready = bool(
                 np.linalg.norm(position - lift)
                 <= float(self.config["position_tolerance_m"])
@@ -1362,15 +1483,11 @@ class MjlabGraspThenInsertAdapter:
     def _handoff_ready(self) -> bool:
         if not self.grasp_established():
             return False
-        hand_error, hand_angle, relative_error, relative_angle = (
-            self._relative_errors()
-        )
+        hand_error, hand_angle, relative_error, relative_angle = self._relative_errors()
         return bool(
             hand_error <= float(self.config["position_tolerance_m"])
-            and hand_angle
-            <= float(self.config["hand_orientation_tolerance_deg"])
-            and relative_error
-            <= float(self.config["handoff_position_tolerance_m"])
+            and hand_angle <= float(self.config["hand_orientation_tolerance_deg"])
+            and relative_error <= float(self.config["handoff_position_tolerance_m"])
             and relative_angle
             <= float(self.config["handoff_orientation_tolerance_deg"])
             and self._motion_stable()
@@ -1403,9 +1520,7 @@ class MjlabGraspThenInsertAdapter:
         self.state.fixed_pos_obs_noise.copy_(self._saved["fixed_noise"])
         self.state.gripper_hold_width = float(self._saved["gripper_width"])
         self.state.pos_action_bounds.copy_(self._saved["position_bounds"])
-        self.environment.cfg.episode_length_s = float(
-            self._saved["episode_length_s"]
-        )
+        self.environment.cfg.episode_length_s = float(self._saved["episode_length_s"])
         for name, value in self._saved["safety"].items():
             setattr(self.state, name, float(value))
         self.environment.episode_length_buf.zero_()
@@ -1430,19 +1545,19 @@ class MjlabGraspThenInsertAdapter:
         import torch
 
         contact = self.state.data.contact
-        active = torch.arange(
-            contact.type.shape[0],
-            device=self.state.device,
-        ) < self.state.data.nacon[0]
+        active = (
+            torch.arange(
+                contact.type.shape[0],
+                device=self.state.device,
+            )
+            < self.state.data.nacon[0]
+        )
         valid = active & (
-            (contact.type > 0)
-            & (contact.worldid == 0)
-            & (contact.dist < -1.0e-6)
+            (contact.type > 0) & (contact.worldid == 0) & (contact.dist < -1.0e-6)
         )
         for index in _to_numpy(valid.nonzero().flatten()):
             geom1, geom2 = (
-                int(value)
-                for value in _to_numpy(contact.geom[int(index)]).tolist()
+                int(value) for value in _to_numpy(contact.geom[int(index)]).tolist()
             )
             body1 = int(self.state.model.geom_bodyid[geom1])
             body2 = int(self.state.model.geom_bodyid[geom2])
@@ -1462,9 +1577,8 @@ class MjlabGraspThenInsertAdapter:
                 peg_height = float(
                     self.state.data.xpos[0, peg, 2].item() - self._table_top
                 )
-                if (
-                    phase < DemonstrationPhase.LIFT
-                    or peg_height < float(self.config["minimum_lift_m"])
+                if phase < DemonstrationPhase.LIFT or peg_height < float(
+                    self.config["minimum_lift_m"]
                 ):
                     continue
             fixture = self._body_ids["fixture"]
@@ -1472,9 +1586,8 @@ class MjlabGraspThenInsertAdapter:
                 peg_height = float(
                     self.state.data.xpos[0, peg, 2].item() - self._table_top
                 )
-                if (
-                    phase < DemonstrationPhase.LIFT
-                    or peg_height < float(self.config["minimum_lift_m"])
+                if phase < DemonstrationPhase.LIFT or peg_height < float(
+                    self.config["minimum_lift_m"]
                 ):
                     continue
             if (

@@ -1,0 +1,12 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/eval@_global_
+- _self_
+evaluation:
+  episodes: 1024
+video:
+  cameras:
+  - front
+  - wrist
+  width: 640
+  height: 480

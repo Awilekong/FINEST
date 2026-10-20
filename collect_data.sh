@@ -11,7 +11,17 @@ usage() {
     "Usage: bash collect_data.sh <task> <backend>/<profile> <gpu_id> --checkpoint PATH" \
     "" \
     "The task profile owns task_mode and all environment semantics." \
-    "Only --checkpoint and --validate-config are accepted." \
+    "Collection sizing and artifact placement may be overridden without changing task semantics." \
+    "" \
+    "Options:" \
+    "  --checkpoint PATH                Explicit RL expert checkpoint (required)." \
+    "  --dataset-name NAME              Dataset leaf/run name (default: profile name)." \
+    "  --output-dir DIR                 Dataset root before the run name." \
+    "  --target-success-episodes N      Successful episodes to collect." \
+    "  --max-attempts N                 Bound attempted rollouts." \
+    "  --num-workers N                  Collection worker count." \
+    "  --egl-device-ids ID[,ID...]      Physical EGL/CUDA devices used by workers." \
+    "  --validate-config                Resolve and validate without collecting." \
     ""
 }
 
@@ -26,11 +36,17 @@ shift 3
 
 CHECKPOINT=""
 VALIDATE=()
+COLLECTION_OVERRIDES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --checkpoint)
       [[ $# -ge 2 ]] || { printf '%s\n' "--checkpoint requires a value" >&2; exit 2; }
       CHECKPOINT="$2"
+      shift 2
+      ;;
+    --dataset-name|--output-dir|--target-success-episodes|--max-attempts|--num-workers|--egl-device-ids)
+      [[ $# -ge 2 ]] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+      COLLECTION_OVERRIDES+=("$1" "$2")
       shift 2
       ;;
     --validate-config)
@@ -54,6 +70,7 @@ COMMON_ARGS=(
   --task "${TASK_ID}"
   --profile "${PROFILE_REF}"
   --checkpoint "${CHECKPOINT}"
+  "${COLLECTION_OVERRIDES[@]}"
 )
 BACKEND="$(
   conda run --no-capture-output -n "${CPU_CONDA_ENV}" \

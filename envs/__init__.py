@@ -37,6 +37,10 @@ _EXPORTS = {
         "envs.tasks.insertion",
         "GearAssemblyEnv",
     ),
+    "SnapFitInsertionEnv": (
+        "envs.tasks.insertion",
+        "SnapFitInsertionEnv",
+    ),
     "SingleArmInsertRolloutSnapshot": (
         "envs.tasks.insertion.cpu_contract",
         "SingleArmInsertRolloutSnapshot",

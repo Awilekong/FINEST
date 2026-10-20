@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mujocoinclude>
+  <asset>
+    <material name="snap_fit_terminal_shell_material" rgba="0.16 0.28 0.46 1" specular="0.25" shininess="0.35" />
+    <material name="snap_fit_terminal_grip_material" rgba="0.07 0.10 0.15 1" specular="0.18" shininess="0.25" />
+    <material name="snap_fit_latch_material" rgba="1.00 0.43 0.06 1" specular="0.30" shininess="0.45" />
+    <material name="snap_fit_fixture_material" rgba="0.70 0.73 0.78 1" specular="0.18" shininess="0.25" />
+    <material name="snap_fit_fixture_edge_material" rgba="0.29 0.33 0.39 1" specular="0.22" shininess="0.30" />
+    <material name="snap_fit_fixture_window_material" rgba="0.035 0.045 0.060 1" specular="0.06" shininess="0.10" />
+  </asset>
+
+  <worldbody>
+    <!-- The free body's origin is the insertion tip.  This keeps the task's
+         axial depth convention explicit and makes grasp-to-tip exactly 60 mm. -->
+    <body name="snap_fit_terminal" pos="-0.10 -0.16 0.924">
+      <freejoint name="snap_fit_terminal_joint" />
+
+      <geom name="snap_fit_terminal_core_visual" type="box" pos="0 0 0.026" size="0.006 0.004 0.026"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_terminal_shell_material" />
+      <geom name="snap_fit_terminal_core_collision" type="box" pos="0 0 0.026" size="0.006 0.004 0.026"
+            group="3" contype="1" conaffinity="1" mass="0.045" friction="0.55 0.03 0.003"
+            solref="0.003 1" solimp="0.95 0.99 0.001" rgba="1 0.08 0.08 0" />
+
+      <geom name="snap_fit_terminal_grip_visual" type="box" pos="0 0 0.060" size="0.010 0.0075 0.012"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_terminal_grip_material" />
+      <geom name="snap_fit_terminal_grip_collision" type="box" pos="0 0 0.060" size="0.010 0.0075 0.012"
+            group="3" contype="1" conaffinity="1" mass="0.060" friction="0.85 0.04 0.004"
+            solref="0.003 1" solimp="0.95 0.99 0.001" rgba="1 0.08 0.08 0" />
+
+      <!-- Bright, intentionally non-colliding flexure proxies make the two
+           independently randomized latch events easy to inspect in rollouts. -->
+      <geom name="snap_fit_terminal_latch_left_arm_visual" type="box" pos="-0.00675 0 0.022" size="0.00075 0.0043 0.011"
+            euler="0 -3 0" group="1" contype="0" conaffinity="0" density="0" material="snap_fit_latch_material" />
+      <geom name="snap_fit_terminal_latch_left_tab_visual" type="box" pos="-0.0080 0 0.00725" size="0.0020 0.0045 0.00175"
+            euler="0 -18 0" group="1" contype="0" conaffinity="0" density="0" material="snap_fit_latch_material" />
+      <geom name="snap_fit_terminal_latch_right_arm_visual" type="box" pos="0.00675 0 0.0245" size="0.00075 0.0043 0.011"
+            euler="0 3 0" group="1" contype="0" conaffinity="0" density="0" material="snap_fit_latch_material" />
+      <geom name="snap_fit_terminal_latch_right_tab_visual" type="box" pos="0.0080 0 0.01125" size="0.0020 0.0045 0.00175"
+            euler="0 18 0" group="1" contype="0" conaffinity="0" density="0" material="snap_fit_latch_material" />
+
+      <site name="snap_fit_terminal_tip_site" pos="0 0 0" size="0.0012" rgba="0 0.45 1 0" />
+      <site name="snap_fit_terminal_grasp_site" pos="0 0 0.060" size="0.0012" rgba="0 1 0 0" />
+      <site name="snap_fit_terminal_latch_left_site" pos="-0.0080 0 0.00725" size="0.0010" rgba="1 0.43 0.06 0" />
+      <site name="snap_fit_terminal_latch_right_site" pos="0.0080 0 0.01125" size="0.0010" rgba="1 0.43 0.06 0" />
+    </body>
+
+    <!-- The entry plane is local z=0 and the seat plane is local z=-20 mm. -->
+    <body name="snap_fit_fixture" pos="-0.10 0.16 0.944">
+      <!-- Broad top flange: the 24 x 19 mm opening makes initial capture stable. -->
+      <geom name="snap_fit_fixture_flange_x_negative_visual" type="box" pos="-0.017 0 -0.001" size="0.005 0.016 0.001"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_material" />
+      <geom name="snap_fit_fixture_flange_x_positive_visual" type="box" pos="0.017 0 -0.001" size="0.005 0.016 0.001"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_material" />
+      <geom name="snap_fit_fixture_flange_y_negative_visual" type="box" pos="0 -0.01275 -0.001" size="0.012 0.00325 0.001"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_material" />
+      <geom name="snap_fit_fixture_flange_y_positive_visual" type="box" pos="0 0.01275 -0.001" size="0.012 0.00325 0.001"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_material" />
+
+      <!-- A stepped four-sided mouth narrows gently into the long guide rails. -->
+      <geom name="snap_fit_fixture_mouth_x_negative_visual" type="box" pos="-0.0100 0 -0.003" size="0.0015 0.009 0.003"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_mouth_x_negative_collision" type="box" pos="-0.0100 0 -0.003" size="0.0015 0.009 0.003"
+            group="3" contype="1" conaffinity="1" friction="0.45 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_mouth_x_positive_visual" type="box" pos="0.0100 0 -0.003" size="0.0015 0.009 0.003"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_mouth_x_positive_collision" type="box" pos="0.0100 0 -0.003" size="0.0015 0.009 0.003"
+            group="3" contype="1" conaffinity="1" friction="0.45 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_mouth_y_negative_visual" type="box" pos="0 -0.0075 -0.003" size="0.0085 0.0015 0.003"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_mouth_y_negative_collision" type="box" pos="0 -0.0075 -0.003" size="0.0085 0.0015 0.003"
+            group="3" contype="1" conaffinity="1" friction="0.45 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_mouth_y_positive_visual" type="box" pos="0 0.0075 -0.003" size="0.0085 0.0015 0.003"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_mouth_y_positive_collision" type="box" pos="0 0.0075 -0.003" size="0.0085 0.0015 0.003"
+            group="3" contype="1" conaffinity="1" friction="0.45 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+
+      <geom name="snap_fit_fixture_rail_x_negative_visual" type="box" pos="-0.0085 0 -0.013" size="0.0010 0.0075 0.007"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_rail_x_negative_collision" type="box" pos="-0.0085 0 -0.013" size="0.0010 0.0075 0.007"
+            group="3" contype="1" conaffinity="1" friction="0.38 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_rail_x_positive_visual" type="box" pos="0.0085 0 -0.013" size="0.0010 0.0075 0.007"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_rail_x_positive_collision" type="box" pos="0.0085 0 -0.013" size="0.0010 0.0075 0.007"
+            group="3" contype="1" conaffinity="1" friction="0.38 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_rail_y_negative_visual" type="box" pos="0 -0.0065 -0.013" size="0.0075 0.0010 0.007"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_rail_y_negative_collision" type="box" pos="0 -0.0065 -0.013" size="0.0075 0.0010 0.007"
+            group="3" contype="1" conaffinity="1" friction="0.38 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+      <geom name="snap_fit_fixture_rail_y_positive_visual" type="box" pos="0 0.0065 -0.013" size="0.0075 0.0010 0.007"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_rail_y_positive_collision" type="box" pos="0 0.0065 -0.013" size="0.0075 0.0010 0.007"
+            group="3" contype="1" conaffinity="1" friction="0.38 0.02 0.002" solref="0.004 1" solimp="0.92 0.98 0.002" rgba="1 0.08 0.08 0" />
+
+      <!-- Dark side windows visually receive the orange tabs.  They remain
+           non-colliding because retention and breakaway are analytical. -->
+      <geom name="snap_fit_fixture_left_latch_window_visual" type="box" pos="-0.00955 0 -0.01275" size="0.00055 0.0050 0.0022"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_window_material" />
+      <geom name="snap_fit_fixture_right_latch_window_visual" type="box" pos="0.00955 0 -0.00875" size="0.00055 0.0050 0.0022"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_window_material" />
+
+      <geom name="snap_fit_fixture_seat_visual" type="box" pos="0 0 -0.021" size="0.0095 0.0075 0.001"
+            group="1" contype="0" conaffinity="0" density="0" material="snap_fit_fixture_edge_material" />
+      <geom name="snap_fit_fixture_seat_collision" type="box" pos="0 0 -0.021" size="0.0095 0.0075 0.001"
+            group="3" contype="1" conaffinity="1" friction="0.65 0.025 0.003" solref="0.002 1" solimp="0.96 0.995 0.001" rgba="1 0.08 0.08 0" />
+
+      <site name="snap_fit_fixture_entry_site" pos="0 0 0" size="0.0012" rgba="0 0.45 1 0" />
+      <site name="snap_fit_fixture_guide_site" pos="0 0 -0.004" size="0.0012" rgba="0 0.45 1 0" />
+      <site name="snap_fit_fixture_seat_site" pos="0 0 -0.020" size="0.0012" rgba="0 1 0 0" />
+    </body>
+  </worldbody>
+</mujocoinclude>

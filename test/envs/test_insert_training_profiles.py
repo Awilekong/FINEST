@@ -72,6 +72,8 @@ def test_profile_catalog_is_complete_and_each_profile_has_three_configs() -> Non
         ("gear_insert", "mjlab"): {"default"},
         ("gear_assembly", "sb3"): {"default"},
         ("gear_assembly", "mjlab"): {"default"},
+        ("snap_fit_insert", "sb3"): {"default"},
+        ("snap_fit_insert", "mjlab"): {"default"},
     }
     for (family, backend), profiles in expected.items():
         backend_dir = ROOT / "config" / family / backend

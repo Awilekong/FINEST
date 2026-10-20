@@ -1,0 +1,100 @@
+schema_version: "0.4"
+asset_id: dual_latch_snap_fit_v1
+shape: dual_latch_snap_fit
+family: specialized_insertion
+task_variant: dual_latch_snap_fit_v1
+source_manifest: source_manifest.json
+supported_backends: [cpu_sb3, mjlab]
+supported_arm_modes: [single]
+yaw_symmetry_order: 2
+phase_tolerance_deg: 4.0
+mujoco_memory: 64M
+socket_fixed_body: true
+rl_insertion_depth_m: 0.020
+peg_grip_width_m: 0.015
+initial_pose:
+  peg_position: [-0.10, -0.16, 0.924]
+  peg_quaternion: [1.0, 0.0, 0.0, 0.0]
+  socket_position: [-0.10, 0.16, 0.944]
+  socket_quaternion: [1.0, 0.0, 0.0, 0.0]
+rl_calibration:
+  # With a 60 mm grasp-to-tip span, this starts the tip 18 mm above entry.
+  hand_initial_offset: [0.0, 0.0, 0.078]
+  pregrasp_width_m: 0.024
+  hand_yaw_offset_rad: 0.0
+  held_mass_kg: 0.105
+  held_gravcomp: 1.0
+task_parameters:
+  latch_count: 2
+  latch_break_depth_ranges_m:
+    - [0.0065, 0.0080]
+    - [0.0105, 0.0120]
+  latch_peak_force_ranges_n:
+    - [2.0, 3.0]
+    - [2.0, 3.0]
+  latch_force_drop_width_m: 0.0020
+  latch_post_break_drag_n: 0.35
+  guide_contact_depth_m: 0.0040
+  guide_capture_radius_m: 0.0080
+  guide_lateral_stiffness_n_per_m: 1600.0
+  guide_yaw_stiffness_nm_per_rad: 0.08
+  success_xy_m: 0.0015
+  success_yaw_deg: 4.0
+  success_tilt_deg: 5.0
+  jam_error_scale_m: 0.0040
+  guide_force_n: 0.75
+  jam_force_n: 4.0
+  bottom_stiffness_n_per_m: 4000.0
+  seat_margin_m: 0.0010
+  force_target_band_n: [3.5, 7.0]
+  force_damage_threshold_n: 12.0
+  force_damage_dwell_s: 0.12
+  measured_force_drop_min_n: 0.75
+  retention_stiffness_range_n_per_m: [700.0, 2800.0]
+  retention_force_band_n: [2.0, 4.0]
+  retention_release_distance_m: 0.0045
+  retention_dwell_s: 0.18
+  retention_overforce_threshold_n: 5.0
+  retention_overforce_dwell_s: 0.10
+  mjlab_nconmax: 512
+  mjlab_njmax: 4096
+  mjlab_impratio: 10.0
+  mjlab_cone: elliptic
+xml_path: assets/mujoco/insertjoco_assets/dual_latch_snap_fit_v1/dual_latch_snap_fit_v1.xml
+names:
+  peg_body: snap_fit_terminal
+  socket_body: snap_fit_fixture
+  peg_joint: snap_fit_terminal_joint
+  peg_collision_geom: snap_fit_terminal_core_collision
+  socket_bottom_contact_geom: snap_fit_fixture_seat_collision
+  grasp_site: snap_fit_terminal_grasp_site
+  tip_site: snap_fit_terminal_tip_site
+  socket_entry_site: snap_fit_fixture_entry_site
+  socket_bottom_site: snap_fit_fixture_seat_site
+  peg_collision_geoms: &terminal_collision_geoms
+    - snap_fit_terminal_core_collision
+    - snap_fit_terminal_grip_collision
+  peg_profile_geoms:
+    - snap_fit_terminal_core_collision
+  peg_handle_collision_geom: snap_fit_terminal_grip_collision
+  socket_wall_geoms: &fixture_wall_geoms
+    - snap_fit_fixture_mouth_x_negative_collision
+    - snap_fit_fixture_mouth_x_positive_collision
+    - snap_fit_fixture_mouth_y_negative_collision
+    - snap_fit_fixture_mouth_y_positive_collision
+    - snap_fit_fixture_rail_x_negative_collision
+    - snap_fit_fixture_rail_x_positive_collision
+    - snap_fit_fixture_rail_y_negative_collision
+    - snap_fit_fixture_rail_y_positive_collision
+  socket_profile_geoms: *fixture_wall_geoms
+  left_latch_visual_geom: snap_fit_terminal_latch_left_tab_visual
+  right_latch_visual_geom: snap_fit_terminal_latch_right_tab_visual
+  left_latch_site: snap_fit_terminal_latch_left_site
+  right_latch_site: snap_fit_terminal_latch_right_site
+  guide_collision_geoms:
+    - snap_fit_fixture_mouth_x_negative_collision
+    - snap_fit_fixture_mouth_x_positive_collision
+    - snap_fit_fixture_mouth_y_negative_collision
+    - snap_fit_fixture_mouth_y_positive_collision
+  seat_collision_geoms:
+    - snap_fit_fixture_seat_collision

@@ -19,6 +19,24 @@ INSERTION_TASK_IDS = frozenset(
         "charger_insert",
         "gear_insert",
         "gear_assembly",
+        "snap_fit_insert",
+    }
+)
+
+_STICKY_POSITIVE_CONDITIONS = (
+    "seat_reached",
+    "both_latched",
+    "force_peak_reached",
+    "force_drop_detected",
+    "retention_test_complete",
+)
+_STICKY_NEGATIVE_CONDITIONS = ("undamaged",)
+_CURRENT_SNAP_FIT_CONDITIONS = frozenset(
+    {
+        "both_latched",
+        "force_peak_reached",
+        "force_drop_detected",
+        "retention_test_complete",
     }
 )
 
@@ -54,6 +72,7 @@ class EpisodeMetricAccumulator:
         self.max_wrist_force_n = 0.0
         self.max_wrist_torque_nm = 0.0
         self._deepest: _DeepestInsertionState | None = None
+        self._episode_conditions: dict[str, bool] = {}
 
     def update(
         self,
@@ -73,9 +92,7 @@ class EpisodeMetricAccumulator:
         if wrist_force_n < 0.0 or wrist_torque_nm < 0.0:
             raise ValueError("Wrist force and torque norms must be non-negative")
         self.max_wrist_force_n = max(self.max_wrist_force_n, wrist_force_n)
-        self.max_wrist_torque_nm = max(
-            self.max_wrist_torque_nm, wrist_torque_nm
-        )
+        self.max_wrist_torque_nm = max(self.max_wrist_torque_nm, wrist_torque_nm)
 
         insertion_progress = _finite_float(
             metrics.get("insertion_progress_fraction"),
@@ -91,14 +108,13 @@ class EpisodeMetricAccumulator:
             "remaining_depth_m": _finite_float(
                 metrics.get("remaining_depth_m"), "remaining_depth_m"
             ),
-            "insertion_progress_fraction": float(
-                np.clip(insertion_progress, 0.0, 1.0)
-            ),
+            "insertion_progress_fraction": float(np.clip(insertion_progress, 0.0, 1.0)),
             "yaw_error_deg": _optional_finite_float(
                 metrics.get("yaw_error_deg"), "yaw_error_deg"
             ),
             "conditions": self._conditions(metrics.get("conditions")),
         }
+        self._update_episode_conditions(canonical["conditions"])
         if insertion_sample:
             deepest = self._deepest
             if (
@@ -116,6 +132,33 @@ class EpisodeMetricAccumulator:
                 )
         return canonical
 
+    def _update_episode_conditions(self, conditions: Mapping[str, bool]) -> None:
+        is_snap_fit = "snap_fit_complete" in conditions
+        for key in _STICKY_POSITIVE_CONDITIONS:
+            if key in conditions:
+                if is_snap_fit and key in _CURRENT_SNAP_FIT_CONDITIONS:
+                    self._episode_conditions[key] = bool(conditions[key])
+                else:
+                    self._episode_conditions[key] = bool(
+                        self._episode_conditions.get(key, False) or conditions[key]
+                    )
+        for key in _STICKY_NEGATIVE_CONDITIONS:
+            if key in conditions:
+                self._episode_conditions[key] = bool(
+                    self._episode_conditions.get(key, True) and conditions[key]
+                )
+
+    def _failure_condition(
+        self,
+        key: str,
+        deepest_conditions: Mapping[str, bool],
+    ) -> bool | None:
+        if key in self._episode_conditions:
+            return self._episode_conditions[key]
+        if key in deepest_conditions:
+            return bool(deepest_conditions[key])
+        return None
+
     @staticmethod
     def _conditions(value: Any) -> dict[str, bool]:
         if not isinstance(value, Mapping):
@@ -130,10 +173,8 @@ class EpisodeMetricAccumulator:
         )
         missing = [key for key in required if key not in value]
         if missing:
-            raise RuntimeError(
-                f"Insertion evaluation conditions are missing {missing}"
-            )
-        return {key: bool(value[key]) for key in required}
+            raise RuntimeError(f"Insertion evaluation conditions are missing {missing}")
+        return {str(key): bool(item) for key, item in value.items()}
 
     def finalize(
         self,
@@ -216,6 +257,19 @@ class EpisodeMetricAccumulator:
                 and not conditions["task_geometry_valid"]
             ):
                 labels.append("task_geometry_failed")
+            optional_failures = (
+                ("seat_reached", "seat_not_reached"),
+                ("both_latched", "latches_not_engaged"),
+                ("force_peak_reached", "force_peak_not_reached"),
+                ("force_drop_detected", "snap_force_drop_not_detected"),
+                ("retention_test_complete", "retention_not_verified"),
+                ("undamaged", "force_damage"),
+            )
+            labels.extend(
+                label
+                for condition, label in optional_failures
+                if self._failure_condition(condition, conditions) is False
+            )
         if first_success_step is not None:
             labels.append("success_not_stable")
         if not labels:
@@ -267,9 +321,7 @@ def summarize_evaluation_metrics(
         if boundary.get("yaw_error_at_deepest_deg") is not None
     ]
     label_counts = Counter(
-        str(label)
-        for row in failures
-        for label in row.get("failure_labels", ())
+        str(label) for row in failures for label in row.get("failure_labels", ())
     )
     return {
         "schema_version": EVALUATION_METRICS_SCHEMA,
@@ -290,12 +342,8 @@ def summarize_evaluation_metrics(
             "sample_phase": "insertion_after_handoff",
             "selection": "minimum_remaining_depth",
         },
-        "max_wrist_force_n": _grouped_stats(
-            episodes, "max_wrist_force_n"
-        ),
-        "max_wrist_torque_nm": _grouped_stats(
-            episodes, "max_wrist_torque_nm"
-        ),
+        "max_wrist_force_n": _grouped_stats(episodes, "max_wrist_force_n"),
+        "max_wrist_torque_nm": _grouped_stats(episodes, "max_wrist_torque_nm"),
         "execution_time_s": _grouped_stats(episodes, "execution_time_s"),
         "failure_boundary": {
             "episodes": len(failures),
@@ -363,9 +411,7 @@ def write_metric_distributions(
             ),
         )
         for label, rows, color, rug_low, rug_high in groups:
-            values = np.asarray(
-                [float(row[field]) for row in rows], dtype=np.float64
-            )
+            values = np.asarray([float(row[field]) for row in rows], dtype=np.float64)
             if values.size:
                 axis.hist(
                     values,

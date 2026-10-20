@@ -24,6 +24,10 @@ _EXPORTS = {
         "envs.tasks.insertion.gear_assembly",
         "GearAssemblyEnv",
     ),
+    "SnapFitInsertionEnv": (
+        "envs.tasks.insertion.snap_fit",
+        "SnapFitInsertionEnv",
+    ),
 }
 
 __all__ = list(_EXPORTS)

@@ -457,6 +457,7 @@ class _FakeGraspAdapter:
     [
         ("regular_insert", None),
         ("gear_assembly", "factory_gear_assembly_v1"),
+        ("snap_fit_insert", "dual_latch_snap_fit_v1"),
     ],
 )
 def test_common_evaluation_executes_chunks_sequentially_without_modification(
@@ -575,6 +576,7 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
     [
         ("regular_insert", None),
         ("gear_assembly", "factory_gear_assembly_v1"),
+        ("snap_fit_insert", "dual_latch_snap_fit_v1"),
     ],
 )
 def test_grasp_evaluation_executes_seven_dimensional_actions_end_to_end(

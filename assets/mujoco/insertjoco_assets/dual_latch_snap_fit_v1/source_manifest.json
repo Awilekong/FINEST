@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "asset_id": "dual_latch_snap_fit_v1",
+  "provenance": {
+    "kind": "original_procedural_primitives",
+    "external_sources": [],
+    "license_dependencies": [],
+    "description": "Authored directly for InsertJoco from named MuJoCo box primitives; no external mesh, CAD, texture, or converted source asset is used."
+  },
+  "task_semantics": {
+    "held_object": "rectangular axial terminal with two visible side latches",
+    "target": "fixed four-sided guide fixture with a 20 mm deep seat",
+    "goal": "align, press through two independently randomized breakaway events, seat without excessive force, and demonstrate retained engagement"
+  },
+  "geometry_contract": {
+    "entry_to_seat_depth_m": 0.02,
+    "terminal_grasp_to_tip_m": 0.06,
+    "initial_tip_clearance_m": 0.018,
+    "terminal_core_cross_section_m": [0.012, 0.008],
+    "deep_guide_clearance_per_side_m": [0.0015, 0.0015],
+    "primitive_types": ["box"],
+    "external_meshes": false,
+    "additional_joints": false
+  },
+  "analytical_latch_proxy": {
+    "reason": "Rigid MuJoCo primitives cannot represent repeatable compliant snap-through and retention without extra flexure joints, which would add solver-sensitive state and reduce CPU/MJLab parity.",
+    "implementation_boundary": "The orange latch arms and tabs and the dark fixture windows are visual-only. The task state samples two break depths, two peak forces, and one retention stiffness from metadata and applies the breakaway, force-drop, drag, damage-dwell, and retention laws analytically. The analytical guide and latch branch is active only after the tip enters the authored 8 mm capture radius; rigid contacts remain active outside that envelope.",
+    "calibration_note": "The current low-force calibration samples 2.0-3.0 N per latch and 700-2800 N/m retention stiffness, rewards 3.5-7.0 N of measured insertion compression, and flags insertion damage above 12 N magnitude for the configured dwell. Retention qualification requires both positive measured tensile wrist force and modeled stiffness-times-withdrawal force to lie independently in 2.0-4.0 N after more than 1 micrometre of withdrawal; sustained measured tension above 5.0 N damages and releases the latches. No single pull displacement satisfies the target band over the complete stiffness range. metadata.yaml task_parameters remain the runtime authority.",
+    "qualification_boundary": "Analytical state must confirm genuine below-to-above crossings of both latches while captured, aligned, and inserting, but it cannot certify success alone. A recent valid-attempt, compression-only wrist-force peak tied to the final latch crossing must reach the configured band and then drop by at least 0.75 N within four post-crossing control samples (0.08 s). Reversal, lost alignment/capture, expiry, or entry into the tensile retention branch invalidates the armed certificate. Episode-global absolute force peaks remain safety diagnostics only. Retention then requires the signed measured tensile force and modeled retention force to agree with the target band for the complete dwell. This makes actor wrist-wrench feedback necessary rather than diagnostic-only.",
+    "live_physics": "The terminal core and grip, four mouth guides, four deep rails, and bottom seat remain ordinary MuJoCo collision geometry, so alignment, jamming, wall contact, and seating still use simulator contact dynamics."
+  },
+  "collision_contract": {
+    "terminal_active_geoms": 2,
+    "fixture_guide_active_geoms": 8,
+    "fixture_seat_active_geoms": 1,
+    "visual_geoms_group": 1,
+    "collision_geoms_group": 3,
+    "visual_collision_enabled": false
+  }
+}

@@ -688,6 +688,9 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _apply_peg_gravity_compensation(self) -> None:
         self._data.qfrc_applied[:] = 0.0
 
+    def _apply_task_external_forces(self) -> None:
+        """Apply task-owned physical forces before one simulation substep."""
+
     def _arm_mass_matrix(self, dof_ids: np.ndarray) -> np.ndarray:
         full_mass = np.zeros((self._model.nv, self._model.nv), dtype=np.float64)
         try:
@@ -1669,6 +1672,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             self._last_arm_tau = tau.copy()
             self._data.ctrl[self._panda_ctrl_ids["single"]] = tau
             self._apply_peg_gravity_compensation()
+            self._apply_task_external_forces()
             mujoco.mj_step(self._model, self._data)
 
         self.env_step += 1

@@ -1,0 +1,46 @@
+# @package _global_
+environment:
+  reward:
+    tacinsert:
+      enabled: true
+      xy_dist_coef:
+      - 180.0
+      - 2.0
+      xy_dist_scale: 2.0
+      xy_progress_scale: 150.0
+      z_dist_coef:
+      - 100.0
+      - 4.0
+      z_dist_scale: 1.0
+      z_gate_sharpness: 80.0
+      z_progress_scale: 300.0
+      action_penalty_scale: 0.01
+      action_gradient_penalty_scale: 0.02
+      engage_half_fraction: 0.5
+      engage_fraction: 0.9
+      success_fraction: 0.04
+      milestone_xy_threshold_m: 0.002
+      engage_half_scale: 3.0
+      engage_scale: 8.0
+      success_scale: 25.0
+      force_limit:
+        enabled: true
+        threshold_n: 12.0
+        excess_squared_scale: 0.02
+      orientation:
+        enabled: true
+        mode: squashed_phase_error
+        scale: 0.5
+        dist_coef:
+        - 50.0
+        - 2.0
+        xy_gate_sharpness: 100.0
+        axial_gate_start_m: 0.002
+        axial_gate_full_depth_m: 0.004
+      phase_gating:
+        mode: threshold
+        z_gate_enabled: true
+        z_gate_periodic_sharpness: 1.0
+        z_gate_threshold_deg: 4.0
+        milestone_gate_enabled: true
+        milestone_threshold_deg: 4.0

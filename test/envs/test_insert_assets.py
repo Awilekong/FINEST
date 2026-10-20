@@ -24,7 +24,7 @@ def test_all_generated_assets_expose_the_runtime_contract() -> None:
         for asset_id in asset_ids
         if insert_assets.load_insert_asset(asset_id).schema_version == "0.3"
     ]
-    assert len(asset_ids) == 40
+    assert len(asset_ids) == 41
     assert len(generic_asset_ids) == 37
     for asset_id in generic_asset_ids:
         asset = insert_assets.load_insert_asset(asset_id)
@@ -48,6 +48,7 @@ def test_specialized_assets_expose_task_and_backend_contracts() -> None:
         "charger_z_v1": ("charger_insert", 2, 2.0),
         "native_z_involute_gear_recess_v1": ("gear_insert", 18, 2.0),
         "factory_gear_assembly_v1": ("gear_assembly", 0, None),
+        "dual_latch_snap_fit_v1": ("snap_fit_insert", 2, 4.0),
     }
     for asset_id, (task_id, symmetry_order, phase_tolerance) in expected.items():
         asset = insert_assets.load_insert_asset(asset_id)
