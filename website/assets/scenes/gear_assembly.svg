@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Gear Assembly task preview placeholder</title>
+  <desc id="desc">A robot places an orange gear beside two mounted gears to complete a meshing assembly.</desc>
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#354253"/><stop offset="1" stop-color="#25303D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#F3F5F2"/>
+  <rect width="1600" height="1000" fill="url(#grid)"/>
+  <rect x="70" y="68" width="1460" height="864" rx="36" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <rect x="100" y="98" width="1400" height="714" rx="24" fill="url(#stage)"/>
+  <g opacity=".18" fill="none" stroke="#A9B6BD" stroke-width="2">
+    <path d="M210 710L800 514L1390 710L800 822Z"/><path d="M210 650L800 454L1390 650"/>
+    <circle cx="800" cy="557" r="300"/><circle cx="800" cy="557" r="220"/>
+  </g>
+  <g aria-label="robot gripper">
+    <path d="M253 242L402 302L535 391" fill="none" stroke="#DCE3E4" stroke-width="72" stroke-linecap="round"/>
+    <path d="M253 242L402 302L535 391" fill="none" stroke="#96A4AC" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="402" cy="302" r="45" fill="#B9C4C8" stroke="#EAF0EF" stroke-width="8"/>
+    <path d="M510 350L598 421M489 389L566 466" stroke="#E4EAE9" stroke-width="30" stroke-linecap="round"/>
+  </g>
+  <g aria-label="gear train">
+    <path d="M465 659L780 552L1155 662L838 777Z" fill="#AEB9BE" stroke="#E1E7E7" stroke-width="5"/>
+    <path d="M465 659V711L838 834V777Z" fill="#8998A0"/>
+    <path d="M1155 662V714L838 834V777Z" fill="#73838C"/>
+    <g transform="translate(714 638) rotate(-8)">
+      <g fill="#C9D2D5">
+        <rect x="-22" y="-120" width="44" height="240" rx="7"/><rect x="-22" y="-120" width="44" height="240" rx="7" transform="rotate(45)"/>
+        <rect x="-22" y="-120" width="44" height="240" rx="7" transform="rotate(90)"/><rect x="-22" y="-120" width="44" height="240" rx="7" transform="rotate(135)"/>
+        <circle r="101"/>
+      </g>
+      <circle r="39" fill="#33404F"/><circle r="13" fill="#87969E"/>
+    </g>
+    <g transform="translate(954 679) rotate(11)">
+      <g fill="#DCE3E4">
+        <rect x="-20" y="-105" width="40" height="210" rx="7"/><rect x="-20" y="-105" width="40" height="210" rx="7" transform="rotate(45)"/>
+        <rect x="-20" y="-105" width="40" height="210" rx="7" transform="rotate(90)"/><rect x="-20" y="-105" width="40" height="210" rx="7" transform="rotate(135)"/>
+        <circle r="88"/>
+      </g>
+      <circle r="34" fill="#33404F"/><circle r="12" fill="#87969E"/>
+    </g>
+  </g>
+  <path d="M666 530C716 524 758 526 805 548" fill="none" stroke="#FF9A52" stroke-width="7" stroke-dasharray="13 13"/>
+  <g aria-label="orange placement gear" transform="translate(636 482) rotate(10)">
+    <g fill="#FF7A1A">
+      <rect x="-20" y="-111" width="40" height="222" rx="7"/><rect x="-20" y="-111" width="40" height="222" rx="7" transform="rotate(45)"/>
+      <rect x="-20" y="-111" width="40" height="222" rx="7" transform="rotate(90)"/><rect x="-20" y="-111" width="40" height="222" rx="7" transform="rotate(135)"/>
+      <circle r="93"/>
+    </g>
+    <circle r="36" fill="#26313E" stroke="#FFB073" stroke-width="5"/>
+  </g>
+  <rect x="118" y="112" width="520" height="184" rx="22" fill="#354253" opacity=".97"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <rect x="138" y="130" width="274" height="54" rx="27" fill="#FF7A1A"/>
+    <text x="275" y="165" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" letter-spacing="3">TASK 05</text>
+    <text x="138" y="236" fill="#FFFFFF" font-size="46" font-weight="700">Gear Assembly</text>
+    <text x="138" y="278" fill="#C9D2D6" font-size="22">multi-part meshing sequence</text>
+    <rect x="1178" y="128" width="278" height="64" rx="12" fill="#2F3A4A" stroke="#7D8B94"/>
+    <text x="1317" y="168" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">PREVIEW PLACEHOLDER</text>
+    <text x="138" y="872" fill="#2F3A4A" font-size="19" font-weight="700" letter-spacing="3">INSERTJOCO / TASK PREVIEW</text>
+    <text x="1458" y="872" text-anchor="end" fill="#65727C" font-size="18">media slot · 16:10</text>
+  </g>
+</svg>

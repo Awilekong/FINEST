@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Connector Insert task preview placeholder</title>
+  <desc id="desc">A robot-held multi-pin connector approaches a matching socket in a precision lab scene.</desc>
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#354253"/>
+      <stop offset="1" stop-color="#25303D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#F3F5F2"/>
+  <rect width="1600" height="1000" fill="url(#grid)"/>
+  <rect x="70" y="68" width="1460" height="864" rx="36" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <rect x="100" y="98" width="1400" height="714" rx="24" fill="url(#stage)"/>
+  <g opacity=".18" fill="none" stroke="#A9B6BD" stroke-width="2">
+    <circle cx="800" cy="526" r="310"/><circle cx="800" cy="526" r="230"/><circle cx="800" cy="526" r="150"/>
+    <path d="M160 526H1440M800 214V770"/>
+  </g>
+  <g aria-label="robot arm and gripper">
+    <path d="M248 264L402 322L520 420" fill="none" stroke="#DCE3E4" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M248 264L402 322L520 420" fill="none" stroke="#97A5AD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="248" cy="264" r="53" fill="#BAC5C9" stroke="#EAF0EF" stroke-width="8"/>
+    <circle cx="402" cy="322" r="43" fill="#BAC5C9" stroke="#EAF0EF" stroke-width="8"/>
+    <path d="M500 386L590 447M486 427L567 492" stroke="#DCE3E4" stroke-width="30" stroke-linecap="round"/>
+  </g>
+  <g aria-label="multi-pin connector plug">
+    <path d="M548 425L752 505L704 628L500 548Z" fill="#E6EBEA" stroke="#9DAAB1" stroke-width="5"/>
+    <path d="M704 500L790 534L742 657L656 623Z" fill="#FF7A1A"/>
+    <g fill="#FFF3E9">
+      <circle cx="738" cy="542" r="9"/><circle cx="764" cy="552" r="9"/><circle cx="725" cy="575" r="9"/><circle cx="751" cy="585" r="9"/>
+    </g>
+  </g>
+  <path d="M788 594L932 594" stroke="#FF9A52" stroke-width="7" stroke-dasharray="13 13"/>
+  <path d="M900 570L940 594L900 618" fill="none" stroke="#FF9A52" stroke-width="7"/>
+  <g aria-label="matching connector socket">
+    <path d="M960 465L1230 465L1302 523V696L1230 754H960L888 696V523Z" fill="#ADB9BE" stroke="#E7ECEC" stroke-width="6"/>
+    <path d="M990 513H1200L1242 546V673L1200 706H990L948 673V546Z" fill="#26313E" stroke="#FF7A1A" stroke-width="5"/>
+    <g fill="#687780">
+      <circle cx="1060" cy="585" r="20"/><circle cx="1132" cy="585" r="20"/><circle cx="1060" cy="648" r="20"/><circle cx="1132" cy="648" r="20"/>
+    </g>
+    <path d="M932 744L876 790H1314L1258 744" fill="#7F8E96"/>
+  </g>
+  <rect x="118" y="112" width="520" height="184" rx="22" fill="#354253" opacity=".97"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <rect x="138" y="130" width="274" height="54" rx="27" fill="#FF7A1A"/>
+    <text x="275" y="165" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" letter-spacing="3">TASK 02</text>
+    <text x="138" y="236" fill="#FFFFFF" font-size="46" font-weight="700">Connector Insert</text>
+    <text x="138" y="278" fill="#C9D2D6" font-size="22">keyed multi-pin mating</text>
+    <rect x="1178" y="128" width="278" height="64" rx="12" fill="#2F3A4A" stroke="#7D8B94"/>
+    <text x="1317" y="168" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">PREVIEW PLACEHOLDER</text>
+    <text x="138" y="872" fill="#2F3A4A" font-size="19" font-weight="700" letter-spacing="3">INSERTJOCO / TASK PREVIEW</text>
+    <text x="1458" y="872" text-anchor="end" fill="#65727C" font-size="18">media slot · 16:10</text>
+  </g>
+</svg>

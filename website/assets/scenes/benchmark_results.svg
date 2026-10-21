@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 900" role="img" aria-labelledby="title desc">
+  <title id="title">InsertJoco benchmark results placeholder</title>
+  <desc id="desc">A technical dashboard placeholder with method bars, a success curve, and task status cells.</desc>
+  <defs>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse">
+      <path d="M44 0H0V44" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1800" height="900" fill="#F3F5F2"/>
+  <rect width="1800" height="900" fill="url(#grid)"/>
+  <rect x="66" y="62" width="1668" height="776" rx="34" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <text x="112" y="130" fill="#2F3A4A" font-size="20" font-weight="700" letter-spacing="4">INSERTJOCO BENCHMARK</text>
+    <text x="112" y="190" fill="#2F3A4A" font-size="48" font-weight="750">Results at a glance</text>
+    <text x="112" y="229" fill="#65727C" font-size="21">Representative layout — values arrive with the public release.</text>
+    <rect x="1390" y="102" width="282" height="66" rx="12" fill="#2F3A4A"/>
+    <text x="1531" y="143" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">RESULTS PLACEHOLDER</text>
+  </g>
+  <g aria-label="method comparison chart">
+    <rect x="112" y="286" width="746" height="466" rx="22" fill="#F6F8F7" stroke="#D7DEE0" stroke-width="2"/>
+    <g font-family="Inter,Arial,sans-serif">
+      <text x="150" y="336" fill="#2F3A4A" font-size="19" font-weight="700">METHOD COMPARISON</text>
+      <text x="820" y="336" text-anchor="end" fill="#77848C" font-size="15" letter-spacing="2">SUCCESS RATE</text>
+    </g>
+    <g stroke="#D4DCDE" stroke-width="2">
+      <path d="M296 374V698M416 374V698M536 374V698M656 374V698M776 374V698"/>
+    </g>
+    <g font-family="Inter,Arial,sans-serif" fill="#65727C" font-size="17">
+      <text x="150" y="424">Expert</text><text x="150" y="496">ACT</text><text x="150" y="568">DP</text><text x="150" y="640">BC</text>
+    </g>
+    <g>
+      <rect x="296" y="393" width="440" height="38" rx="8" fill="#2F3A4A"/>
+      <rect x="296" y="465" width="360" height="38" rx="8" fill="#FF7A1A"/>
+      <rect x="296" y="537" width="305" height="38" rx="8" fill="#84939B"/>
+      <rect x="296" y="609" width="248" height="38" rx="8" fill="#B8C2C6"/>
+      <circle cx="736" cy="412" r="7" fill="#FF7A1A"/>
+    </g>
+    <g font-family="Inter,Arial,sans-serif" fill="#8A969D" font-size="14">
+      <text x="290" y="722">0</text><text x="408" y="722">25</text><text x="528" y="722">50</text><text x="648" y="722">75</text><text x="764" y="722">100</text>
+    </g>
+  </g>
+  <g aria-label="learning curve chart">
+    <rect x="890" y="286" width="782" height="268" rx="22" fill="#2F3A4A"/>
+    <g font-family="Inter,Arial,sans-serif">
+      <text x="930" y="336" fill="#FFFFFF" font-size="19" font-weight="700">TRAINING SIGNAL</text>
+      <text x="1632" y="336" text-anchor="end" fill="#AAB6BC" font-size="15" letter-spacing="2">EVALUATION STEPS</text>
+    </g>
+    <g stroke="#52606D" stroke-width="2">
+      <path d="M930 378H1630M930 432H1630M930 486H1630"/>
+      <path d="M1048 364V514M1166 364V514M1284 364V514M1402 364V514M1520 364V514"/>
+    </g>
+    <path d="M930 494C1034 486 1050 463 1124 462S1246 439 1301 420S1423 414 1475 380S1571 372 1630 356" fill="none" stroke="#FF7A1A" stroke-width="8" stroke-linecap="round"/>
+    <g fill="#FFFFFF" stroke="#FF7A1A" stroke-width="5">
+      <circle cx="1124" cy="462" r="8"/><circle cx="1301" cy="420" r="8"/><circle cx="1475" cy="380" r="8"/><circle cx="1630" cy="356" r="8"/>
+    </g>
+  </g>
+  <g aria-label="task status matrix">
+    <rect x="890" y="582" width="782" height="170" rx="22" fill="#F6F8F7" stroke="#D7DEE0" stroke-width="2"/>
+    <g font-family="Inter,Arial,sans-serif">
+      <text x="930" y="630" fill="#2F3A4A" font-size="19" font-weight="700">TASK COVERAGE</text>
+      <text x="1632" y="630" text-anchor="end" fill="#77848C" font-size="15" letter-spacing="2">5 TASKS</text>
+    </g>
+    <g>
+      <rect x="930" y="658" width="116" height="50" rx="10" fill="#FF7A1A"/>
+      <rect x="1062" y="658" width="116" height="50" rx="10" fill="#2F3A4A"/>
+      <rect x="1194" y="658" width="116" height="50" rx="10" fill="#667680"/>
+      <rect x="1326" y="658" width="116" height="50" rx="10" fill="#96A4AB"/>
+      <rect x="1458" y="658" width="174" height="50" rx="10" fill="#CBD3D6"/>
+    </g>
+    <g font-family="Inter,Arial,sans-serif" fill="#FFFFFF" font-size="14" font-weight="700" text-anchor="middle">
+      <text x="988" y="689">REGULAR</text><text x="1120" y="689">CONNECTOR</text><text x="1252" y="689">CHARGER</text><text x="1384" y="689">GEAR</text>
+      <text x="1545" y="689" fill="#2F3A4A">ASSEMBLY</text>
+    </g>
+  </g>
+  <g font-family="Inter,Arial,sans-serif">
+    <text x="112" y="799" fill="#68757E" font-size="17">Illustrative metrics only — no experimental claims.</text>
+    <text x="1672" y="799" text-anchor="end" fill="#68757E" font-size="17">media slot · 2:1</text>
+  </g>
+</svg>

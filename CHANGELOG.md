@@ -208,6 +208,10 @@
 
 ### 文档
 
+- 建立独立英文项目主站与 Sphinx 技术文档站：GitHub Pages 根路径发布原创响应式主站，
+  `/docs/` 发布技术文档，并保留双语仓库入口、固定依赖和定期外部链接检查。
+- 定稿 Alignment Aperture 项目标志，并为文档站、README、favicon 与社交分享卡片
+  提供统一的 SVG/PNG 品牌资产。
 - 重写 ACT 工作流文档，明确公共数采/eval、策略特定转换、RL/模仿学习动作边界、统一协议和
   不启用 temporal ensemble 的 action-chunk 语义。
 - 增加 xwg/lmy-dev 迁移审计，记录文件分类、任务/后端矩阵、来源契约修复、Type-C 定点复现和验收命令。

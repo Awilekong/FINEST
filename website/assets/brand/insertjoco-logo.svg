@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 360 80"
+     role="img"
+     aria-labelledby="insertjoco-logo-title insertjoco-logo-desc"
+     style="color:#2F3A4A">
+  <title id="insertjoco-logo-title">InsertJoco</title>
+  <desc id="insertjoco-logo-desc">A precision insert aligns with an aperture beside the InsertJoco wordmark.</desc>
+  <style>
+    .ink { fill: currentColor; }
+    .accent { fill: #FF7A1A; }
+    .wordmark {
+      fill: currentColor;
+      font: 700 36px/1 Inter, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: -1px;
+    }
+  </style>
+  <g transform="translate(8 8)">
+    <path class="ink" d="M5 17h19v11h-8v20h32V28h-8V17h19v31c0 7.2-5.8 13-13 13H18C10.8 61 5 55.2 5 48V17Z"/>
+    <path class="accent" d="M26 3h12v30.2l-3.8 4.8h-4.4L26 33.2V3Z"/>
+  </g>
+  <text class="wordmark" x="88" y="52">InsertJoco</text>
+</svg>

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Regular Insert task preview placeholder</title>
+  <desc id="desc">A precision robot gripper aligns an orange peg above a square fixture on a technical grid.</desc>
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#354253"/>
+      <stop offset="1" stop-color="#25303D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#F3F5F2"/>
+  <rect width="1600" height="1000" fill="url(#grid)"/>
+  <rect x="70" y="68" width="1460" height="864" rx="36" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <rect x="100" y="98" width="1400" height="714" rx="24" fill="url(#stage)"/>
+  <g opacity=".2" stroke="#A8B4BC">
+    <path d="M170 672H1430M170 592H1430M170 512H1430M170 432H1430"/>
+    <path d="M260 312V732M420 312V732M580 312V732M740 312V732M900 312V732M1060 312V732M1220 312V732M1380 312V732"/>
+  </g>
+  <g fill="none" stroke="#71808B" stroke-width="3">
+    <path d="M182 680L800 790L1418 680"/>
+    <path d="M182 620L800 730L1418 620"/>
+  </g>
+  <g aria-label="robot gripper">
+    <rect x="695" y="145" width="210" height="104" rx="28" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5"/>
+    <rect x="752" y="222" width="96" height="116" rx="20" fill="#B9C4C8"/>
+    <path d="M742 304H664V455H720V369H760" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M858 304H936V455H880V369H840" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5" stroke-linejoin="round"/>
+    <circle cx="800" cy="196" r="13" fill="#FF7A1A"/>
+  </g>
+  <g aria-label="insertion peg">
+    <rect x="773" y="346" width="54" height="212" rx="10" fill="#FF7A1A"/>
+    <path d="M773 526H827L800 572Z" fill="#FFB073"/>
+    <path d="M800 584V640" stroke="#FF9A52" stroke-width="7" stroke-dasharray="12 12"/>
+  </g>
+  <g aria-label="square insertion fixture">
+    <path d="M562 656L800 568L1038 656L800 744Z" fill="#DDE3E4" stroke="#9EABB2" stroke-width="5"/>
+    <path d="M562 656V728L800 818V744Z" fill="#AEBBC0"/>
+    <path d="M1038 656V728L800 818V744Z" fill="#8F9EA6"/>
+    <path d="M720 656L800 626L880 656L800 687Z" fill="#26313E" stroke="#FF7A1A" stroke-width="5"/>
+  </g>
+  <rect x="118" y="112" width="520" height="184" rx="22" fill="#354253" opacity=".97"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <rect x="138" y="130" width="274" height="54" rx="27" fill="#FF7A1A"/>
+    <text x="275" y="165" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" letter-spacing="3">TASK 01</text>
+    <text x="138" y="236" fill="#FFFFFF" font-size="46" font-weight="700">Regular Insert</text>
+    <text x="138" y="278" fill="#C9D2D6" font-size="22">single-axis peg alignment</text>
+    <rect x="1178" y="128" width="278" height="64" rx="12" fill="#2F3A4A" stroke="#7D8B94"/>
+    <text x="1317" y="168" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">PREVIEW PLACEHOLDER</text>
+    <text x="138" y="872" fill="#2F3A4A" font-size="19" font-weight="700" letter-spacing="3">INSERTJOCO / TASK PREVIEW</text>
+    <text x="1458" y="872" text-anchor="end" fill="#65727C" font-size="18">media slot · 16:10</text>
+  </g>
+</svg>

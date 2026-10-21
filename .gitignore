@@ -18,6 +18,7 @@ __pycache__/
 /logs/
 /render_insertjoco_env/
 /docs/pics/generated_insert_assets/
+/docs/_build/
 /docs/reports/**/runs/
 /docs/reports/**/cache/
 /docs/reports/**/*.log

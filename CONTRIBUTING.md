@@ -40,9 +40,27 @@ git commit -m "文档(协作): 添加更新日志规范"
 git push -u origin feature/your-topic
 ```
 
-## 提交信息规范
+## 文档与协作语言
 
-本项目的文档、提交信息、更新日志和合并请求说明默认使用中文。命令、路径、分支名、库名、脚本名和外部工具名可以保留英文原文。
+面向用户的公共网站与公共技术文档以英文为主，根目录同时维护英文 `README.md` 和
+中文 `README_zh.md`。内部设计记录、协作文档、提交信息、更新日志和合并请求说明
+默认使用中文；命令、路径、分支名、库名、脚本名和外部工具名可以保留英文原文。
+
+修改公共网站时，同时检查导航、交叉引用、代码示例以及英文术语是否一致。公共页面
+不应虚构论文、数据集、结果或尚未发布的功能；未就绪资源必须明确标记。内部工程记录
+可以继续使用中文，并放在文档站不公开展示的开发资料区域。
+
+公共文档使用 Python 3.11 和 `docs/requirements.txt` 中固定的依赖版本。文档合并请求
+至少执行严格 HTML 构建；外部链接检查可在需要时单独运行：
+
+```bash
+node --check website/app.js
+python -m pip install -r docs/requirements.txt
+python -m sphinx -nW --keep-going -b html docs docs/_build/html
+python -m sphinx -b linkcheck docs docs/_build/linkcheck
+```
+
+## 提交信息规范
 
 每次提交使用下面的中文格式：
 

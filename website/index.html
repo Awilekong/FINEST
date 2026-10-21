@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0c121b">
+    <meta name="description" content="InsertJoco is a reproducible MuJoCo benchmark for contact-rich precision insertion and assembly, from expert training to policy-independent evaluation.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="InsertJoco — Contact-rich insertion, made measurable">
+    <meta property="og:description" content="A unified MuJoCo benchmark for precision insertion and assembly, with native CPU/GPU expert training and policy-independent evaluation.">
+    <meta property="og:url" content="https://awilekong.github.io/InsertJoco/">
+    <meta property="og:image" content="https://awilekong.github.io/InsertJoco/assets/brand/insertjoco-social-card.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="InsertJoco — contact-rich insertion, built to be reproducible">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://awilekong.github.io/InsertJoco/">
+    <link rel="icon" href="./assets/brand/insertjoco-mark.svg" type="image/svg+xml">
+    <script>document.documentElement.classList.add('js');</script>
+    <link rel="stylesheet" href="./styles.css">
+    <title>InsertJoco — Contact-rich insertion, made measurable</title>
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header" data-header>
+      <div class="shell header-inner">
+        <a class="brand" href="./" aria-label="InsertJoco home">
+          <img src="./assets/brand/insertjoco-logo-dark.svg" alt="InsertJoco">
+        </a>
+        <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-navigation" data-nav-toggle>
+          <span class="sr-only">Toggle navigation</span>
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+        </button>
+        <nav class="site-nav" id="site-navigation" aria-label="Primary navigation" data-nav>
+          <a href="#platform">Platform</a>
+          <a href="#tasks">Tasks</a>
+          <a href="#benchmark">Benchmark</a>
+          <a href="#resources">Resources</a>
+          <a class="nav-docs" href="./docs/">Documentation <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-noise" aria-hidden="true"></div>
+        <div class="shell hero-grid">
+          <div class="hero-copy" data-reveal>
+            <p class="eyebrow"><span></span> MuJoCo research benchmark</p>
+            <h1 id="hero-title">Make contact.<br><em>Measure what follows.</em></h1>
+            <p class="hero-lede">InsertJoco turns precision insertion and assembly into a reproducible loop—from task physics and expert training to raw episodes, deployable policies, and contact-aware evaluation.</p>
+            <div class="hero-actions">
+              <a class="button button-primary" href="#tasks">Explore the task atlas</a>
+              <a class="button button-secondary" href="./docs/introduction/quickstart.html">Start with the docs</a>
+            </div>
+            <dl class="hero-metrics">
+              <div><dt>05</dt><dd>registered tasks</dd></div>
+              <div><dt>02</dt><dd>native RL backends</dd></div>
+              <div><dt>v3</dt><dd>raw data contract</dd></div>
+            </dl>
+          </div>
+
+          <div class="hero-stage" data-reveal data-reveal-delay="1" role="img" aria-label="Placeholder for a future InsertJoco simulation reel">
+            <div class="stage-topline">
+              <span>SIMULATION REEL</span>
+              <span class="status"><i></i> MEDIA SLOT / PLACEHOLDER</span>
+            </div>
+            <div class="stage-canvas" aria-hidden="true">
+              <span class="axis axis-x">X</span>
+              <span class="axis axis-z">Z</span>
+              <div class="stage-reticle"><i></i></div>
+              <div class="stage-pin"><span></span></div>
+              <div class="stage-contact"></div>
+              <div class="stage-fixture"><span></span></div>
+              <div class="stage-shadow"></div>
+            </div>
+            <div class="stage-readout">
+              <div><span>ALIGNMENT</span><strong>± 0.00 mm</strong></div>
+              <div><span>CONTACT</span><strong>AWAITING MEDIA</strong></div>
+              <div><span>PHASE</span><strong>04 / 05</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="signal-strip" role="group" aria-label="InsertJoco capabilities">
+          <div class="shell signal-track">
+            <span>PRECISION INSERTION</span><i></i>
+            <span>CONTACT-AWARE METRICS</span><i></i>
+            <span>CPU + GPU EXPERTS</span><i></i>
+            <span>POLICY-INDEPENDENT EVALUATION</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="statement section" id="platform" aria-labelledby="statement-title">
+        <div class="shell statement-grid">
+          <div class="section-index" data-reveal>
+            <span>01</span>
+            <p>Why InsertJoco</p>
+          </div>
+          <div class="statement-copy" data-reveal>
+            <h2 id="statement-title">Insertion is easy to describe.<br>Hard to benchmark honestly.</h2>
+            <p>Success alone hides the contact that produced it. InsertJoco keeps task geometry, randomization, expert identity, raw data, policy conversion, and evaluation evidence connected through explicit versioned contracts.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="platform section section-ink" aria-labelledby="platform-title">
+        <div class="shell">
+          <div class="section-heading inverse" data-reveal>
+            <div><span>02</span><p>The platform</p></div>
+            <h2 id="platform-title">One experiment loop.<br>Five clear owners.</h2>
+          </div>
+          <ol class="workflow" data-reveal>
+            <li>
+              <span class="workflow-number">01</span>
+              <div class="workflow-icon" aria-hidden="true">◇</div>
+              <h3>Task profile</h3>
+              <p>Asset, randomization, task mode, backend, and success semantics resolve from one three-file profile.</p>
+              <small>ENVIRONMENT</small>
+            </li>
+            <li>
+              <span class="workflow-number">02</span>
+              <div class="workflow-icon" aria-hidden="true">↯</div>
+              <h3>RL expert</h3>
+              <p>Train on reference MuJoCo/SB3 or vectorized MJLab without pretending the backends are identical.</p>
+              <small>CHECKPOINT</small>
+            </li>
+            <li>
+              <span class="workflow-number">03</span>
+              <div class="workflow-icon" aria-hidden="true">≋</div>
+              <h3>Raw episodes</h3>
+              <p>Store named state, images, executed actions, phase, and identity in the versioned raw contract.</p>
+              <small>DATASET</small>
+            </li>
+            <li>
+              <span class="workflow-number">04</span>
+              <div class="workflow-icon" aria-hidden="true">⌁</div>
+              <h3>Policy package</h3>
+              <p>Each imitation learner owns conversion, training, model selection, serving, and private inputs.</p>
+              <small>ARTIFACT</small>
+            </li>
+            <li>
+              <span class="workflow-number">05</span>
+              <div class="workflow-icon" aria-hidden="true">◎</div>
+              <h3>Unified eval</h3>
+              <p>Compare success, contact load, timing, progress, alignment, and structured failure reasons.</p>
+              <small>EVIDENCE</small>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="tasks section" id="tasks" aria-labelledby="tasks-title">
+        <div class="shell">
+          <div class="section-heading" data-reveal>
+            <div><span>03</span><p>Task atlas</p></div>
+            <h2 id="tasks-title">Different geometry.<br>Different ways to fail.</h2>
+            <p class="heading-note">Task media is intentionally marked as placeholder until approved simulation renders are available.</p>
+          </div>
+
+          <div class="task-atlas" data-tabs data-reveal>
+            <div class="task-tabs" role="tablist" aria-label="Insertion task families">
+              <button id="tab-regular" type="button" role="tab" aria-selected="true" aria-controls="panel-regular" tabindex="0">
+                <span>01</span><strong>Regular Insert</strong><small>Shape alignment</small>
+              </button>
+              <button id="tab-connector" type="button" role="tab" aria-selected="false" aria-controls="panel-connector" tabindex="-1">
+                <span>02</span><strong>Connector Insert</strong><small>USB-A / Type-C</small>
+              </button>
+              <button id="tab-charger" type="button" role="tab" aria-selected="false" aria-controls="panel-charger" tabindex="-1">
+                <span>03</span><strong>Charger Insert</strong><small>Dual-pin matching</small>
+              </button>
+              <button id="tab-gear" type="button" role="tab" aria-selected="false" aria-controls="panel-gear" tabindex="-1">
+                <span>04</span><strong>Gear Insert</strong><small>Periodic phase</small>
+              </button>
+              <button id="tab-assembly" type="button" role="tab" aria-selected="false" aria-controls="panel-assembly" tabindex="-1">
+                <span>05</span><strong>Gear Assembly</strong><small>Contact-rich mesh</small>
+              </button>
+            </div>
+
+            <div class="task-panels">
+              <article id="panel-regular" role="tabpanel" aria-labelledby="tab-regular">
+                <img src="./assets/scenes/regular_insert.svg" alt="Placeholder illustration for the Regular Insert simulation">
+                <div class="task-panel-copy">
+                  <p class="task-kicker">REGULAR INSERT · SHAPE FAMILY</p>
+                  <h3>Learn the approach before the geometry gets personal.</h3>
+                  <p>Circles and regular polygons expose the core insertion loop: relative pose control, contact-safe descent, and stable seating.</p>
+                  <ul><li>Insert-only and supported grasp workflows</li><li>Explicit pose and depth milestones</li><li>CPU/SB3 + GPU/MJLab</li></ul>
+                  <a href="./docs/tasks/index.html#regular-insert">Read task semantics <span aria-hidden="true">→</span></a>
+                </div>
+              </article>
+              <article id="panel-connector" role="tabpanel" aria-labelledby="tab-connector" hidden>
+                <img src="./assets/scenes/connector_insert.svg" alt="Placeholder illustration for the Connector Insert simulation">
+                <div class="task-panel-copy">
+                  <p class="task-kicker">CONNECTOR INSERT · USB-A / TYPE-C</p>
+                  <h3>Small clearances turn orientation into a first-class variable.</h3>
+                  <p>Connector profiles add asymmetric geometry, tongue clearance, and stricter yaw alignment to the shared benchmark loop.</p>
+                  <ul><li>USB-A and Type-C assets</li><li>Symmetry-aware orientation checks</li><li>Container-backed grasp workflow</li></ul>
+                  <a href="./docs/tasks/index.html#connector-insert">Read task semantics <span aria-hidden="true">→</span></a>
+                </div>
+              </article>
+              <article id="panel-charger" role="tabpanel" aria-labelledby="tab-charger" hidden>
+                <img src="./assets/scenes/charger_insert.svg" alt="Placeholder illustration for the Charger Insert simulation">
+                <div class="task-panel-copy">
+                  <p class="task-kicker">CHARGER INSERT · DUAL-PIN</p>
+                  <h3>Two pins make one pose error impossible to ignore.</h3>
+                  <p>Dual-pin matching tests lateral alignment and normal/swapped correspondence without borrowing the connector reward model.</p>
+                  <ul><li>Normal and swapped matching</li><li>Task-specific milestone semantics</li><li>CPU/SB3 + GPU/MJLab</li></ul>
+                  <a href="./docs/tasks/index.html#charger-insert">Read task semantics <span aria-hidden="true">→</span></a>
+                </div>
+              </article>
+              <article id="panel-gear" role="tabpanel" aria-labelledby="tab-gear" hidden>
+                <img src="./assets/scenes/gear_insert.svg" alt="Placeholder illustration for the Gear Insert simulation">
+                <div class="task-panel-copy">
+                  <p class="task-kicker">GEAR INSERT · PERIODIC PHASE</p>
+                  <h3>Alignment repeats. Contact consequences do not.</h3>
+                  <p>Rotational symmetry changes how yaw is measured while the insertion front end retains its own depth and contact evidence.</p>
+                  <ul><li>Periodic phase alignment</li><li>Gear-specific progress signals</li><li>Task-owned success conditions</li></ul>
+                  <a href="./docs/tasks/index.html#gear-insert">Read task semantics <span aria-hidden="true">→</span></a>
+                </div>
+              </article>
+              <article id="panel-assembly" role="tabpanel" aria-labelledby="tab-assembly" hidden>
+                <img src="./assets/scenes/gear_assembly.svg" alt="Placeholder illustration for the Gear Assembly simulation">
+                <div class="task-panel-copy">
+                  <p class="task-kicker">GEAR ASSEMBLY · CONTACT MESH</p>
+                  <h3>Seat the center gear without treating its neighbors as scenery.</h3>
+                  <p>A three-gear mechanism adds free neighboring rotation, phase interaction, collision proxies, and center-axis evidence.</p>
+                  <ul><li>Contact-rich meshing</li><li>Center-axis success evidence</li><li>Insert and grasp task modes</li></ul>
+                  <a href="./docs/tasks/index.html#gear-assembly">Read task semantics <span aria-hidden="true">→</span></a>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="systems section" aria-labelledby="systems-title">
+        <div class="shell">
+          <div class="section-heading compact" data-reveal>
+            <div><span>04</span><p>System boundaries</p></div>
+            <h2 id="systems-title">Shared evidence.<br>Explicit ownership.</h2>
+          </div>
+          <div class="system-grid">
+            <article class="system-card system-card-wide" data-reveal>
+              <p class="card-label">NATIVE EXPERT BACKENDS</p>
+              <h3>CPU reference or GPU scale—without a pretend compatibility layer.</h3>
+              <div class="backend-diagram" role="group" aria-label="CPU SB3 and GPU MJLab converge on the same benchmark contracts">
+                <div><span>CPU</span><strong>MuJoCo + SB3</strong><small>Reference environment</small></div>
+                <b aria-hidden="true">→</b>
+                <div class="backend-contract"><span>SHARED</span><strong>Profile + evidence contracts</strong><small>Versioned identity</small></div>
+                <b aria-hidden="true">←</b>
+                <div><span>GPU</span><strong>MJLab + Warp</strong><small>Vectorized training</small></div>
+              </div>
+            </article>
+            <article class="system-card" data-reveal data-reveal-delay="1">
+              <p class="card-label">POLICY PACKAGES</p>
+              <h3>One raw dataset. Private model inputs.</h3>
+              <p>ACT, DP, RDP, ViTacFormer, and π0.5 own their conversion and training while consuming a common public episode contract.</p>
+              <ul class="chip-row"><li>ACT</li><li>DP</li><li>RDP</li><li>ViTacFormer</li><li>π0.5</li></ul>
+            </article>
+            <article class="system-card system-card-accent" data-reveal data-reveal-delay="2">
+              <p class="card-label">OBSERVATION BOUNDARY</p>
+              <h3>Named signals beat anonymous vectors.</h3>
+              <p>Public observations declare joint state, end-effector state, cameras, wrist wrench, phase, and control source. Model-specific packing stays private.</p>
+              <a href="./docs/reference/contracts.html">Inspect the contracts <span aria-hidden="true">↗</span></a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="benchmark section section-paper" id="benchmark" aria-labelledby="benchmark-title">
+        <div class="shell benchmark-grid">
+          <div class="benchmark-copy" data-reveal>
+            <div class="section-index"><span>05</span><p>Benchmark evidence</p></div>
+            <h2 id="benchmark-title">A success rate is the start of the report.</h2>
+            <p>InsertJoco keeps stable success beside the forces, timing, alignment, progress, and failure labels needed to explain it.</p>
+            <ul class="metric-list">
+              <li><span>01</span><strong>Stable success</strong><small>Wilson interval reporting</small></li>
+              <li><span>02</span><strong>Peak wrist load</strong><small>Processed force and torque</small></li>
+              <li><span>03</span><strong>Insertion evidence</strong><small>Depth, XY, yaw, progress</small></li>
+              <li><span>04</span><strong>Failure attribution</strong><small>Structured multi-label reasons</small></li>
+            </ul>
+          </div>
+          <figure class="results-placeholder" data-reveal data-reveal-delay="1">
+            <img src="./assets/scenes/benchmark_results.svg" alt="Placeholder dashboard for future InsertJoco benchmark results">
+            <figcaption><span><i></i> RESULTS PLACEHOLDER</span> Real benchmark releases will replace this panel without changing the metric contract.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="start section section-orange" aria-labelledby="start-title">
+        <div class="shell start-grid">
+          <div data-reveal>
+            <p class="eyebrow dark"><span></span> Start with a resolved profile</p>
+            <h2 id="start-title">The smallest useful experiment is one you can identify later.</h2>
+          </div>
+          <div class="terminal" data-reveal data-reveal-delay="1">
+            <div class="terminal-bar"><span></span><span></span><span></span><small>insertjoco / resolve</small></div>
+            <pre tabindex="0"><code><span>$</span> conda activate insertjoco
+
+<span>$</span> python -m script.rl.train \
+    --config config/regular_insert/sb3/default/train.yaml \
+    --resolve</code></pre>
+            <a href="./docs/introduction/quickstart.html">Continue in the quickstart <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="resources section" id="resources" aria-labelledby="resources-title">
+        <div class="shell">
+          <div class="section-heading compact" data-reveal>
+            <div><span>06</span><p>Project resources</p></div>
+            <h2 id="resources-title">Read, run, then compare.</h2>
+          </div>
+          <div class="resource-grid">
+            <a href="./docs/" class="resource-card resource-primary" data-reveal>
+              <span>01 / DOCUMENTATION</span>
+              <h3>Build from the public contracts.</h3>
+              <p>Installation, task semantics, training, data collection, policy integration, evaluation, and reference material.</p>
+              <strong>Open documentation <i aria-hidden="true">↗</i></strong>
+            </a>
+            <a href="https://github.com/Awilekong/InsertJoco" class="resource-card" data-reveal data-reveal-delay="1">
+              <span>02 / SOURCE</span>
+              <h3>Inspect the implementation.</h3>
+              <p>MIT-licensed environments, assets, benchmark tooling, policy boundaries, profiles, and focused regression tests.</p>
+              <strong>View on GitHub <i aria-hidden="true">↗</i></strong>
+            </a>
+            <div class="resource-card is-pending" data-reveal data-reveal-delay="2">
+              <span>03 / PAPER</span>
+              <h3>Publication record.</h3>
+              <p>No paper or citation record has been published yet. This slot will link the canonical release when available.</p>
+              <strong>COMING SOON</strong>
+            </div>
+            <div class="resource-card is-pending" data-reveal data-reveal-delay="3">
+              <span>04 / DATA + RESULTS</span>
+              <h3>Benchmark releases.</h3>
+              <p>Versioned datasets, checkpoints, and benchmark tables will appear here after release validation.</p>
+              <strong>COMING SOON</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="shell footer-main">
+        <div>
+          <img src="./assets/brand/insertjoco-logo-dark.svg" alt="InsertJoco">
+          <p>Contact-rich insertion,<br>built to be reproducible.</p>
+        </div>
+        <div class="footer-links">
+          <div><strong>PROJECT</strong><a href="#platform">Platform</a><a href="#tasks">Tasks</a><a href="#benchmark">Benchmark</a></div>
+          <div><strong>BUILD</strong><a href="./docs/">Documentation</a><a href="./docs/introduction/quickstart.html">Quickstart</a><a href="./docs/contributing/">Contributing</a></div>
+          <div><strong>CONNECT</strong><a href="https://github.com/Awilekong/InsertJoco">GitHub</a><a href="https://github.com/Awilekong/InsertJoco/issues">Issues</a></div>
+        </div>
+      </div>
+      <div class="shell footer-base">
+        <span>© <span data-year>2026</span> InsertJoco contributors</span>
+        <span>MIT License · Built for measurable contact</span>
+      </div>
+    </footer>
+  </body>
+</html>

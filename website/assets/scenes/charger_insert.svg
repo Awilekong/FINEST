@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Charger Insert task preview placeholder</title>
+  <desc id="desc">An angled charging plug follows an orange trajectory toward a recessed device port.</desc>
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#354253"/><stop offset="1" stop-color="#25303D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#F3F5F2"/>
+  <rect width="1600" height="1000" fill="url(#grid)"/>
+  <rect x="70" y="68" width="1460" height="864" rx="36" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <rect x="100" y="98" width="1400" height="714" rx="24" fill="url(#stage)"/>
+  <g opacity=".18" fill="none" stroke="#A9B6BD">
+    <path d="M140 706L680 356L1450 596M140 642L680 292L1450 532M140 770L680 420L1450 660"/>
+    <path d="M366 560L552 770M560 434L748 770M754 370L946 770M950 412L1144 770M1146 486L1340 770"/>
+  </g>
+  <g aria-label="robot wrist and charger plug">
+    <path d="M250 234L412 322L548 404" fill="none" stroke="#DCE3E4" stroke-width="74" stroke-linecap="round"/>
+    <path d="M250 234L412 322L548 404" fill="none" stroke="#93A1A9" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="412" cy="322" r="46" fill="#B9C4C8" stroke="#EAF0EF" stroke-width="8"/>
+    <path d="M522 369L634 440" stroke="#E3E9E8" stroke-width="58" stroke-linecap="round"/>
+    <path d="M604 405L738 490L671 596L537 511Z" fill="#E8EDEC" stroke="#A0ACB3" stroke-width="5"/>
+    <path d="M705 469L785 520L718 626L638 575Z" fill="#FF7A1A"/>
+    <rect x="716" y="522" width="106" height="70" rx="22" transform="rotate(32 716 522)" fill="#C5D0D3"/>
+    <rect x="738" y="539" width="79" height="34" rx="14" transform="rotate(32 738 539)" fill="#26313E"/>
+  </g>
+  <path d="M814 604C870 638 918 647 973 640" fill="none" stroke="#FF9A52" stroke-width="7" stroke-dasharray="13 13"/>
+  <path d="M944 617L980 639L950 669" fill="none" stroke="#FF9A52" stroke-width="7"/>
+  <g aria-label="charging device and recessed port">
+    <path d="M1000 441L1328 530V732L1000 664Z" fill="#B6C1C5" stroke="#E4E9E9" stroke-width="6"/>
+    <path d="M1000 441L930 503V692L1000 664Z" fill="#8998A0"/>
+    <path d="M1042 562L1234 610V680L1042 639Z" fill="#26313E" stroke="#FF7A1A" stroke-width="5"/>
+    <path d="M1080 593L1172 616V644L1080 622Z" fill="#667680"/>
+    <circle cx="1265" cy="581" r="11" fill="#FF7A1A"/>
+    <path d="M968 693L908 746L1324 810L1373 759Z" fill="#74848D"/>
+  </g>
+  <rect x="118" y="112" width="520" height="184" rx="22" fill="#354253" opacity=".97"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <rect x="138" y="130" width="274" height="54" rx="27" fill="#FF7A1A"/>
+    <text x="275" y="165" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" letter-spacing="3">TASK 03</text>
+    <text x="138" y="236" fill="#FFFFFF" font-size="46" font-weight="700">Charger Insert</text>
+    <text x="138" y="278" fill="#C9D2D6" font-size="22">angled port engagement</text>
+    <rect x="1178" y="128" width="278" height="64" rx="12" fill="#2F3A4A" stroke="#7D8B94"/>
+    <text x="1317" y="168" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">PREVIEW PLACEHOLDER</text>
+    <text x="138" y="872" fill="#2F3A4A" font-size="19" font-weight="700" letter-spacing="3">INSERTJOCO / TASK PREVIEW</text>
+    <text x="1458" y="872" text-anchor="end" fill="#65727C" font-size="18">media slot · 16:10</text>
+  </g>
+</svg>

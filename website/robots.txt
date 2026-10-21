@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://awilekong.github.io/InsertJoco/sitemap.xml

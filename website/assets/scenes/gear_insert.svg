@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Gear Insert task preview placeholder</title>
+  <desc id="desc">A robot gripper centers an orange precision gear above a fixture shaft.</desc>
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#D8DFE1" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#354253"/><stop offset="1" stop-color="#25303D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#F3F5F2"/>
+  <rect width="1600" height="1000" fill="url(#grid)"/>
+  <rect x="70" y="68" width="1460" height="864" rx="36" fill="#FFFFFF" stroke="#CBD3D7" stroke-width="3"/>
+  <rect x="100" y="98" width="1400" height="714" rx="24" fill="url(#stage)"/>
+  <g opacity=".18" fill="none" stroke="#A9B6BD" stroke-width="2">
+    <ellipse cx="800" cy="667" rx="570" ry="145"/><ellipse cx="800" cy="667" rx="420" ry="106"/><ellipse cx="800" cy="667" rx="270" ry="68"/>
+    <path d="M800 212V772M220 667H1380"/>
+  </g>
+  <g aria-label="robot gripper">
+    <rect x="688" y="140" width="224" height="106" rx="28" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5"/>
+    <rect x="752" y="220" width="96" height="110" rx="20" fill="#B9C4C8"/>
+    <path d="M740 302H638V465H696V367H754" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M860 302H962V465H904V367H846" fill="#E7ECEC" stroke="#9DAAB2" stroke-width="5" stroke-linejoin="round"/>
+    <circle cx="800" cy="192" r="13" fill="#FF7A1A"/>
+  </g>
+  <g aria-label="orange gear" transform="translate(800 490)">
+    <g fill="#FF7A1A">
+      <rect x="-27" y="-151" width="54" height="302" rx="8"/>
+      <rect x="-27" y="-151" width="54" height="302" rx="8" transform="rotate(45)"/>
+      <rect x="-27" y="-151" width="54" height="302" rx="8" transform="rotate(90)"/>
+      <rect x="-27" y="-151" width="54" height="302" rx="8" transform="rotate(135)"/>
+      <circle r="128"/>
+    </g>
+    <circle r="64" fill="#26313E" stroke="#FFB073" stroke-width="7"/>
+    <circle r="18" fill="#C9D2D6"/>
+  </g>
+  <path d="M800 653V697" stroke="#FF9A52" stroke-width="7" stroke-dasharray="11 11"/>
+  <g aria-label="shaft fixture">
+    <ellipse cx="800" cy="724" rx="286" ry="83" fill="#DCE2E3" stroke="#A0ADB3" stroke-width="5"/>
+    <path d="M514 724V760C514 806 642 843 800 843S1086 806 1086 760V724C1086 770 958 807 800 807S514 770 514 724Z" fill="#919FA7"/>
+    <ellipse cx="800" cy="724" rx="92" ry="29" fill="#26313E" stroke="#FF7A1A" stroke-width="5"/>
+    <path d="M763 720V633C763 613 780 597 800 597S837 613 837 633V720" fill="#B7C2C6" stroke="#E6ECEB" stroke-width="5"/>
+    <ellipse cx="800" cy="633" rx="37" ry="13" fill="#E6ECEB"/>
+  </g>
+  <rect x="118" y="112" width="520" height="184" rx="22" fill="#354253" opacity=".97"/>
+  <g font-family="Inter,Arial,sans-serif">
+    <rect x="138" y="130" width="274" height="54" rx="27" fill="#FF7A1A"/>
+    <text x="275" y="165" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" letter-spacing="3">TASK 04</text>
+    <text x="138" y="236" fill="#FFFFFF" font-size="46" font-weight="700">Gear Insert</text>
+    <text x="138" y="278" fill="#C9D2D6" font-size="22">radial alignment on shaft</text>
+    <rect x="1178" y="128" width="278" height="64" rx="12" fill="#2F3A4A" stroke="#7D8B94"/>
+    <text x="1317" y="168" text-anchor="middle" fill="#FFFFFF" font-size="18" font-weight="700" letter-spacing="2">PREVIEW PLACEHOLDER</text>
+    <text x="138" y="872" fill="#2F3A4A" font-size="19" font-weight="700" letter-spacing="3">INSERTJOCO / TASK PREVIEW</text>
+    <text x="1458" y="872" text-anchor="end" fill="#65727C" font-size="18">media slot · 16:10</text>
+  </g>
+</svg>
