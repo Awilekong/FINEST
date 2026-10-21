@@ -204,6 +204,8 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
         "video_capture": {},
         "videos": {},
         "episode_wall_time_s": 1.0,
+        "metrics_schema_version": "insertjoco.evaluation_metrics.v2",
+        "diagnostic_schema_version": "insertjoco.diagnostic_evaluation.v1",
     }
     _write_episode(
         shard_zero / "episodes.jsonl",
@@ -217,6 +219,7 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
             "stable_success": True,
             "invalid_physics": False,
             "termination_reason": "stable_success",
+            "failure_reason": None,
         },
     )
     _write_episode(
@@ -231,6 +234,7 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
             "stable_success": False,
             "invalid_physics": False,
             "termination_reason": "environment_truncated",
+            "failure_reason": "no_insertion_contact",
         },
     )
     _write_episode(
@@ -245,6 +249,7 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
             "stable_success": False,
             "invalid_physics": True,
             "termination_reason": "peg_qacc",
+            "failure_reason": "invalid_physics",
         },
     )
     _write_episode(
@@ -259,6 +264,7 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
             "stable_success": True,
             "invalid_physics": False,
             "termination_reason": "stable_success",
+            "failure_reason": None,
         },
     )
     checkpoint = tmp_path / "epoch_0060.ckpt"
@@ -283,9 +289,10 @@ def test_aggregate_epoch_reports_success_steps_and_failure_reasons(
         row["reason"]: row["fraction_of_failures"]
         for row in summary["failure_reasons"]
     } == {
-        "max_steps_without_stable_success": pytest.approx(0.5),
-        "invalid_physics:peg_qacc": pytest.approx(0.5),
+        "invalid_physics": pytest.approx(0.5),
+        "no_insertion_contact": pytest.approx(0.5),
     }
+    assert summary["diagnostic_evaluation"]["failure_episodes"] == 2
     merged = [
         json.loads(line)
         for line in (epoch_dir / "episodes.jsonl").read_text().splitlines()

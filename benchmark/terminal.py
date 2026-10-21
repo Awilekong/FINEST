@@ -56,8 +56,14 @@ def _format_metric_stats(
     suffix = f" {unit}" if unit else ""
     return (
         f"n={count}, mean={float(stats['mean']) * scale:.3f}, "
-        f"max={float(stats['max']) * scale:.3f}{suffix}"
+        f"std={float(stats['std']) * scale:.3f}{suffix}"
     )
+
+
+def _format_episode_metric(value: Any, *, unit: str) -> str:
+    if value is None:
+        return "n/a"
+    return f"{float(value):.3f}{unit}"
 
 
 class CollectionTerminal:
@@ -142,43 +148,25 @@ class EvaluationTerminal:
                     style="warning",
                 )
         elif event == "evaluation_episode_completed":
-            videos = payload.get("videos") or {}
-            video_status = (
-                f"videos={len(videos)}" if videos else "videos=skipped"
-            )
             metric_status = ""
             if "metrics_schema_version" in payload:
-                censored = " censored" if payload["execution_time_censored"] else ""
                 metric_status = (
-                    f" | sim={float(payload['execution_time_s']):.3f}s"
-                    f"{censored} | Fmax={float(payload['max_wrist_force_n']):.3f}N"
-                    f" | Tmax={float(payload['max_wrist_torque_nm']):.3f}Nm"
+                    " | "
+                    f"F-AA={_format_episode_metric(payload['force_aa_n'], unit='N')}"
+                    f" | F-MA={_format_episode_metric(payload['force_ma_n'], unit='N')}"
+                    " | "
+                    f"T-AA={_format_episode_metric(payload['torque_aa_nm'], unit='Nm')}"
+                    f" | T-MA={_format_episode_metric(payload['torque_ma_nm'], unit='Nm')}"
+                    f" | time={float(payload['completion_time_s']):.3f}s"
                 )
+            failure_status = ""
+            if payload.get("failure_reason") is not None:
+                failure_status = f" | failure={payload['failure_reason']}"
             console.print(
                 f"Episode {payload['completed']:03d}/{payload['episodes']:03d} | "
-                f"seed={payload['seed']} | stable={payload['stable_success']} | "
-                f"steps={payload['steps']} | invalid={payload['invalid_physics']} | "
-                f"return={payload['return']:.4f}{metric_status} | {video_status}"
+                f"seed={payload['seed']} | success={payload['stable_success']}"
+                f"{metric_status}{failure_status}"
             )
-            boundary = payload.get("failure_boundary")
-            if not payload["stable_success"] and isinstance(boundary, dict):
-                yaw = boundary.get("yaw_error_at_deepest_deg")
-                yaw_text = "n/a" if yaw is None else f"{float(yaw):.2f}deg"
-                labels = ", ".join(payload.get("failure_labels") or ())
-                console.print(
-                    "  failure boundary | "
-                    f"progress={float(boundary['max_insertion_progress_fraction']):.1%} | "
-                    f"xy={float(boundary['alignment_error_at_deepest_m']) * 1e3:.3f}mm | "
-                    f"yaw={yaw_text} | labels={labels}"
-                )
-            elif (
-                not payload["stable_success"]
-                and "metrics_schema_version" in payload
-            ):
-                labels = ", ".join(payload.get("failure_labels") or ())
-                console.print(
-                    f"  failure boundary | not reached | labels={labels}"
-                )
         elif event == "evaluation_completed":
             rows = [
                 ("Policy", payload["policy_name"]),
@@ -189,79 +177,61 @@ class EvaluationTerminal:
                     f"{payload['stable_success_count']}/{payload['episodes']}",
                 ),
                 ("Stable success rate", f"{payload['stable_success_rate']:.2%}"),
-                ("Mean return", payload["return_mean"]),
             ]
             metrics = payload.get("evaluation_metrics")
             if isinstance(metrics, dict):
                 rows.extend(
                     [
                         (
-                            "Max wrist force",
+                            "Force AA",
                             _format_metric_stats(
-                                metrics["max_wrist_force_n"]["all"],
+                                metrics["force_aa_n"],
                                 unit="N",
                             ),
                         ),
                         (
-                            "Max wrist torque",
+                            "Force MA (top 5%)",
                             _format_metric_stats(
-                                metrics["max_wrist_torque_nm"]["all"],
+                                metrics["force_ma_n"],
+                                unit="N",
+                            ),
+                        ),
+                        (
+                            "Torque AA",
+                            _format_metric_stats(
+                                metrics["torque_aa_nm"],
                                 unit="Nm",
                             ),
                         ),
                         (
-                            "Successful sim time",
+                            "Torque MA (top 5%)",
                             _format_metric_stats(
-                                metrics["execution_time_s"]["stable_success"],
+                                metrics["torque_ma_nm"],
+                                unit="Nm",
+                            ),
+                        ),
+                        (
+                            "Completion time",
+                            _format_metric_stats(
+                                metrics["completion_time_s"],
                                 unit="s",
                             ),
                         ),
                     ]
                 )
-                boundary = metrics["failure_boundary"]
-                rows.extend(
-                    [
-                        (
-                            "Failure deepest XY",
-                            _format_metric_stats(
-                                boundary["alignment_error_at_deepest_m"],
-                                unit="mm",
-                                scale=1e3,
-                            ),
-                        ),
-                        (
-                            "Failure max progress",
-                            _format_metric_stats(
-                                boundary["max_insertion_progress_fraction"],
-                                unit="%",
-                                scale=100.0,
-                            ),
-                        ),
-                        (
-                            "Failure labels",
-                            ", ".join(
-                                f"{label}={count}"
-                                for label, count in metrics[
-                                    "failure_label_counts"
-                                ].items()
-                            )
-                            or "none",
-                        ),
-                    ]
+            diagnostics = payload.get("diagnostic_evaluation")
+            if isinstance(diagnostics, dict):
+                rows.append(
+                    ("Failure episodes", diagnostics["failure_episodes"])
                 )
-            rows.extend(
-                [
-                    (
-                        "Videos",
-                        f"{payload['video_file_count']} files / "
-                        f"{payload['video_episode_count']} episodes",
-                    ),
-                    (
-                        "Elapsed time",
-                        format_duration(payload["evaluation_wall_time_s"]),
-                    ),
-                ]
-            )
+                for reason, stats in diagnostics["failure_attribution"].items():
+                    rows.append(
+                        (
+                            f"Failure · {reason}",
+                            f"{int(stats['count'])} "
+                            f"({float(stats['fraction_of_failures']):.1%})",
+                        )
+                    )
             if isinstance(metrics, dict):
                 rows.append(
                     ("Results", Path(payload["output"]) / "summary.json")
@@ -272,6 +242,14 @@ class EvaluationTerminal:
                             "Metric distributions",
                             Path(payload["output"])
                             / str(payload["metric_distribution_plot"]),
+                        )
+                    )
+                if payload.get("semantic_failure_plot"):
+                    rows.append(
+                        (
+                            "Semantic failures",
+                            Path(payload["output"])
+                            / str(payload["semantic_failure_plot"]),
                         )
                     )
             else:

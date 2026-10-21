@@ -177,6 +177,10 @@ class GearInsertionEnv(SingleArmInsertionEnv):
                         < float(parameters["success_bottom_error_m"])
                     ),
                     "phase_aligned": bool(phase_success),
+                    "not_overtravelled": bool(
+                        metrics.front_to_bottom_z
+                        >= -float(parameters["bottom_overtravel_m"])
+                    ),
                     "task_geometry_valid": bool(task_geometry_success),
                 },
             }

@@ -72,21 +72,17 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
             "steps": 10,
             "invalid_physics": False,
             "return": 0.5,
-            "metrics_schema_version": "insertjoco.evaluation_metrics.v1",
-            "execution_time_s": 0.2,
-            "execution_time_censored": True,
-            "max_wrist_force_n": 5.0,
-            "max_wrist_torque_nm": 0.4,
-            "failure_boundary": None,
-            "failure_labels": ["handoff_failed"],
+            "metrics_schema_version": "insertjoco.evaluation_metrics.v2",
+            "force_aa_n": 2.0,
+            "force_ma_n": 5.0,
+            "torque_aa_nm": 0.2,
+            "torque_ma_nm": 0.4,
+            "completion_time_s": 0.2,
+            "failure_reason": "xy_not_aligned",
             "videos": {},
         },
     )
-    grouped = {
-        "all": {"count": 1, "mean": 1.0, "max": 1.0},
-        "stable_success": {"count": 0, "mean": None, "max": None},
-        "failure": {"count": 1, "mean": 1.0, "max": 1.0},
-    }
+    stats = {"count": 1, "mean": 1.0, "std": 0.0}
     terminal(
         "evaluation_completed",
         {
@@ -101,29 +97,33 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
             "evaluation_wall_time_s": 1.0,
             "output": "/tmp/eval",
             "metric_distribution_plot": "metric_distributions.png",
+            "semantic_failure_plot": "semantic_failure_categories.png",
             "evaluation_metrics": {
-                "max_wrist_force_n": grouped,
-                "max_wrist_torque_nm": grouped,
-                "execution_time_s": grouped,
-                "failure_boundary": {
-                    "alignment_error_at_deepest_m": {
-                        "count": 0,
-                        "mean": None,
-                        "max": None,
-                    },
-                    "max_insertion_progress_fraction": {
-                        "count": 0,
-                        "mean": None,
-                        "max": None,
-                    },
+                "force_aa_n": stats,
+                "force_ma_n": stats,
+                "torque_aa_nm": stats,
+                "torque_ma_nm": stats,
+                "completion_time_s": stats,
+            },
+            "diagnostic_evaluation": {
+                "schema_version": "insertjoco.diagnostic_evaluation.v1",
+                "failure_episodes": 1,
+                "failure_attribution": {
+                    "xy_not_aligned": {
+                        "count": 1,
+                        "fraction_of_failures": 1.0,
+                    }
                 },
-                "failure_label_counts": {"handoff_failed": 1},
             },
         },
     )
 
     rendered = stream.getvalue()
-    assert "sim=0.200s censored" in rendered
-    assert "labels=handoff_failed" in rendered
+    assert "F-AA=2.000N" in rendered
+    assert "T-MA=0.400Nm" in rendered
+    assert "failure=xy_not_aligned" in rendered
+    assert "Completion time: n=1, mean=1.000, std=0.000 s" in rendered
+    assert "Failure · xy_not_aligned: 1 (100.0%)" in rendered
     assert "Results: /tmp/eval/summary.json" in rendered
     assert "Metric distributions: /tmp/eval/metric_distributions.png" in rendered
+    assert "Semantic failures: /tmp/eval/semantic_failure_categories.png" in rendered

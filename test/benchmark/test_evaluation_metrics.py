@@ -15,6 +15,9 @@ from benchmark.evaluation_metrics import EpisodeMetricAccumulator  # noqa: E402
 from benchmark.evaluation_metrics import INSERTION_TASK_IDS  # noqa: E402
 from benchmark.evaluation_metrics import summarize_evaluation_metrics  # noqa: E402
 from benchmark.evaluation_metrics import write_metric_distributions  # noqa: E402
+from benchmark.failure_attribution import (  # noqa: E402
+    DIAGNOSTIC_EVALUATION_SCHEMA,
+)
 from benchmark.evaluation import _load_completed  # noqa: E402
 from benchmark.evaluation import _profile_compatibility  # noqa: E402
 from envs.tasks import list_rl_tasks  # noqa: E402
@@ -30,191 +33,92 @@ def _info(
     *,
     force: float,
     torque: float,
-    alignment: float,
-    remaining_depth: float,
-    progress: float,
-    yaw: float | None = 4.0,
-    xy_aligned: bool = False,
-    depth_reached: bool = False,
-    phase_aligned: bool = True,
-    task_geometry_valid: bool = True,
+    contact_active: bool,
 ) -> dict:
     return {
         "benchmark_metrics": {
             "wrist_force_n": force,
             "wrist_torque_nm": torque,
-            "alignment_error_m": alignment,
-            "remaining_depth_m": remaining_depth,
-            "insertion_progress_fraction": progress,
-            "yaw_error_deg": yaw,
-            "conditions": {
-                "xy_aligned": xy_aligned,
-                "depth_reached": depth_reached,
-                "phase_aligned": phase_aligned,
-                "task_geometry_valid": task_geometry_valid,
-            },
+            "contact_active": contact_active,
         }
     }
 
 
-def test_accumulator_uses_full_rollout_wrench_and_deepest_insertion_failure() -> None:
-    metrics = EpisodeMetricAccumulator(
-        control_dt_s=0.02,
-        task_mode="grasp_then_insert",
+def test_accumulator_uses_one_shared_physical_contact_mask() -> None:
+    metrics = EpisodeMetricAccumulator(control_dt_s=0.02)
+    metrics.update(
+        _info(force=99.0, torque=9.9, contact_active=True),
+        insertion_active=False,
     )
     metrics.update(
-        _info(
-            force=9.0,
-            torque=0.8,
-            alignment=0.02,
-            remaining_depth=0.02,
-            progress=0.0,
-        ),
-        insertion_sample=False,
+        _info(force=88.0, torque=8.8, contact_active=False),
+        insertion_active=True,
     )
     metrics.update(
-        _info(
-            force=4.0,
-            torque=1.2,
-            alignment=0.004,
-            remaining_depth=0.008,
-            progress=0.4,
-            phase_aligned=False,
-        ),
-        insertion_sample=True,
+        _info(force=4.0, torque=1.2, contact_active=True),
+        insertion_active=True,
     )
     metrics.update(
-        _info(
-            force=5.0,
-            torque=0.3,
-            alignment=0.001,
-            remaining_depth=0.003,
-            progress=0.85,
-            phase_aligned=False,
-            task_geometry_valid=False,
-        ),
-        insertion_sample=True,
+        _info(force=6.0, torque=0.8, contact_active=True),
+        insertion_active=True,
     )
 
     result = metrics.finalize(
         steps_completed=10,
-        first_success_step=None,
         stable_success_step=None,
-        invalid_physics=False,
-        grasp_success=True,
-        handoff_success=True,
     )
 
-    assert result["max_wrist_force_n"] == pytest.approx(9.0)
-    assert result["max_wrist_torque_nm"] == pytest.approx(1.2)
-    assert result["execution_time_s"] == pytest.approx(0.2)
-    assert result["execution_time_censored"] is True
-    assert result["failure_boundary"] == {
-        "alignment_error_at_deepest_m": pytest.approx(0.001),
-        "remaining_depth_at_deepest_m": pytest.approx(0.003),
-        "max_insertion_progress_fraction": pytest.approx(0.85),
-        "yaw_error_at_deepest_deg": pytest.approx(4.0),
+    assert result == {
+        "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+        "force_aa_n": pytest.approx(5.0),
+        "force_ma_n": pytest.approx(6.0),
+        "torque_aa_nm": pytest.approx(1.0),
+        "torque_ma_nm": pytest.approx(1.2),
+        "completion_time_s": pytest.approx(0.2),
     }
-    assert result["failure_labels"] == [
-        "xy_not_aligned",
-        "depth_not_reached",
-        "phase_not_aligned",
-    ]
 
 
-def test_success_time_ends_at_first_stable_success_and_has_no_failure_metrics() -> None:
-    metrics = EpisodeMetricAccumulator(
-        control_dt_s=0.05,
-        task_mode="insert_only",
-    )
-    metrics.update(
-        _info(
-            force=2.0,
-            torque=0.2,
-            alignment=0.0,
-            remaining_depth=0.0,
-            progress=1.0,
-            xy_aligned=True,
-            depth_reached=True,
-        ),
-        insertion_sample=True,
-    )
+def test_ma_is_the_episode_mean_of_the_largest_five_percent() -> None:
+    metrics = EpisodeMetricAccumulator(control_dt_s=0.05)
+    for value in range(1, 22):
+        metrics.update(
+            _info(
+                force=float(value),
+                torque=float(value) / 10.0,
+                contact_active=True,
+            ),
+            insertion_active=True,
+        )
 
     result = metrics.finalize(
-        steps_completed=9,
-        first_success_step=3,
+        steps_completed=21,
         stable_success_step=5,
-        invalid_physics=False,
-        grasp_success=None,
-        handoff_success=None,
     )
 
-    assert result["execution_time_s"] == pytest.approx(0.3)
-    assert result["rollout_sim_time_s"] == pytest.approx(0.45)
-    assert result["execution_time_censored"] is False
-    assert result["failure_boundary"] is None
-    assert result["failure_labels"] == []
+    assert result["force_aa_n"] == pytest.approx(11.0)
+    assert result["force_ma_n"] == pytest.approx(20.5)
+    assert result["torque_aa_nm"] == pytest.approx(1.1)
+    assert result["torque_ma_nm"] == pytest.approx(2.05)
+    assert result["completion_time_s"] == pytest.approx(0.3)
 
 
-def test_grasp_failure_does_not_report_insertion_boundary() -> None:
-    metrics = EpisodeMetricAccumulator(
-        control_dt_s=0.1,
-        task_mode="grasp_then_insert",
-    )
+def test_no_contact_episode_reports_missing_load_metrics() -> None:
+    metrics = EpisodeMetricAccumulator(control_dt_s=0.1)
     metrics.update(
-        _info(
-            force=1.0,
-            torque=0.1,
-            alignment=0.01,
-            remaining_depth=0.02,
-            progress=0.0,
-        ),
-        insertion_sample=False,
+        _info(force=1.0, torque=0.1, contact_active=False),
+        insertion_active=True,
     )
 
     result = metrics.finalize(
         steps_completed=2,
-        first_success_step=None,
         stable_success_step=None,
-        invalid_physics=False,
-        grasp_success=False,
-        handoff_success=False,
     )
 
-    assert result["failure_boundary"] is None
-    assert result["failure_labels"] == ["grasp_failed", "handoff_failed"]
-
-
-def test_task_geometry_label_identifies_residual_failure_after_pose_alignment() -> None:
-    metrics = EpisodeMetricAccumulator(
-        control_dt_s=0.1,
-        task_mode="insert_only",
-    )
-    metrics.update(
-        _info(
-            force=1.0,
-            torque=0.1,
-            alignment=0.0,
-            remaining_depth=0.0,
-            progress=1.2,
-            xy_aligned=True,
-            depth_reached=True,
-            task_geometry_valid=False,
-        ),
-        insertion_sample=True,
-    )
-
-    result = metrics.finalize(
-        steps_completed=1,
-        first_success_step=None,
-        stable_success_step=None,
-        invalid_physics=False,
-        grasp_success=None,
-        handoff_success=None,
-    )
-
-    assert result["failure_boundary"]["max_insertion_progress_fraction"] == 1.0
-    assert result["failure_labels"] == ["task_geometry_failed"]
+    assert result["force_aa_n"] is None
+    assert result["force_ma_n"] is None
+    assert result["torque_aa_nm"] is None
+    assert result["torque_ma_nm"] is None
+    assert result["completion_time_s"] == pytest.approx(0.2)
 
 
 def test_summary_and_distribution_artifact(tmp_path: Path) -> None:
@@ -222,37 +126,42 @@ def test_summary_and_distribution_artifact(tmp_path: Path) -> None:
         {
             "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
             "stable_success": True,
-            "max_wrist_force_n": 3.0,
-            "max_wrist_torque_nm": 0.4,
-            "execution_time_s": 0.4,
-            "failure_boundary": None,
-            "failure_labels": [],
+            "force_aa_n": 3.0,
+            "force_ma_n": 5.0,
+            "torque_aa_nm": 0.3,
+            "torque_ma_nm": 0.5,
+            "completion_time_s": 0.4,
         },
         {
             "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
             "stable_success": False,
-            "max_wrist_force_n": 5.0,
-            "max_wrist_torque_nm": 0.8,
-            "execution_time_s": 1.0,
-            "failure_boundary": {
-                "alignment_error_at_deepest_m": 0.002,
-                "remaining_depth_at_deepest_m": 0.004,
-                "max_insertion_progress_fraction": 0.8,
-                "yaw_error_at_deepest_deg": None,
-            },
-            "failure_labels": ["depth_not_reached"],
+            "force_aa_n": 4.0,
+            "force_ma_n": 7.0,
+            "torque_aa_nm": 0.4,
+            "torque_ma_nm": 0.7,
+            "completion_time_s": 1.0,
         },
     ]
 
     summary = summarize_evaluation_metrics(episodes)
-    assert summary["max_wrist_force_n"]["all"] == {
+    assert summary["force_aa_n"] == {
         "count": 2,
-        "mean": pytest.approx(4.0),
-        "max": pytest.approx(5.0),
+        "mean": pytest.approx(3.5),
+        "std": pytest.approx(0.5),
     }
-    assert summary["execution_time_s"]["stable_success"]["count"] == 1
-    assert summary["failure_boundary"]["yaw_error_at_deepest_deg"]["count"] == 0
-    assert summary["failure_label_counts"] == {"depth_not_reached": 1}
+    assert summary["force_ma_n"]["mean"] == pytest.approx(6.0)
+    assert summary["torque_aa_nm"]["mean"] == pytest.approx(0.35)
+    assert summary["torque_ma_nm"]["mean"] == pytest.approx(0.6)
+    assert summary["completion_time_s"]["mean"] == pytest.approx(0.7)
+    assert set(summary) == {
+        "schema_version",
+        "definitions",
+        "force_aa_n",
+        "force_ma_n",
+        "torque_aa_nm",
+        "torque_ma_nm",
+        "completion_time_s",
+    }
 
     path = write_metric_distributions(
         tmp_path / "metrics.png",
@@ -262,6 +171,8 @@ def test_summary_and_distribution_artifact(tmp_path: Path) -> None:
     )
     assert path.is_file()
     assert path.stat().st_size > 1_000
+    assert path.with_suffix(".svg").is_file()
+    assert path.with_suffix(".svg").stat().st_size > 1_000
 
 
 def test_resume_rejects_legacy_insertion_results_without_metric_schema(
@@ -292,6 +203,7 @@ def test_resume_accepts_ordered_non_contiguous_eligible_seeds(
                     "episode_index": index,
                     "seed": seed,
                     "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+                    "diagnostic_schema_version": DIAGNOSTIC_EVALUATION_SCHEMA,
                 }
             )
             for index, seed in enumerate((10, 12, 15))
@@ -303,8 +215,32 @@ def test_resume_accepts_ordered_non_contiguous_eligible_seeds(
         path,
         10,
         expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
+        expected_diagnostic_schema=DIAGNOSTIC_EVALUATION_SCHEMA,
     )
     assert [item["seed"] for item in completed] == [10, 12, 15]
+
+
+def test_resume_rejects_results_without_diagnostic_schema(tmp_path: Path) -> None:
+    path = tmp_path / "episodes.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "episode_index": 0,
+                "seed": 10,
+                "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="incompatible diagnostic-evaluation"):
+        _load_completed(
+            path,
+            10,
+            expected_metrics_schema=EVALUATION_METRICS_SCHEMA,
+            expected_diagnostic_schema=DIAGNOSTIC_EVALUATION_SCHEMA,
+        )
 
 
 def test_profile_compatibility_allows_only_declared_evaluation_shift() -> None:

@@ -239,6 +239,14 @@ class ChargerInsertionEnv(SingleArmInsertionEnv):
                     ),
                     "depth_reached": bool(min_depth >= target_depth),
                     "phase_aligned": bool(phase_success),
+                    "tilt_aligned": bool(
+                        metrics.peg_tilt_deg
+                        <= float(parameters["success_tilt_deg"])
+                    ),
+                    "depth_balanced": bool(
+                        abs(metrics.left_depth - metrics.right_depth)
+                        <= float(parameters["success_depth_difference_m"])
+                    ),
                     "task_geometry_valid": bool(task_geometry_success),
                 },
             }

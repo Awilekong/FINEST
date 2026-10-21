@@ -379,6 +379,7 @@ class _FakeEnvironment:
                 "benchmark_metrics": {
                     "wrist_force_n": float(self.env_step),
                     "wrist_torque_nm": float(self.env_step) / 10.0,
+                    "contact_active": True,
                     "alignment_error_m": 0.01 / self.env_step,
                     "remaining_depth_m": 0.01 * (1.0 - progress),
                     "insertion_progress_fraction": progress,
@@ -387,6 +388,10 @@ class _FakeEnvironment:
                         "xy_aligned": False,
                         "depth_reached": False,
                         "phase_aligned": True,
+                        "tilt_aligned": True,
+                        "depth_balanced": True,
+                        "not_overtravelled": True,
+                        "penetration_valid": True,
                         "task_geometry_valid": False,
                     },
                 },
@@ -548,26 +553,45 @@ def test_common_evaluation_executes_chunks_sequentially_without_modification(
         .read_text(encoding="utf-8")
         .splitlines()
     ]
-    assert episodes[0]["max_wrist_force_n"] == pytest.approx(5.0)
-    assert episodes[0]["max_wrist_torque_nm"] == pytest.approx(0.5)
-    assert episodes[0]["execution_time_s"] == pytest.approx(0.25)
-    assert episodes[0]["execution_time_censored"] is True
-    assert episodes[0]["failure_boundary"] == {
-        "alignment_error_at_deepest_m": pytest.approx(0.002),
-        "max_insertion_progress_fraction": pytest.approx(0.5),
-        "remaining_depth_at_deepest_m": pytest.approx(0.005),
-        "yaw_error_at_deepest_deg": pytest.approx(5.0),
-    }
-    assert episodes[0]["failure_labels"] == [
-        "xy_not_aligned",
-        "depth_not_reached",
-    ]
-    assert summary["evaluation_metrics"]["max_wrist_force_n"]["all"] == {
+    assert episodes[0]["force_aa_n"] == pytest.approx(3.0)
+    assert episodes[0]["force_ma_n"] == pytest.approx(5.0)
+    assert episodes[0]["torque_aa_nm"] == pytest.approx(0.3)
+    assert episodes[0]["torque_ma_nm"] == pytest.approx(0.5)
+    assert episodes[0]["completion_time_s"] == pytest.approx(0.25)
+    assert (
+        episodes[0]["diagnostic_schema_version"]
+        == "insertjoco.diagnostic_evaluation.v1"
+    )
+    assert episodes[0]["failure_reason"] == "xy_not_aligned"
+    assert summary["evaluation_metrics"]["force_aa_n"] == {
         "count": 1,
-        "mean": pytest.approx(5.0),
-        "max": pytest.approx(5.0),
+        "mean": pytest.approx(3.0),
+        "std": pytest.approx(0.0),
+    }
+    assert summary["diagnostic_evaluation"] == {
+        "schema_version": "insertjoco.diagnostic_evaluation.v1",
+        "failure_episodes": 1,
+        "failure_attribution": {
+            "xy_not_aligned": {
+                "count": 1,
+                "fraction_of_failures": 1.0,
+            }
+        },
     }
     assert (tmp_path / "evaluation" / "metric_distributions.png").is_file()
+    assert (tmp_path / "evaluation" / "metric_distributions.svg").is_file()
+    assert (
+        tmp_path / "evaluation" / "semantic_failure_categories.png"
+    ).is_file()
+    assert (
+        tmp_path / "evaluation" / "semantic_failure_categories.svg"
+    ).is_file()
+    assert summary["metric_distribution_plot_svg"] == "metric_distributions.svg"
+    assert summary["semantic_failure_plot"] == "semantic_failure_categories.png"
+    assert (
+        summary["semantic_failure_plot_svg"]
+        == "semantic_failure_categories.svg"
+    )
 
 
 @pytest.mark.parametrize(

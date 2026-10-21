@@ -18,6 +18,7 @@ from benchmark.grasp_planning import HandoffTarget
 from benchmark.grasp_planning import PlannedStep
 from benchmark.grasp_planning import PlanningFailure
 from benchmark.grasp_planning import lift_transfer_waypoints
+from envs import assets as insert_assets
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 from envs.tasks.insertion.cpu_contract import SingleArmInsertRolloutSnapshot
 
@@ -291,6 +292,16 @@ class MjlabBenchmarkEnvironment:
             )
             xy_aligned = alignment_error <= float(parameters["success_xy_m"])
             depth_reached = min_depth >= target_depth
+            extra_conditions = {
+                "tilt_aligned": bool(
+                    state.peg_tilt_deg()[index].item()
+                    <= float(parameters["success_tilt_deg"])
+                ),
+                "depth_balanced": bool(
+                    abs(left_depth - right_depth)
+                    <= float(parameters["success_depth_difference_m"])
+                ),
+            }
         elif task_id == "gear_insert":
             parameters = state.task_parameters
             xy_aligned = alignment_error < xy_threshold
@@ -299,6 +310,12 @@ class MjlabBenchmarkEnvironment:
                 <= remaining_depth
                 < float(parameters["success_bottom_error_m"])
             )
+            extra_conditions = {
+                "not_overtravelled": bool(
+                    remaining_depth
+                    >= -float(parameters["bottom_overtravel_m"])
+                )
+            }
         elif task_id == "gear_assembly":
             parameters = state.task_parameters
             depth_reached = (
@@ -314,6 +331,13 @@ class MjlabBenchmarkEnvironment:
                     <= float(parameters["success_tilt_deg"])
                 ),
             }
+        elif task_id == "connector_insert":
+            extra_conditions = {
+                "penetration_valid": bool(
+                    state.peg_socket_penetration_m()[index].item()
+                    <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
+                )
+            }
         yaw_error_deg = (
             None
             if state.asset is None or state.asset.yaw_symmetry_order == 0
@@ -321,6 +345,13 @@ class MjlabBenchmarkEnvironment:
                 np.rad2deg(state.symmetry_yaw_error_rad()[index].item())
             )
         )
+        contact_active = bool(state.peg_socket_contact()[index].item())
+        if task_id == "gear_assembly":
+            contact_active = contact_active or bool(
+                diagnostics["gear_shaft_zone_neighbor_contact_fraction"][
+                    index
+                ].item()
+            )
         return {
             "wrist_force_n": float(
                 state.processed_wrist_wrench[index, :3].norm().item()
@@ -328,6 +359,7 @@ class MjlabBenchmarkEnvironment:
             "wrist_torque_nm": float(
                 state.processed_wrist_wrench[index, 3:].norm().item()
             ),
+            "contact_active": contact_active,
             "alignment_error_m": alignment_error,
             "remaining_depth_m": remaining_depth,
             "insertion_progress_fraction": progress,

@@ -14,15 +14,39 @@ import statistics
 import subprocess
 import sys
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
 from benchmark.common import atomic_write_json, atomic_write_yaml, load_yaml
+from benchmark.evaluation_metrics import EVALUATION_METRICS_SCHEMA
+from benchmark.failure_attribution import DIAGNOSTIC_EVALUATION_SCHEMA
+from benchmark.failure_attribution import summarize_failure_attribution
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EPOCH_PATTERN = re.compile(r"(?:^|[_.-])epoch(?:[=_-])?(\d+)", re.IGNORECASE)
+
+
+def _validate_episode_protocols(
+    records: list[dict[str, Any]],
+    *,
+    source: Path,
+) -> None:
+    if any(
+        record.get("metrics_schema_version") != EVALUATION_METRICS_SCHEMA
+        for record in records
+    ):
+        raise ValueError(
+            f"{source} uses a missing or incompatible insertion-metrics schema"
+        )
+    if any(
+        record.get("diagnostic_schema_version")
+        != DIAGNOSTIC_EVALUATION_SCHEMA
+        for record in records
+    ):
+        raise ValueError(
+            f"{source} uses a missing or incompatible diagnostic-evaluation schema"
+        )
 
 
 def _checkpoint_epoch_from_name(path: Path) -> int | None:
@@ -166,6 +190,7 @@ def _load_completed_shard(
         for line in episode_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    _validate_episode_protocols(records, source=episode_path)
     seeds = [int(record["seed"]) for record in records]
     expected = list(range(seed_start, seed_start + episodes))
     if seeds != expected:
@@ -178,6 +203,20 @@ def _load_completed_shard(
         raise ValueError(
             f"Completed shard {output} has {summary['episodes']} episodes, "
             f"expected {episodes}"
+        )
+    metrics = summary.get("evaluation_metrics")
+    diagnostics = summary.get("diagnostic_evaluation")
+    if not isinstance(metrics, dict) or metrics.get("schema_version") != (
+        EVALUATION_METRICS_SCHEMA
+    ):
+        raise ValueError(
+            f"Completed shard uses an incompatible metrics schema: {output}"
+        )
+    if not isinstance(diagnostics, dict) or diagnostics.get("schema_version") != (
+        DIAGNOSTIC_EVALUATION_SCHEMA
+    ):
+        raise ValueError(
+            f"Completed shard uses an incompatible diagnostic schema: {output}"
         )
     metadata_path = output / "server_metadata.json"
     if not metadata_path.is_file():
@@ -332,18 +371,6 @@ def _wilson(successes: int, count: int) -> list[float]:
     return [max(0.0, center - radius), min(1.0, center + radius)]
 
 
-def _failure_reason(episode: dict[str, Any], max_steps: int) -> str:
-    reason = str(episode.get("termination_reason") or "unknown")
-    if bool(episode.get("invalid_physics")):
-        return f"invalid_physics:{reason}"
-    if int(episode.get("steps", 0)) >= max_steps and reason in {
-        "max_steps",
-        "environment_truncated",
-    }:
-        return "max_steps_without_stable_success"
-    return reason
-
-
 def aggregate_epoch(
     *,
     epoch: int,
@@ -368,6 +395,7 @@ def aggregate_epoch(
             episode["shard_index"] = shard_index
             episodes.append(episode)
     episodes.sort(key=lambda item: int(item["seed"]))
+    _validate_episode_protocols(episodes, source=epoch_dir / "shards")
     expected_seeds = list(range(seed_start, seed_start + requested_episodes))
     actual_seeds = [int(item["seed"]) for item in episodes]
     if actual_seeds != expected_seeds:
@@ -389,15 +417,17 @@ def aggregate_epoch(
     successes = [episode for episode in episodes if episode["stable_success"]]
     failures = [episode for episode in episodes if not episode["stable_success"]]
     invalid_count = sum(bool(episode["invalid_physics"]) for episode in episodes)
-    reasons = Counter(_failure_reason(episode, max_steps) for episode in failures)
+    diagnostic_evaluation = summarize_failure_attribution(episodes)
     failure_reason_rows = [
         {
             "reason": reason,
-            "count": count,
-            "fraction_of_failures": count / len(failures) if failures else 0.0,
-            "fraction_of_all_episodes": count / len(episodes) if episodes else 0.0,
+            "count": stats["count"],
+            "fraction_of_failures": stats["fraction_of_failures"],
+            "fraction_of_all_episodes": (
+                stats["count"] / len(episodes) if episodes else 0.0
+            ),
         }
-        for reason, count in reasons.most_common()
+        for reason, stats in diagnostic_evaluation["failure_attribution"].items()
     ]
     stable_steps = [int(item["stable_success_step"]) + 1 for item in successes]
     first_steps = [
@@ -410,6 +440,7 @@ def aggregate_epoch(
     summary = {
         "checkpoint_epoch": epoch,
         "checkpoint_path": str(checkpoint.resolve()),
+        "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
         "episodes": len(episodes),
         "seed_start": seed_start,
         "max_steps": max_steps,
@@ -420,6 +451,7 @@ def aggregate_epoch(
         "stable_success_wilson_95": _wilson(len(successes), len(episodes)),
         "failure_count": len(failures),
         "failure_reasons": failure_reason_rows,
+        "diagnostic_evaluation": diagnostic_evaluation,
         "invalid_physics_count": invalid_count,
         "invalid_physics_rate": invalid_count / len(episodes) if episodes else 0.0,
         "successful_mean_steps_to_first_success": (
@@ -570,6 +602,7 @@ def evaluate_checkpoints(args: argparse.Namespace) -> list[dict[str, Any]]:
         if aggregate_path.is_file():
             summary = json.loads(aggregate_path.read_text(encoding="utf-8"))
             expected_checkpoint = str(checkpoint.resolve())
+            diagnostics = summary.get("diagnostic_evaluation")
             if (
                 int(summary["episodes"]) != args.episodes
                 or int(summary["seed_start"]) != args.seed_start
@@ -578,6 +611,20 @@ def evaluate_checkpoints(args: argparse.Namespace) -> list[dict[str, Any]]:
             ):
                 raise ValueError(
                     f"Existing aggregate does not match this run: {aggregate_path}"
+                )
+            if summary.get("metrics_schema_version") != EVALUATION_METRICS_SCHEMA:
+                raise ValueError(
+                    "Existing aggregate uses a missing or incompatible "
+                    "insertion-metrics schema"
+                )
+            if (
+                not isinstance(diagnostics, dict)
+                or diagnostics.get("schema_version")
+                != DIAGNOSTIC_EVALUATION_SCHEMA
+            ):
+                raise ValueError(
+                    "Existing aggregate uses a missing or incompatible "
+                    "diagnostic-evaluation schema"
                 )
             summaries.append(summary)
             _write_batch_reports(args.eval_root, summaries)

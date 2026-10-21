@@ -67,27 +67,41 @@ policy/checkpoint/task/episode/seed/result/camera，episode 与 `video_manifest.
 分辨率、大小和 SHA-256。支持保存全部、仅失败、仅成功或每 N 个 episode，并可保存动作执行后的
 terminal frame。resume 会验证已提交视频并清理未提交 episode 的残留制品。
 
-单臂五个插入任务的 IL eval 采用 `insertjoco.evaluation_metrics.v1` 指标合同。稳定成功定义不变；
-安全性用完整 rollout 中 tare 校正、EMA 处理后的腕部力和力矩范数峰值衡量，不引入人为安全阈值。
-效率以仿真控制时间为主：`grasp_then_insert` 覆盖抓取、handoff 和插入全过程，
-`insert_only` 只覆盖插入；稳定成功回合在首次达到稳定成功的控制步结束计时，失败回合在实际执行
-horizon 处右删失。墙钟时间只保留为运行诊断，不能用于跨硬件策略排名。
+单臂五个插入任务的 IL eval 采用 `insertjoco.evaluation_metrics.v2` 指标合同，只发布五个指标：
+`force_aa_n`、`force_ma_n`、`torque_aa_nm`、`torque_ma_nm` 和 `completion_time_s`。
+四个载荷指标使用完全相同的接触掩码：已进入插入阶段，并且 peg 与 socket（齿轮装配还包括
+邻齿轮）存在物理接触。信号来自每个控制步之后经 tare 校正和 EMA 处理的腕部 wrench。
 
-失败回合还会在 handoff 后达到的最深插入点记录 XY 对齐误差、剩余深度、最大插入进度和按资产
-旋转对称性折叠后的 yaw 误差，并用 `grasp_failed`、`handoff_failed`、`xy_not_aligned`、
-`depth_not_reached`、`phase_not_aligned`、`task_geometry_failed`、`invalid_physics` 等标签进行
-多标签归因。成功回合不聚合这些失败边界；未进入插入阶段的失败也不会伪造边界值。
+AA 是单个 episode 内全部接触样本的算术平均值；MA 是该 episode 最大 5% 接触样本的平均值，
+样本数向上取整且至少取一个。没有有效接触样本时四个载荷指标为 `null`，不会用零伪装成低载荷。
+评测汇总先计算每个 episode 的指标，再跨 episode 报告 `count/mean/std`，保证长 episode 不会获得
+更高统计权重。完成时间使用仿真控制时间：稳定成功时截止到首次稳定成功控制步，否则截止到该
+episode 实际结束。
+
+失败诊断与五个数值指标解耦，使用
+`insertjoco.diagnostic_evaluation.v1`。诊断器只读取 evaluator 可见的特权状态，不把这些字段加入
+策略观测。它记录抓取、handoff、插入接触、瞬时成功和 invalid physics 等时序事件，并在插入阶段
+选取 `remaining_depth_m` 最小的状态作为最深插入点。每个成功 episode 的 `failure_reason` 为
+`null`；每个失败 episode 按固定优先级只分配一个原因：`invalid_physics`、`grasp_failed`、
+`handoff_failed`、`unstable_success`、`no_insertion_contact`、`xy_not_aligned`、
+`phase_not_aligned`、任务特有的倾角/双插针深度差/齿轮过行程、`depth_not_reached`、
+Connector 过度穿透、`task_geometry_failed` 或 `other_failure`。所有几何条件直接复用任务资产和
+成功判据配置，不增加卡滞窗口、进度阈值或力阈值。
 
 结果制品包括：
 
-- `steps.jsonl`：每个动作后的标准化 `benchmark_metrics` 及原始 diagnostics；
-- `episodes.jsonl`：每回合峰值力/力矩、执行时间、删失标记、失败边界和失败标签；
-- `summary.json`：全体、稳定成功和失败分组的 `count/mean/max`，以及失败标签计数；
-- `metric_distributions.png`：峰值力与仿真执行时间的双面板直方图，同图按稳定成功/失败着色；
-  时间图中的失败组明确标注为 censored。
+- `steps.jsonl`：每个动作后的接触掩码、腕部力/力矩及原始 diagnostics；
+- `episodes.jsonl`：每回合的五个 canonical 指标和唯一 `failure_reason`；
+- `summary.json`：五个指标的 `count/mean/std`，以及失败原因的 `count` 和
+  `fraction_of_failures`；
+- `metric_distributions.svg/png`：五指标的 episode 点、小提琴密度、IQR 和 5–95% 分位分布图；
+- `semantic_failure_categories.svg/png`：单次 eval 的失败语义雷达图；每个径向值均为该原因占失败
+  episode 的比例，所有已归因原因合计为 100%。该图表达失败原因构成，不用雷达面积表示总体失败率。
 
-终端逐回合打印成功状态、仿真时间、峰值力/力矩；失败时追加最深插入边界与标签。最终摘要打印
-稳定成功率、核心安全/效率统计以及 `summary.json` 和分布图路径。已有
+失败比例只以失败 episode 为分母，因此有失败时各原因占比之和为 1。终端逐回合打印成功状态和
+五个指标，失败行只追加一个 `failure=<reason>`；最终摘要打印稳定成功率、五指标统计和紧凑的
+失败归因表。resume 同时校验 metrics v2 与 diagnostic v1，缺少任一 schema 的旧结果不会混合续跑。
+已有
 `bimanual_assembly` eval 保持原输出合同。
 
 当前五个 RL 任务都有同一个目录提供的动作合同；ACT 可按 adapter 声明其支持的单臂任务，

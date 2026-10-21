@@ -119,6 +119,7 @@ def test_mjlab_benchmark_info_exposes_canonical_evaluation_metrics(gpu_env) -> N
     assert set(metrics) == {
         "wrist_force_n",
         "wrist_torque_nm",
+        "contact_active",
         "alignment_error_m",
         "remaining_depth_m",
         "insertion_progress_fraction",
@@ -127,6 +128,7 @@ def test_mjlab_benchmark_info_exposes_canonical_evaluation_metrics(gpu_env) -> N
     }
     assert metrics["wrist_force_n"] >= 0.0
     assert metrics["wrist_torque_nm"] >= 0.0
+    assert isinstance(metrics["contact_active"], bool)
     assert set(metrics["conditions"]) == {
         "xy_aligned",
         "depth_reached",

@@ -127,6 +127,36 @@ def test_specialized_training_profiles_preserve_shared_rl_contract(
         monitored.close()
 
 
+@pytest.mark.parametrize(
+    ("task_id", "expected_extra_conditions"),
+    [
+        ("connector_insert", {"penetration_valid"}),
+        ("charger_insert", {"tilt_aligned", "depth_balanced"}),
+        ("gear_insert", {"not_overtravelled"}),
+    ],
+)
+def test_cpu_diagnostic_conditions_match_task_success_contract(
+    task_id: str,
+    expected_extra_conditions: set[str],
+) -> None:
+    environment = create_cpu_environment(
+        resolve_task(task_id, None, BackendId.CPU_SB3),
+        render_mode=None,
+    )
+    try:
+        environment.reset(seed=0)
+        conditions = environment.benchmark_metrics()["conditions"]
+        assert set(conditions) == {
+            "xy_aligned",
+            "depth_reached",
+            "phase_aligned",
+            "task_geometry_valid",
+            *expected_extra_conditions,
+        }
+    finally:
+        environment.close()
+
+
 def test_main_training_profile_still_uses_the_generic_route() -> None:
     config = resolved_config(compose_single_arm_config("train"))
     monitored = _make_single_env(

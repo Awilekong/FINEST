@@ -29,6 +29,10 @@ from .evaluation_metrics import EpisodeMetricAccumulator
 from .evaluation_metrics import INSERTION_TASK_IDS
 from .evaluation_metrics import summarize_evaluation_metrics
 from .evaluation_metrics import write_metric_distributions
+from .evaluation_figures import write_semantic_failure_categories
+from .failure_attribution import DIAGNOSTIC_EVALUATION_SCHEMA
+from .failure_attribution import FailureAttributionAccumulator
+from .failure_attribution import summarize_failure_attribution
 from .protocol import WebSocketPolicyClient
 from .protocol import action_spec_from_metadata
 from .video_artifacts import EpisodeVideoRecorder
@@ -82,6 +86,7 @@ def _load_completed(
     seed_start: int,
     *,
     expected_metrics_schema: str | None = None,
+    expected_diagnostic_schema: str | None = None,
 ) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -105,6 +110,15 @@ def _load_completed(
             raise ValueError(
                 "Evaluation resume output uses a missing or incompatible "
                 "insertion-metrics schema"
+            )
+        if (
+            expected_diagnostic_schema is not None
+            and episode.get("diagnostic_schema_version")
+            != expected_diagnostic_schema
+        ):
+            raise ValueError(
+                "Evaluation resume output uses a missing or incompatible "
+                "diagnostic-evaluation schema"
             )
     return episodes
 
@@ -533,6 +547,11 @@ def evaluate_policy(
                     if insertion_metrics_enabled
                     else None
                 ),
+                expected_diagnostic_schema=(
+                    DIAGNOSTIC_EVALUATION_SCHEMA
+                    if insertion_metrics_enabled
+                    else None
+                ),
             )
             if resume
             else []
@@ -620,6 +639,13 @@ def evaluate_policy(
             metric_accumulator = (
                 EpisodeMetricAccumulator(
                     control_dt_s=_control_dt_s(eval_env),
+                )
+                if insertion_metrics_enabled
+                else None
+            )
+            diagnostic_accumulator = (
+                FailureAttributionAccumulator(
+                    task_id=task_id,
                     task_mode=task_mode,
                 )
                 if insertion_metrics_enabled
@@ -706,11 +732,16 @@ def evaluate_policy(
                     step_metrics = (
                         metric_accumulator.update(
                             info,
-                            insertion_sample=insertion_sample,
+                            insertion_active=insertion_sample,
                         )
                         if metric_accumulator is not None
                         else None
                     )
+                    if diagnostic_accumulator is not None:
+                        diagnostic_accumulator.update(
+                            info,
+                            insertion_active=insertion_sample,
+                        )
                     _append_jsonl(
                         step_path,
                         {
@@ -808,8 +839,14 @@ def evaluate_policy(
                 episode_result.update(
                     metric_accumulator.finalize(
                         steps_completed=steps_completed,
-                        first_success_step=success.first_success_step,
                         stable_success_step=success.stable_success_step,
+                    )
+                )
+            if diagnostic_accumulator is not None:
+                episode_result.update(
+                    diagnostic_accumulator.finalize(
+                        stable_success=stable_success,
+                        first_success_step=success.first_success_step,
                         invalid_physics=invalid_physics,
                         grasp_success=(
                             grasp_success if grasp_then_insert else None
@@ -881,14 +918,31 @@ def evaluate_policy(
         }
         if insertion_metrics_enabled:
             distribution_path = output / "metric_distributions.png"
+            failure_figure_path = output / "semantic_failure_categories.png"
             summary["evaluation_metrics"] = summarize_evaluation_metrics(completed)
+            summary["diagnostic_evaluation"] = summarize_failure_attribution(
+                completed
+            )
             write_metric_distributions(
                 distribution_path,
                 completed,
                 policy_name=str(metadata["policy_name"]),
                 task_id=task_id,
             )
+            write_semantic_failure_categories(
+                failure_figure_path,
+                summary["diagnostic_evaluation"],
+                policy_name=str(metadata["policy_name"]),
+                task_id=task_id,
+            )
             summary["metric_distribution_plot"] = distribution_path.name
+            summary["metric_distribution_plot_svg"] = (
+                distribution_path.with_suffix(".svg").name
+            )
+            summary["semantic_failure_plot"] = failure_figure_path.name
+            summary["semantic_failure_plot_svg"] = (
+                failure_figure_path.with_suffix(".svg").name
+            )
         atomic_write_json(output / "summary.json", summary)
         emit_event(event_callback, "evaluation_completed", output=output, **summary)
         return summary

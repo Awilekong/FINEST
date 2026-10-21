@@ -877,6 +877,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             "wrist_torque_nm": float(
                 np.linalg.norm(self._processed_wrist_wrench[3:])
             ),
+            "contact_active": self._has_contact_between_bodies(
+                {int(self._peg_body_id)},
+                {int(self._socket_body_id)},
+            ),
             "alignment_error_m": float(metrics.root_xy),
             "remaining_depth_m": float(metrics.root_z),
             "insertion_progress_fraction": float(
@@ -911,20 +915,29 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             self._asset and self._asset.connector_diagnostics_applicable
         )
         task_geometry_success = bool(root_success)
+        penetration_valid: bool | None = None
         if connector_diagnostics_applicable:
-            task_geometry_success = bool(
-                root_success
-                and self._max_penetration_between_bodies(
+            penetration_valid = bool(
+                self._max_penetration_between_bodies(
                     {int(self._peg_body_id)},
                     {int(self._socket_body_id)},
                 )
                 <= insert_assets.CONNECTOR_STRICT_PENETRATION_TOLERANCE_M
             )
-        return self._benchmark_metric_fields(
+            task_geometry_success = bool(
+                root_success
+                and penetration_valid
+            )
+        result = self._benchmark_metric_fields(
             metrics,
             task_geometry_success=task_geometry_success,
             phase_success=self._phase_success(),
         )
+        if penetration_valid is not None:
+            conditions = dict(result["conditions"])
+            conditions["penetration_valid"] = penetration_valid
+            result["conditions"] = conditions
+        return result
 
     @final
     def reset(self, seed=None, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -1158,6 +1171,21 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             ):
                 max_penetration = max(max_penetration, max(0.0, -float(contact.dist)))
         return float(max_penetration)
+
+    def _has_contact_between_bodies(
+        self,
+        body_ids_a: set[int],
+        body_ids_b: set[int],
+    ) -> bool:
+        for index in range(int(self._data.ncon)):
+            contact = self._data.contact[index]
+            body1 = int(self._model.geom_bodyid[int(contact.geom1)])
+            body2 = int(self._model.geom_bodyid[int(contact.geom2)])
+            if (body1 in body_ids_a and body2 in body_ids_b) or (
+                body2 in body_ids_a and body1 in body_ids_b
+            ):
+                return True
+        return False
 
     def _peg_tilt_deg(self) -> float:
         alignment = float(np.clip(np.dot(self._peg_axis(), np.asarray([0.0, 0.0, -1.0])), -1.0, 1.0))

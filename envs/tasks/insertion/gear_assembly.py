@@ -248,6 +248,10 @@ class GearAssemblyEnv(SingleArmInsertionEnv):
             task_geometry_success=task_geometry_success,
             phase_success=phase_success,
         )
+        neighbor_contact, _ = self._neighbor_contact_metrics()
+        result["contact_active"] = bool(
+            result["contact_active"] or neighbor_contact
+        )
         parameters = self._assembly_parameters
         conditions = dict(result["conditions"])
         conditions.update(

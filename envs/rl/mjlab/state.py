@@ -1832,6 +1832,52 @@ class SingleArmInsertState:
         )
         return output
 
+    def has_contact(
+        self,
+        first_geom_mask: torch.Tensor,
+        second_geom_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return one physical-contact flag per simulated world."""
+
+        contact = self.data.contact
+        geom = contact.geom
+        world = contact.worldid
+        active = torch.arange(
+            contact.type.shape[0],
+            device=self.device,
+        ) < self.data.nacon[0]
+        valid = (
+            active
+            & (contact.type > 0)
+            & (world >= 0)
+            & (world < self.num_envs)
+            & (geom[:, 0] >= 0)
+            & (geom[:, 1] >= 0)
+        )
+        safe_g0 = geom[:, 0].clamp(0, self.model.ngeom - 1)
+        safe_g1 = geom[:, 1].clamp(0, self.model.ngeom - 1)
+        pair = (first_geom_mask[safe_g0] & second_geom_mask[safe_g1]) | (
+            first_geom_mask[safe_g1] & second_geom_mask[safe_g0]
+        )
+        values = (valid & pair).to(torch.int64)
+        output = torch.zeros(
+            self.num_envs,
+            device=self.device,
+            dtype=torch.int64,
+        )
+        output.scatter_reduce_(
+            0,
+            world.clamp(0, self.num_envs - 1).long(),
+            values,
+            reduce="amax",
+        )
+        return output.bool()
+
+    def peg_socket_contact(self) -> torch.Tensor:
+        """Return one peg/socket physical-contact flag per simulated world."""
+
+        return self.has_contact(self._peg_geom_mask, self._socket_geom_mask)
+
     def invalid_physics(self) -> torch.Tensor:
         step = int(self.env.common_step_counter)
         if self._invalid_physics_step == step:

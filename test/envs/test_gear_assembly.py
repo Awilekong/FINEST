@@ -117,6 +117,7 @@ def test_gear_assembly_exposes_canonical_il_evaluation_metrics() -> None:
         assert set(metrics) == {
             "wrist_force_n",
             "wrist_torque_nm",
+            "contact_active",
             "alignment_error_m",
             "remaining_depth_m",
             "insertion_progress_fraction",
@@ -126,6 +127,7 @@ def test_gear_assembly_exposes_canonical_il_evaluation_metrics() -> None:
         assert metrics["alignment_error_m"] == pytest.approx(0.0005)
         assert metrics["remaining_depth_m"] == pytest.approx(0.001)
         assert metrics["yaw_error_deg"] is None
+        assert isinstance(metrics["contact_active"], bool)
         assert metrics["conditions"] == {
             "xy_aligned": True,
             "depth_reached": True,
