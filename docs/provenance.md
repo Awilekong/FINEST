@@ -58,7 +58,7 @@ The Git mirror passed integrity checking, the all-ref Git bundle was verified, a
 - LFS object: `sha256:3fdaf7d489abc198e7b6d83c5529c4a448f59466b7cedd86d0dbccccc9d733b2`, 320,784,992 bytes.
 - Pointer Git blob: `9b1142223fa061a0f069c6feb2bbadda3e1c1f21`; introduced by `ec3df9a1a5f3ff81b2cab87693691f4eb4b0d919`.
 
-The archive tag and pointer are preserved, and the remote LFS store is not deleted. The owner's local search found no copy. The offline archive therefore contains complete Git history, **not a complete LFS payload backup**. This checkpoint belongs to the archived wall-pivot work and is not required to run the FINEST insertion release.
+The archive tag and pointer are preserved, and the remote LFS store is not deleted. Searches of the available server locations found no copy. The offline archive therefore contains complete Git history, **not a complete LFS payload backup**. This checkpoint belongs to the archived wall-pivot work and is not required to run the FINEST insertion release.
 
 [GitHub documents](https://docs.github.com/en/repositories/working-with-files/managing-large-files/removing-files-from-git-large-file-storage) that removing files or references does not itself remove stored LFS objects. Consolidating branch references can proceed while retaining the archive tags and remote LFS store; offline restoration of this checkpoint remains unavailable until its payload can be recovered. The migration manifest records this exception separately from Git bundle validation.
 
