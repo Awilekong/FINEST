@@ -93,7 +93,7 @@ eval_video:
   overlay_enabled: true
 wandb:
   mode: offline
-  project: insertjoco-single-arm
+  project: finest-single-arm
   entity: null
   name: null
   group: null

@@ -1,5 +1,5 @@
 schema_version: "0.3"
-name: insertjoco_insertion_assets_rlscale1p5
+name: finest_insertion_assets_rlscale1p5
 status: active
 
 units:
@@ -195,7 +195,7 @@ shapes:
     visual_profile: connector_shell
 
 mujoco_export:
-  asset_root: "assets/mujoco/insertjoco_assets"
+  asset_root: "assets/mujoco/finest_assets"
   generated_scene_root: "assets/mujoco/generated_insert_scenes"
   preview_root: "asset_previews/generated_insert_assets"
   formats:

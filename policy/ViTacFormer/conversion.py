@@ -1,4 +1,4 @@
-"""Convert policy-independent InsertJoco episodes to ViTacFormer v1 HDF5."""
+"""Convert policy-independent FINEST episodes to ViTacFormer v1 HDF5."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def _validate_source_metadata(
         else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
     )
     if metadata.get("benchmark_contract") != benchmark_contract.to_metadata():
-        raise ValueError(f"{source} does not implement the selected InsertJoco contract")
+        raise ValueError(f"{source} does not implement the selected FINEST contract")
     if metadata.get("action_spec") != action_spec.to_metadata():
         raise ValueError(f"{source} action contract does not match task_mode")
     environment = metadata.get("environment_config")

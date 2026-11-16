@@ -283,6 +283,15 @@ def reward_component_metric(env: Any, key: str) -> torch.Tensor:
 class ForceBenchManagerBasedRlEnv(ManagerBasedRlEnv):
     """MJLab environment with terminal metrics and named-camera rendering."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        from mjlab.utils.torch import configure_torch_backends
+
+        # TF32 changes the small Jacobian/pseudoinverse products enough to
+        # violate CPU/GPU controller parity. Apply this after MJLab's worker
+        # defaults and before reset/IK; training and evaluation share FP32.
+        configure_torch_backends(allow_tf32=False)
+        super().__init__(*args, **kwargs)
+
     def render_camera(self, camera: str) -> np.ndarray:
         """Render one named MuJoCo camera from the selected GPU world."""
         if self.render_mode != "rgb_array" or self._offline_renderer is None:
@@ -560,7 +569,7 @@ def make_single_arm_insert_env_cfg(
                     ),
                     # MJLab rewrites the root body pose from ``init_state`` while
                     # attaching an entity.  Preserve the Panda base transform
-                    # authored in insertjoco_panda_hand.xml instead of accepting
+                    # authored in finest_panda_hand.xml instead of accepting
                     # the generic identity default.
                     init_state=EntityCfg.InitialStateCfg(
                         pos=(-0.8, 0.0, 0.924),

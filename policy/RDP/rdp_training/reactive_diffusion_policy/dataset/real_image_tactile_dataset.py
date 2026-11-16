@@ -86,11 +86,11 @@ class RealImageTactileDataset(BaseImageDataset):
         self.relative_tcp_obs_for_relative_action = relative_tcp_obs_for_relative_action
         if transform_params is not None:
             raise ValueError(
-                "The InsertJoco training subset does not support real-robot transforms"
+                "The FINEST training subset does not support real-robot transforms"
             )
         if any("wrt" in key for key in lowdim_keys):
             raise ValueError(
-                "The InsertJoco training subset supports single-arm observations only"
+                "The FINEST training subset supports single-arm observations only"
             )
 
         key_first_k = dict()

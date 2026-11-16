@@ -57,3 +57,28 @@ def test_interpolation_kind_is_checked():
     assert Path(finest_runtime.runtime_path("models")).is_absolute()
     with pytest.raises(ValueError, match="Unknown"):
         finest_runtime.runtime_path("model")
+
+
+@pytest.mark.parametrize(
+    ("kind", "xdg_name", "resolver"),
+    [
+        ("DATA", "XDG_DATA_HOME", finest_runtime.data_root),
+        ("MODEL", "XDG_DATA_HOME", finest_runtime.model_root),
+        ("OUTPUT", "XDG_STATE_HOME", finest_runtime.output_root),
+    ],
+)
+def test_unused_lower_priority_roots_are_not_validated(monkeypatch, tmp_path, kind, xdg_name, resolver):
+    monkeypatch.setenv(xdg_name, "relative-unused-fallback")
+    monkeypatch.setenv(f"{kind}_ROOT", str(tmp_path / "shared"))
+    assert resolver() == tmp_path / "shared" / "finest"
+
+    monkeypatch.setenv(f"{kind}_ROOT", "relative-unused-shared")
+    monkeypatch.setenv(f"FINEST_{kind}_ROOT", str(tmp_path / "explicit"))
+    assert resolver() == tmp_path / "explicit"
+
+    monkeypatch.delenv(f"FINEST_{kind}_ROOT")
+    with pytest.raises(ValueError, match="absolute"):
+        resolver()
+    monkeypatch.delenv(f"{kind}_ROOT")
+    with pytest.raises(ValueError, match="absolute"):
+        resolver()

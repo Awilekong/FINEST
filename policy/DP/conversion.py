@@ -1,4 +1,4 @@
-"""Convert InsertJoco successful expert episodes into RoboTwin DP Zarr."""
+"""Convert FINEST successful expert episodes into RoboTwin DP Zarr."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def _validate_source_metadata(
     if int(dataset_meta.get("schema_version", -1)) != benchmark_contract.schema_version:
         raise ValueError("Raw dataset schema does not match DP task_mode")
     if dataset_meta.get("benchmark_contract") != benchmark_contract.to_metadata():
-        raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
+        raise ValueError("Raw dataset does not implement the selected FINEST contract")
     if dataset_meta.get("action_spec") != action_spec.to_metadata():
         raise ValueError("Raw dataset action contract does not match DP task_mode")
     if dataset_meta.get("demonstration_mode", "insert_only") != expected_task_mode:

@@ -1,4 +1,4 @@
-"""Policy-independent data collection and evaluation for InsertJoco."""
+"""Policy-independent data collection and evaluation for FINEST."""
 
 from .contract import BENCHMARK_DATASET_CONTRACT_V1
 from .contract import BENCHMARK_DATASET_CONTRACT_V2

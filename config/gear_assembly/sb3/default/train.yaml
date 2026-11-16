@@ -9,7 +9,7 @@ training:
   total_timesteps: 20000000
   max_total_timesteps: 20000000
 wandb:
-  project: insertjoco-gear-assembly
+  project: finest-gear-assembly
   tags:
   - gear_assembly
   - factory

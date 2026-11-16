@@ -5,8 +5,8 @@ import numpy as np
 from gymnasium.spaces import flatten_space
 
 
-class InsertJocoObsAdapter(gym.ObservationWrapper):
-    """Adapt raw task observations into the flattened InsertJoco format."""
+class FINESTObsAdapter(gym.ObservationWrapper):
+    """Adapt raw task observations into the flattened FINEST format."""
 
     def __init__(self, env, proprio_keys=None):
         super().__init__(env)

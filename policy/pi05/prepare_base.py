@@ -178,7 +178,7 @@ def main() -> None:
     )
     output = Path(config.base_checkpoint.directory).expanduser().resolve()
     model_path = output / "model.safetensors"
-    metadata_path = output / "insertjoco_conversion_meta.json"
+    metadata_path = output / "finest_conversion_meta.json"
     mapping_report = {
         "shared_weight_aliases": [],
         "zero_initialized_unused": [],
@@ -222,7 +222,7 @@ def main() -> None:
 
     parameter_count = _strict_load(output, model_config)
     atomic_write_json(
-        output / "insertjoco_conversion_meta.json",
+        output / "finest_conversion_meta.json",
         {
             "source": _BASE_CHECKPOINT_URI,
             "openpi_commit": vendored_openpi_revision(),

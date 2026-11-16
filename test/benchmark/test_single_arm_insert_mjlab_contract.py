@@ -35,6 +35,11 @@ def gpu_env():
         overrides=["runtime.gpu_ids=[0]", "runtime.num_envs=256"],
     )
     config = resolved_config(source, mode="train")
+    from mjlab.utils.torch import configure_torch_backends
+
+    # Exercise the stock worker's reduced-precision default before constructing
+    # the environment. The physics/controller contract must override it.
+    configure_torch_backends(allow_tf32=True)
     env = ForceBenchManagerBasedRlEnv(
         make_single_arm_insert_env_cfg(task_config(config), num_envs=8, seed=7),
         device="cuda:0",
@@ -85,6 +90,7 @@ def independent_gpu_env():
 def test_mjlab_reset_and_step_contract(gpu_env) -> None:
     import torch
 
+    assert torch.backends.cuda.matmul.fp32_precision == "ieee"
     observations, _ = gpu_env.reset()
     state = gpu_env.forcebench_state
     assert observations["actor"].shape == (8, 27)
@@ -421,7 +427,7 @@ def test_mjlab_matches_cpu_kinematics_dynamics_and_controllers(gpu_env) -> None:
     from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as cpu_spec
 
     state = gpu_env.forcebench_state
-    model = mujoco.MjModel.from_xml_path("assets/mujoco/arena_insertjoco_single.xml")
+    model = mujoco.MjModel.from_xml_path("assets/mujoco/arena_finest_single.xml")
     data = mujoco.MjData(model)
     qpos_ids = np.asarray(
         [model.joint(f"joint{index}").qposadr[0] for index in range(1, 8)]

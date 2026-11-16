@@ -188,15 +188,15 @@ def train_from_config(source: DictConfig) -> None:
     selected_gpus, num_gpus = select_gpus(config["runtime"]["gpu_ids"])
     plan = derive_training_plan(config, world_size=num_gpus)
     max_iterations = int(
-        os.environ.get("FORCEBENCH_MAX_ITERATIONS", str(plan.max_iterations))
+        os.environ.get("FINEST_MAX_ITERATIONS", str(plan.max_iterations))
     )
     if max_iterations <= 0 or max_iterations > plan.max_iterations:
         raise ValueError(
-            "FORCEBENCH_MAX_ITERATIONS must be in "
+            "FINEST_MAX_ITERATIONS must be in "
             f"[1, {plan.max_iterations}] for the selected GPU world"
         )
     console.print(
-        "[ForceBench/MJLab] training plan "
+        "[FINEST/MJLab] training plan "
         f"gpu_ids={list(config['runtime']['gpu_ids'])} "
         f"world_size={plan.world_size} "
         f"num_envs={plan.num_envs} "

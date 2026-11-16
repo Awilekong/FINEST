@@ -1,1 +1,1 @@
-"""InsertJoco integration boundary for the ViTacFormer policy."""
+"""FINEST integration boundary for the ViTacFormer policy."""

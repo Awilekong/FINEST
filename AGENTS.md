@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-InsertJoco follows a RoboTwin-style repository-root platform layout. MuJoCo assets
+FINEST follows a RoboTwin-style repository-root platform layout. MuJoCo assets
 live in `assets/`; environments, task registration, controllers, and RL expert
 backends live in `envs/`; policy-independent collection and evaluation live in
 `benchmark/`; imitation-learning strategies live in `policy/`. Configurations use
@@ -19,7 +19,7 @@ MJLab and ACT own `envs/rl/mjlab/environment.yml` and
 editable root package installation.
 
 - `pytest -q`: run the repository regression suite (`pytest.ini` limits collection to `test/`).
-- `MUJOCO_GL=egl python -m script.smoke.smoke_insertjoco_asset_env`: run an environment smoke test.
+- `MUJOCO_GL=egl python -m script.smoke.smoke_finest_asset_env`: run an environment smoke test.
 - `python -m script.rl.train --config config/regular_insert/sb3/default/train.yaml --resolve`: resolve and validate an SB3 profile.
 - `python -m script.rl.train --config config/regular_insert/mjlab/default/train.yaml --resolve`: resolve and validate an MJLab profile.
 - `bash collect_data.sh --config config/benchmark/collect.yaml`: collect benchmark episodes.

@@ -1,4 +1,4 @@
-"""π0.5 policy server for the shared InsertJoco evaluation protocol."""
+"""π0.5 policy server for the shared FINEST evaluation protocol."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def _select_task_spec(
         raise ValueError("Dataset action spec does not match π0.5 deployment")
     task_specs = pi05_task_specs_from_dataset_contract(dataset_contract)
     task_by_asset = {task.asset_id: task for task in task_specs}
-    selected_task = task_by_asset.get(str(identity.get("asset_id", "")))
+    selected_task = task_by_asset.get(identity.get("asset_id", ""))
     if selected_task is None:
         raise ValueError(
             f"Dataset asset {identity.get('asset_id')!r} is not supported by "
@@ -398,21 +398,21 @@ def main() -> None:
     args = parser.parse_args()
     config = _apply_overrides(load_serve_config(args.config), args)
     if args.validate_config:
-        console.print("InsertJoco π0.5 server configuration is valid", style="success")
+        console.print("FINEST π0.5 server configuration is valid", style="success")
         return
 
     server = build_policy_server(config)
     if config.server.metadata_output:
         atomic_write_json(repo_path(config.server.metadata_output), server.metadata)
     console.print(
-        f"🚀 InsertJoco π0.5 Policy Server Started  "
+        f"🚀 FINEST π0.5 Policy Server Started  "
         f"ws://{server.host}:{server.port}",
         style="heading",
     )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        console.print("⭐ InsertJoco π0.5 Policy Server Stopped", style="success")
+        console.print("⭐ FINEST π0.5 Policy Server Stopped", style="success")
 
 
 __all__ = [

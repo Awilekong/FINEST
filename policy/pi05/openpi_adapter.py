@@ -1,4 +1,4 @@
-"""InsertJoco observation/action transforms for OpenPI π0.5."""
+"""FINEST observation/action transforms for OpenPI π0.5."""
 
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ def _parse_image(image: object) -> np.ndarray:
 
 
 @dataclasses.dataclass(frozen=True)
-class InsertJocoInputs(transforms.DataTransformFn):
-    """Map InsertJoco fields to the three-camera OpenPI observation contract."""
+class FINESTInputs(transforms.DataTransformFn):
+    """Map FINEST fields to the three-camera OpenPI observation contract."""
 
     model_type: openpi_model.ModelType
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
@@ -80,7 +80,7 @@ class InsertJocoInputs(transforms.DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
-class InsertJocoOutputs(transforms.DataTransformFn):
+class FINESTOutputs(transforms.DataTransformFn):
     """Remove OpenPI's padded action dimensions before environment execution."""
 
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
@@ -97,8 +97,8 @@ class InsertJocoOutputs(transforms.DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
-class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
-    """Build the shared training/inference transforms for the InsertJoco dataset."""
+class FINESTLeRobotDataConfig(openpi_config.DataConfigFactory):
+    """Build the shared training/inference transforms for the FINEST dataset."""
 
     contract: Pi05LeRobotContract = PI05_LEROBOT_CONTRACT_V1
 
@@ -123,12 +123,12 @@ class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
         )
         data_transforms = transforms.Group(
             inputs=[
-                InsertJocoInputs(
+                FINESTInputs(
                     model_type=model_config.model_type,
                     contract=self.contract,
                 )
             ],
-            outputs=[InsertJocoOutputs(contract=self.contract)],
+            outputs=[FINESTOutputs(contract=self.contract)],
         )
         model_transforms = openpi_config.ModelTransformFactory()(model_config)
         return dataclasses.replace(
@@ -140,7 +140,7 @@ class InsertJocoLeRobotDataConfig(openpi_config.DataConfigFactory):
 
 
 __all__ = [
-    "InsertJocoInputs",
-    "InsertJocoLeRobotDataConfig",
-    "InsertJocoOutputs",
+    "FINESTInputs",
+    "FINESTLeRobotDataConfig",
+    "FINESTOutputs",
 ]

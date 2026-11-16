@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect policy-independent InsertJoco demonstrations from an RL expert."""
+"""Collect policy-independent FINEST demonstrations from an RL expert."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def main() -> None:
         print(resolve_dataset_root(config))
         return
     if args.validate_config:
-        console.print("InsertJoco collect configuration is valid", style="success")
+        console.print("FINEST collect configuration is valid", style="success")
         return
     terminal = CollectionTerminal()
     try:

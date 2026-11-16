@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch InsertJoco π0.5 full-parameter PyTorch training.
+# Launch FINEST π0.5 full-parameter PyTorch training.
 set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

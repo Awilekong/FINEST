@@ -16,7 +16,7 @@ __pycache__/
 /_replay_test/
 /test_headless_videos/
 /logs/
-/render_insertjoco_env/
+/render_finest_env/
 /docs/pics/generated_insert_assets/
 /docs/reports/**/runs/
 /docs/reports/**/cache/
@@ -47,7 +47,7 @@ outputs_multi_task/
 rand_full_outputs/
 rand_obj_outputs/
 temp/
-InsertJoco.pdf
+FINEST.pdf
 outputs_ipad_reasoning/
 outputs_rand_dyn/
 .repomixignore

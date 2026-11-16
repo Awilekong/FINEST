@@ -41,7 +41,7 @@ def test_non_tty_rich_summary_is_plain_and_stable(
     )
 
     rendered = stream.getvalue()
-    assert "InsertJoco Policy Evaluation Started" in rendered
+    assert "FINEST Policy Evaluation Started" in rendered
     assert "Policy: act" in rendered
     assert "\x1b[" not in rendered
 
@@ -72,7 +72,7 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
             "steps": 10,
             "invalid_physics": False,
             "return": 0.5,
-            "metrics_schema_version": "insertjoco.evaluation_metrics.v1",
+            "metrics_schema_version": "finest.evaluation_metrics.v1",
             "execution_time_s": 0.2,
             "execution_time_censored": True,
             "max_wrist_force_n": 5.0,
@@ -128,7 +128,8 @@ def test_non_tty_evaluation_metrics_show_episode_and_result_paths(
 
     rendered = stream.getvalue()
     assert "sim=0.200s censored" in rendered
-    assert "labels=handoff_failed" in rendered
+    assert "labels=" not in rendered
+    assert "failure_boundary" not in rendered
     assert "Ever strict success rate" in rendered
     assert "25.00%" in rendered
     assert "Results: /tmp/eval/summary.json" in rendered

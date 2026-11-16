@@ -54,7 +54,7 @@ def main() -> None:
     contract = pi05_contract_for_workflow(workflow)
     dataset_directory = workflow.processed_dataset / contract.repo_id
     metadata = json.loads(
-        (dataset_directory / "insertjoco_conversion_meta.json").read_text(
+        (dataset_directory / "finest_conversion_meta.json").read_text(
             encoding="utf-8"
         )
     )

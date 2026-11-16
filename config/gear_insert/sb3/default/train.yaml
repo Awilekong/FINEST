@@ -8,7 +8,7 @@ experiment:
 eval_video:
   evaluations_per_training: 30
 wandb:
-  project: insertjoco-gear-insertion
+  project: finest-gear-insertion
   tags:
   - gear_insert
   - source_aligned

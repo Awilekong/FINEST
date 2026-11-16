@@ -194,7 +194,7 @@ def _step_with_recorded_action(env, action_flat: np.ndarray):
     else:
         raise ValueError(
             f"Unsupported recorded action shape {action_flat.shape}; "
-            "expected InsertJoco Panda action shape (8,) or (16,)."
+            "expected FINEST Panda action shape (8,) or (16,)."
         )
     raw_obs, rew, done, trunc, info = raw_env.step(raw_action)
     return env.observation(raw_obs), rew, done, trunc, info

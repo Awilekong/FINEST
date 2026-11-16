@@ -28,7 +28,7 @@ def test_repository_uses_the_robotwin_style_platform_layout() -> None:
 def test_active_python_uses_platform_modules_without_legacy_packages() -> None:
     removed_package = "dex" + "joco"
     import_pattern = re.compile(
-        rf"^\s*(?:from|import)\s+(insertjoco|{removed_package})(?:\.|\s|$)"
+        rf"^\s*(?:from|import)\s+(finest|{removed_package})(?:\.|\s|$)"
     )
     offenders: list[str] = []
     for active_root in ("benchmark", "envs", "policy", "script", "test"):

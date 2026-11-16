@@ -8,13 +8,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark.common import file_sha256
+from benchmark.common import canonical_hash, file_sha256
 from benchmark.policy_manifest import load_policy_manifest, write_policy_manifest
+from policy.checkpoint_manifest import package_checkpoint
 
 
 def _manifest(weight_hash: str) -> dict:
     return {
-        "manifest_version": "insertjoco.policy_manifest.v2",
+        "manifest_version": "finest.policy_manifest.v2",
         "policy": {"name": "act", "revision": "test"},
         "task": {
             "task_id": "regular_insert",
@@ -30,7 +31,7 @@ def _manifest(weight_hash: str) -> dict:
             "units": "si",
         },
         "dataset": {
-            "schema_name": "insertjoco.raw_episode",
+            "schema_name": "finest.raw_episode",
             "schema_version": 3,
             "sha256": "d" * 64,
             "episode_count": 1,
@@ -92,6 +93,32 @@ def test_policy_manifest_verifies_checkpoint_directory(tmp_path: Path) -> None:
         "gripper_width",
     ]
     assert manifest.contracts.action.action_dim == 7
+
+
+def test_packaging_snapshots_weights_before_native_checkpoint_is_overwritten(tmp_path):
+    native = tmp_path / "latest.ckpt"
+    native.write_bytes(b"original training weights")
+    environment = {"task_id": "regular_insert"}
+    metadata = {
+        "task_mode": "insert_only",
+        "environment_config": environment,
+        "environment_identity": {
+            "task_id": "regular_insert", "task_variant": "single_arm_regular_insert",
+            "asset_id": None, "asset_sha256": None,
+            "environment_sha256": canonical_hash(environment),
+        },
+    }
+    checkpoint = package_checkpoint(
+        policy_name="rdp", native_weight=native, run_directory=tmp_path / "release",
+        training_config={"dataset": {"directory": str(tmp_path / "processed/RDP/regular_insert/sb3/default/1")}},
+        dataset_metadata=metadata, prediction_horizon=1,
+        observation_requirements={"state_fields": ["eef_pos"], "image_fields": ["front"]},
+    )
+    manifest = load_policy_manifest(checkpoint)
+    # Trainers overwrite latest checkpoints in place; a release must be a snapshot.
+    native.write_bytes(b"different weights after more training")
+    assert (checkpoint / "latest.ckpt").read_bytes() == b"original training weights"
+    assert load_policy_manifest(checkpoint).weights == manifest.weights
 
 
 def test_policy_manifest_accepts_insert_only_six_dimensional_action(
@@ -156,7 +183,7 @@ def test_policy_manifest_v1_requires_explicit_repackaging(tmp_path: Path) -> Non
     payload = b"native weights"
     (checkpoint / "model.pt").write_bytes(payload)
     manifest = _manifest(sha256(payload).hexdigest())
-    manifest["manifest_version"] = "insertjoco.policy_manifest.v1"
+    manifest["manifest_version"] = "finest.policy_manifest.v1"
 
     with pytest.raises(ValueError, match="policy_manifest.v2"):
         write_policy_manifest(checkpoint, manifest)

@@ -1,4 +1,4 @@
-"""Strict, portable identity for a trained InsertJoco policy checkpoint."""
+"""Strict, portable identity for a trained FINEST policy checkpoint."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .contract import (
 )
 
 POLICY_MANIFEST_FILENAME = "policy_manifest.json"
-POLICY_MANIFEST_VERSION = "insertjoco.policy_manifest.v2"
+POLICY_MANIFEST_VERSION = "finest.policy_manifest.v2"
 
 
 class _ManifestModel(BaseModel):
@@ -52,7 +52,7 @@ class TaskIdentity(_ManifestModel):
 
 
 class DatasetIdentity(_ManifestModel):
-    schema_name: Literal["insertjoco.raw_episode"]
+    schema_name: Literal["finest.raw_episode"]
     schema_version: Literal[3]
     sha256: str = Field(min_length=64, max_length=64)
     episode_count: int = Field(gt=0)
@@ -110,7 +110,7 @@ class TrainingIdentity(_ManifestModel):
 
 
 class PolicyManifest(_ManifestModel):
-    manifest_version: Literal["insertjoco.policy_manifest.v2"] = (
+    manifest_version: Literal["finest.policy_manifest.v2"] = (
         POLICY_MANIFEST_VERSION
     )
     policy: PolicyIdentity

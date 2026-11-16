@@ -1,6 +1,6 @@
 """Compatibility import for callers that previously used RoboTwin DP directly.
 
-New InsertJoco code should use :mod:`policy.DP.robotwin_adapter` and the shared
+New FINEST code should use :mod:`policy.DP.robotwin_adapter` and the shared
 WebSocket evaluator instead of an environment-owning DP runner.
 """
 

@@ -1,4 +1,4 @@
-"""ACT imitation-learning policy for InsertJoco tasks."""
+"""ACT imitation-learning policy for FINEST tasks."""
 
 from .contract import ACT_CONTRACT_V3
 from .contract import ACT_CONTRACT_V4

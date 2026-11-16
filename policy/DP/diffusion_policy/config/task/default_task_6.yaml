@@ -1,4 +1,4 @@
-name: insertjoco_task
+name: finest_task
 
 image_shape: &image_shape [3, 224, 224]
 shape_meta: &shape_meta

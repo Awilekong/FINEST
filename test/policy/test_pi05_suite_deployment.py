@@ -233,7 +233,7 @@ def test_training_uses_the_exact_conversion_contract(tmp_path: Path) -> None:
         config.dataset.repo_id,
         config.task_mode,
     )
-    (dataset_dir / "insertjoco_conversion_meta.json").write_text(
+    (dataset_dir / "finest_conversion_meta.json").write_text(
         json.dumps({"repo_id": config.dataset.repo_id, "contract": expected}),
         encoding="utf-8",
     )

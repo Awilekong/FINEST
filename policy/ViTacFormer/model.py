@@ -111,7 +111,7 @@ def _kl_divergence(mu: torch.Tensor, logvar: torch.Tensor) -> torch.Tensor:
     return (-0.5 * (1 + logvar - mu.square() - logvar.exp())).sum(dim=1).mean()
 
 
-class InsertJocoViTacFormer(nn.Module):
+class FINESTViTacFormer(nn.Module):
     def __init__(self, config: ViTacFormerModelConfig) -> None:
         super().__init__()
         if config.hidden_dim % config.heads:
@@ -333,6 +333,6 @@ class InsertJocoViTacFormer(nn.Module):
 
 
 __all__ = [
-    "InsertJocoViTacFormer",
+    "FINESTViTacFormer",
     "ViTacFormerModelConfig",
 ]

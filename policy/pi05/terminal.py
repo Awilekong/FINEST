@@ -126,7 +126,7 @@ class TrainingProgress:
         self.progress.stop()
         self.closed = True
         console.print(
-            "⭐ InsertJoco π0.5 Training Completed",
+            "⭐ FINEST π0.5 Training Completed",
             style="success",
         )
 
@@ -149,7 +149,7 @@ def _relative_log_directory(log_path: str | None) -> str | None:
 
 
 def _install_wandb_output_hooks(wandb_module: ModuleType) -> None:
-    if getattr(wandb_module, "_insertjoco_concise_output", False):
+    if getattr(wandb_module, "_finest_concise_output", False):
         return
 
     original_init = wandb_module.init
@@ -215,7 +215,7 @@ def _install_wandb_output_hooks(wandb_module: ModuleType) -> None:
 
     wandb_module.init = concise_init
     wandb_module.finish = concise_finish
-    wandb_module._insertjoco_concise_output = True
+    wandb_module._finest_concise_output = True
 
 
 def install_training_terminal(
@@ -236,7 +236,7 @@ def install_training_terminal(
     _install_wandb_output_hooks(upstream_trainer.wandb)
     if int(os.environ.get("RANK", "0")) == 0:
         console.print(
-            "🚀 InsertJoco π0.5 Training Started",
+            "🚀 FINEST π0.5 Training Started",
             style="heading",
         )
 

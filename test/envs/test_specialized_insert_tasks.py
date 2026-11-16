@@ -242,11 +242,12 @@ def test_gear_success_and_reward_respect_eighteen_fold_phase() -> None:
 @pytest.mark.parametrize(
     ("profile", "expected_reward"),
     [
-        ("charger", 0.494486434538437),
-        ("gear", 0.5037660353232413),
+        # CPU release reference: MuJoCo 3.4.0, seed 0, 50 zero actions.
+        ("charger", 0.4930506552302298),
+        ("gear", 0.5037667108224969),
     ],
 )
-def test_specialized_zero_action_trace_matches_historical_state_reward(
+def test_specialized_zero_action_trace_matches_cpu_release_reference(
     profile: str,
     expected_reward: float,
 ) -> None:

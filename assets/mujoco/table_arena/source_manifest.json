@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/ARISE-Initiative/robosuite",
+  "upstream_commit": "5ce6643f3092639d08f7b0f90ed1c6a84f50552c",
+  "upstream_directory": "robosuite/models/assets/textures",
+  "verification": "Git blob equality against the pinned official Git tree; SHA-256 of local bytes also recorded.",
+  "retained": [
+    {
+      "path": "assets/mujoco/table_arena/textures/light-gray-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/light-gray-plaster.png",
+      "git_blob": "a739cc1fb29441b73fae9053d413155e0f494f60",
+      "sha256": "d0bdaf13b44ab6ef3122451f6b3853e40bdf20bb9be7662649683ba525dfe191"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/steel-brushed.png",
+      "upstream_path": "robosuite/models/assets/textures/steel-brushed.png",
+      "git_blob": "3eae1cc759833356e7c841f03d2da1f7d2a4a165",
+      "sha256": "43f30e7a2d0e8085aa15f58623b1753a003f93e5fe336eeaf65c146f955a81d5"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/light-gray-floor-tile.png",
+      "upstream_path": "robosuite/models/assets/textures/light-gray-floor-tile.png",
+      "git_blob": "eac0cea44a26bbfeeb0ef0d0f134dde5dd43d0c2",
+      "sha256": "a2aae4ba3b38c3ab9851eca9ad6e76cef9357ef75b3e9a4b280f694ca30acbc5"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/dark-wood.png",
+      "upstream_path": "robosuite/models/assets/textures/dark-wood.png",
+      "git_blob": "69e773595dd8f66229da7c3cc5b2a9dae9afff9a",
+      "sha256": "5da8dbf7af06ecd251840aceec25fedcfa98267041cea289b2829c982e008dc3"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/metal.png",
+      "upstream_path": "robosuite/models/assets/textures/metal.png",
+      "git_blob": "3624f17479ea4fa6e9fbe1678a2b8455d4a8afa2",
+      "sha256": "93784216a66b52be9c8ccc3732e50f511815291e32f34f97bd139ed7229061fa"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/blue-wood.png",
+      "upstream_path": "robosuite/models/assets/textures/blue-wood.png",
+      "git_blob": "ffb9c3cc71d9c9f63f8c945d301e15f1adfffb8c",
+      "sha256": "9b1eab21395a05d7463751f9075b16bc4fba8fd4be42938bda25ea634a345884"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/gray-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/gray-plaster.png",
+      "git_blob": "6050efe26a501e1ce76146bf66fa509e35703fed",
+      "sha256": "7ee7520ebf6118051ced809cb9754983e7537a40f8d5271d5cb2fabdd71c33bd"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/steel-scratched.png",
+      "upstream_path": "robosuite/models/assets/textures/steel-scratched.png",
+      "git_blob": "b32060b8b05234d4c4cb81f8985e4640db41843c",
+      "sha256": "7e22a111d516cc84addde9b2b18353d8a6ec521b9b79ec5e9c169e2d9000d3fe"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/ceramic.png",
+      "upstream_path": "robosuite/models/assets/textures/ceramic.png",
+      "git_blob": "cbfbd3543e08d1d0a4d66746a58b04d1ecc9066c",
+      "sha256": "beef464a2aa9143ba6a25a44adcbfd1f1aff16c5969edbf08019b61025388402"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/steel-brushed.png",
+      "upstream_path": "robosuite/models/assets/textures/steel-brushed.png",
+      "git_blob": "3eae1cc759833356e7c841f03d2da1f7d2a4a165",
+      "sha256": "43f30e7a2d0e8085aa15f58623b1753a003f93e5fe336eeaf65c146f955a81d5"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/yellow-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/yellow-plaster.png",
+      "git_blob": "a59c5511fcf6148ef5e0651ac127ba3d3411c824",
+      "sha256": "7f98027e5dd4ad845a1a20f302b183c62b8e8fab54799634c5143c1dde0d0362"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/white-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/white-plaster.png",
+      "git_blob": "1448e1d74e643eb1d3a9f326d1e52b794a0eb9af",
+      "sha256": "a35c03edcef74c940400dd39e2384d05169d1d15ac247166b3b7a930acd70f03"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/brass-ambra.png",
+      "upstream_path": "robosuite/models/assets/textures/brass-ambra.png",
+      "git_blob": "8c8f338abc1ed25626469bb6003314ea5a733dcb",
+      "sha256": "246007818045b92276631294bb61d797806f2381d7044e98b6e3c4465f8e085c"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/light-wood.png",
+      "upstream_path": "robosuite/models/assets/textures/light-wood.png",
+      "git_blob": "f63484f64c56e24a5db941a8271c7334944a5e46",
+      "sha256": "967be64bdb170d36283bc43c2ae5d525ec88f78bc837dc7d0efc9a28d68caad1"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/pink-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/pink-plaster.png",
+      "git_blob": "f1ae9df373c346b506776976c9873b10500e24d5",
+      "sha256": "c6f8435c8aec555fa89ee72d472d652f31ce1afc0e07372e9857b0aa50f6e029"
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/cream-plaster.png",
+      "upstream_path": "robosuite/models/assets/textures/cream-plaster.png",
+      "git_blob": "b8e6c5b8e030b1a7e51556bb701589b5b331a599",
+      "sha256": "5f989033f089158b2c8f0f1f7881f6922b018a5b154558b2edcc9f41a21ab983"
+    }
+  ],
+  "archive_only": [
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/gray_wood_planks.png",
+      "git_blob": "ef6f08014e71b056f06cf58fac56765f0a37d013",
+      "sha256": "7d3b3e0a7a970c698a742452fb3c0666a5b4e7ad324749a629b5acffd8f8dd7a",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/dark_wood_planks_2.png",
+      "git_blob": "d3c0f3681fbbb902120187955343984aec8d7a59",
+      "sha256": "5c75de264157b4fbe893d8565a15c10a489b0c11264cb83c2ca34cab186d81fa",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/red-wood.png",
+      "git_blob": "5dd4ece6bf5d014879b9808422c75e1df9d272ce",
+      "sha256": "cfeb8ac96d9561f84f453e5d1b59e0556ee6384b062edd1a75c52838ccae52ac",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/walnut_wood_grain.png",
+      "git_blob": "b9f0f454d25cb4bae63fb5670a079b94a4f22442",
+      "sha256": "afd303b8733396f4ef549c414592675f53795364e85b3babcea6acd276a833f7",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/bamboo.png",
+      "git_blob": "8d2b69b49b10888a270833a397ffd583bafd0c65",
+      "sha256": "a39fbea7e52f7988753424d135bbf36e696087bd267cc362cfbbd6725eb36dbe",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/wood_grain_1.png",
+      "git_blob": "41cb3ac6918315ac4c321c1f0548bd6d20da6bf3",
+      "sha256": "7f6d8b8274a915ed892ac489bd2c665cec9d3ef43ae1d77be9bd62915eb811f9",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    },
+    {
+      "path": "assets/mujoco/table_arena/textures/desktop_random_textures/warm_wood_grain_2.png",
+      "git_blob": "4676755c6d8df969f63b35ab344b2e17fb8b0a3f",
+      "sha256": "037f8eca21eae5962429984354d167e4d3a2eb1f856beedbe26718265f720272",
+      "reason": "Original texture source not established; removed from the FINEST randomization pool. Retained in archive/insertjoco/main."
+    }
+  ]
+}

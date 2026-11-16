@@ -488,7 +488,7 @@ def make_mjlab_benchmark_environment(
     if torch_device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("Native MJLab benchmark execution requires CUDA")
     torch.cuda.set_device(torch_device)
-    configure_torch_backends()
+    configure_torch_backends(allow_tf32=False)
     env_cfg = make_single_arm_insert_env_cfg(
         task_config,
         num_envs=1,
@@ -867,6 +867,7 @@ class MjlabGraspThenInsertAdapter:
 
     def _stage(self, seed: int) -> tuple[np.ndarray, float]:
         import torch
+        from mjlab.utils.lab_api.math import quat_from_matrix
 
         from envs.rl.mjlab.math import down_quat
 
@@ -1020,6 +1021,9 @@ class MjlabGraspThenInsertAdapter:
         state.ee_linvel.zero_()
         state.ee_angvel.zero_()
         state.prev_fingertip_pos[:] = state.data.site_xpos[:, state.pinch_site_id]
+        state.prev_fingertip_quat[:] = quat_from_matrix(
+            state.data.site_xmat[:, state.pinch_site_id]
+        )
         state._prepared_step = -1
         state._noise_step = -1
         return self._grasp_position.copy(), self._grasp_yaw
@@ -1558,6 +1562,7 @@ class MjlabGraspThenInsertAdapter:
 
     def validate_and_restore_handoff(self) -> None:
         import torch
+        from mjlab.utils.lab_api.math import quat_from_matrix
 
         if not self._handoff_ready():
             hand_error, hand_angle, relative_error, relative_angle = (
@@ -1590,6 +1595,9 @@ class MjlabGraspThenInsertAdapter:
         self.state.prev_fingertip_pos[:] = self.state.data.site_xpos[
             :, self.state.pinch_site_id
         ]
+        self.state.prev_fingertip_quat[:] = quat_from_matrix(
+            self.state.data.site_xmat[:, self.state.pinch_site_id]
+        )
         self.state.processed_wrist_wrench.zero_()
         self.state._prepared_step = -1
         self.state._invalid_physics_step = -1

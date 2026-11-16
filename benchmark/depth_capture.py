@@ -1,4 +1,4 @@
-"""Per-step depth capture for InsertJoco envs, and helpers to write depth
+"""Per-step depth capture for FINEST envs, and helpers to write depth
 videos alongside the RGB captures.
 
 The depth image is what MuJoCo calls the "linearised z-buffer": the

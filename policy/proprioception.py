@@ -1,4 +1,4 @@
-"""Shared Cartesian proprioception encoding for InsertJoco IL policies."""
+"""Shared Cartesian proprioception encoding for FINEST IL policies."""
 
 from __future__ import annotations
 

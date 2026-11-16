@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from omegaconf import OmegaConf
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,7 +31,7 @@ def _fingerprint(value: object) -> str:
 def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     profiles = list_profiles()
-    assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
+    assert baseline["schema"] == "finest.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
     assert baseline["profile_count"] == len(profiles)
 
@@ -126,3 +127,30 @@ def test_release_profiles_cover_five_tasks_two_backends_and_both_connectors() ->
         _, source = compose_profile(ROOT / "config" / name / "environment.yaml")
         assert source.task_mode == "insert_only"
     assert len(validate_profiles()) == 36
+
+
+def test_experimental_mjlab_evaluation_validates_grasp_planning() -> None:
+    from envs.rl.mjlab.config import resolved_config
+
+    _, source = compose_profile(
+        "config/connector_insert/mjlab/"
+        "usb_a_v3_no_observation_noise_staged_split_gate_physicsdiag_30m_"
+        "grasp_then_insert/eval.yaml"
+    )
+    config = resolved_config(source, mode="eval")
+    assert config["task_mode"] == "grasp_then_insert"
+    assert config["grasp_planning"]["handoff_target_contract"] == "canonical_pose_v1"
+    source.grasp_planning.handoff_target_contract = "invalid_contract"
+    with pytest.raises(ValueError, match="handoff_target_contract"):
+        resolved_config(source, mode="eval")
+
+
+def test_profile_validation_error_identifies_the_file(monkeypatch) -> None:
+    from script.setup import validate_release_profiles as validator
+
+    def invalid_profile(path):
+        raise ValueError("invalid test configuration")
+
+    monkeypatch.setattr(validator, "compose_profile", invalid_profile)
+    with pytest.raises(ValueError, match=r"regular_insert/sb3/default/environment.yaml"):
+        validator.validate_profiles()

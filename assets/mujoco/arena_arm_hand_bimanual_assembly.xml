@@ -30,8 +30,6 @@
 
     <!-- table texture for randomization -->
 
-    <texture file="./table_arena/textures/desktop_random_textures/bamboo.png" type="2d" name="tex-bamboo"/>
-    <material name="table_bamboo" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-bamboo"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/blue-wood.png" type="2d" name="tex-blue-wood"/>
     <material name="table_blue-wood" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-blue-wood"/>
@@ -45,8 +43,6 @@
     <texture file="./table_arena/textures/desktop_random_textures/cream-plaster.png" type="2d" name="tex-cream-plaster"/>
     <material name="table_cream-plaster" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-cream-plaster"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/dark_wood_planks_2.png" type="2d" name="tex-dark_wood_planks_2"/>
-    <material name="table_dark_wood_planks_2" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-dark_wood_planks_2"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/dark-wood.png" type="2d" name="tex-dark-wood"/>
     <material name="table_dark-wood" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-dark-wood"/>
@@ -54,8 +50,6 @@
     <texture file="./table_arena/textures/desktop_random_textures/gray-plaster.png" type="2d" name="tex-gray-plaster"/>
     <material name="table_gray-plaster" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-gray-plaster"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/gray_wood_planks.png" type="2d" name="tex-gray_wood_planks"/>
-    <material name="table_gray_wood_planks" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-gray_wood_planks"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/light-wood.png" type="2d" name="tex-light-wood"/>
     <material name="table_light-wood" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-light-wood"/>
@@ -66,23 +60,15 @@
     <texture file="./table_arena/textures/desktop_random_textures/pink-plaster.png" type="2d" name="tex-pink-plaster"/>
     <material name="table_pink-plaster" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-pink-plaster"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/red-wood.png" type="2d" name="tex-red-wood"/>
-    <material name="table_red-wood" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-red-wood"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/steel-scratched.png" type="2d" name="tex-steel-scratched"/>
     <material name="table_steel-scratched" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-steel-scratched"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/walnut_wood_grain.png" type="2d" name="tex-walnut_wood_grain"/>
-    <material name="table_walnut_wood_grain" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-walnut_wood_grain"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/warm_wood_grain_2.png" type="2d" name="tex-warm_wood_grain_2"/>
-    <material name="table_warm_wood_grain_2" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-warm_wood_grain_2"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/white-plaster.png" type="2d" name="tex-white-plaster"/>
     <material name="table_white-plaster" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-white-plaster"/>
 
-    <texture file="./table_arena/textures/desktop_random_textures/wood_grain_1.png" type="2d" name="tex-wood_grain_1"/>
-    <material name="table_wood_grain_1" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-wood_grain_1"/>
 
     <texture file="./table_arena/textures/desktop_random_textures/yellow-plaster.png" type="2d" name="tex-yellow-plaster"/>
     <material name="table_yellow-plaster" reflectance="0.0" shininess="0.0" specular="0.2" texrepeat="1 1" texture="tex-yellow-plaster"/>

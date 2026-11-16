@@ -9,7 +9,7 @@ FINEST is a MuJoCo platform for contact-rich precision insertion and assembly. I
 - Five tasks: regular insertion, USB-A/Type-C connector insertion, charger insertion, gear insertion, and gear assembly.
 - V3 regular/connector assets where available; CPU/SB3 and GPU/MJLab backends.
 - Formal `insert_only` workflows; `grasp_then_insert` remains experimental.
-- ACT, DP, RDP, visual-only ViTacFormer, and π0.5 policy adapters.
+- ACT, DP, RDP, ViTacFormer, and visual-only π0.5 policy adapters.
 - Shared collection, policy serving, and evaluation contracts. Evaluation reports success, simulated elapsed time, and full-rollout processed wrist-force/torque peaks.
 
 This is an engineering release. The [support matrix](docs/release_scope.md) describes the intended integration coverage; it is not a claim that every task/policy combination has achieved a measured success rate. Datasets, trained weights, and performance reproduction are not prerequisites for this release. Recorded validation and outstanding checks are listed separately.

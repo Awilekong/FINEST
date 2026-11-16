@@ -1,4 +1,4 @@
-"""Frozen InsertJoco input/output contract for the first DP integration."""
+"""Frozen FINEST input/output contract for the first DP integration."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class DpContract:
-    schema_name: str = "insertjoco.dp"
+    schema_name: str = "finest.dp"
     schema_version: int = 1
     camera_name: str = "front"
     model_camera_key: str = "head_cam"

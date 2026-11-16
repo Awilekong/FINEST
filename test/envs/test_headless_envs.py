@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import imageio
 import numpy as np
 from benchmark.console import console
+from finest_runtime import output_root
 from envs.tasks import (
     BackendId,
     create_bimanual_environment,
@@ -16,12 +17,12 @@ from envs.tasks import (
     resolve_task,
 )
 
-VIDEO_ROOT = Path("./test_headless_videos")
+VIDEO_ROOT = output_root() / "validation" / "headless-videos"
 VIDEO_FPS = 30
 
 
 def write_observation_videos(obs, writers):
-    # InsertJocoObsAdapter flattens proprioception into obs["state"] and exposes
+    # FINESTObsAdapter flattens proprioception into obs["state"] and exposes
     # image observations as top-level keys, so only those keys are recorded.
     for k, v in writers.items():
         if k not in obs:

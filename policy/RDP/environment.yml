@@ -5,10 +5,16 @@ dependencies:
   - python=3.11
   - pip
   - pip:
-      - "torch==2.7.1"
-      - "torchvision==0.22.1"
+      # Select CUDA 12 explicitly; see docs/installation.md for CPU wheels.
+      - "--extra-index-url https://download.pytorch.org/whl/cu126"
+      - "setuptools<82"
+      - "torch==2.12.1+cu126"
+      - "torchvision==0.27.1+cu126"
       - "numpy==1.26.4"
-      - "mujoco>=3.3,<4"
+      - "mujoco==3.4.0"
+      - "gymnasium==1.0.0"
+      - "dm-robotics-transformations==0.6.0"
+      - "matplotlib==3.11.0"
       - "pydantic>=2.12,<3"
       - "hydra-core==1.3.2"
       - "omegaconf>=2.3,<3"
@@ -27,10 +33,11 @@ dependencies:
       - "einops"
       - "ipython>=8,<10"
       - "wandb>=0.19.1"
+      - "packaging"
       - "pytest"
       - "ruff"
       - "numba>=0.60,<0.63"
-      - "scipy"
+      - "scipy>=1.15,<2"
       - "dill"
       - "diffusers>=0.30,<1"
       - "threadpoolctl"

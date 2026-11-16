@@ -12,7 +12,10 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark.console import console
-from envs.rl.sb3.train import train_from_args
+from envs.rl.common.profile import compose_profile
+from envs.rl.sb3.config import structure_single_arm_config
+from envs.rl.sb3.train import train
+from finest_runtime import output_root
 
 
 DEFAULT_ASSETS = (
@@ -28,58 +31,49 @@ DEFAULT_ASSETS = (
 
 def _default_report_root() -> Path:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return Path("docs") / "reports" / "single_arm_rl_asset_smoke" / stamp
+    return output_root() / "validation" / "single_arm_rl_asset_smoke" / stamp
 
 
-def _train_args(args: argparse.Namespace, asset_id: str, run_dir: Path, seed: int) -> list[str]:
-    values = [
-        "--algo",
-        args.algo,
-        "--total-timesteps",
-        str(args.total_timesteps),
-        "--num-envs",
-        str(args.num_envs),
-        "--vec-env",
-        args.vec_env,
-        "--seed",
-        str(seed),
-        "--device",
-        args.device,
-        "--run-dir",
-        str(run_dir),
-        "--asset-id",
-        asset_id,
-        "--cameras",
-        args.cameras,
-        "--n-steps",
-        str(args.n_steps),
-        "--batch-size",
-        str(args.batch_size),
-        "--n-epochs",
-        str(args.n_epochs),
-        "--learning-rate",
-        str(args.learning_rate),
-        "--gamma",
-        str(args.gamma),
-        "--gae-lambda",
-        str(args.gae_lambda),
-        "--clip-range",
-        str(args.clip_range),
-        "--target-kl",
-        str(args.target_kl),
-        "--checkpoint-freq",
-        str(args.checkpoint_freq),
-        "--no-progress-bar",
+def _train_config(args: argparse.Namespace, asset_id: str, run_dir: Path, seed: int):
+    if asset_id.startswith(("usb_a_", "type_c_")):
+        connector = "usb_a" if asset_id.startswith("usb_a_") else "type_c"
+        profile = f"config/connector_insert/sb3/{connector}_phase_episode_noise_5deg_5m/train.yaml"
+    else:
+        profile = "config/regular_insert/sb3/default/train.yaml"
+    overrides = [
+        f"environment.asset_id={asset_id}",
+        f"run.dir={run_dir}",
+        "run.resume=false",
+        f"training.total_timesteps={args.total_timesteps}",
+        f"training.max_total_timesteps={args.total_timesteps}",
+        f"training.num_envs={args.num_envs}",
+        f"training.vec_env={args.vec_env}",
+        f"training.seed={seed}",
+        f"training.device={args.device}",
+        "training.progress_bar=false",
+        f"environment.cameras=[{args.cameras}]",
+        f"algorithm.n_steps={args.n_steps}",
+        f"algorithm.batch_size={args.batch_size}",
+        f"algorithm.n_epochs={args.n_epochs}",
+        f"algorithm.learning_rate={args.learning_rate}",
+        f"algorithm.gamma={args.gamma}",
+        f"algorithm.gae_lambda={args.gae_lambda}",
+        f"algorithm.clip_range={args.clip_range}",
+        f"algorithm.target_kl={args.target_kl}",
+        f"checkpoint.every_timesteps={args.checkpoint_freq}",
+        f"policy.recurrent.enabled={str(args.algo == 'recurrent_ppo').lower()}",
+        "policy.actor_layers=[32]", "policy.critic_layers=[32]",
+        "policy.recurrent.hidden_size=32", "policy.recurrent.num_layers=1",
+        "eval_video.enabled=false", "wandb.mode=disabled",
     ]
-    if args.physics_profile:
-        values.extend(["--physics-profile", args.physics_profile])
-    if args.safety_profile:
-        values.extend(["--safety-profile", args.safety_profile])
-    if args.held_peg_mass is not None:
-        values.extend(["--held-peg-mass", str(args.held_peg_mass)])
-    if args.gripper_hold_width is not None:
-        values.extend(["--gripper-hold-width", str(args.gripper_hold_width)])
-    return values
+    for name in ("physics_profile", "safety_profile", "gripper_hold_width"):
+        value = getattr(args, name)
+        if value is not None:
+            overrides.append(f"environment.{name}={value}")
+    if args.held_peg_mass not in (None, "auto"):
+        overrides.append(f"environment.held_peg_mass={float(args.held_peg_mass)}")
+    _, source = compose_profile(profile, overrides=overrides, expected_mode="train")
+    return structure_single_arm_config("train", source)
 
 
 def _write_summary(path: Path, rows: Sequence[dict[str, object]]) -> None:
@@ -114,7 +108,7 @@ def run_smoke(args: argparse.Namespace) -> Path:
             "error": "",
         }
         try:
-            train_from_args(_train_args(args, asset_id, run_dir, seed))
+            train(_train_config(args, asset_id, run_dir, seed))
         except Exception as exc:  # pragma: no cover - smoke script diagnostic path
             row["status"] = "FAIL"
             row["error"] = "".join(traceback.format_exception_only(type(exc), exc)).strip()
@@ -148,7 +142,7 @@ def run_smoke(args: argparse.Namespace) -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run tiny SB3 training smoke tests across generated InsertJoco assets.")
+    parser = argparse.ArgumentParser(description="Run tiny SB3 training smoke tests across generated FINEST assets.")
     parser.add_argument("--asset-id", action="append", default=[], help="Asset id to test. Repeatable.")
     parser.add_argument("--report-root", type=Path, default=None)
     parser.add_argument("--continue-on-error", action="store_true")
@@ -173,7 +167,7 @@ def main() -> None:
     parser.add_argument(
         "--held-peg-mass",
         default=None,
-        help="Held peg mass in kg, or 'auto' to use the training script's generated-asset-aware mass.",
+        help="Held peg mass in kg, or 'auto' to use the selected profile's mass.",
     )
     parser.add_argument("--gripper-hold-width", type=float, default=None)
     args = parser.parse_args()

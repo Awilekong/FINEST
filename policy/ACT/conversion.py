@@ -169,10 +169,10 @@ def convert_dataset(
             expected_task_mode = str(dataset_meta.get("demonstration_mode") or "")
             contract = act_contract_for_task_mode(expected_task_mode)
         else:
-            raise ValueError(f"Unsupported InsertJoco raw schema v{raw_version}")
+            raise ValueError(f"Unsupported FINEST raw schema v{raw_version}")
         if dataset_meta.get("benchmark_contract") != raw_contract.to_metadata():
             raise ValueError(
-                f"Raw dataset does not implement InsertJoco v{raw_version} contract"
+                f"Raw dataset does not implement FINEST v{raw_version} contract"
             )
         if dataset_meta.get("action_spec") != expected_action_spec.to_metadata():
             raise ValueError("Raw dataset action contract does not match its schema")

@@ -6,7 +6,7 @@ FINEST validates data and model boundaries before a rollout. New artifacts and s
 
 The benchmark observation is a named mapping with task identity, state fields, and RGB images. State declarations have fixed shapes and finite numeric values. Images must satisfy the public image format. A policy declares which fields it actually consumes.
 
-The task catalog and mode determine action semantics. `insert_only` uses the six-dimensional insertion action specification; experimental grasp workflows also carry gripper control. Position increments, rotation convention, scaling, and absolute gripper width must follow the declared action specification. The evaluator must not silently change those semantics.
+Native insertion RL experts use six Cartesian pose increments. The released IL datasets and five policy adapters use seven values: those six increments plus absolute gripper width in metres, for both task modes. The evaluator also accepts an explicitly declared six-dimensional policy in `insert_only`; experimental grasp workflows require gripper control. Position increments, rotation convention, scaling, and gripper width must follow the declared action specification.
 
 ## Stored artifacts
 

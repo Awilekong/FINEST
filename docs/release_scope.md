@@ -14,7 +14,11 @@ The first FINEST release consolidates the maintained insertion platform. A suppo
 
 The seven 0.5 mm regular/connector assets (circle, square, triangle, pentagon, octagon, USB-A, Type-C) use V3 in maintained profiles. Other clearances without a V3 replacement retain their existing version. V3 asset versions do not rename specialized charger/gear assets to an artificial V3. Task IDs and supported backends are owned by `envs/tasks/catalog.py`.
 
+The tabletop randomization pool contains 13 materials with verified upstream texture sources. Seven historical textures with unresolved origins remain only in archive tags; the visual sampling distribution therefore differs from the former 20-material pool. Source hashes and notices are recorded in `assets/mujoco/table_arena/`.
+
 `insert_only` is the formal release mode. `grasp_then_insert` is experimental and requires an explicit task profile; its startup, grasp, and handoff behavior is not evidence of trained-policy performance.
+
+The experimental grasp planner uses privileged simulator poses and geometry to stage demonstrations and plan handoff. This is not an end-to-end learned grasping result. CPU placement waits for the object and open gripper to remain stable, with a bounded settling budget; exhausted budgets reject the episode rather than relaxing velocity tolerances.
 
 ## Policy coverage
 
@@ -23,8 +27,8 @@ The seven 0.5 mm regular/connector assets (circle, square, triangle, pentagon, o
 | ACT | All five tasks | Task-matched observation/action and checkpoint contracts |
 | DP | All five tasks | Model-specific conversion and diffusion execution |
 | RDP | All five tasks | Reactive execution remains owned by the policy service |
-| ViTacFormer | All five tasks | Visual-only release configuration; no tactile-performance claim |
-| π0.5 | All five tasks | Optional model dependencies and externally supplied base weights |
+| ViTacFormer | All five tasks | Dual RGB, Cartesian proprioception, and wrist force/torque proxy; no tactile-image sensor claim |
+| π0.5 | All five tasks | Visual-only dual RGB and task prompt; no state/wrench input; external base weights for fine-tuning |
 
 The five policy families share collection and evaluation. They are not one merged Python dependency environment. Learned-policy quality and availability of compatible checkpoints are separate from adapter coverage.
 

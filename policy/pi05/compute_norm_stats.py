@@ -1,4 +1,4 @@
-"""Compute OpenPI-compatible quantile normalization stats for InsertJoco."""
+"""Compute OpenPI-compatible quantile normalization stats for FINEST."""
 
 from __future__ import annotations
 

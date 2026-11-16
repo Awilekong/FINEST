@@ -86,7 +86,7 @@ class MultiImageObsEncoder(ModuleAttrMixin):
                         for transform in random_transforms
                     ):
                         raise TypeError(
-                            "InsertJoco expects instantiated image transforms"
+                            "FINEST expects instantiated image transforms"
                         )
                     this_randomizer = torch.nn.Sequential(*random_transforms)
                 # configure normalizer

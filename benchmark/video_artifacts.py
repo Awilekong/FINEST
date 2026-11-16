@@ -11,7 +11,7 @@ from .common import atomic_write_json
 from .common import file_sha256
 
 
-VIDEO_MANIFEST_SCHEMA = "insertjoco.evaluation_videos.v1"
+VIDEO_MANIFEST_SCHEMA = "finest.evaluation_videos.v1"
 
 
 def _slug(value: Any, *, fallback: str = "unknown") -> str:

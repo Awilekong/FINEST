@@ -190,14 +190,20 @@ class RobotWorkspace(BaseWorkspace):
                             "lr": lr_scheduler.get_last_lr()[0],
                         }
 
-                        is_last_batch = batch_idx == (len(train_dataloader) - 1)
+                        reached_step_limit = (
+                            cfg.training.max_train_steps is not None
+                            and batch_idx >= (cfg.training.max_train_steps - 1)
+                        )
+                        is_last_batch = (
+                            batch_idx == (len(train_dataloader) - 1)
+                            or reached_step_limit
+                        )
                         if not is_last_batch:
                             # log of last step is combined with validation and rollout
                             json_logger.log(step_log)
                             self.global_step += 1
 
-                        if (cfg.training.max_train_steps
-                                is not None) and batch_idx >= (cfg.training.max_train_steps - 1):
+                        if reached_step_limit:
                             break
 
                 # at the end of each epoch

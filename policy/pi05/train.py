@@ -1,4 +1,4 @@
-"""Train InsertJoco π0.5 with OpenPI's PyTorch implementation."""
+"""Train FINEST π0.5 with OpenPI's PyTorch implementation."""
 
 from __future__ import annotations
 
@@ -223,7 +223,7 @@ def _verify_runtime(
             "OpenPI transformers patch is missing or stale: "
             f"{mismatches}. Run policy/pi05/prepare_base.sh first."
         )
-    metadata_path = base_checkpoint / "insertjoco_conversion_meta.json"
+    metadata_path = base_checkpoint / "finest_conversion_meta.json"
     if not metadata_path.is_file():
         raise FileNotFoundError(
             f"Strict-load metadata is missing from pi05_base: {metadata_path}"

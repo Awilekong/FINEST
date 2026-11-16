@@ -1,4 +1,4 @@
-"""Convert InsertJoco benchmark episodes into an RDP replay buffer."""
+"""Convert FINEST benchmark episodes into an RDP replay buffer."""
 
 from __future__ import annotations
 

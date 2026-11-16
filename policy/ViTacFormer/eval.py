@@ -1,4 +1,4 @@
-"""Run one-command ViTacFormer server and closed-loop InsertJoco evaluation."""
+"""Run one-command ViTacFormer server and closed-loop FINEST evaluation."""
 
 from __future__ import annotations
 

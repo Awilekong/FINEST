@@ -17,11 +17,11 @@ from ._GLOBAL_CONFIGS import GENERATED_ASSETS_PATH
 from ._GLOBAL_CONFIGS import MUJOCO_ASSETS_PATH
 
 _XML_ROOT = MUJOCO_ASSETS_PATH
-_ASSET_ROOT = _XML_ROOT / "insertjoco_assets"
+_ASSET_ROOT = _XML_ROOT / "finest_assets"
 _GRASP_FIXTURE_ROOT = _XML_ROOT / "grasp_fixtures"
 GENERATED_ARENA_ROOT = GENERATED_ASSETS_PATH / "arenas"
-BIMANUAL_XML_PATH = _XML_ROOT / "arena_insertjoco_bimanual.xml"
-SINGLE_XML_PATH = _XML_ROOT / "arena_insertjoco_single.xml"
+BIMANUAL_XML_PATH = _XML_ROOT / "arena_finest_bimanual.xml"
+SINGLE_XML_PATH = _XML_ROOT / "arena_finest_single.xml"
 _ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _GENERATED_ARENA_LAYOUT_VERSION = b"assets/generated/arenas-v2-grasp-fixtures"
 
@@ -268,7 +268,7 @@ class InsertAsset:
         values = self.names.get("socket_wall_geoms")
         if not isinstance(values, list) or not values:
             raise ValueError(
-                f"InsertJoco asset '{self.asset_id}' has no socket_wall_geoms contract"
+                f"FINEST asset '{self.asset_id}' has no socket_wall_geoms contract"
             )
         return tuple(str(value) for value in values)
 
@@ -306,7 +306,7 @@ class InsertAsset:
             return None
         if value is None:
             raise ValueError(
-                f"InsertJoco asset '{self.asset_id}' is missing phase_tolerance_deg"
+                f"FINEST asset '{self.asset_id}' is missing phase_tolerance_deg"
             )
         tolerance = float(value)
         maximum = 180.0 / float(self.yaw_symmetry_order)
@@ -329,13 +329,13 @@ class InsertAsset:
 
 def load_insert_asset(asset_id: str) -> InsertAsset:
     if not isinstance(asset_id, str) or not _ASSET_ID_PATTERN.fullmatch(asset_id):
-        raise ValueError(f"Invalid InsertJoco asset_id: {asset_id!r}")
+        raise ValueError(f"Invalid FINEST asset_id: {asset_id!r}")
     asset_dir = _ASSET_ROOT / asset_id
     metadata_path = asset_dir / "metadata.yaml"
     xml_path = asset_dir / f"{asset_id}.xml"
     if not metadata_path.is_file() or not xml_path.is_file():
         raise FileNotFoundError(
-            f"Unknown InsertJoco asset_id '{asset_id}': {metadata_path}"
+            f"Unknown FINEST asset_id '{asset_id}': {metadata_path}"
         )
     with metadata_path.open("r", encoding="utf-8") as handle:
         metadata = _plain_mapping(yaml.safe_load(handle) or {}, "asset metadata")
@@ -355,7 +355,7 @@ def load_insert_asset(asset_id: str) -> InsertAsset:
     schema_version = str(metadata.get("schema_version", ""))
     if schema_version not in {"0.3", "0.4"}:
         raise ValueError(
-            f"Unsupported InsertJoco asset schema {schema_version!r}: {metadata_path}"
+            f"Unsupported FINEST asset schema {schema_version!r}: {metadata_path}"
         )
     asset = InsertAsset(
         asset_id=asset_id,
@@ -480,8 +480,11 @@ def _arena_fingerprint(
     digest = hashlib.sha256()
     digest.update(_GENERATED_ARENA_LAYOUT_VERSION)
     for source in (base_path, asset.metadata_path, asset.xml_path):
+        # Cached include paths depend on the checkout location as well as bytes.
+        digest.update(str(source.resolve()).encode("utf-8") + b"\0")
         digest.update(source.read_bytes())
     if fixture is not None:
+        digest.update(str(fixture.xml_path.resolve()).encode("utf-8") + b"\0")
         digest.update(fixture.metadata_path.read_bytes())
         digest.update(fixture.xml_path.read_bytes())
     return digest.hexdigest()[:16]
@@ -496,7 +499,7 @@ def build_insert_arena_xml(
     arm_mode = "bimanual" if bimanual else "single"
     if not asset.supports_arm_mode(arm_mode):
         raise ValueError(
-            f"InsertJoco asset '{asset.asset_id}' does not support {arm_mode} mode"
+            f"FINEST asset '{asset.asset_id}' does not support {arm_mode} mode"
         )
     base_path = BIMANUAL_XML_PATH if bimanual else SINGLE_XML_PATH
     mode = "bimanual" if bimanual else "single"
@@ -571,12 +574,12 @@ def build_insert_arena_xml(
     equality = root.find("equality")
     if equality is not None:
         for weld in list(equality.findall("weld")):
-            if weld.get("name") == "insertjoco_held_peg_weld":
+            if weld.get("name") == "finest_held_peg_weld":
                 equality.remove(weld)
     worldbody = root.find("worldbody")
     if worldbody is not None:
         for body in list(worldbody.findall("body")):
-            if body.get("name") == "insertjoco_held_peg_anchor":
+            if body.get("name") == "finest_held_peg_anchor":
                 worldbody.remove(body)
 
     _indent_xml(root)

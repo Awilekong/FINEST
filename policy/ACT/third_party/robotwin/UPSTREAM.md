@@ -1,7 +1,6 @@
 # RoboTwin vendored policy code
 
 - Source repository: https://github.com/RoboTwin-Platform/RoboTwin.git
-- Source checkout: `/home/YongweiZhang/Github_Projects/RoboTwin`
 - Source commit: `7a98861914e940e6802bbcd16cefdb578c396065`
 - Vendored date: 2026-07-15
 - Extracted scope: `policy/ACT` and the repository root `LICENSE`

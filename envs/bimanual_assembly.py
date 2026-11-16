@@ -339,25 +339,18 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._orig_light_dir = self._model.light_dir.copy()
         self._table_geom_id = self._model.geom("table_visual").id
         self._texture_names = [
-            "table_bamboo",
             "table_blue-wood",
             "table_brass-ambra",
             "table_ceramic",
             "table_cream-plaster",
-            "table_dark_wood_planks_2",
             "table_dark-wood",
             "table_gray-plaster",
-            "table_gray_wood_planks",
             "table_light-wood",
             "table_metal",
             "table_pink-plaster",
-            "table_red-wood",
             "table_legs_metal",
             "table_steel-scratched",
-            "table_walnut_wood_grain",
-            "table_warm_wood_grain_2",
             "table_white-plaster",
-            "table_wood_grain_1",
             "table_yellow-plaster",
         ]
 

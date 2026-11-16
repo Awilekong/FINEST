@@ -31,7 +31,7 @@ Original heads are preserved as `archive/insertjoco/<original-branch>` tags. Tag
 | `wall-pivot-lym` | `648546e806638ddc9b9c04b8c34383aff17573ac` | Archive wall-pivot variants. |
 | `wjz-pivoting` | `b1433352bb2b80d94c2b2e5557afa2be8a848854` | Archive pivoting/universal-control experiments. |
 | `xwg` | `0789d25bba7481db25f7082bad1b3d99fc58e021` | Historical asset generation and validation reference; superseded geometry is archived. |
-| `xwg-il` | `57c193c3afb196dd3fc1ab626c217f2195ea0e7d` | ViTacFormer integration reference; release visual-only configuration. |
+| `xwg-il` | `57c193c3afb196dd3fc1ab626c217f2195ea0e7d` | ViTacFormer integration reference; retain wrist-force proxy and Cartesian contracts. |
 | `xwg-new` | `844f545692afa230c34b3c0053234e37c49f3703` | Primary source for maintained V3 asset and insertion-profile improvements. |
 | `zsx-dev` | `cf5bd006bd5a42016b9938f8b8816541b7dd33d6` | π0.5 workflow and path-portability reference. |
 | `zyw-dev` | `b2f4365ea8b8a74dedf764b99d54e66487b9a37e` | Earlier ACT integration reference; reconcile with current public contracts. |
@@ -47,10 +47,23 @@ The target steady state is `main` plus three read-only backup branches:
 
 Temporary integration branches are removed after acceptance. The archive tags retain all original branch heads independently of the three backup branches. Do not use an artificial merge to imply that archived functionality is supported.
 
-Before deleting any old local or remote branch, verify its archive tag, the complete external mirror/bundle, and any historical Git LFS objects needed for restoration. Verify the final branch count and tag identities against the remote after publishing. This document specifies the process; it is not evidence that remote renaming, public visibility, or branch deletion has occurred.
+Before deleting any old local or remote branch, verify its archive tag and the complete external Git mirror/bundle. Verify the final branch count and tag identities against the remote after publishing. Historical Git LFS payloads are tracked separately from Git object completeness, as described below. This document specifies the process; it is not evidence that remote renaming, public visibility, or branch deletion has occurred.
+
+## Historical Git LFS exception
+
+The Git mirror passed integrity checking, the all-ref Git bundle was verified, and all 28 original branch-head archive tags were pushed during consolidation. One historical checkpoint is represented by a valid Git LFS pointer but has no recovered offline payload:
+
+- Archived path: `configs/wall_pivot_mjlab/checkpoints/wall_pivot_dr_success_model_2200.pt`.
+- Archive tag: `archive/insertjoco/wjz-pivoting`, commit `b1433352bb2b80d94c2b2e5557afa2be8a848854`.
+- LFS object: `sha256:3fdaf7d489abc198e7b6d83c5529c4a448f59466b7cedd86d0dbccccc9d733b2`, 320,784,992 bytes.
+- Pointer Git blob: `9b1142223fa061a0f069c6feb2bbadda3e1c1f21`; introduced by `ec3df9a1a5f3ff81b2cab87693691f4eb4b0d919`.
+
+The archive tag and pointer are preserved, and the remote LFS store is not deleted. The owner's local search found no copy. The offline archive therefore contains complete Git history, **not a complete LFS payload backup**. This checkpoint belongs to the archived wall-pivot work and is not required to run the FINEST insertion release.
+
+[GitHub documents](https://docs.github.com/en/repositories/working-with-files/managing-large-files/removing-files-from-git-large-file-storage) that removing files or references does not itself remove stored LFS objects. Consolidating branch references can proceed while retaining the archive tags and remote LFS store; offline restoration of this checkpoint remains unavailable until its payload can be recovered. The migration manifest records this exception separately from Git bundle validation.
 
 ## Version and compatibility
 
 The intended initial public version is FINEST 1.0; the candidate's `VERSION` file identifies its current version. The historical InsertJoco 0.1.0 label is not a performance baseline. The new namespace deliberately rejects old public schemas and paths; internal schema version numbers are not reset automatically by a brand rename.
 
-The release support boundary is [defined separately](release_scope.md). Concrete third-party source gaps are recorded in the repository-root `THIRD_PARTY_NOTICES.md`; those records must be resolved before public redistribution.
+The release support boundary is [defined separately](release_scope.md). The repository-root `THIRD_PARTY_NOTICES.md` records verified upstream baselines, retained notices, excluded textures, and the remaining historical conversion limits. The random tabletop material pool was narrowed from 20 choices to 13 verified choices; old visual sampling distributions are not claimed to be identical.

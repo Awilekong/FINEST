@@ -16,7 +16,7 @@ from envs.tasks import BackendId, resolve_task  # noqa: E402
 from finest_runtime import cache_root  # noqa: E402
 
 
-ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
+ASSET_ROOT = ROOT / "assets" / "mujoco" / "finest_assets"
 
 
 def _binary_stl_bounds(path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -112,6 +112,21 @@ def test_generated_arena_is_kept_in_the_runtime_cache() -> None:
     assert first.is_file()
     assert first.is_relative_to(cache_root())
     mujoco.MjModel.from_xml_path(str(first))
+
+
+def test_arena_cache_is_invalidated_when_source_checkout_moves(tmp_path, monkeypatch):
+    asset = insert_assets.load_insert_asset(
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3"
+    )
+    monkeypatch.setattr(insert_assets, "GENERATED_ARENA_ROOT", tmp_path / "cache")
+    first = insert_assets.build_insert_arena_xml(asset, bimanual=False)
+    relocated_base = tmp_path / "other-checkout" / "arena.xml"
+    relocated_base.parent.mkdir()
+    relocated_base.write_bytes(insert_assets.SINGLE_XML_PATH.read_bytes())
+    monkeypatch.setattr(insert_assets, "SINGLE_XML_PATH", relocated_base)
+    second = insert_assets.build_insert_arena_xml(asset, bimanual=False)
+    assert first != second
+    assert first.read_bytes() != second.read_bytes()
 
 
 def test_grasp_fixtures_are_opt_in_and_compile() -> None:

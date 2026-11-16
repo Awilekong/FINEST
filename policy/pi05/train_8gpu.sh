@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the formal 8-GPU InsertJoco π0.5 full-parameter fine-tuning run.
+# Launch the formal 8-GPU FINEST π0.5 full-parameter fine-tuning run.
 set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

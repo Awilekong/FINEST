@@ -193,7 +193,7 @@ def get_task_spec(task_id: str) -> TaskSpec:
     except KeyError as error:
         valid = ", ".join(_TASKS)
         raise ValueError(
-            f"Unknown InsertJoco RL task_id={task_id!r}; expected one of: {valid}"
+            f"Unknown FINEST RL task_id={task_id!r}; expected one of: {valid}"
         ) from error
 
 
@@ -203,7 +203,7 @@ def _backend_id(backend: BackendId | str) -> BackendId:
     except ValueError as error:
         valid = ", ".join(item.value for item in BackendId)
         raise ValueError(
-            f"Unknown InsertJoco backend={backend!r}; expected one of: {valid}"
+            f"Unknown FINEST backend={backend!r}; expected one of: {valid}"
         ) from error
 
 
@@ -319,7 +319,7 @@ def create_bimanual_environment(
 ) -> Any:
     """Construct the non-RL bimanual benchmark task."""
     from envs.bimanual_assembly import PandaBimanualAssemblyGymEnv
-    from envs.utils.observations import InsertJocoObsAdapter
+    from envs.utils.observations import FINESTObsAdapter
     from envs.utils.policy_wrappers import DualArmPolicyWrapper
 
     if camera_keys is None:
@@ -332,7 +332,7 @@ def create_bimanual_environment(
         **options,
     )
     environment = DualArmPolicyWrapper(environment)
-    return InsertJocoObsAdapter(
+    return FINESTObsAdapter(
         environment,
         proprio_keys=(
             "tcp_pose",

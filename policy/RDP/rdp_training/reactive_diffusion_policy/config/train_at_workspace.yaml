@@ -1,9 +1,9 @@
 defaults:
-  - task: insertjoco_image_wrench_at_50fps
-  - at: at_insertjoco_50fps
+  - task: finest_image_wrench_at_50fps
+  - at: at_finest_50fps
   - _self_
 
-name: train_insertjoco_at
+name: train_finest_at
 _target_: reactive_diffusion_policy.workspace.train_at_workspace.TrainATWorkspace
 
 task_name: ${task.name}
@@ -19,6 +19,7 @@ n_action_steps: ${eval:'${horizon}-${dataset_obs_steps}+1'}
 
 policy:
   _target_: reactive_diffusion_policy.model.vae.model.VAE
+  device: ${training.device}
   shape_meta: ${task.shape_meta}
   horizon: ${horizon}
   n_latent_dims: ${at.policy.n_latent_dims}
@@ -75,7 +76,7 @@ training:
   tqdm_interval_sec: 1.0
 
 logging:
-  project: insertjoco_at
+  project: finest_at
   resume: true
   mode: offline
   name: ${now:%Y.%m.%d-%H.%M.%S}_${name}_${task_name}

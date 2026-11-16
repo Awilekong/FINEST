@@ -1,4 +1,4 @@
-"""Policy-independent InsertJoco evaluation over the shared WebSocket protocol."""
+"""Policy-independent FINEST evaluation over the shared WebSocket protocol."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from envs.assets import load_insert_asset
+from envs.rl.common.schema import WristWrenchConfig
 
 from .common import (
     EventCallback,
@@ -45,7 +46,7 @@ from .video_artifacts import (
     write_video_manifest,
 )
 
-SUCCESS_DIAGNOSTICS_SCHEMA = "insertjoco.evaluation_success/v3"
+SUCCESS_DIAGNOSTICS_SCHEMA = "finest.evaluation_success/v4"
 _ACTION_DIMENSION_NAMES = ("x", "y", "z", "roll", "pitch", "yaw")
 _ACTION_RANGE_TOLERANCE = 1.0e-6
 
@@ -887,7 +888,9 @@ def evaluate_policy(
                             ),
                         },
                     )
-                    if success.stable_success_step is not None and bool(
+                    if _valid_stable_success(
+                        success.stable_success_step is not None, invalid_physics
+                    ) and bool(
                         evaluation["stop_on_stable_success"]
                     ):
                         termination_reason = "stable_success"
@@ -910,20 +913,20 @@ def evaluate_policy(
             except Exception:
                 video_recorder.abort()
                 raise
-            stable_success = success.stable_success_step is not None
-            stable_strict_success = (
+            raw_stable_success = success.stable_success_step is not None
+            raw_stable_strict_success = (
                 strict_success_counter.stable_success_step is not None
             )
             valid_success = _valid_stable_success(
-                stable_success,
+                raw_stable_success,
                 invalid_physics,
             )
             valid_strict_success = _valid_stable_success(
-                stable_strict_success,
+                raw_stable_strict_success,
                 invalid_physics,
             )
             videos = video_recorder.finish(
-                stable_success=stable_success,
+                stable_success=valid_success,
                 invalid_physics=invalid_physics,
             )
             client.end_session()
@@ -934,7 +937,8 @@ def evaluate_policy(
                 "return": total_reward,
                 "first_success_step": success.first_success_step,
                 "stable_success_step": success.stable_success_step,
-                "stable_success": stable_success,
+                "stable_success": valid_success,
+                "raw_stable_success": raw_stable_success,
                 "success_diagnostics_schema": SUCCESS_DIAGNOSTICS_SCHEMA,
                 "ever_success": ever_success,
                 "ever_strict_success": ever_strict_success,
@@ -944,7 +948,8 @@ def evaluate_policy(
                 "stable_strict_success_step": (
                     strict_success_counter.stable_success_step
                 ),
-                "stable_strict_success": stable_strict_success,
+                "stable_strict_success": valid_strict_success,
+                "raw_stable_strict_success": raw_stable_strict_success,
                 "invalid_physics": invalid_physics,
                 "valid_success": valid_success,
                 "valid_strict_success": valid_strict_success,
@@ -1073,6 +1078,7 @@ def evaluate_policy(
                 else "ordinary_insertion_v4"
             ),
             "success_diagnostics_schema": SUCCESS_DIAGNOSTICS_SCHEMA,
+            "invalid_physics_disqualifies_success": True,
             "handoff_pose_is_diagnostic_only": grasp_then_insert,
             "episodes": episode_count,
             "candidate_seeds_considered": candidate_index,
@@ -1171,7 +1177,12 @@ def evaluate_policy(
         }
         if insertion_metrics_enabled:
             distribution_path = output / "metric_distributions.png"
-            summary["evaluation_metrics"] = summarize_evaluation_metrics(completed)
+            summary["evaluation_metrics"] = summarize_evaluation_metrics(
+                completed,
+                wrist_wrench_config=WristWrenchConfig.model_validate(
+                    environment.get("wrist_wrench", {})
+                ).model_dump(),
+            )
             write_metric_distributions(
                 distribution_path,
                 completed,

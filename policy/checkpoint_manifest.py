@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -90,10 +89,9 @@ def package_checkpoint(
         checkpoint = run / checkpoint_id
         checkpoint.mkdir(parents=True, exist_ok=False)
         packaged_weight = checkpoint / native.name
-        try:
-            os.link(native, packaged_weight)
-        except OSError:
-            shutil.copy2(native, packaged_weight)
+        # A published package is a snapshot: resuming a trainer may rewrite its
+        # native weight in place, which must not alter the packaged bytes/hash.
+        shutil.copyfile(native, packaged_weight)
     else:
         checkpoint = native_checkpoint
         packaged_weight = native
@@ -130,7 +128,7 @@ def package_checkpoint(
                 ),
             },
             "dataset": {
-                "schema_name": "insertjoco.raw_episode",
+                "schema_name": "finest.raw_episode",
                 "schema_version": 3,
                 "sha256": str(
                     dataset_metadata.get("source_dataset_meta_sha256")

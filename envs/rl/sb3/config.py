@@ -118,7 +118,7 @@ class EvalVideoConfig(ConfigModel):
 
 class WandbConfig(ConfigModel):
     mode: str = "offline"
-    project: str = "insertjoco-single-arm"
+    project: str = "finest-single-arm"
     entity: str | None = None
     name: str | None = None
     group: str | None = None

@@ -21,7 +21,7 @@ class IlWorkflow:
     raw_dataset: Path
     processed_dataset: Path
     training_run: Path | None
-    asset_id: str
+    asset_id: str | None
     task_variant: str
 
 
@@ -86,7 +86,7 @@ def resolve_il_workflow(
         raw_dataset=raw,
         processed_dataset=processed,
         training_run=run,
-        asset_id=str(environment["asset_id"]),
+        asset_id=environment.get("asset_id"),
         task_variant=task.spec.task_variant,
     )
 

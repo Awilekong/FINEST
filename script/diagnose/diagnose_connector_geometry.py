@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.console import error_console  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
@@ -37,7 +38,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("logs/connector_geometry_diagnostics"),
+        default=output_root() / "logs" / "connector_geometry_diagnostics",
     )
     return parser.parse_args()
 

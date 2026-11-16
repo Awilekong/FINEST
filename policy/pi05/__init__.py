@@ -1,4 +1,4 @@
-"""π0.5 policy integration for InsertJoco."""
+"""π0.5 policy integration for FINEST."""
 
 from .contract import PI05_LEROBOT_CONTRACT_V1, Pi05LeRobotContract
 

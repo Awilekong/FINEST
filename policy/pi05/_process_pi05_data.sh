@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Convert InsertJoco raw expert episodes to openpi-compatible LeRobot v2.1.
+# Convert FINEST raw expert episodes to openpi-compatible LeRobot v2.1.
 set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

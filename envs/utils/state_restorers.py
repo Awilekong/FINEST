@@ -1,4 +1,4 @@
-"""Initial-state restoration for InsertJoco peg insertion replays."""
+"""Initial-state restoration for FINEST peg insertion replays."""
 
 import mujoco
 import numpy as np

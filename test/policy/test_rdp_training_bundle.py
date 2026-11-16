@@ -31,17 +31,17 @@ def test_training_bundle_has_no_real_robot_dependencies() -> None:
         assert dependency not in source
 
 
-def test_insertjoco_training_config_contract() -> None:
+def test_finest_training_config_contract() -> None:
     at_task = yaml.safe_load(
-        (CONFIG_ROOT / "task" / "insertjoco_image_wrench_at_50fps.yaml")
+        (CONFIG_ROOT / "task" / "finest_image_wrench_at_50fps.yaml")
         .read_text(encoding="utf-8")
     )
     ldp_task = yaml.safe_load(
-        (CONFIG_ROOT / "task" / "insertjoco_image_wrench_ldp_50fps.yaml")
+        (CONFIG_ROOT / "task" / "finest_image_wrench_ldp_50fps.yaml")
         .read_text(encoding="utf-8")
     )
     at_config = yaml.safe_load(
-        (CONFIG_ROOT / "at" / "at_insertjoco_50fps.yaml")
+        (CONFIG_ROOT / "at" / "at_finest_50fps.yaml")
         .read_text(encoding="utf-8")
     )
     ldp_train = yaml.safe_load(
@@ -222,3 +222,18 @@ def test_vendored_vae_loads_workspace_checkpoint(
 
     for key, tensor in source.encoder.state_dict().items():
         torch.testing.assert_close(loaded.encoder.state_dict()[key], tensor)
+
+
+def test_training_device_is_used_when_constructing_the_at_model(monkeypatch):
+    hydra = pytest.importorskip("hydra")
+    from omegaconf import OmegaConf
+
+    monkeypatch.syspath_prepend(str(TRAINING_ROOT))
+    OmegaConf.register_new_resolver("eval", eval, replace=True)
+    with hydra.initialize_config_dir(config_dir=str(CONFIG_ROOT), version_base=None):
+        at_cfg = hydra.compose(config_name="train_at_workspace", overrides=["training.device=cpu"])
+        ldp_cfg = hydra.compose(config_name="train_ldp", overrides=["training.device=cpu"])
+    model = hydra.utils.instantiate(at_cfg.policy)
+    assert next(model.encoder.parameters()).device.type == "cpu"
+    assert ldp_cfg.policy.at.device == "cpu"
+    assert ldp_cfg.task.dataset.at.device == "cpu"

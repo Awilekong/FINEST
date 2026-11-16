@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 
 from benchmark.console import console
-from envs.rl.sb3.train import _resolve_held_peg_mass
+from finest_runtime import output_root
 from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
@@ -50,7 +50,7 @@ METRIC_KEYS = (
 
 def _default_output_dir() -> Path:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return Path("docs") / "reports" / "single_arm_grasp_diagnostics" / stamp
+    return output_root() / "validation" / "single_arm_grasp_diagnostics" / stamp
 
 
 def _asset_label(asset_id: str | None) -> str:
@@ -58,7 +58,7 @@ def _asset_label(asset_id: str | None) -> str:
 
 
 def _make_env(args: argparse.Namespace, asset_id: str | None):
-    held_peg_mass, _ = _resolve_held_peg_mass(args.held_peg_mass, asset_id)
+    held_peg_mass = None if args.held_peg_mass in (None, "auto") else float(args.held_peg_mass)
     return create_cpu_environment(
         resolve_task_for_asset(asset_id, BackendId.CPU_SB3),
         policy_mode=True,
@@ -204,7 +204,7 @@ def run_diagnostics(args: argparse.Namespace) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Diagnose single-arm InsertJoco generated-asset reset/grasp stability."
+        description="Diagnose single-arm FINEST generated-asset reset/grasp stability."
     )
     parser.add_argument(
         "--asset-id",

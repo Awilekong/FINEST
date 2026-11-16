@@ -20,6 +20,7 @@ from pydantic import (
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
+from benchmark.config import GraspPlanningConfig
 from envs.rl.common.manifest import RUN_MANIFEST_NAME, validate_run_manifest
 from envs.rl.common.schema import (
     PhaseGatingRewardConfig,
@@ -59,7 +60,7 @@ VIDEO_HEIGHT = 640
 CAPACITY_CANDIDATES = (64, 128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
-WANDB_PROJECT = "insertjoco-single-arm"
+WANDB_PROJECT = "finest-single-arm"
 WANDB_LOGGING_CONTRACT_VERSION = "synchronized_episode_v2"
 WANDB_TAGS = (
     "single_arm_insert",
@@ -472,6 +473,7 @@ class _EvalConfig(_ConfigModel):
     # deliberately ignores these explicit, separately named sections.
     policy_endpoint: dict[str, Any] = Field(default_factory=dict)
     policy_evaluation: dict[str, Any] = Field(default_factory=dict)
+    grasp_planning: GraspPlanningConfig = Field(default_factory=GraspPlanningConfig)
     run: _EvalRun
     evaluation: _EvalEpisodes
     video: _EvalVideo

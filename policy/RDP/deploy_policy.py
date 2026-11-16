@@ -1,4 +1,4 @@
-"""Serve an RDP checkpoint through the InsertJoco benchmark protocol."""
+"""Serve an RDP checkpoint through the FINEST benchmark protocol."""
 
 from __future__ import annotations
 
@@ -255,7 +255,7 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
             "left_wrist_img": args.wrist_camera,
         },
         # RealRunner's absolute TCP workspace clip belongs to the physical
-        # robot coordinate system. InsertJoco uses a different world frame,
+        # robot coordinate system. FINEST uses a different world frame,
         # so preserve the decoded absolute target at this boundary.
         tcp_position_clip=None,
         tcp_rotation_clip=np.asarray(

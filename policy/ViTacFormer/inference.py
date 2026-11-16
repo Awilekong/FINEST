@@ -18,13 +18,13 @@ from .contract import (
     vitacformer_proprio_key,
 )
 from .data import preprocess_rgb_image
-from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
+from .model import FINESTViTacFormer, ViTacFormerModelConfig
 
 
 class ViTacFormerInferenceEngine:
     def __init__(
         self,
-        model: InsertJocoViTacFormer,
+        model: FINESTViTacFormer,
         normalization: dict[str, Any],
         payload: dict[str, Any],
         device: torch.device,
@@ -181,7 +181,7 @@ def load_inference_engine(
     resolved_device = torch.device(device)
     if resolved_device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("ViTacFormer inference requested CUDA but CUDA is unavailable")
-    model = InsertJocoViTacFormer(model_config)
+    model = FINESTViTacFormer(model_config)
     incompatible = model.load_state_dict(payload["model"], strict=True)
     if incompatible.missing_keys or incompatible.unexpected_keys:
         raise RuntimeError(

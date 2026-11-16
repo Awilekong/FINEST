@@ -464,8 +464,20 @@ class GraspThenInsertAdapter:
         self.env._reset_wrist_wrench()
 
         settle_steps = int(self.config["placement_settle_steps"])
+        max_settle_steps = max(
+            settle_steps, int(self.config["placement_max_settle_steps"])
+        )
+        window_steps = max(
+            2,
+            int(round(
+                int(self.config["stability_window_steps"])
+                * float(self.env.control_dt)
+                / float(self.env._model.opt.timestep)
+            )),
+        )
         positions: list[np.ndarray] = []
-        for _ in range(settle_steps):
+        ready = False
+        for _ in range(max_settle_steps):
             tau = self.env._compute_arm_torque(reset_controller=True)
             self.env._data.ctrl[self.env._panda_ctrl_ids["single"]] = tau
             self.env._set_gripper_width(
@@ -473,7 +485,32 @@ class GraspThenInsertAdapter:
             )
             mujoco.mj_step(self.env._model, self.env._data)
             positions.append(self.env._data.xpos[self.env._peg_body_id].copy())
+            velocity = self.env._data.qvel[
+                self.env._peg_qvel_adr : self.env._peg_qvel_adr + 6
+            ]
+            ready = (
+                np.linalg.norm(velocity[:3])
+                <= float(self.config["linear_velocity_tolerance_m_s"])
+                and np.linalg.norm(velocity[3:])
+                <= float(self.config["angular_velocity_tolerance_rad_s"])
+                and abs(sum(float(self.env._data.qpos[index])
+                            for index in self.env._finger_qpos_ids["single"])
+                        - self.env._gripper_hold_width) <= 5.0e-4
+            )
+            if (
+                len(positions) >= max(settle_steps, window_steps)
+                and ready
+                and np.linalg.norm(positions[-1] - positions[-window_steps])
+                <= float(self.config["position_tolerance_m"])
+            ):
+                break
         mujoco.mj_forward(self.env._model, self.env._data)
+        if not ready or len(positions) < window_steps:
+            raise PlanningFailure(
+                "placement_unstable",
+                "table object and open gripper did not remain stable within "
+                f"{max_settle_steps} physics steps",
+            )
         if len(positions) >= 2:
             physics_dt = float(self.env._model.opt.timestep)
             stability_window = min(

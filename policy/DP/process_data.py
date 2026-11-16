@@ -1,4 +1,4 @@
-"""InsertJoco raw expert episode to RoboTwin DP Zarr command."""
+"""FINEST raw expert episode to RoboTwin DP Zarr command."""
 
 from __future__ import annotations
 

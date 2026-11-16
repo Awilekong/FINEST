@@ -1,4 +1,4 @@
-"""InsertJoco configuration adapter for the unmodified RoboTwin ACT policy."""
+"""FINEST configuration adapter for the unmodified RoboTwin ACT policy."""
 
 from __future__ import annotations
 

@@ -28,6 +28,7 @@ from benchmark.grasp_planning import (  # noqa: E402
     DemonstrationPhase,
     GraspThenInsertAdapter,
     HandoffTarget,
+    PlanningFailure,
     lift_transfer_waypoints,
 )
 from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter  # noqa: E402
@@ -612,6 +613,26 @@ def test_regular_peg_planner_reaches_a_valid_rl_handoff(
         state = act_state_from_snapshot(after, ACT_CONTRACT_V4)
         assert state.shape == (14,)
         assert np.isfinite(state).all()
+    finally:
+        environment.close()
+
+
+def test_table_placement_rejects_an_exhausted_stability_budget() -> None:
+    config = resolved_config(compose_single_arm_config("train"))
+    environment = make_single_arm_environment(
+        seed=11, camera_keys=("front",), render_mode=None,
+        environment_config=config["environment"],
+        policy_config=config["policy"],
+    )
+    try:
+        environment.reset(seed=11)
+        planning = {
+            **DEFAULT_GRASP_PLANNING,
+            "placement_settle_steps": 1,
+            "placement_max_settle_steps": 1,
+        }
+        with pytest.raises(PlanningFailure, match="did not remain stable"):
+            GraspThenInsertAdapter(environment, planning).prepare(11)
     finally:
         environment.close()
 

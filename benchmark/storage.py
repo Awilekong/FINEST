@@ -1,4 +1,4 @@
-"""Time-major Zarr storage for recorded InsertJoco episodes."""
+"""Time-major Zarr storage for recorded FINEST episodes."""
 
 from __future__ import annotations
 

@@ -6,7 +6,7 @@ PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
 CONDA_ENV="${CONDA_ENV:-finest-vitacformer}"
 GPU_ID="${GPU_ID:-0}"
 CONFIG_PATH="${VITACFORMER_DEPLOY_CONFIG:-${POLICY_DIR}/deploy_policy.yaml}"
-TRACE_POLICY_IO="${INSERTJOCO_TRACE_POLICY_IO:-0}"
+TRACE_POLICY_IO="${FINEST_TRACE_POLICY_IO:-0}"
 PYTHON_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -27,7 +27,7 @@ done
 
 cd "${PROJECT_ROOT}"
 CUDA_VISIBLE_DEVICES="${GPU_ID}" \
-  INSERTJOCO_TRACE_POLICY_IO="${TRACE_POLICY_IO}" \
+  FINEST_TRACE_POLICY_IO="${TRACE_POLICY_IO}" \
   PYTHONUNBUFFERED=1 \
   conda run --no-capture-output -n "${CONDA_ENV}" \
   python -m policy.ViTacFormer.deploy_policy \

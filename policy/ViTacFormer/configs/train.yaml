@@ -1,13 +1,13 @@
 task_mode: insert_only
 
 experiment:
-  name: insertjoco_vitacformer_tcp_v3
+  name: finest_vitacformer_tcp_v3
   seed: 42
   device: cuda
-  output_dir: ${finest_path:outputs}/outputs/vitacformer/insertjoco_vitacformer_tcp_v3
+  output_dir: ${finest_path:outputs}/outputs/vitacformer/finest_vitacformer_tcp_v3
 
 dataset:
-  directory: ${finest_path:data}/vitacformer/processed/insertjoco_vitacformer_v3
+  directory: ${finest_path:data}/vitacformer/processed/finest_vitacformer_v3
 
 model:
   hidden_dim: 256

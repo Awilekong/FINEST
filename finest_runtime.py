@@ -8,6 +8,7 @@ Resolving a path never creates directories or imports simulation dependencies.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -18,31 +19,37 @@ def _absolute(value: str) -> Path:
     return path
 
 
-def _root(kind: str, shared: str, fallback: Path) -> Path:
+def _root(kind: str, shared: str, fallback: Callable[[], Path]) -> Path:
     explicit = os.environ.get(f"FINEST_{kind}_ROOT")
     if explicit:
         return _absolute(explicit)
     parent = os.environ.get(shared)
-    return _absolute(parent) / "finest" if parent else fallback
+    return _absolute(parent) / "finest" if parent else fallback()
 
 
 def data_root() -> Path:
-    base = _absolute(os.environ.get("XDG_DATA_HOME", "~/.local/share"))
-    return _root("DATA", "DATA_ROOT", base / "finest" / "data")
+    return _root(
+        "DATA", "DATA_ROOT",
+        lambda: _absolute(os.environ.get("XDG_DATA_HOME", "~/.local/share")) / "finest" / "data",
+    )
 
 
 def model_root() -> Path:
-    base = _absolute(os.environ.get("XDG_DATA_HOME", "~/.local/share"))
-    return _root("MODEL", "MODEL_ROOT", base / "finest" / "models")
+    return _root(
+        "MODEL", "MODEL_ROOT",
+        lambda: _absolute(os.environ.get("XDG_DATA_HOME", "~/.local/share")) / "finest" / "models",
+    )
 
 
 def output_root() -> Path:
-    base = _absolute(os.environ.get("XDG_STATE_HOME", "~/.local/state"))
-    return _root("OUTPUT", "OUTPUT_ROOT", base / "finest" / "outputs")
+    return _root(
+        "OUTPUT", "OUTPUT_ROOT",
+        lambda: _absolute(os.environ.get("XDG_STATE_HOME", "~/.local/state")) / "finest" / "outputs",
+    )
 
 
 def cache_root() -> Path:
-    return _root("CACHE", "XDG_CACHE_HOME", Path.home() / ".cache" / "finest")
+    return _root("CACHE", "XDG_CACHE_HOME", lambda: Path.home() / ".cache" / "finest")
 
 
 def runtime_path(kind: str) -> str:

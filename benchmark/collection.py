@@ -1,4 +1,4 @@
-"""Recoverable, policy-independent collection from an InsertJoco RL expert."""
+"""Recoverable, policy-independent collection from an FINEST RL expert."""
 
 from __future__ import annotations
 

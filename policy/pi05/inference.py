@@ -1,4 +1,4 @@
-"""Load a managed π0.5 PyTorch checkpoint for InsertJoco inference."""
+"""Load a managed π0.5 PyTorch checkpoint for FINEST inference."""
 
 from __future__ import annotations
 
@@ -80,17 +80,15 @@ def _validate_checkpoint_contract(
     if not isinstance(data, dict) or not isinstance(data.get("repo_id"), str):
         raise ValueError("π0.5 checkpoint metadata is missing dataset repo_id")
     task_mode = contract.task_mode
+    dataset_contract = policy.get("dataset_contract")
+    if not isinstance(dataset_contract, dict):
+        raise ValueError("π0.5 checkpoint is missing its dataset contract")
     expected_dataset_contract = pi05_dataset_contract_for_repo(
         str(data["repo_id"]),
         task_mode,
-        contract_payload if isinstance(contract_payload, dict) and not policy.get("dataset_contract", {}).get("tasks") else None,
+        contract_payload if isinstance(contract_payload, dict) and not dataset_contract.get("tasks") else None,
     )
-    dataset_contract = policy.get("dataset_contract")
-    if dataset_contract is None:
-        raise ValueError(
-            "π0.5 checkpoint is missing its single-task dataset contract"
-        )
-    elif dataset_contract != expected_dataset_contract:
+    if dataset_contract != expected_dataset_contract:
         raise ValueError("π0.5 checkpoint dataset_contract mismatch")
     expected_dataset_hash = canonical_hash(expected_dataset_contract)
     dataset_hash = policy.get("dataset_contract_sha256")
@@ -189,11 +187,11 @@ def load_inference_engine(
     from openpi.training.config import DataConfig
     from openpi.training.config import TrainConfig
 
-    from .openpi_adapter import InsertJocoLeRobotDataConfig
+    from .openpi_adapter import FINESTLeRobotDataConfig
 
     checkpoint_config = metadata["config"]
     model_config = Pi0Config(**model_payload)
-    data_config = InsertJocoLeRobotDataConfig(
+    data_config = FINESTLeRobotDataConfig(
         repo_id=str(metadata["config"]["data"]["repo_id"]),
         assets=AssetsConfig(assets_dir=str(checkpoint / "assets")),
         base_config=DataConfig(prompt_from_task=True),

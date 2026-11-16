@@ -1,9 +1,9 @@
 defaults:
-  - task: insertjoco_image_wrench_ldp_50fps
-  - at: at_insertjoco_50fps
+  - task: finest_image_wrench_ldp_50fps
+  - at: at_finest_50fps
   - _self_
 
-name: train_latent_insertjoco_rdp
+name: train_latent_finest_rdp
 _target_: reactive_diffusion_policy.workspace.train_diffusion_unet_image_workspace.TrainDiffusionUnetImageWorkspace
 
 task_name: ${task.name}
@@ -53,6 +53,7 @@ policy:
   use_latent_action_before_vq: ${use_latent_action_before_vq}
   at:
     _target_: reactive_diffusion_policy.model.vae.model.VAE
+    device: ${training.device}
     shape_meta: ${shape_meta}
     horizon: ${at.policy.horizon}
     n_latent_dims: ${at.policy.n_latent_dims}
@@ -132,7 +133,7 @@ training:
   encoder_lr_coefficient: 0.1
 
 logging:
-  project: insertjoco_rdp
+  project: finest_rdp
   resume: true
   mode: offline
   name: ${now:%Y.%m.%d-%H.%M.%S}_${name}_${task_name}

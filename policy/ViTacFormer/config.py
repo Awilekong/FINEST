@@ -1,4 +1,4 @@
-"""Configuration validation for the InsertJoco ViTacFormer workflow."""
+"""Configuration validation for the FINEST ViTacFormer workflow."""
 
 from __future__ import annotations
 

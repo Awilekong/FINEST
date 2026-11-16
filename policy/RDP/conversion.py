@@ -1,4 +1,4 @@
-"""Convert InsertJoco benchmark episodes into an RDP replay buffer."""
+"""Convert FINEST benchmark episodes into an RDP replay buffer."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ def _validate_source_episode(
     *,
     contract: RdpContract,
 ) -> dict[str, np.ndarray]:
-    if meta.get("schema_name") != "insertjoco.raw_episode":
+    if meta.get("schema_name") != "finest.raw_episode":
         raise ValueError(f"Unsupported raw schema in {episode_dir}")
     if int(meta.get("schema_version", -1)) != contract.raw_schema_version:
         raise ValueError(f"Unsupported raw schema version in {episode_dir}")

@@ -1,4 +1,4 @@
-"""InsertJoco adapter around the copied RoboTwin Diffusion Policy code."""
+"""FINEST adapter around the copied RoboTwin Diffusion Policy code."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def _stack_history(values: deque[np.ndarray], n_steps: int) -> np.ndarray:
 
 
 class DpInferenceEngine:
-    """RoboTwin checkpoint loader plus InsertJoco observation history."""
+    """RoboTwin checkpoint loader plus FINEST observation history."""
 
     def __init__(
         self,

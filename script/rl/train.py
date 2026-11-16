@@ -14,7 +14,7 @@ DEFAULT_CONFIG = Path("config/regular_insert/sb3/default/train.yaml")
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Train an InsertJoco RL profile.")
+    parser = argparse.ArgumentParser(description="Train an FINEST RL profile.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument(
         "--resolve",

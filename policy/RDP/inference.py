@@ -1,4 +1,4 @@
-"""Checkpoint loading and reactive RDP inference for InsertJoco evaluation."""
+"""Checkpoint loading and reactive RDP inference for FINEST evaluation."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from policy.RDP.reactive_runner import (
     EnsembleBuffer,
     ObservationHistory,
     ReactiveRunnerConfig,
-    absolute_target_to_insertjoco_delta,
+    absolute_target_to_finest_delta,
     benchmark_observation_to_rdp,
     decoded_relative_to_absolute,
     latent_action_with_runner_fields,
@@ -184,6 +184,8 @@ def load_rdp_policy(
             weights_only=False,
         )
     cfg = copy.deepcopy(payload["cfg"])
+    OmegaConf.update(cfg, "training.device", device, merge=False)
+    OmegaConf.update(cfg, "policy.at.device", device, merge=False, force_add=True)
     # The AT parameters are already inside the LDP checkpoint. Avoid requiring
     # the original absolute AT path merely to instantiate the workspace.
     OmegaConf.update(cfg, "at_load_dir", None, merge=False)
@@ -208,6 +210,7 @@ def validate_checkpoint_dataset(
     """Bind a checkpoint to the dataset metadata copied by train_rdp.sh."""
 
     candidates = [
+        checkpoint.expanduser().resolve().parent / "dataset_meta.json",
         checkpoint.expanduser().resolve().parent.parent / "dataset_meta.json",
     ]
     configured_path = checkpoint_cfg.task.dataset_path
@@ -417,7 +420,7 @@ class ReactiveRDPInferenceEngine:
                 (tcp_action[-1, :9], gripper_action[-1, 9:]),
                 axis=0,
             )
-            adapted = absolute_target_to_insertjoco_delta(
+            adapted = absolute_target_to_finest_delta(
                 target,
                 current["left_robot_tcp_pose"],
                 position_threshold=self.position_threshold,

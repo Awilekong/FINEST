@@ -138,7 +138,7 @@ def test_resume_rejects_core_config_changes_before_overwriting_params():
         cfg = _tiny_train_config(run_dir)
         train(cfg)
         original_params = (run_dir / "params.yaml").read_text(encoding="utf-8")
-        (run_dir / "wandb_run_id.txt").write_text("test-run-id\n", encoding="utf-8")
+        assert not (run_dir / "wandb_run_id.txt").exists()
 
         cfg.run.resume = True
         cfg.algorithm.learning_rate = 0.0002
@@ -155,7 +155,7 @@ def test_resume_loads_model_and_keeps_global_timestep_continuity():
         run_dir = Path(tmpdir) / "run"
         cfg = _tiny_train_config(run_dir)
         train(cfg)
-        (run_dir / "wandb_run_id.txt").write_text("test-run-id\n", encoding="utf-8")
+        assert not (run_dir / "wandb_run_id.txt").exists()
 
         cfg.run.resume = True
         train(cfg)
@@ -174,7 +174,7 @@ def test_resume_checkpoint_must_be_inside_the_original_run_directory():
         other_run.mkdir()
         external_model = other_run / "model.zip"
         external_model.write_bytes((run_dir / "model.zip").read_bytes())
-        (run_dir / "wandb_run_id.txt").write_text("test-run-id\n", encoding="utf-8")
+        assert not (run_dir / "wandb_run_id.txt").exists()
 
         cfg.run.resume = True
         cfg.run.resume_checkpoint = str(external_model)

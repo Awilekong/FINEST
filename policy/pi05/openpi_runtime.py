@@ -54,7 +54,7 @@ def verify_openpi_import() -> Path:
     source_root = vendored_openpi_root() / "src"
     if not module_path.is_relative_to(source_root):
         raise RuntimeError(
-            "OpenPI was imported outside the InsertJoco vendor tree: "
+            "OpenPI was imported outside the FINEST vendor tree: "
             f"{module_path}"
         )
     return module_path

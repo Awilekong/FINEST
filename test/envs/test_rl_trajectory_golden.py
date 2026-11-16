@@ -88,7 +88,7 @@ def _assert_nested_equal(actual: Any, expected: Any, *, path: str) -> None:
 
 def test_current_tasks_match_v2_fixed_trajectories() -> None:
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-    assert golden["schema"] == "insertjoco.rl_trajectory_golden.v2"
+    assert golden["schema"] == "finest.rl_trajectory_golden.v2"
     assert golden["source_version"] == "single_arm_insertion.v2"
     assert set(golden["tasks"]) == set(PROFILE_PATHS)
 

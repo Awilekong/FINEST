@@ -15,9 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from benchmark.console import console  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 
-PREVIEW_ROOT = REPO_ROOT / "docs" / "pics" / "generated_insert_assets"
-ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "insertjoco_assets"
+PREVIEW_ROOT = output_root() / "generated_insert_assets"
+ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "finest_assets"
 CLEARANCE_ORDER = [2.0, 1.0, 0.5, 0.1, 0.05, 0.02, 0.01]
 SHAPE_ORDER = [
     "circle",
@@ -32,8 +33,8 @@ SHAPE_ORDER = [
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Create overview sheets for generated InsertJoco asset previews.")
-    parser.add_argument("--asset-glob", required=True, help="Glob under docs/pics/generated_insert_assets.")
+    parser = argparse.ArgumentParser(description="Create overview sheets for generated FINEST asset previews.")
+    parser.add_argument("--asset-glob", required=True, help="Glob under FINEST's output root in generated_insert_assets.")
     parser.add_argument(
         "--views",
         nargs="+",
@@ -46,7 +47,7 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="Output prefix. The script writes <prefix>_<view>.png.",
     )
-    parser.add_argument("--title", default="InsertJoco generated assets")
+    parser.add_argument("--title", default="FINEST generated assets")
     return parser.parse_args()
 
 

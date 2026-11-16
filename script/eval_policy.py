@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate any compatible policy through the shared InsertJoco pipeline."""
+"""Evaluate any compatible policy through the shared FINEST pipeline."""
 
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def main() -> None:
         config["evaluation"]["resume"] = True
     validate_eval(config)
     if args.validate_config:
-        console.print("InsertJoco evaluation configuration is valid", style="success")
+        console.print("FINEST evaluation configuration is valid", style="success")
         return
     if args.check_server:
         from benchmark.protocol import WebSocketPolicyClient

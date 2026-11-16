@@ -1,4 +1,4 @@
-"""Diffusion Policy model server built on the shared InsertJoco transport."""
+"""Diffusion Policy model server built on the shared FINEST transport."""
 
 from __future__ import annotations
 

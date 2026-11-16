@@ -1,4 +1,4 @@
-"""Run one RDP checkpoint through InsertJoco's independent evaluator."""
+"""Run one RDP checkpoint through FINEST's independent evaluator."""
 
 from __future__ import annotations
 

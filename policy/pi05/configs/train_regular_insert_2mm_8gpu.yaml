@@ -1,14 +1,14 @@
 task_mode: insert_only
 
 experiment:
-  config_name: pi05_insertjoco_regular_insert_2mm
+  config_name: pi05_finest_regular_insert_2mm
   name: eight_gpu_full_finetune
-  project: insertjoco_pi05
+  project: finest_pi05
   seed: 42
 
 dataset:
   root: ${finest_path:data}/pi05/lerobot
-  repo_id: insertjoco/pi05_regular_insert_2mm
+  repo_id: finest/pi05_regular_insert_2mm
   assets_base_dir: ${finest_path:data}/pi05/openpi_assets
 
 model:

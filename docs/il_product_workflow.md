@@ -2,7 +2,7 @@
 
 FINEST's public pipeline is **expert rollout → raw episodes → policy-specific conversion → training → packaged checkpoint → policy service → common evaluator**.
 
-The five release adapters are ACT, DP, RDP, visual-only ViTacFormer, and π0.5. All five task families are engineering targets. The [validation ledger](validation.md) distinguishes runnable evidence from this intended coverage.
+The five release adapters are ACT, DP, RDP, ViTacFormer, and visual-only π0.5. All five task families are engineering targets. The [validation ledger](validation.md) distinguishes runnable evidence from this intended coverage.
 
 ## Shared boundaries
 
@@ -32,6 +32,6 @@ The service and evaluator must use matching current FINEST protocol versions. Th
 
 ## Modes and observations
 
-Formal `insert_only` uses the task's six-dimensional insertion action contract. Experimental `grasp_then_insert` also requires gripper handling and its mode-specific action contract. Do not pad, truncate, or silently reinterpret an action to make it pass validation.
+The released IL adapters and datasets use seven actions in both modes: six Cartesian pose increments plus absolute gripper width in metres. Native insertion RL experts use six pose increments; collection explicitly adds the recorded gripper width. Do not pad, truncate, or silently reinterpret an action to make it pass validation.
 
-ViTacFormer is released as a visual-only adapter. Upstream tactile capabilities do not constitute implemented or validated FINEST tactile support. π0.5 requires user-supplied compatible base weights and its own model environment.
+ViTacFormer uses dual RGB, Cartesian proprioception, and processed wrist force/torque by default. The force branch treats the wrist wrench as a proxy, not a tactile image sensor; disabling `model.use_force` removes that branch while retaining proprioception. π0.5 uses dual RGB and a task prompt without state or wrench input, and requires user-supplied compatible base weights for fine-tuning in its own model environment.

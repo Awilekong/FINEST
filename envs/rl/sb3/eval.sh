@@ -24,5 +24,5 @@ esac
 
 cd "${PROJECT_ROOT}"
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
-exec conda run --no-capture-output -n "${CONDA_ENV:-forcejoco}" \
+exec conda run --no-capture-output -n "${CONDA_ENV:-finest}" \
   python -m script.rl.eval --config "${CONFIG_PATH}" "$@"

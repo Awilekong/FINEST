@@ -17,6 +17,10 @@ Vendored upstream paths:
 - `pyproject.toml` and `uv.lock`
 
 The large upstream simulation submodules, Git history, datasets, checkpoints,
-and virtual environment are intentionally excluded. InsertJoco-specific
-adapters and checkpoint behavior remain outside this directory under
-`policy/pi05/`.
+and virtual environment are intentionally excluded. FINEST adapters and
+checkpoint behavior primarily live under `policy/pi05/`.
+
+Local runtime adaptations include optional EMA/online-weight checkpoint handling
+and selecting the vision projector width from the language model configuration.
+The latter permits the upstream `dummy` language variants in real architecture
+smoke checks while preserving the default Gemma 2B projection width of 2048.

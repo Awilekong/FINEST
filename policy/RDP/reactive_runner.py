@@ -28,7 +28,7 @@ GRIPPER_OBSERVATION_TOLERANCE_M = 1.0e-4
 
 @dataclass(frozen=True)
 class ReactiveRunnerConfig:
-    """Timing values expressed in InsertJoco's 50 Hz control steps."""
+    """Timing values expressed in FINEST's 50 Hz control steps."""
 
     control_fps: int = 50
     inference_fps: float = 12.5
@@ -67,7 +67,7 @@ class ReactiveRunnerConfig:
             raise ValueError("RDP latency steps must be non-negative")
         if self.action_interpolation_ratio != 1:
             raise ValueError(
-                "InsertJoco RDP currently preserves upstream interpolation ratio 1"
+                "FINEST RDP currently preserves upstream interpolation ratio 1"
             )
         for name, interval in (
             ("tcp_action_update_interval", self.tcp_action_update_interval),
@@ -297,7 +297,7 @@ def decoded_relative_to_absolute(
     )
 
 
-def absolute_target_to_insertjoco_delta(
+def absolute_target_to_finest_delta(
     target_action: np.ndarray,
     current_pose_9d: np.ndarray,
     *,
@@ -344,7 +344,7 @@ def absolute_target_to_insertjoco_delta(
     )
     action[5] = yaw_delta / float(yaw_threshold)
     if not np.isfinite(action).all():
-        raise ValueError("Adapted InsertJoco action contains NaN or Inf")
+        raise ValueError("Adapted FINEST action contains NaN or Inf")
     return action
 
 
@@ -360,7 +360,7 @@ __all__ = [
     "EnsembleBuffer",
     "ObservationHistory",
     "ReactiveRunnerConfig",
-    "absolute_target_to_insertjoco_delta",
+    "absolute_target_to_finest_delta",
     "benchmark_observation_to_rdp",
     "decoded_relative_to_absolute",
     "latent_action_with_runner_fields",

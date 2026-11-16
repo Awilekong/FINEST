@@ -21,7 +21,7 @@ from envs.assets import build_insert_arena_xml, load_insert_asset  # noqa: E402
 from finest_runtime import output_root  # noqa: E402
 
 SPEC_PATH = REPO_ROOT / "assets" / "spec" / "asset_spec_rlscale1p5.yaml"
-DEFAULT_ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "insertjoco_assets"
+DEFAULT_ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "finest_assets"
 DEFAULT_REPORT_DIR = output_root() / "logs" / "insert_asset_validation"
 BOTTOM_CONTACT_PROBE_M = 1.0e-6
 
@@ -184,7 +184,7 @@ def validate_one(
             "nbody": int(model.nbody),
             "ngeom": int(model.ngeom),
             "source_path": str(xml_path.relative_to(REPO_ROOT)),
-            "compiled_path": str(compile_path.relative_to(REPO_ROOT)),
+            "compiled_path": check_file(compile_path)["path"],
         }
     except Exception as exc:  # noqa: BLE001
         result["checks"]["compile_mjcf"] = {"passed": False, "error": str(exc)}
@@ -386,7 +386,7 @@ def write_reports(results: list[dict[str, Any]], report_dir: Path) -> tuple[Path
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Validate generated InsertJoco insertion assets.")
+    parser = argparse.ArgumentParser(description="Validate generated FINEST insertion assets.")
     parser.add_argument("--spec", type=Path, default=SPEC_PATH)
     parser.add_argument("--asset-root", type=Path, default=DEFAULT_ASSET_ROOT)
     parser.add_argument("--asset-id", action="append", default=[], help="Asset id to validate. Can be repeated.")

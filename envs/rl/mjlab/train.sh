@@ -51,7 +51,7 @@ for sibling in environment.yaml eval.yaml; do
 done
 
 COMMAND=(
-  conda run --no-capture-output -n "${CONDA_ENV:-forcejoco-mjlab}"
+  conda run --no-capture-output -n "${CONDA_ENV:-finest-mjlab}"
   python -m script.rl.train
   --config "${CONFIG_PATH}"
   "${HYDRA_ARGS[@]}"

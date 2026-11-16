@@ -31,7 +31,7 @@ VISUAL_STRATEGY = "base_plate_with_rectangular_fixture_visual"
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate InsertJoco assets with rectangular fixture socket visuals.")
+    parser = argparse.ArgumentParser(description="Generate FINEST assets with rectangular fixture socket visuals.")
     parser.add_argument("--spec", type=Path, default=SPEC_PATH)
     parser.add_argument("--shape", default="square", help="Shape id to generate, or all_regular/all_connectors/all.")
     add_clearance_args(parser)

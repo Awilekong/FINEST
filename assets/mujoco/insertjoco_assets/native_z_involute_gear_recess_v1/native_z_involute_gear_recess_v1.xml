@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<mujocoinclude>
-  <include file="gear_z_insertjoco.xml" />
-  <include file="recess_z_insertjoco_fixed.xml" />
-</mujocoinclude>

@@ -43,7 +43,7 @@ def init_wandb_run(cfg, run_dir: Path, *, resume: bool = False):
     run_id_path = run_dir / "wandb_run_id.txt"
     run_id = None
     resume_policy = None
-    if resume:
+    if resume and mode != "disabled":
         if not run_id_path.is_file():
             raise RuntimeError("Cannot resume training without wandb_run_id.txt")
         run_id = run_id_path.read_text(encoding="utf-8").strip()

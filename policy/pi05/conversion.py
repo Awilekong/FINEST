@@ -1,4 +1,4 @@
-"""Convert InsertJoco raw expert episodes to openpi-compatible LeRobot v2.1."""
+"""Convert FINEST raw expert episodes to openpi-compatible LeRobot v2.1."""
 
 from __future__ import annotations
 
@@ -76,11 +76,11 @@ def _validate_dataset_identity(
         else SINGLE_ARM_DELTA_POSE_GRIPPER_7D
     )
     if dataset_meta.get("schema_name") != benchmark_contract.schema_name:
-        raise ValueError("Raw dataset schema_name is not insertjoco.raw_episode")
+        raise ValueError("Raw dataset schema_name is not finest.raw_episode")
     if dataset_meta.get("benchmark_contract") != (
         benchmark_contract.to_metadata()
     ):
-        raise ValueError("Raw dataset does not implement the selected InsertJoco contract")
+        raise ValueError("Raw dataset does not implement the selected FINEST contract")
     if dataset_meta.get("action_spec") != action_spec.to_metadata():
         raise ValueError("π0.5 conversion raw action contract does not match task_mode")
     expected_mode = contract.task_mode
@@ -475,7 +475,7 @@ def _convert_prepared_sources(
 
         dataset.stop_image_writer()
         dataset = None
-        _write_episode_map(staging / "insertjoco_episode_map.jsonl", converted)
+        _write_episode_map(staging / "finest_episode_map.jsonl", converted)
         source_metadata = [
             {
                 "name": source.name,
@@ -521,7 +521,7 @@ def _convert_prepared_sources(
         if len(source_metadata) == 1:
             conversion_meta.update(source_metadata[0])
         atomic_write_json(
-            staging / "insertjoco_conversion_meta.json",
+            staging / "finest_conversion_meta.json",
             conversion_meta,
         )
         atomic_write_yaml(

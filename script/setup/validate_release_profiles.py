@@ -37,17 +37,21 @@ def validate_profiles(*, all_profiles: bool = False) -> list[dict[str, str]]:
     records = []
     for directory in directories:
         for mode in ("environment", "train", "eval"):
-            profile, config = compose_profile(directory / f"{mode}.yaml")
-            if mode == "environment":
-                OmegaConf.to_container(config, resolve=True)
-            elif profile.backend_name == "sb3":
-                from envs.rl.sb3.config import structure_single_arm_config
+            config_path = directory / f"{mode}.yaml"
+            try:
+                profile, config = compose_profile(config_path)
+                if mode == "environment":
+                    OmegaConf.to_container(config, resolve=True)
+                elif profile.backend_name == "sb3":
+                    from envs.rl.sb3.config import structure_single_arm_config
 
-                structure_single_arm_config(mode, config)
-            else:
-                from envs.rl.mjlab.config import resolved_config
+                    structure_single_arm_config(mode, config)
+                else:
+                    from envs.rl.mjlab.config import resolved_config
 
-                resolved_config(config, mode=mode)
+                    resolved_config(config, mode=mode)
+            except Exception as error:
+                raise ValueError(f"Invalid profile {config_path}: {error}") from error
             records.append({
                 "profile": str(Path(directory).relative_to(CONFIG_ROOT)),
                 "mode": mode,

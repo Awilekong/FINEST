@@ -2565,7 +2565,7 @@ def render_previews(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate InsertJoco insertion assets from the RL-scale 1.5 specification."
+        description="Generate FINEST insertion assets from the RL-scale 1.5 specification."
     )
     parser.add_argument("--spec", type=Path, default=SPEC_PATH)
     parser.add_argument("--shape", default="square", help="Shape id to generate, or all_regular/all_connectors/all.")

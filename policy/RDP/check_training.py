@@ -1,4 +1,4 @@
-"""Preflight checks for the vendored InsertJoco RDP training subset."""
+"""Preflight checks for the vendored FINEST RDP training subset."""
 
 from __future__ import annotations
 

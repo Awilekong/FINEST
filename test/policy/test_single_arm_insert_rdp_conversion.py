@@ -72,7 +72,7 @@ def _write_episode(
     )
     store.append_episode(arrays, compressors="disk")
     meta = {
-        "schema_name": "insertjoco.raw_episode",
+        "schema_name": "finest.raw_episode",
         "schema_version": 3,
         "demonstration_mode": task_mode,
         "action_spec_id": "single_arm_delta_pose_gripper_7d",

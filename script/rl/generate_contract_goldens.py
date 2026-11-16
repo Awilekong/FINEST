@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import mujoco
 from omegaconf import OmegaConf
 
 from envs.rl.common.profile import compose_profile, list_profiles
@@ -90,7 +91,7 @@ def generate_profile_baseline() -> None:
         {
             "hashes": hashes,
             "profile_count": len(profiles),
-            "schema": "insertjoco.rl_profile_baseline.v2",
+            "schema": "finest.rl_profile_baseline.v2",
             "source_version": SOURCE_VERSION,
         },
     )
@@ -148,7 +149,8 @@ def generate_trajectory_golden() -> None:
         FIXTURE_ROOT / "rl_trajectory_golden_v2.json",
         {
             "actions": actions.tolist(),
-            "schema": "insertjoco.rl_trajectory_golden.v2",
+            "schema": "finest.rl_trajectory_golden.v2",
+            "mujoco_version": mujoco.__version__,
             "seed": seed,
             "source_version": SOURCE_VERSION,
             "tasks": tasks,

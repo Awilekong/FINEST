@@ -45,7 +45,7 @@ def _write_video(path: Path, values: list[int]) -> None:
 
 @pytest.mark.parametrize(
     "source_schema",
-    ["legacy_act_v3", "insertjoco_v1", "insertjoco_v2", "insertjoco_v3"],
+    ["legacy_act_v3", "finest_v1", "finest_v2", "finest_v3"],
 )
 def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     tmp_path: Path,
@@ -57,7 +57,7 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     videos.mkdir(parents=True)
     state_joint = np.arange(28, dtype=np.float32).reshape(4, 7)
     state_wrench = np.arange(24, dtype=np.float32).reshape(4, 6)
-    action_dim = 7 if source_schema in {"insertjoco_v2", "insertjoco_v3"} else 6
+    action_dim = 7 if source_schema in {"finest_v2", "finest_v3"} else 6
     actions = np.arange(4 * action_dim, dtype=np.float32).reshape(4, action_dim)
     actions /= float(4 * action_dim)
     replay = zarr.open_group(str(episode / "replay.zarr"), mode="w")
@@ -66,19 +66,19 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     data.create_dataset("wrist_wrench_processed", data=state_wrench)
     action_dataset = {
         "legacy_act_v3": "action_applied_ema_6d",
-        "insertjoco_v1": "applied_action",
-        "insertjoco_v2": "demonstration_action",
-        "insertjoco_v3": "demonstration_action",
+        "finest_v1": "applied_action",
+        "finest_v2": "demonstration_action",
+        "finest_v3": "demonstration_action",
     }[source_schema]
     data.create_dataset(action_dataset, data=actions)
     gripper = np.linspace(0.04, 0.01, 4, dtype=np.float32)[:, None]
-    if source_schema in {"insertjoco_v2", "insertjoco_v3"}:
+    if source_schema in {"finest_v2", "finest_v3"}:
         data.create_dataset("gripper_width", data=gripper)
     eef_pos = np.arange(12, dtype=np.float32).reshape(4, 3) / 100.0
     eef_quat = np.tile(
         np.asarray([1.0, 0.0, 0.0, 0.0], dtype=np.float32), (4, 1)
     )
-    if source_schema == "insertjoco_v3":
+    if source_schema == "finest_v3":
         data.create_dataset("eef_pos", data=eef_pos)
         data.create_dataset("eef_quat_wxyz", data=eef_quat)
     data.create_dataset("frame_index", data=np.arange(4, dtype=np.int64)[:, None])
@@ -88,9 +88,9 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
 
     raw_schema_version = {
         "legacy_act_v3": 3,
-        "insertjoco_v1": 1,
-        "insertjoco_v2": 2,
-        "insertjoco_v3": 3,
+        "finest_v1": 1,
+        "finest_v2": 2,
+        "finest_v3": 3,
     }[source_schema]
     (episode / "meta.json").write_text(
         json.dumps(
@@ -131,13 +131,13 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     environment = {"task_id": "regular_insert"}
     if source_schema == "legacy_act_v3":
         contract_fields = {"act_contract": ACT_CONTRACT_V3.to_metadata()}
-    elif source_schema == "insertjoco_v1":
+    elif source_schema == "finest_v1":
         contract_fields = {
             "schema_name": BENCHMARK_DATASET_CONTRACT_V1.schema_name,
             "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V1.to_metadata(),
             "action_spec": SINGLE_ARM_DELTA_POSE_6D.to_metadata(),
         }
-    elif source_schema == "insertjoco_v2":
+    elif source_schema == "finest_v2":
         contract_fields = {
             "schema_name": BENCHMARK_DATASET_CONTRACT_V2.schema_name,
             "benchmark_contract": BENCHMARK_DATASET_CONTRACT_V2.to_metadata(),
@@ -184,12 +184,12 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
     assert summary["total_steps"] == 3
     with h5py.File(output / "episodes" / "episode_000000.hdf5", "r") as root:
         state_fields = [state_joint[:3], state_wrench[:3]]
-        if source_schema == "insertjoco_v3":
+        if source_schema == "finest_v3":
             state_fields = [
                 tcp_pose_9d(eef_pos[:3], eef_quat[:3]),
                 state_wrench[:3],
             ]
-        if source_schema in {"insertjoco_v2", "insertjoco_v3"}:
+        if source_schema in {"finest_v2", "finest_v3"}:
             state_fields.append(gripper[:3])
         np.testing.assert_array_equal(
             root["observations/state"][:], np.concatenate(state_fields, axis=1)
@@ -199,15 +199,15 @@ def test_conversion_keeps_pre_action_alignment_and_stable_success_prefix(
         assert root.attrs["capture_phase"] == "pre_action"
         expected_target = (
             "demonstration_action_7d"
-            if source_schema in {"insertjoco_v2", "insertjoco_v3"}
+            if source_schema in {"finest_v2", "finest_v3"}
             else "action_applied_ema_6d"
         )
         assert root.attrs["action_target"] == expected_target
     expected_contract = {
         "legacy_act_v3": ACT_CONTRACT_V3,
-        "insertjoco_v1": ACT_CONTRACT_V3,
-        "insertjoco_v2": ACT_CONTRACT_V4,
-        "insertjoco_v3": ACT_CONTRACT_V5,
+        "finest_v1": ACT_CONTRACT_V3,
+        "finest_v2": ACT_CONTRACT_V4,
+        "finest_v3": ACT_CONTRACT_V5,
     }[source_schema]
     assert summary["act_contract"] == expected_contract.to_metadata()
     split = json.loads((output / "split.json").read_text(encoding="utf-8"))

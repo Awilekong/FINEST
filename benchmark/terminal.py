@@ -1,4 +1,4 @@
-"""Friendly Rich presentation for InsertJoco collection and evaluation."""
+"""Friendly Rich presentation for FINEST collection and evaluation."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ class CollectionTerminal:
     def __call__(self, event: str, payload: dict[str, Any]) -> None:
         if event == "collection_started":
             console.print(
-                "🚀 InsertJoco RL Expert Data Collection Started", style="heading"
+                "🚀 FINEST RL Expert Data Collection Started", style="heading"
             )
             self.last_successes = int(payload["successes"])
             self.progress = create_progress()
@@ -101,7 +101,7 @@ class CollectionTerminal:
         elif event == "collection_completed":
             self.close()
             _summary(
-                "⭐ InsertJoco Data Collection Completed",
+                "⭐ FINEST Data Collection Completed",
                 [
                     ("Success episodes", payload["success_episodes"]),
                     ("Failed attempts", payload["failure_attempts"]),
@@ -128,7 +128,7 @@ class EvaluationTerminal:
             )
         elif event == "evaluation_started":
             _summary(
-                "🚀 InsertJoco Policy Evaluation Started",
+                "🚀 FINEST Policy Evaluation Started",
                 [
                     ("Policy", payload["policy_name"]),
                     ("Task", payload["task_id"]),
@@ -233,7 +233,7 @@ class EvaluationTerminal:
             else:
                 rows.append(("Output", payload["output"]))
             _summary(
-                "⭐ InsertJoco Policy Evaluation Completed",
+                "⭐ FINEST Policy Evaluation Completed",
                 rows,
                 success=True,
             )

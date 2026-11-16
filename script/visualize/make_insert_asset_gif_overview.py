@@ -13,8 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from benchmark.console import console  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 
-PREVIEW_ROOT = REPO_ROOT / "docs" / "pics" / "generated_insert_assets"
+PREVIEW_ROOT = output_root() / "generated_insert_assets"
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ def main() -> None:
     poster_out = args.poster_out if args.poster_out.is_absolute() else REPO_ROOT / args.poster_out
 
     panel_specs = RLSCALE1P5_V2_PANELS
-    title = "InsertJoco RL-scale 1.5 V2 Insertion Overview"
+    title = "FINEST RL-scale 1.5 V2 Insertion Overview"
     subtitle = "Regular shapes: 1 mm clearance; connectors: fixed 0.5 mm clearance"
 
     panel_frames = [read_gif(preview_root / spec.asset_id / "insertion_demo.gif") for spec in panel_specs]

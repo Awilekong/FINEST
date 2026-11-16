@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -148,7 +149,9 @@ def test_summary_and_distribution_artifact(tmp_path: Path) -> None:
         },
     ]
 
-    summary = summarize_evaluation_metrics(episodes)
+    summary = summarize_evaluation_metrics(
+        episodes, wrist_wrench_config={"tare_enabled": True, "ema_alpha": 0.25}
+    )
     assert summary["max_wrist_force_n"]["all"] == {
         "count": 2,
         "mean": pytest.approx(4.0),
@@ -166,6 +169,107 @@ def test_summary_and_distribution_artifact(tmp_path: Path) -> None:
     )
     assert path.is_file()
     assert path.stat().st_size > 1_000
+
+
+def test_invalid_physics_is_grouped_as_failure_and_signal_settings_are_recorded():
+    summary = summarize_evaluation_metrics(
+        [{
+            "metrics_schema_version": EVALUATION_METRICS_SCHEMA,
+            "stable_success": True,
+            "invalid_physics": True,
+            "max_wrist_force_n": 3.0,
+            "max_wrist_torque_nm": 0.4,
+            "execution_time_s": 0.4,
+            "execution_time_censored": True,
+        }],
+        wrist_wrench_config={"tare_enabled": False, "ema_alpha": 0.6},
+    )
+    assert summary["force_signal"]["tare_corrected"] is False
+    assert summary["force_signal"]["ema_alpha"] == 0.6
+    for field in ("max_wrist_force_n", "max_wrist_torque_nm", "execution_time_s"):
+        assert summary[field]["stable_success"]["count"] == 0
+        assert summary[field]["failure"]["count"] == 1
+
+
+@pytest.mark.parametrize("late_invalid", [False, True])
+def test_evaluator_continued_rollout_uses_one_success_definition(tmp_path, monkeypatch, late_invalid):
+    from types import SimpleNamespace
+
+    import benchmark.evaluation as evaluator
+    from benchmark.contract import SINGLE_ARM_DELTA_POSE_6D
+
+    class Environment:
+        control_dt = 0.02
+        step_index = 0
+
+        def reset(self, *, seed):
+            self.step_index = 0
+            return {"images": {}}, {}
+
+        def step_imitation_action(self, action):
+            self.step_index += 1
+            invalid = late_invalid and self.step_index == 3
+            return {"images": {}}, 0.0, False, invalid, {
+                "is_success": True,
+                "invalid_physics": invalid,
+                "invalid_physics_reason": "invalid_contact" if invalid else None,
+                "benchmark_metrics": {
+                    "wrist_force_n": float(self.step_index),
+                    "wrist_torque_nm": self.step_index / 10.0,
+                },
+            }
+
+        def close(self):
+            pass
+
+    client = SimpleNamespace(
+        metadata={
+            "policy_name": "fixture", "supported_task_ids": ["regular_insert"],
+            "metadata_version": "fixture", "execution": {"strategy": "receding_horizon"},
+        },
+        uri="fixture://policy", ping=lambda: {"round_trip_ms": 0.0},
+        start_session=lambda **kwargs: None, end_session=lambda: None, close=lambda: None,
+        infer=lambda observation: {
+            "transport": {"round_trip_ms": 0.0},
+            "data": {"action": np.zeros(6), "server_inference_ms": 0.0, "diagnostics": {}},
+        },
+    )
+    environment = {
+        "task_id": "regular_insert", "task_mode": "insert_only",
+        "wrist_wrench": {"tare_enabled": False, "ema_alpha": 0.6},
+    }
+    monkeypatch.setattr(evaluator, "WebSocketPolicyClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(evaluator, "_resolve_environment", lambda *args: ("regular_insert", environment))
+    monkeypatch.setattr(evaluator, "_profile_compatibility", lambda *args: {})
+    monkeypatch.setattr(evaluator, "action_spec_from_metadata", lambda *args: SINGLE_ARM_DELTA_POSE_6D)
+    monkeypatch.setattr(evaluator, "_make_environment", lambda *args, **kwargs: Environment())
+    monkeypatch.setattr(evaluator, "benchmark_observation", lambda env, observation: observation)
+    summary = evaluator.evaluate_policy({
+        "benchmark": {"environment_config": environment, "camera_keys": []},
+        "policy_endpoint": {
+            "host": "unused", "port": 1, "connect_timeout_s": 1,
+            "request_timeout_s": 1, "inference_timeout_s": 1,
+        },
+        "evaluation": {
+            "output_dir": str(tmp_path), "resume": False, "episodes": 1,
+            "seed_start": 0, "max_candidate_seeds": 1, "max_steps": 3,
+            "stable_success_steps": 2, "stop_on_stable_success": False, "save_videos": False,
+        },
+    })
+    episode = json.loads((tmp_path / "episodes.jsonl").read_text())
+    assert episode["raw_stable_success"] is True
+    assert episode["stable_success"] is not late_invalid
+    assert episode["valid_success"] is not late_invalid
+    assert episode["execution_time_censored"] is late_invalid
+    assert episode["execution_time_s"] == pytest.approx(0.06 if late_invalid else 0.04)
+    assert episode["rollout_sim_time_s"] == pytest.approx(0.06)
+    assert episode["max_wrist_force_n"] == 3.0
+    assert summary["stable_success_count"] == int(not late_invalid)
+    assert summary["stable_success_rate"] == float(not late_invalid)
+    metrics = summary["evaluation_metrics"]
+    assert metrics["force_signal"]["tare_corrected"] is False
+    assert metrics["force_signal"]["ema_alpha"] == 0.6
+    assert metrics["execution_time_s"]["failure"]["count"] == int(late_invalid)
 
 
 def test_resume_rejects_legacy_insertion_results_without_metric_schema(

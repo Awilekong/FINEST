@@ -1,4 +1,4 @@
-"""Versioned WebSocket transport shared by every InsertJoco policy."""
+"""Versioned WebSocket transport shared by every FINEST policy."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from .contract import validate_action
 from .contract import validate_benchmark_observation
 
 
-PROTOCOL_VERSION = "insertjoco.policy.msgpack.v2"
-POLICY_METADATA_VERSION = "insertjoco.policy.metadata.v4"
+PROTOCOL_VERSION = "finest.policy.msgpack.v2"
+POLICY_METADATA_VERSION = "finest.policy.metadata.v4"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
 

@@ -1,4 +1,4 @@
-"""Pydantic-backed configuration for the InsertJoco DP workflow."""
+"""Pydantic-backed configuration for the FINEST DP workflow."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Filesystem, provenance, and event helpers shared by InsertJoco workflows."""
+"""Filesystem, provenance, and event helpers shared by FINEST workflows."""
 
 from __future__ import annotations
 

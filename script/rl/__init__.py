@@ -1,1 +1,1 @@
-"""Unified command-line entrypoints for InsertJoco RL."""
+"""Unified command-line entrypoints for FINEST RL."""

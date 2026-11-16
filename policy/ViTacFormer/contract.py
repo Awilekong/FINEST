@@ -1,4 +1,4 @@
-"""Versioned InsertJoco data semantics for the adapted ViTacFormer policy."""
+"""Versioned FINEST data semantics for the adapted ViTacFormer policy."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 @dataclass(frozen=True)
 class ViTacFormerContract:
-    schema_name: str = "insertjoco.vitacformer_episode"
+    schema_name: str = "finest.vitacformer_episode"
     schema_version: int = 1
     capture_phase: str = "pre_action"
     camera_names: tuple[str, ...] = ("front", "wrist")

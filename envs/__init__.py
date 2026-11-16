@@ -1,4 +1,4 @@
-"""InsertJoco simulation environments and task registry."""
+"""FINEST simulation environments and task registry."""
 
 from importlib import import_module
 from typing import Any

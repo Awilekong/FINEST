@@ -36,6 +36,8 @@ from policy.ACT.terminal import ConversionTerminal  # noqa: E402
 from policy.ACT.terminal import TrainingTerminal  # noqa: E402
 from policy.ACT.deploy_policy import build_policy_server  # noqa: E402
 from policy.ACT.training import train_act  # noqa: E402
+from policy.ACT.config import load_config  # noqa: E402
+from policy.checkpoint_manifest import package_checkpoint  # noqa: E402
 from envs.rl.sb3.config import (  # noqa: E402
     compose_single_arm_config,
     resolved_config,
@@ -115,12 +117,8 @@ def _write_validation_expert(directory: Path) -> Path:
 
 def run_smoke(output_root: Path) -> dict:
     output_root = output_root.resolve()
-    try:
-        output_root.relative_to(ROOT)
-    except ValueError as error:
-        raise ValueError(
-            "Smoke output must stay inside the project directory"
-        ) from error
+    if output_root.is_relative_to(ROOT):
+        raise ValueError("Smoke outputs must be outside the source checkout")
     if output_root.exists():
         raise FileExistsError(f"Smoke output already exists: {output_root}")
 
@@ -135,6 +133,8 @@ def run_smoke(output_root: Path) -> dict:
         },
         "collection": {
             "dataset_name": dataset_name,
+            "demonstration_mode": "insert_only",
+            "camera_keys": ["front", "wrist"],
             "output_dir": str(raw_base),
             "target_success_episodes": 1,
             "seed_start": 700000,
@@ -157,7 +157,7 @@ def run_smoke(output_root: Path) -> dict:
     finally:
         collect_terminal.close()
 
-    processed = output_root / "processed"
+    processed = output_root / "processed/ACT/regular_insert/sb3/smoke/1"
     convert_terminal = ConversionTerminal()
     try:
         conversion = convert_dataset(
@@ -188,9 +188,11 @@ def run_smoke(output_root: Path) -> dict:
     expected_array = np.stack(expected)
     np.testing.assert_allclose(applied, expected_array, atol=1.0e-6)
     with h5py.File(processed / "episodes" / "episode_000000.hdf5", "r") as root:
-        np.testing.assert_allclose(root["action"][:], applied[: len(root["action"])])
+        demonstration = np.asarray(replay["data/demonstration_action"])
+        np.testing.assert_allclose(root["action"][:], demonstration[: len(root["action"])])
 
     training_config = {
+        "task_mode": "insert_only",
         "experiment": {
             "name": "act-v3-real-smoke",
             "seed": 0,
@@ -239,23 +241,20 @@ def run_smoke(output_root: Path) -> dict:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = int(listener.getsockname()[1])
-    server = build_policy_server(
-        {
-            "policy": {
-                "checkpoint": str(training_output / "checkpoints" / "last.ckpt"),
-                "device": "cpu",
-                "precision": "fp32",
-            },
-            "input": {
-                "state": {
-                    "joint_pos": "joint_pos",
-                    "wrist_wrench": "wrist_wrench_processed",
-                },
-                "images": {"front": "front", "wrist": "wrist"},
-            },
-            "server": {"host": "127.0.0.1", "port": port},
-        }
+    dataset_metadata = json.loads((processed / "dataset_meta.json").read_text())
+    packaged = package_checkpoint(
+        policy_name="act", native_weight=training_output / "checkpoints/last.ckpt",
+        run_directory=training_output, training_config=training_config,
+        dataset_metadata=dataset_metadata, prediction_horizon=2,
+        observation_requirements={
+            "state_fields": ["eef_pos", "eef_quat_wxyz", "wrist_wrench_processed", "gripper_width"],
+            "image_fields": ["front", "wrist"],
+        },
     )
+    serve_config = load_config(ROOT / "policy/ACT/deploy_policy.yaml")
+    serve_config["policy"].update(checkpoint=str(packaged), device="cpu")
+    serve_config["server"].update(host="127.0.0.1", port=port)
+    server = build_policy_server(serve_config)
     stop = threading.Event()
     server_thread = threading.Thread(
         target=server.serve_until,
@@ -270,15 +269,20 @@ def run_smoke(output_root: Path) -> dict:
                     "host": "127.0.0.1",
                     "port": port,
                     "connect_timeout_s": 30.0,
+                    "request_timeout_s": 60.0,
+                    "inference_timeout_s": 60.0,
                 },
                 "benchmark": {
-                    "task_id": "regular_insert",
-                    "environment_config": meta["environment_config"],
+                    "backend": "cpu_sb3",
+                    "device": "cpu",
+                    "profile": "sb3/smoke",
+                    "environment_config": {**dataset_metadata["environment_config"], "task_mode": "insert_only"},
                     "camera_keys": ["front", "wrist"],
                 },
                 "evaluation": {
                     "seed_start": 710000,
                     "episodes": 1,
+                    "max_candidate_seeds": 10,
                     "max_steps": 3,
                     "stable_success_steps": 1,
                     "stop_on_stable_success": False,
@@ -302,10 +306,10 @@ def run_smoke(output_root: Path) -> dict:
         "converted_dataset": str(processed),
         "converted_episodes": int(conversion["episode_count"]),
         "converted_steps": int(conversion["total_steps"]),
-        "verified_action_target": "rl_command_then_ema_6d",
+        "verified_action_target": "demonstration_action_7d",
         "max_action_target_error": float(np.max(np.abs(applied - expected_array))),
         "training_output": str(training_output),
-        "checkpoint": str(training_output / "checkpoints" / "last.ckpt"),
+        "checkpoint": str(packaged),
         "evaluation": evaluation,
         "verified_evaluation_action_processing": "no_clip_no_ema_sequential_chunk",
     }

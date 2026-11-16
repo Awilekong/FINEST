@@ -1,4 +1,4 @@
-"""Train the InsertJoco-adapted ViTacFormer policy."""
+"""Train the FINEST-adapted ViTacFormer policy."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import random
+import shutil
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -24,7 +25,7 @@ from policy.checkpoint_manifest import package_checkpoint
 from .config import load_config, validate_train
 from .contract import vitacformer_contract_for_task_mode
 from .data import ViTacFormerEpisodeDataset
-from .model import InsertJocoViTacFormer, ViTacFormerModelConfig
+from .model import FINESTViTacFormer, ViTacFormerModelConfig
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train.yaml"
@@ -47,7 +48,7 @@ def _to_device(batch: dict[str, Any], device: torch.device) -> dict[str, Any]:
 
 
 def _forward(
-    model: InsertJocoViTacFormer,
+    model: FINESTViTacFormer,
     batch: dict[str, torch.Tensor],
     *,
     teacher_force_tactile: bool,
@@ -70,7 +71,7 @@ def _forward(
     )
 
 
-def _metric_keys(model: InsertJocoViTacFormer) -> tuple[str, ...]:
+def _metric_keys(model: FINESTViTacFormer) -> tuple[str, ...]:
     keys = ("loss", "action_l1", "kl")
     return keys + (("tactile_l1",) if model.config.use_force else ())
 
@@ -83,7 +84,7 @@ def _autocast(device: torch.device, precision: str):
 
 @torch.no_grad()
 def _validate(
-    model: InsertJocoViTacFormer,
+    model: FINESTViTacFormer,
     loader: DataLoader,
     *,
     device: torch.device,
@@ -109,7 +110,7 @@ def _validate(
 def _save_checkpoint(
     path: Path,
     *,
-    model: InsertJocoViTacFormer,
+    model: FINESTViTacFormer,
     optimizer: torch.optim.Optimizer,
     step: int,
     config: dict[str, Any],
@@ -197,7 +198,7 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
         **config["model"],
         contract_schema_version=contract.schema_version,
     )
-    model = InsertJocoViTacFormer(model_config).to(device)
+    model = FINESTViTacFormer(model_config).to(device)
     backbone_parameters = []
     other_parameters = []
     for name, parameter in model.named_parameters():
@@ -317,7 +318,10 @@ def train(config: dict[str, Any]) -> dict[str, Any]:
     )
     latest = output / "latest.pt"
     latest.unlink(missing_ok=True)
-    os.link(final_checkpoint, latest)
+    try:
+        os.link(final_checkpoint, latest)
+    except OSError:
+        shutil.copyfile(final_checkpoint, latest)
     summary = {
         "experiment": config["experiment"]["name"],
         "optimizer_steps": global_step,

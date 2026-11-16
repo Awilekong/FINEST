@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/RoboTwin-Platform/RoboTwin",
+  "upstream_commit": "7a98861914e940e6802bbcd16cefdb578c396065",
+  "upstream_directory": "policy/DP/diffusion_policy",
+  "upstream_tree": "bac3d5306352ef10b720c0e248cfcbab20246b79",
+  "audited_project_commit": "d9431550a9eb71416cb01de5cd022d578f0d1caf",
+  "audited_project_directory": "policy/DP/diffusion_policy",
+  "statement": "This is a content-verified upstream baseline, not proof of the original ZIP revision. Release changes after the archived source snapshot are described in UPSTREAM.md.",
+  "identical_files": [
+    {
+      "path": "__init__.py",
+      "git_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    },
+    {
+      "path": "common/checkpoint_util.py",
+      "git_blob": "f3ce00a0d55e3280bee9573e864c6222307f9fef"
+    },
+    {
+      "path": "common/cv2_util.py",
+      "git_blob": "469ac0f8a79b4e86d0f907a4c9510dcfc4593ad4"
+    },
+    {
+      "path": "common/env_util.py",
+      "git_blob": "30622fac660d0ed9a7aff03b8c8879c0c9bcb45d"
+    },
+    {
+      "path": "common/json_logger.py",
+      "git_blob": "f4bcab79b60f17042a7df804da875cbb49396080"
+    },
+    {
+      "path": "common/nested_dict_util.py",
+      "git_blob": "013bd0bd8d479d8825a3ee22ac3ee5a90ebc5427"
+    },
+    {
+      "path": "common/normalize_util.py",
+      "git_blob": "0b0e3f15cfbe9e311d044eef9adaa7cd13776b5e"
+    },
+    {
+      "path": "common/pose_trajectory_interpolator.py",
+      "git_blob": "091aca9b7c1c4aa383696b8aaf9a5b5100ce7b19"
+    },
+    {
+      "path": "common/precise_sleep.py",
+      "git_blob": "04d783ee70aa5834cc347757865749e6144a23bd"
+    },
+    {
+      "path": "common/pymunk_override.py",
+      "git_blob": "1c85f868a5d5feeffa0604e4cda45fd09fc96bd9"
+    },
+    {
+      "path": "common/pymunk_util.py",
+      "git_blob": "5f279e6f135ce0c930b146dd51491afb56955181"
+    },
+    {
+      "path": "common/pytorch_util.py",
+      "git_blob": "a4fe51ae398af70d38438b25482044ad66a09a05"
+    },
+    {
+      "path": "common/replay_buffer.py",
+      "git_blob": "344a540b73433c983fc46947eeca64545c7fd10b"
+    },
+    {
+      "path": "common/robomimic_config_util.py",
+      "git_blob": "633f4f883a7420055985b709d48f963cc0ed4f1b"
+    },
+    {
+      "path": "common/robomimic_util.py",
+      "git_blob": "c655172eebd0f040fb3c3de238c02391eebcb485"
+    },
+    {
+      "path": "common/sampler.py",
+      "git_blob": "85116177ebc6fee11062a1a26880d197353a5ed0"
+    },
+    {
+      "path": "common/timestamp_accumulator.py",
+      "git_blob": "b3be2974981a9ec740a7331a2bf90779ca29a36f"
+    },
+    {
+      "path": "config/robot_dp_14.yaml",
+      "git_blob": "7f8cde993caac8aac32fb2e25280289bfba696b0"
+    },
+    {
+      "path": "config/robot_dp_16.yaml",
+      "git_blob": "4ea76f55a8d10ffae25a9e4b141f26d75b05645b"
+    },
+    {
+      "path": "config/task/default_task_14.yaml",
+      "git_blob": "c9d5a480e61d1e9b32ead8e739b8440f0e9dbfb6"
+    },
+    {
+      "path": "config/task/default_task_16.yaml",
+      "git_blob": "6dd619a0fcb8a1360844e81978cc377f4603e89d"
+    },
+    {
+      "path": "dataset/base_dataset.py",
+      "git_blob": "4ec338604e993034d035d07e89784feb2d090118"
+    },
+    {
+      "path": "dataset/robot_image_dataset.py",
+      "git_blob": "d935680f52219af48a71ff0a42b3162f87ddb741"
+    },
+    {
+      "path": "env_runner/dp_runner.py",
+      "git_blob": "96ecd02ed8ac6b5f2cc8cd9114ad47427d023ca7"
+    },
+    {
+      "path": "model/bet/action_ae/__init__.py",
+      "git_blob": "de289fd612718d42fd1a4a5342a711d76cf4a3e1"
+    },
+    {
+      "path": "model/bet/action_ae/discretizers/k_means.py",
+      "git_blob": "b4e17839882a16252788edfc90fe096762a8b25f"
+    },
+    {
+      "path": "model/bet/latent_generators/latent_generator.py",
+      "git_blob": "f0e38b2d9ddf944e373494f23f7d58c13eee8e59"
+    },
+    {
+      "path": "model/bet/latent_generators/mingpt.py",
+      "git_blob": "c67b0ac75750baa8eda8ab7b82df02f0ee813d6e"
+    },
+    {
+      "path": "model/bet/latent_generators/transformer.py",
+      "git_blob": "d46f40938686ba27f7ae5a3aee16f6c02dc1490a"
+    },
+    {
+      "path": "model/bet/libraries/loss_fn.py",
+      "git_blob": "47817ddacad28b41951d797fe48755606b37b10b"
+    },
+    {
+      "path": "model/bet/libraries/mingpt/LICENSE",
+      "git_blob": "87bfb153c9a87537d1e21114b9fcaacdebe6a761"
+    },
+    {
+      "path": "model/bet/libraries/mingpt/__init__.py",
+      "git_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    },
+    {
+      "path": "model/bet/libraries/mingpt/model.py",
+      "git_blob": "ab9e1c4873468f58f94d7a7ce3de779d1db6c97d"
+    },
+    {
+      "path": "model/bet/libraries/mingpt/trainer.py",
+      "git_blob": "10fd3c45e7e043587ba2a9398c6fef47c8d815dd"
+    },
+    {
+      "path": "model/bet/libraries/mingpt/utils.py",
+      "git_blob": "1065ce7b3281feeeeae86b6b9ff469d9b9bc43f1"
+    },
+    {
+      "path": "model/bet/utils.py",
+      "git_blob": "3b75b732b019ab2a45d9c0e80f9cd54ee09d2f5e"
+    },
+    {
+      "path": "model/common/dict_of_tensor_mixin.py",
+      "git_blob": "358da9fef5b4b70c21d4cda5af3a5a0c3d4edce1"
+    },
+    {
+      "path": "model/common/module_attr_mixin.py",
+      "git_blob": "e33efe29ccd40bf1da0c589319bbd506205e35c7"
+    },
+    {
+      "path": "model/common/normalizer.py",
+      "git_blob": "c8d362cab75cd394282a7519662ddf58db84aa6a"
+    },
+    {
+      "path": "model/common/rotation_transformer.py",
+      "git_blob": "faf182a0daa8e1e15320acca54c48409be7aa998"
+    },
+    {
+      "path": "model/common/shape_util.py",
+      "git_blob": "2445d8ad4e4eef633ac7d331f6650f1c0d9cdb9e"
+    },
+    {
+      "path": "model/common/tensor_util.py",
+      "git_blob": "f0fc7dd10c8a3527efe464e874bf8fea8de6bbbd"
+    },
+    {
+      "path": "model/diffusion/conditional_unet1d.py",
+      "git_blob": "ea6616e10423aac5f7dda80ef5f91083d7892b8f"
+    },
+    {
+      "path": "model/diffusion/conv1d_components.py",
+      "git_blob": "163ed05e4c3cd899bc259225801f309b11e701b9"
+    },
+    {
+      "path": "model/diffusion/ema_model.py",
+      "git_blob": "c6835f75b2895fe6e9e08ec446533438c376367a"
+    },
+    {
+      "path": "model/diffusion/mask_generator.py",
+      "git_blob": "8c149314209e4a28a71dd94f948b1e599d0c7068"
+    },
+    {
+      "path": "model/diffusion/positional_embedding.py",
+      "git_blob": "1b1d646d53e721c86312c38e558b6ceab3d77959"
+    },
+    {
+      "path": "model/diffusion/transformer_for_diffusion.py",
+      "git_blob": "7b410713adbef40c00ab95062da647b251665361"
+    },
+    {
+      "path": "model/vision/crop_randomizer.py",
+      "git_blob": "7124fce3d78990fa63c623c09768028260b3ad20"
+    },
+    {
+      "path": "model/vision/model_getter.py",
+      "git_blob": "699724207632b78d6a39d59f9c214d916e15199d"
+    },
+    {
+      "path": "model/vision/multi_image_obs_encoder.py",
+      "git_blob": "c7e77ac34a039e9e0c5fb2e5cb1b3d22faf035f3"
+    },
+    {
+      "path": "policy/base_image_policy.py",
+      "git_blob": "3a926a35eae3704edb68e33647106582b82dfc77"
+    },
+    {
+      "path": "policy/diffusion_unet_image_policy.py",
+      "git_blob": "c93c302f97c748854ed3d435a5d39ccbe9e474ce"
+    },
+    {
+      "path": "shared_memory/shared_memory_queue.py",
+      "git_blob": "39a099d469ded58ad553755ddc2bfc305aa02896"
+    },
+    {
+      "path": "shared_memory/shared_memory_ring_buffer.py",
+      "git_blob": "d918eb7902dffcb3d0e4d0f0fdbac4d9b541124e"
+    },
+    {
+      "path": "shared_memory/shared_memory_util.py",
+      "git_blob": "2396208ab35e3b03ea6361f197d77043adb2395a"
+    },
+    {
+      "path": "shared_memory/shared_ndarray.py",
+      "git_blob": "d027bb84841081069d452cbb256e054d95b871cd"
+    },
+    {
+      "path": "workspace/base_workspace.py",
+      "git_blob": "d11c1579343afcb732f3aa5a2229ba48f06ebc33"
+    },
+    {
+      "path": "workspace/robotworkspace.py",
+      "git_blob": "8575a7e06b352845cd104daa333821635b247939"
+    }
+  ],
+  "modified_files": [
+    {
+      "path": "model/common/lr_scheduler.py",
+      "local": "7e13d7fda670b3093f9835c20621bea034e2108a",
+      "upstream": "c97f30527dc7a8de7d8d55a84e007b8ac9ac4595"
+    }
+  ],
+  "local_only_files": [
+    {
+      "sha": "40d9795d20fabd01035c5e1531b19752f6b32c5b",
+      "path": "config/robot_dp_6.yaml"
+    },
+    {
+      "sha": "fa7f3d167d9b9ade0e0fda4c23e4f6f7dcdc757f",
+      "path": "config/task/default_task_6.yaml"
+    }
+  ],
+  "omitted_upstream_files": []
+}

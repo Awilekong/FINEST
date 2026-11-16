@@ -275,7 +275,7 @@ def evaluate_checkpoint(
     torch.cuda.set_device(torch_device)
     if torch_device.index is not None:
         os.environ["MUJOCO_EGL_DEVICE_ID"] = str(torch_device.index)
-    configure_torch_backends()
+    configure_torch_backends(allow_tf32=False)
 
     vector_width = min(int(episodes), int(num_envs))
     env_cfg = make_single_arm_insert_env_cfg(
@@ -294,7 +294,9 @@ def evaluate_checkpoint(
     if state.asset is not None:
         for name in state.asset.socket_profile_geoms:
             profile_geom_mask[state._id(mujoco.mjtObj.mjOBJ_GEOM, name)] = True
-    phase_tolerance_deg = environment.forcebench_state.asset.phase_tolerance_deg
+    # The built-in round insertion model has no generated-asset metadata and
+    # no yaw constraint. It is also the regular_insert release default.
+    phase_tolerance_deg = state.asset.phase_tolerance_deg if state.asset else None
     phase_tolerance_rad = (
         math.inf
         if phase_tolerance_deg is None

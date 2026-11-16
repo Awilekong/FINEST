@@ -1,4 +1,4 @@
-"""Versioned, policy-independent contracts for InsertJoco rollouts."""
+"""Versioned, policy-independent contracts for FINEST rollouts."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from envs.tasks.catalog import (
 
 @dataclass(frozen=True)
 class BenchmarkDatasetContract:
-    schema_name: str = "insertjoco.raw_episode"
+    schema_name: str = "finest.raw_episode"
     schema_version: int = 1
     capture_phase: str = "pre_action"
     image_color_order: str = "rgb"

@@ -23,16 +23,31 @@ from policy.RDP.inference import (
     ReactiveRDPInferenceEngine,
     action_thresholds,
     load_dataset_contract,
+    validate_checkpoint_dataset,
 )
+
 from policy.RDP.reactive_runner import (
     EnsembleBuffer,
     ObservationHistory,
     ReactiveRunnerConfig,
-    absolute_target_to_insertjoco_delta,
+    absolute_target_to_finest_delta,
     benchmark_observation_to_rdp,
     latent_action_with_runner_fields,
     split_latent_buffer_action,
 )
+
+
+def test_packaged_checkpoint_binds_local_metadata_without_training_dataset(tmp_path):
+    checkpoint = tmp_path / "package" / "model.ckpt"
+    checkpoint.parent.mkdir()
+    checkpoint.write_bytes(b"test weight placeholder")
+    metadata = {"task_mode": "insert_only", "environment_identity": {"task_id": "regular_insert"}}
+    sidecar = checkpoint.parent / "dataset_meta.json"
+    sidecar.write_text(json.dumps(metadata))
+    config = types.SimpleNamespace(task=types.SimpleNamespace(dataset_path="/missing/original/training/data"))
+    validate_checkpoint_dataset(checkpoint, config, metadata)
+    with pytest.raises(ValueError, match="differs"):
+        validate_checkpoint_dataset(checkpoint, config, {**metadata, "task_mode": "grasp_then_insert"})
 
 
 def _pose9(yaw: float, position: tuple[float, float, float]) -> np.ndarray:
@@ -99,7 +114,7 @@ def test_absolute_tcp_target_is_only_adapted_at_hardware_boundary() -> None:
             np.asarray([0.04], dtype=np.float32),
         )
     )
-    action = absolute_target_to_insertjoco_delta(
+    action = absolute_target_to_finest_delta(
         target,
         current,
         position_threshold=np.asarray([0.01, 0.01, 0.007]),
@@ -113,7 +128,7 @@ def test_absolute_tcp_target_is_only_adapted_at_hardware_boundary() -> None:
     np.testing.assert_allclose(action[3:5], 0.0)
     np.testing.assert_allclose(action[5], 0.05 / 0.035, atol=2.0e-6)
 
-    lag_aware = absolute_target_to_insertjoco_delta(
+    lag_aware = absolute_target_to_finest_delta(
         target,
         current,
         position_threshold=np.asarray([0.01, 0.01, 0.007]),
@@ -129,7 +144,7 @@ def test_absolute_tcp_target_is_only_adapted_at_hardware_boundary() -> None:
             np.asarray([0.04], dtype=np.float32),
         )
     )
-    no_real_robot_clip = absolute_target_to_insertjoco_delta(
+    no_real_robot_clip = absolute_target_to_finest_delta(
         high_target,
         high_current,
         position_threshold=np.asarray([0.01, 0.01, 0.01]),

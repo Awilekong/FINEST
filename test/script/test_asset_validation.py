@@ -15,7 +15,7 @@ from script.asset.validate_insert_assets import (  # noqa: E402
 )
 
 
-ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
+ASSET_ROOT = ROOT / "assets" / "mujoco" / "finest_assets"
 
 
 def test_asset_metadata_paths_stay_inside_the_platform_layout() -> None:

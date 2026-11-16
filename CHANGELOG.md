@@ -1,3 +1,12 @@
+# FINEST changelog
+
+## 1.0.0 — release preparation
+
+- Consolidate five insertion tasks and five policy adapters with external runtime storage.
+- Adopt available V3 assets; retain only documented task and backend interfaces.
+- Rename public namespaces to FINEST; old InsertJoco artifacts are unsupported.
+- Add bilingual documentation and release validation. Runtime evidence is recorded in docs/validation.md.
+
 # 更新日志
 
 本文档记录合入 `main` 的重要变化。新增条目先写入 `## 未发布`，发布或阶段性归档时再移动到带日期的版本小节。

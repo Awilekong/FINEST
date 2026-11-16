@@ -114,7 +114,7 @@ class ViTacFormerEpisodeDataset(Dataset[dict[str, Any]]):
         records = [
             record for record in split_data["episodes"] if record["split"] == split
         ]
-        if not records:
+        if not records and split == "train":
             raise ValueError(f"No {split} episodes in {self.directory}")
         self.records = records
         self.samples = [

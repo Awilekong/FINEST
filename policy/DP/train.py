@@ -1,10 +1,11 @@
-"""InsertJoco wrapper for RoboTwin Diffusion Policy training."""
+"""FINEST wrapper for RoboTwin Diffusion Policy training."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +108,7 @@ def _compose_robotwin_config(config: dict[str, Any], dataset_meta: dict[str, Any
     _set(cfg, "exp_name", str(experiment["name"]))
     _set(cfg, "setting", task_variant)
     _set(cfg, "expert_data_num", int(dataset_meta["episode_count"]))
-    _set(cfg, "head_camera_type", "insertjoco_front")
+    _set(cfg, "head_camera_type", "finest_front")
     OmegaConf.resolve(cfg)
     return cfg
 
@@ -174,7 +175,7 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
     try:
         latest_checkpoint.hardlink_to(checkpoint)
     except OSError:
-        latest_checkpoint.symlink_to(checkpoint.name)
+        shutil.copyfile(checkpoint, latest_checkpoint)
 
     metadata = {
         "schema_version": contract.schema_version,

@@ -56,7 +56,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
 
         optimizer_cfg = OmegaConf.to_container(cfg.optimizer, resolve=True)
         optimizer_cfg.pop('encoder_weight_decay')
-        accelerator = Accelerator()
+        accelerator = Accelerator(cpu=str(cfg.training.device) == 'cpu')
         optimizer_cfg['lr'] = optimizer_cfg['lr'] * accelerator.num_processes
         self.optimizer = hydra.utils.instantiate(
             optimizer_cfg, params=self.model.parameters())
@@ -68,14 +68,20 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
     def run(self):
         cfg = copy.deepcopy(self.cfg)
 
-        accelerator = Accelerator(log_with='wandb')
-        wandb_cfg = OmegaConf.to_container(cfg.logging, resolve=True)
-        wandb_cfg.pop('project')
-        accelerator.init_trackers(
-            project_name=cfg.logging.project,
-            config=OmegaConf.to_container(cfg, resolve=True),
-            init_kwargs={"wandb": wandb_cfg}
+        tracking_enabled = str(cfg.logging.mode) != 'disabled'
+        accelerator = Accelerator(
+            cpu=str(cfg.training.device) == 'cpu',
+            log_with='wandb' if tracking_enabled else None,
         )
+        if tracking_enabled:
+            wandb_cfg = OmegaConf.to_container(cfg.logging, resolve=True)
+            wandb_cfg.pop('project')
+            wandb_cfg['dir'] = str(self.output_dir)
+            accelerator.init_trackers(
+                project_name=cfg.logging.project,
+                config=OmegaConf.to_container(cfg, resolve=True),
+                init_kwargs={"wandb": wandb_cfg}
+            )
 
         # resume training
         if cfg.training.resume:

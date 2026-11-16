@@ -1,4 +1,4 @@
-# Frequently adjusted InsertJoco LDP training parameters.
+# Frequently adjusted FINEST LDP training parameters.
 # All model, dataset, EMA, diffusion, and scheduler settings are inherited.
 defaults:
   - train_latent_diffusion_unet_real_image_workspace

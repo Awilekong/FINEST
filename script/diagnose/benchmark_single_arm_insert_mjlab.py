@@ -40,13 +40,13 @@ def _probe(
 ) -> dict[str, Any]:
     warmup = int(
         os.environ.get(
-            "FORCEBENCH_CAPACITY_WARMUP_ITERATIONS",
+            "FINEST_CAPACITY_WARMUP_ITERATIONS",
             CAPACITY_WARMUP_ITERATIONS,
         )
     )
     measure = int(
         os.environ.get(
-            "FORCEBENCH_CAPACITY_MEASURE_ITERATIONS",
+            "FINEST_CAPACITY_MEASURE_ITERATIONS",
             CAPACITY_MEASURE_ITERATIONS,
         )
     )
@@ -73,7 +73,7 @@ def _probe(
     ]
     environment = os.environ.copy()
     environment["CUDA_VISIBLE_DEVICES"] = str(physical_gpu)
-    environment["FORCEBENCH_MAX_ITERATIONS"] = str(iterations)
+    environment["FINEST_MAX_ITERATIONS"] = str(iterations)
     environment["MUJOCO_GL"] = "egl"
     started = time.perf_counter()
     result = subprocess.run(
@@ -123,8 +123,8 @@ def benchmark(
         / asset_id
         / time.strftime("%Y-%m-%d_%H-%M-%S")
     )
-    physical_gpu = int(os.environ.get("FORCEBENCH_CAPACITY_GPU", "0"))
-    candidate_override = os.environ.get("FORCEBENCH_CAPACITY_CANDIDATES")
+    physical_gpu = int(os.environ.get("FINEST_CAPACITY_GPU", "0"))
+    candidate_override = os.environ.get("FINEST_CAPACITY_CANDIDATES")
     candidates = (
         tuple(int(value) for value in candidate_override.split(","))
         if candidate_override

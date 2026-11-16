@@ -135,7 +135,7 @@ def run_condition(
     environment.update(
         {
             "CUDA_VISIBLE_DEVICES": str(gpu),
-            "FORCEBENCH_MAX_ITERATIONS": str(warmup + measure),
+            "FINEST_MAX_ITERATIONS": str(warmup + measure),
             "MUJOCO_GL": "egl",
             "OMP_NUM_THREADS": "1",
             "MKL_NUM_THREADS": "1",

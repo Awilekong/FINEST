@@ -18,7 +18,7 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
 
 
 ASSET_ROOT = (
-    Path(__file__).resolve().parents[2] / "assets" / "mujoco" / "insertjoco_assets"
+    Path(__file__).resolve().parents[2] / "assets" / "mujoco" / "finest_assets"
 )
 
 
@@ -1407,8 +1407,8 @@ def test_triangle_v2_uses_circular_handle_for_grasp_width():
         ),
         (
             "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
-            0.0039,
-            0.004875,
+            0.0078,
+            0.00975,
         ),
     ),
 )

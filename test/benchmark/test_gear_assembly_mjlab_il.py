@@ -60,6 +60,7 @@ def gear_assembly_env():
 def test_mjlab_gear_assembly_grasp_handoff_and_insert_metrics(
     gear_assembly_env,
 ) -> None:
+    import torch
     from benchmark.grasp_planning import DemonstrationPhase
     from benchmark.mjlab_runtime import MjlabGraspThenInsertAdapter
 
@@ -79,9 +80,26 @@ def test_mjlab_gear_assembly_grasp_handoff_and_insert_metrics(
         completed = not collection_adapter.phase_requires_completion(phase)
         for planned_step in phase_steps:
             action = collection_adapter.before_step(planned_step)
-            _, _, terminated, truncated, _ = (
-                gear_assembly_env.step_imitation_action(action[:6])
+            state = gear_assembly_env.state
+            previous = state.actions.clone()
+            command = torch.as_tensor(
+                action[None, :6], device=state.device, dtype=torch.float32
             )
+            # Collection executes planner commands through the RL EMA path;
+            # direct IL replay consumes the resulting applied actions instead.
+            _, _, terminated, truncated, _ = (
+                gear_assembly_env.environment.step(command)
+            )
+            torch.testing.assert_close(
+                state.actions,
+                state.ema_factor * command + (1.0 - state.ema_factor) * previous,
+            )
+            if phase == DemonstrationPhase.APPROACH:
+                # Staging repositions the robot; its prior orientation must not
+                # appear as a large angular velocity on the first live step.
+                assert float(torch.linalg.vector_norm(state.ee_angvel)) < (
+                    2.0 * float(collection_adapter.config["max_yaw_speed_rad_s"])
+                )
             assert not terminated
             assert not truncated
             collection_adapter.validate_runtime_collision(phase)

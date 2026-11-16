@@ -21,7 +21,7 @@ from envs.tasks import (
 )
 from envs.tasks.insertion import RegularInsertionEnv
 
-ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
+ASSET_ROOT = ROOT / "assets" / "mujoco" / "finest_assets"
 
 
 def test_catalog_has_five_tasks_across_the_four_rl_task_families() -> None:

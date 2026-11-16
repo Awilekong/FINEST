@@ -67,7 +67,7 @@ def check_patch() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Apply the InsertJoco MuJoCo Warp EPA horizon patch."
+        description="Apply the FINEST MuJoCo Warp EPA horizon patch."
     )
     parser.add_argument(
         "--check", action="store_true", help="Only verify that the patch is active."

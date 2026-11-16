@@ -1,4 +1,4 @@
-"""Convert InsertJoco RL-expert episodes for the adapted ViTacFormer policy."""
+"""Convert FINEST RL-expert episodes for the adapted ViTacFormer policy."""
 
 from __future__ import annotations
 

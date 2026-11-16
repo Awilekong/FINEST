@@ -11,3 +11,7 @@ target-version = "py311"
 [lint]
 # Keep the release gate stable across Ruff versions: syntax, imports and errors.
 select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Tests deliberately import optional dependencies after importorskip/sys.path setup.
+"test/**/*.py" = ["E402"]

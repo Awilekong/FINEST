@@ -18,10 +18,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from benchmark.console import console  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 
-ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "insertjoco_assets"
+ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "finest_assets"
 SPEC_PATH = REPO_ROOT / "assets" / "spec" / "asset_spec_rlscale1p5.yaml"
-PREVIEW_ROOT = REPO_ROOT / "docs" / "pics" / "generated_insert_assets"
+PREVIEW_ROOT = output_root() / "generated_insert_assets"
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 
@@ -29,7 +30,7 @@ import mujoco  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Render a generated InsertJoco asset insertion animation.")
+    parser = argparse.ArgumentParser(description="Render a generated FINEST asset insertion animation.")
     parser.add_argument("--asset-id", default="square_clearance_1mm_rect_fixture_rlscale1p5_v2")
     parser.add_argument("--asset-root", type=Path, default=ASSET_ROOT)
     parser.add_argument("--spec", type=Path, default=SPEC_PATH)

@@ -1,4 +1,4 @@
-"""Construct OpenPI dataclasses from the checked InsertJoco YAML config."""
+"""Construct OpenPI dataclasses from the checked FINEST YAML config."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def configure_dataset_root(config: Pi05TrainConfig) -> Path:
 
 def _load_training_dataset_contract(config: Pi05TrainConfig) -> dict:
     dataset_dir = repo_path(config.dataset.root) / config.dataset.repo_id
-    metadata_path = dataset_dir / "insertjoco_conversion_meta.json"
+    metadata_path = dataset_dir / "finest_conversion_meta.json"
     if not metadata_path.is_file():
         raise FileNotFoundError(
             f"π0.5 conversion metadata not found: {metadata_path}"
@@ -59,7 +59,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
     from openpi.training import config as openpi_config
     from openpi.training import optimizer as openpi_optimizer
 
-    from .openpi_adapter import InsertJocoLeRobotDataConfig
+    from .openpi_adapter import FINESTLeRobotDataConfig
 
     contract = (pi05_contract_from_metadata(config.dataset_contract)
                 if config.dataset_contract is not None
@@ -72,7 +72,7 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
         max_token_len=config.model.max_token_len,
         discrete_state_input=config.model.discrete_state_input,
     )
-    data = InsertJocoLeRobotDataConfig(
+    data = FINESTLeRobotDataConfig(
         repo_id=config.dataset.repo_id,
         base_config=openpi_config.DataConfig(prompt_from_task=True),
         contract=contract,

@@ -1,4 +1,4 @@
-"""Frozen InsertJoco-to-LeRobot data semantics for π0.5."""
+"""Frozen FINEST-to-LeRobot data semantics for π0.5."""
 
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Pi05LeRobotContract:
-    schema_name: str = "insertjoco.pi05_lerobot"
+    schema_name: str = "finest.pi05_lerobot"
     schema_version: int = 1
     task_mode: str = "insert_only"
     lerobot_codebase_version: str = "v2.1"
     lerobot_git_revision: str = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5"
-    repo_id: str = "insertjoco/pi05_regular_insert_circle_2mm"
+    repo_id: str = "finest/pi05_regular_insert_circle_2mm"
     robot_type: str = "panda"
     task_id: str = "regular_insert"
     task_variant: str = "regular_insert_v1"
-    asset_id: str = "circle_clearance_2mm_rect_fixture_rlscale1p5_v2"
+    asset_id: str | None = "circle_clearance_2mm_rect_fixture_rlscale1p5_v2"
     task: str = "insert the circular peg into the circular socket"
     fps: int = 50
     control_dt: float = 0.02
@@ -74,7 +74,7 @@ class Pi05LeRobotContract:
 PI05_LEROBOT_CONTRACT_V1 = Pi05LeRobotContract()
 PI05_LEROBOT_CONTRACT_V2 = Pi05LeRobotContract(
     schema_version=2,
-    repo_id="insertjoco/pi05_regular_insert_circle_2mm_grasp_then_insert",
+    repo_id="finest/pi05_regular_insert_circle_2mm_grasp_then_insert",
     task="grasp the circular peg and insert it into the circular socket",
     state_dim=14,
     state_order=(
@@ -109,7 +109,7 @@ PI05_LEROBOT_CONTRACT_V2 = Pi05LeRobotContract(
 )
 PI05_LEROBOT_CONTRACT_V3 = Pi05LeRobotContract(
     schema_version=3,
-    repo_id="insertjoco/pi05_regular_insert_circle_2mm_7d",
+    repo_id="finest/pi05_regular_insert_circle_2mm_7d",
     state_dim=14,
     state_order=PI05_LEROBOT_CONTRACT_V2.state_order,
     action_dim=7,
@@ -122,7 +122,7 @@ PI05_LEROBOT_GRASP_CONTRACT_V3 = Pi05LeRobotContract(
     **{
         **PI05_LEROBOT_CONTRACT_V3.__dict__,
         "task_mode": "grasp_then_insert",
-        "repo_id": "insertjoco/pi05_regular_insert_circle_2mm_grasp_7d",
+        "repo_id": "finest/pi05_regular_insert_circle_2mm_grasp_7d",
         "task": "grasp the circular peg and insert it into the circular socket",
         "collection_action_processing": (
             "planning_or_rl_pose_ema_and_absolute_gripper"
@@ -186,8 +186,11 @@ def pi05_contract_from_metadata(metadata: dict[str, Any]) -> Pi05LeRobotContract
     for key, value in expected.items():
         if key not in identity_fields and metadata[key] != value:
             raise ValueError(f"π0.5 representation mismatch: {key}")
-    if any(not isinstance(metadata[key], str) or not metadata[key] for key in identity_fields):
+    if any(not isinstance(metadata[key], str) or not metadata[key] for key in identity_fields - {"asset_id"}):
         raise ValueError("π0.5 task identity must contain non-empty strings")
+    asset_id = metadata["asset_id"]
+    if asset_id is not None and (not isinstance(asset_id, str) or not asset_id):
+        raise ValueError("π0.5 asset identity must be null or a non-empty string")
     repo_id = metadata["repo_id"]
     if len(repo_id.split('/')) != 2 or any(part in {'', '.', '..'} for part in repo_id.split('/')):
         raise ValueError("π0.5 repo_id must be namespace/name")
@@ -200,16 +203,16 @@ def pi05_contract_from_metadata(metadata: dict[str, Any]) -> Pi05LeRobotContract
 @dataclass(frozen=True)
 class Pi05TaskSpec:
     name: str
-    asset_id: str
+    asset_id: str | None
     task: str
 
-    def to_metadata(self) -> dict[str, str]:
+    def to_metadata(self) -> dict[str, str | None]:
         return asdict(self)
 
 
-PI05_REGULAR_INSERT_2MM_REPO_ID = "insertjoco/pi05_regular_insert_2mm"
+PI05_REGULAR_INSERT_2MM_REPO_ID = "finest/pi05_regular_insert_2mm"
 PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID = (
-    "insertjoco/pi05_regular_insert_2mm_grasp_then_insert"
+    "finest/pi05_regular_insert_2mm_grasp_then_insert"
 )
 PI05_REGULAR_INSERT_2MM_TASKS = (
     Pi05TaskSpec(
@@ -302,6 +305,8 @@ def pi05_task_specs_from_dataset_contract(
 ) -> tuple[Pi05TaskSpec, ...]:
     tasks = dataset_contract.get("tasks")
     if tasks is None:
+        if "asset_id" not in dataset_contract:
+            raise ValueError("π0.5 single-task dataset contract is missing asset_id")
         tasks = [
             {
                 "name": "single_task",
@@ -312,7 +317,7 @@ def pi05_task_specs_from_dataset_contract(
     if not isinstance(tasks, list) or not tasks:
         raise ValueError("π0.5 dataset contract has no tasks")
     result = tuple(Pi05TaskSpec(**task) for task in tasks)
-    if any(not task.asset_id or not task.task for task in result):
+    if any((task.asset_id is not None and not task.asset_id) or not task.task for task in result):
         raise ValueError("π0.5 single-task dataset contract is incomplete")
     return result
 

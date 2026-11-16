@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2_preview">
-  <include file="../insertjoco_assets/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2.xml" />
+  <include file="../finest_assets/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2/pentagon_clearance_0p01mm_rect_fixture_rlscale1p5_v2.xml" />
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0.2 0.2 0.2" />
     <global offwidth="1024" offheight="1024" />

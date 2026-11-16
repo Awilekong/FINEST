@@ -1,6 +1,7 @@
 """Release contract checks that do not download weights or launch training."""
 
 from pathlib import Path
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,21 +22,33 @@ TASKS = ("regular_insert", "connector_insert", "charger_insert", "gear_insert", 
 POLICIES = ("ACT", "DP", "RDP", "ViTacFormer", "pi05")
 
 
+def _profile(task_id, backend):
+    if task_id == "connector_insert":
+        return ("usb_a_phase_episode_noise_5deg_5m" if backend == "sb3"
+                else "usb_a_episode_noise_2mm_periodic_entry_30m")
+    return "default"
+
+
 @pytest.mark.parametrize("task_id", TASKS)
 @pytest.mark.parametrize("backend", ("sb3", "mjlab"))
 @pytest.mark.parametrize("policy", POLICIES)
 def test_task_backend_workflows_have_external_paths(tmp_path, monkeypatch, task_id, backend, policy):
     monkeypatch.setenv("FINEST_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setenv("FINEST_OUTPUT_ROOT", str(tmp_path / "outputs"))
+    profile = _profile(task_id, backend)
     workflow = resolve_il_workflow(
         policy_directory=policy, task_id=task_id,
-        profile_ref=f"{backend}/default", episode_count=10, seed=3,
+        profile_ref=f"{backend}/{profile}", episode_count=10, seed=3,
     )
     assert workflow.task_id == task_id
     assert workflow.task_mode == "insert_only"
-    assert workflow.asset_id and workflow.task_variant
-    assert workflow.processed_dataset == tmp_path / "data/processed" / policy / task_id / backend / "default/10"
-    assert workflow.training_run == tmp_path / "outputs/policy" / policy / task_id / backend / "default/10/3/run"
+    assert workflow.task_variant
+    if task_id == "regular_insert":
+        assert workflow.asset_id is None
+    else:
+        assert workflow.asset_id
+    assert workflow.processed_dataset == tmp_path / "data/processed" / policy / task_id / backend / profile / "10"
+    assert workflow.training_run == tmp_path / "outputs/policy" / policy / task_id / backend / profile / "10/3/run"
     contract = pi05_contract_for_workflow(workflow)
     assert contract.task_id == task_id
     assert pi05_contract_from_metadata(contract.to_metadata()) == contract
@@ -73,12 +86,13 @@ class _VisualEngine:
 
 @pytest.mark.parametrize("task_id", TASKS)
 def test_visual_pi05_serves_each_task_without_lowdim_inputs(task_id):
-    workflow = resolve_il_workflow(policy_directory="pi05", task_id=task_id, profile_ref="sb3/default", episode_count=1)
+    workflow = resolve_il_workflow(policy_directory="pi05", task_id=task_id, profile_ref=f"sb3/{_profile(task_id, 'sb3')}", episode_count=1)
     engine = _VisualEngine(workflow)
     environment = {"task_id": task_id, "task_variant": workflow.task_variant, "asset_id": workflow.asset_id}
     identity = {**environment, "environment_sha256": canonical_hash(environment)}
     metadata = {
         "dataset_name": "fixture", "demonstration_mode": "insert_only",
+        "policy_revision": "fixture", "backend": "cpu_sb3", "training_profile": workflow.profile,
         "environment_config": environment, "environment_identity": identity,
         "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
     }
@@ -126,3 +140,15 @@ def test_visual_normalization_handles_constant_state_and_unused_actions():
     for value in stats.values():
         np.testing.assert_array_equal(value.q01, -np.ones_like(value.mean))
         np.testing.assert_array_equal(value.q99, np.ones_like(value.mean))
+
+
+def test_vitacformer_training_only_split_allows_empty_validation(tmp_path):
+    from policy.ViTacFormer.contract import vitacformer_contract_for_task_mode
+    from policy.ViTacFormer.data import ViTacFormerEpisodeDataset
+
+    contract = vitacformer_contract_for_task_mode("insert_only")
+    (tmp_path / "dataset_meta.json").write_text(json.dumps({"vitacformer_contract": contract.to_metadata()}))
+    (tmp_path / "split.json").write_text(json.dumps({"episodes": [{"split": "train", "converted_length": 1}]}))
+    (tmp_path / "normalization.json").write_text("{}")
+    assert len(ViTacFormerEpisodeDataset(tmp_path, "validation")) == 0
+    assert len(ViTacFormerEpisodeDataset(tmp_path, "train")) == 1

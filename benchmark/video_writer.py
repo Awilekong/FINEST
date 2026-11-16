@@ -1,4 +1,4 @@
-"""Small, strict H.264/MP4 writing utilities for InsertJoco recordings."""
+"""Small, strict H.264/MP4 writing utilities for FINEST recordings."""
 
 from __future__ import annotations
 

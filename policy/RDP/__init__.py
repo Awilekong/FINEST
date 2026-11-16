@@ -1,4 +1,4 @@
-"""Lightweight InsertJoco-to-RDP dataset integration."""
+"""Lightweight FINEST-to-RDP dataset integration."""
 
 from .conversion import convert_dataset, validate_converted_dataset
 

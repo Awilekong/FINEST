@@ -24,17 +24,23 @@ from envs.rl.mjlab.env import (  # noqa: E402
 from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
-DEFAULT_ASSET_IDS = (
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
-)
+RELEASE_PROFILES = {
+    f"{variant}_clearance_0p5mm_rect_fixture_rlscale1p5_v3": (
+        ROOT / "config/connector_insert/mjlab"
+        / f"{variant}_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/train.yaml"
+    )
+    for variant in ("usb_a", "type_c")
+}
+DEFAULT_ASSET_IDS = tuple(RELEASE_PROFILES)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Check CPU/GPU parity and MJLab collision for connector assets."
     )
-    parser.add_argument("--asset-id", action="append", dest="asset_ids")
+    parser.add_argument(
+        "--asset-id", action="append", dest="asset_ids", choices=DEFAULT_ASSET_IDS
+    )
     parser.add_argument("--num-envs", type=int, default=4)
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--seed", type=int, default=17)
@@ -75,16 +81,28 @@ def gpu_smoke(
     seed: int,
     device: str,
 ) -> dict[str, Any]:
+    config_path = RELEASE_PROFILES[asset_id]
     _, source = compose_profile(
-        ROOT
-        / "config/connector_insert/mjlab/"
-        "usb_a_phase_episode_noise_5deg_5m/train.yaml",
-        overrides=[
-            f"environment.asset_id={asset_id}",
-            f"runtime.num_envs={num_envs}",
-        ],
+        config_path,
+        overrides=[f"runtime.num_envs={num_envs}"],
+        expected_mode="train",
     )
     config = resolved_config(source, mode="train")
+    if config["environment"]["asset_id"] != asset_id:
+        raise AssertionError(f"{config_path}: release asset routing changed")
+    reset = config["environment"]["randomization"]["reset"]
+    if reset.get("mode") != "fixed_peg_random_socket_v1":
+        raise AssertionError(f"{config_path}: fixed-peg reset mode is missing")
+    fixed_reset = reset["fixed_peg_random_socket"]
+    np.testing.assert_allclose(
+        fixed_reset["tip_to_entry_height_m"], 0.028, rtol=0.0, atol=1.0e-9
+    )
+    np.testing.assert_allclose(
+        fixed_reset["relative_yaw_rad"],
+        [-np.pi / 6.0, np.pi / 6.0],
+        rtol=0.0,
+        atol=1.0e-9,
+    )
     environment = ForceBenchManagerBasedRlEnv(
         make_single_arm_insert_env_cfg(
             task_config(config), num_envs=num_envs, seed=seed
@@ -94,6 +112,16 @@ def gpu_smoke(
     try:
         observations, _ = environment.reset()
         state = environment.forcebench_state
+        if state._reset_randomization_mode() != reset["mode"]:
+            raise AssertionError(f"{asset_id}: runtime reset mode changed")
+        position_threshold = config["environment"].get("position_action_threshold_m")
+        if position_threshold is not None:
+            np.testing.assert_allclose(
+                state.pos_action_threshold.cpu().numpy(),
+                position_threshold,
+                rtol=0.0,
+                atol=1.0e-9,
+            )
         reset_rejections_before_step = float(state.reset_invariant_violations)
         reset_max_peg_qacc = float(
             state.data.qacc[:, state.peg_qvel_adr : state.peg_qvel_adr + 6].abs().amax()
@@ -162,6 +190,10 @@ def gpu_smoke(
         )
 
         return {
+            "profile": str(config_path.relative_to(ROOT)),
+            "reset_randomization": reset["mode"],
+            "fixed_peg_random_socket": fixed_reset,
+            "position_action_threshold_m": state.pos_action_threshold.cpu().tolist(),
             "actor_shape": list(observations["actor"].shape),
             "critic_shape": list(observations["critic"].shape),
             "finite": all(

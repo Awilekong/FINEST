@@ -1,11 +1,11 @@
-"""Versioned InsertJoco data contract for Reactive Diffusion Policy."""
+"""Versioned FINEST data contract for Reactive Diffusion Policy."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Mapping
 
-RDP_CONTRACT_NAME = "insertjoco.rdp_replay_buffer"
+RDP_CONTRACT_NAME = "finest.rdp_replay_buffer"
 ACTION_REPRESENTATION = "absolute_next_tcp_pose_9d_plus_gripper"
 EXPECTED_RDP_RELATIVE_ACTION = True
 

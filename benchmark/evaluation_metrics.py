@@ -9,7 +9,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 
-EVALUATION_METRICS_SCHEMA = "insertjoco.evaluation_metrics.v1"
+EVALUATION_METRICS_SCHEMA = "finest.evaluation_metrics.v1"
 INSERTION_TASK_IDS = frozenset(
     {
         "regular_insert",
@@ -104,33 +104,43 @@ def _grouped_stats(
             [
                 _finite_float(row[field], field)
                 for row in rows
-                if bool(row["stable_success"])
+                if _successful_episode(row)
             ]
         ),
         "failure": _stats(
             [
                 _finite_float(row[field], field)
                 for row in rows
-                if not bool(row["stable_success"])
+                if not _successful_episode(row)
             ]
         ),
     }
 
 
+def _successful_episode(row: Mapping[str, Any]) -> bool:
+    return bool(row["stable_success"]) and not bool(row.get("invalid_physics", False))
+
+
 def summarize_evaluation_metrics(
     episodes: Sequence[Mapping[str, Any]],
+    *,
+    wrist_wrench_config: Mapping[str, Any],
 ) -> dict[str, Any]:
     for episode in episodes:
         if episode.get("metrics_schema_version") != EVALUATION_METRICS_SCHEMA:
             raise ValueError(
                 "Cannot summarize evaluation episodes with mixed metric schemas"
             )
+    ema_alpha = _finite_float(wrist_wrench_config["ema_alpha"], "ema_alpha")
+    if not 0.0 < ema_alpha <= 1.0:
+        raise ValueError("ema_alpha must be in (0, 1]")
     return {
         "schema_version": EVALUATION_METRICS_SCHEMA,
         "force_signal": {
             "source": "wrist_wrench_processed",
-            "tare_corrected": True,
+            "tare_corrected": bool(wrist_wrench_config["tare_enabled"]),
             "filter": "ema",
+            "ema_alpha": ema_alpha,
             "sampling": "post_control_step",
         },
         "execution_time": {
@@ -160,8 +170,8 @@ def write_metric_distributions(
     from matplotlib import pyplot as plt
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    success = [row for row in episodes if bool(row["stable_success"])]
-    failure = [row for row in episodes if not bool(row["stable_success"])]
+    success = [row for row in episodes if _successful_episode(row)]
+    failure = [row for row in episodes if not _successful_episode(row)]
     colors = {"stable_success": "#2E8B72", "failure": "#D46A5A"}
     figure, axes = plt.subplots(1, 2, figsize=(12.0, 4.8), constrained_layout=True)
     specs = (

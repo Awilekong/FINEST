@@ -116,6 +116,7 @@ class GraspPlanningConfig(_ConfigModel):
     placement_xy_jitter_m: float = Field(default=0.01, ge=0.0)
     placement_clearance_m: float = Field(default=0.001, ge=0.0)
     placement_settle_steps: int = Field(default=250, gt=0)
+    placement_max_settle_steps: int = Field(default=2000, gt=0)
     initial_gripper_width_m: float = Field(default=0.06, gt=0.0, le=0.08)
     pregrasp_clearance_m: float = Field(default=0.06, gt=0.0)
     lift_clearance_m: float = Field(default=0.08, gt=0.0)

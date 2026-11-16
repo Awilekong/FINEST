@@ -12,7 +12,7 @@ usage() {
     "" \
     "Options:" \
     "  --dataset-dir PATH          Converted RDP dataset directory." \
-    "  --source-dir PATH           Raw InsertJoco dataset for exact checks." \
+    "  --source-dir PATH           Raw FINEST dataset for exact checks." \
     "  --report-dir PATH           Validation report directory." \
     "  --skip-source-images        Skip decoded image equality checks." \
     "  --max-contact-episodes N    Episodes included in contact sheet." \

@@ -1,4 +1,4 @@
-"""ViTacFormer WebSocket policy service for InsertJoco evaluation."""
+"""ViTacFormer WebSocket policy service for FINEST evaluation."""
 
 from __future__ import annotations
 

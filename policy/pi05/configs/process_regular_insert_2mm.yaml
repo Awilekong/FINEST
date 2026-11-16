@@ -37,14 +37,14 @@ sources:
     max_episodes: null
 
 dataset:
-  repo_id: insertjoco/pi05_regular_insert_2mm
+  repo_id: finest/pi05_regular_insert_2mm
   robot_type: panda
   fps: 50
   action_horizon: 10
   action_execution: sequential_non_overlapping
 
 output:
-  dataset_dir: ${finest_path:data}/pi05/lerobot/insertjoco/pi05_regular_insert_2mm
+  dataset_dir: ${finest_path:data}/pi05/lerobot/finest/pi05_regular_insert_2mm
   overwrite: false
   image_writer_processes: 5
   image_writer_threads: 10

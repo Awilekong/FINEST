@@ -9,6 +9,6 @@ split:
   seed: 42
 
 output:
-  dataset_dir: ${finest_path:data}/vitacformer/processed/insertjoco_vitacformer_v3
+  dataset_dir: ${finest_path:data}/vitacformer/processed/finest_vitacformer_v3
   compression_level: 4
   overwrite: false

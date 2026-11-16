@@ -66,7 +66,7 @@ def format_training_summary(
 ) -> str:
     """Format one compact, task-oriented training block."""
     progress = min(1.0, total_steps / max(1, target_steps))
-    header = _style("ForceBench MJLab", _BOLD, enabled=color)
+    header = _style("FINEST MJLab", _BOLD, enabled=color)
     lines = [
         "=" * 88,
         (

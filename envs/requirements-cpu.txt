@@ -1,5 +1,6 @@
 -r requirements-common.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
 mujoco==3.4.0
-torch==2.12.1
+torch==2.12.1+cpu
 stable-baselines3==2.9.0
 sb3-contrib==2.9.0
