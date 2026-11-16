@@ -134,7 +134,7 @@ _TASKS: Mapping[str, TaskSpec] = MappingProxyType(
             ),
             accepted_asset_families=frozenset({"connector_profile"}),
             accepted_asset_shapes=frozenset({"usb_a", "type_c"}),
-            default_asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            default_asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
             asset_required=True,
         ),
         "charger_insert": TaskSpec(

@@ -1,5 +1,5 @@
 policy:
-  checkpoint: outputs/vitacformer/circle_2mm_100ep_epnoise4mm_step0_noforce/selected.pt
+  checkpoint: ${finest_path:outputs}/outputs/vitacformer/circle_2mm_100ep_epnoise4mm_step0_noforce/selected.pt
   device: cuda:0
   precision: bf16
   environment_source_index: 0

@@ -4,9 +4,9 @@ defaults:
 - environment@_global_
 - _self_
 sweep:
-  output_dir: logs/charger_insertion/controller_sweep
+  output_dir: ${finest_path:outputs}/logs/charger_insertion/controller_sweep
 diagnostics:
-  output_dir: logs/charger_insertion/diagnostics
+  output_dir: ${finest_path:outputs}/logs/charger_insertion/diagnostics
 hydra:
   run:
-    dir: outputs/charger_insertion_tools/${now:%Y%m%d_%H%M%S}
+    dir: ${finest_path:outputs}/charger_insertion_tools/${now:%Y%m%d_%H%M%S}

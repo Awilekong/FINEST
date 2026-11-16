@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import errno
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from policy.RDP.continuous_transition import (
+    _continuous_cpu_adapter,
+    _continuous_mjlab_adapter,
+    continuous_insertion_entry,
+)
 from policy.RDP.eval_checkpoints_parallel import (
     _write_shard_eval_config,
     aggregate_epoch,
@@ -23,7 +29,17 @@ from policy.RDP.eval_checkpoints_parallel import (
     query_gpu_free_memory_mib,
     split_episodes,
 )
-from policy.RDP.eval_rdp import _parser as single_eval_parser
+from policy.RDP.eval_rdp import (
+    _annotate_rdp_action_clipping,
+    _annotate_rdp_transition,
+    _benchmark_device,
+)
+from policy.RDP.eval_rdp import (
+    _parser as single_eval_parser,
+)
+from policy.RDP.watch_eval_checkpoints import (
+    _evaluate_checkpoint as evaluate_watched_checkpoint,
+)
 
 
 def test_private_rdp_eval_owns_an_existing_default_config(
@@ -44,6 +60,315 @@ def test_private_rdp_eval_owns_an_existing_default_config(
 
     assert args.eval_config == ROOT / "policy" / "RDP" / "eval_policy.yaml"
     assert args.eval_config.is_file()
+    assert args.benchmark_backend == "cpu_sb3"
+    assert _benchmark_device(args.benchmark_backend, args.benchmark_device) == "cpu"
+
+
+def test_private_rdp_eval_accepts_mjlab_backend_and_device(
+    tmp_path: Path,
+) -> None:
+    args = single_eval_parser().parse_args(
+        [
+            "--checkpoint",
+            str(tmp_path / "epoch_0001.ckpt"),
+            "--dataset-dir",
+            str(tmp_path / "dataset"),
+            "--environment-config-path",
+            str(tmp_path / "environment.yaml"),
+            "--output-dir",
+            str(tmp_path / "evaluation"),
+            "--benchmark-backend",
+            "mjlab",
+        ]
+    )
+
+    assert args.benchmark_backend == "mjlab"
+    assert _benchmark_device(args.benchmark_backend, args.benchmark_device) == (
+        "cuda:0"
+    )
+
+
+def test_private_rdp_eval_can_use_dataset_environment_snapshot(
+    tmp_path: Path,
+) -> None:
+    args = single_eval_parser().parse_args(
+        [
+            "--checkpoint",
+            str(tmp_path / "epoch_0001.ckpt"),
+            "--dataset-dir",
+            str(tmp_path / "dataset"),
+            "--output-dir",
+            str(tmp_path / "evaluation"),
+        ]
+    )
+
+    assert args.environment_config_path is None
+    assert args.insertion_entry_mode == "continuous"
+    assert args.preinsert_max_steps == 1500
+
+
+def test_continuous_entry_ignores_only_motion_stability() -> None:
+    class StrictAdapter:
+        def __init__(self) -> None:
+            self.pose_ready = True
+            self.linear_velocity = 0.1
+            self.config = {
+                "linear_velocity_tolerance_m_s": 0.02,
+                "angular_velocity_tolerance_rad_s": 0.2,
+            }
+
+        def _motion_is_stable(self) -> bool:
+            return bool(
+                self.linear_velocity
+                <= self.config["linear_velocity_tolerance_m_s"]
+            )
+
+        def _handoff_is_ready(self) -> bool:
+            return self.pose_ready and self._motion_is_stable()
+
+    adapter = _continuous_cpu_adapter(StrictAdapter)()
+
+    assert adapter._handoff_is_ready() is True
+    assert adapter._motion_is_stable() is False
+    assert adapter.config["linear_velocity_tolerance_m_s"] == 0.02
+    assert adapter.config["angular_velocity_tolerance_rad_s"] == 0.2
+    adapter.pose_ready = False
+    assert adapter._handoff_is_ready() is False
+
+    class StrictMjlabAdapter:
+        def __init__(self) -> None:
+            self.pose_ready = True
+            self.linear_velocity = 0.1
+            self.env = SimpleNamespace(
+                rollout_snapshot=lambda: SimpleNamespace(task_id="regular_insert")
+            )
+            self.config = {
+                "linear_velocity_tolerance_m_s": 0.02,
+                "angular_velocity_tolerance_rad_s": 0.2,
+            }
+
+        def _motion_stable(self) -> bool:
+            return bool(
+                self.linear_velocity
+                <= self.config["linear_velocity_tolerance_m_s"]
+            )
+
+        def _handoff_ready(self) -> bool:
+            return self.pose_ready and self._motion_stable()
+
+    mjlab_adapter = _continuous_mjlab_adapter(StrictMjlabAdapter)()
+    assert mjlab_adapter._handoff_ready() is True
+    assert mjlab_adapter._motion_stable() is False
+    assert mjlab_adapter.config["linear_velocity_tolerance_m_s"] == 0.02
+
+
+def test_continuous_gear_entry_requires_lift_then_socket_region() -> None:
+    snapshot = SimpleNamespace(
+        task_id="gear_assembly",
+    )
+    metrics = {"xy": 0.0, "remaining_depth": -0.013}
+
+    class GearAdapter:
+        def __init__(self) -> None:
+            self.env = SimpleNamespace(rollout_snapshot=lambda: snapshot)
+            self.state = SimpleNamespace(
+                root_to_socket_metrics=lambda: (
+                    np.asarray([metrics["xy"]]),
+                    np.asarray([metrics["remaining_depth"]]),
+                )
+            )
+            self.config = {
+                "linear_velocity_tolerance_m_s": 0.02,
+                "angular_velocity_tolerance_rad_s": 0.2,
+                "minimum_lift_m": 0.02,
+                "position_tolerance_m": 0.003,
+                "handoff_position_tolerance_m": 0.005,
+                "lift_clearance_m": 0.08,
+            }
+
+        def grasp_established(self) -> bool:
+            return True
+
+        def _handoff_ready(self) -> bool:
+            return False
+
+    adapter = _continuous_mjlab_adapter(GearAdapter)()
+
+    assert adapter._handoff_ready() is False
+    metrics["remaining_depth"] = 0.075
+    assert adapter._handoff_ready() is False
+    metrics.update(xy=0.003, remaining_depth=0.0195)
+    assert adapter._handoff_ready() is True
+
+
+def test_continuous_entry_patch_is_process_scoped() -> None:
+    from benchmark import evaluation, mjlab_runtime
+
+    original = evaluation.GraspThenInsertAdapter
+    with continuous_insertion_entry("cpu_sb3", enabled=True):
+        patched = evaluation.GraspThenInsertAdapter
+        assert patched is not original
+        assert issubclass(patched, original)
+    assert evaluation.GraspThenInsertAdapter is original
+
+    mjlab_original = mjlab_runtime.MjlabGraspThenInsertAdapter
+    with continuous_insertion_entry("mjlab", enabled=True):
+        mjlab_patched = mjlab_runtime.MjlabGraspThenInsertAdapter
+        assert mjlab_patched is not mjlab_original
+        assert issubclass(mjlab_patched, mjlab_original)
+    assert mjlab_runtime.MjlabGraspThenInsertAdapter is mjlab_original
+
+
+def test_private_rdp_eval_annotates_gripper_clipping_without_shared_changes(
+    tmp_path: Path,
+) -> None:
+    steps = [
+        {
+            "episode_index": 0,
+            "action_execution": {
+                "predicted_gripper_width": 0.04,
+                "gripper_width_clipped": False,
+            },
+        },
+        {
+            "episode_index": 0,
+            "action_execution": {
+                "predicted_gripper_width": 0.081,
+                "gripper_width_clipped": True,
+            },
+        },
+        {
+            "episode_index": 1,
+            "action_execution": {
+                "predicted_gripper_width": 0.03,
+                "gripper_width_clipped": False,
+            },
+        },
+        {
+            "episode_index": 1,
+            "action_execution": {
+                "predicted_gripper_width": None,
+                "gripper_width_clipped": False,
+            },
+        },
+    ]
+    (tmp_path / "steps.jsonl").write_text(
+        "".join(f"{json.dumps(step)}\n" for step in steps),
+        encoding="utf-8",
+    )
+
+    summary = _annotate_rdp_action_clipping(
+        tmp_path,
+        {"action_clipping": False},
+    )
+
+    assert summary["action_clipping"] is True
+    assert summary["gripper_width_prediction_steps"] == 3
+    assert summary["gripper_width_clipped_steps"] == 1
+    assert summary["gripper_width_clipping_rate"] == pytest.approx(1 / 3)
+    assert summary["episodes_with_gripper_width_clipping"] == 1
+    diagnostics = json.loads(
+        (tmp_path / "rdp_action_diagnostics.json").read_text(encoding="utf-8")
+    )
+    assert diagnostics["per_episode"] == [
+        {"episode_index": 0, "prediction_steps": 2, "clipped_steps": 1},
+        {"episode_index": 1, "prediction_steps": 1, "clipped_steps": 0},
+    ]
+
+
+def test_private_rdp_eval_records_continuous_insertion_entry(
+    tmp_path: Path,
+) -> None:
+    steps = [
+        {"episode_index": 0, "step": 0, "demonstration_phase": "grasp"},
+        {"episode_index": 0, "step": 413, "demonstration_phase": "insert"},
+        {"episode_index": 0, "step": 414, "demonstration_phase": "insert"},
+        {"episode_index": 1, "step": 0, "demonstration_phase": "grasp"},
+    ]
+    (tmp_path / "steps.jsonl").write_text(
+        "".join(f"{json.dumps(step)}\n" for step in steps),
+        encoding="utf-8",
+    )
+
+    summary = _annotate_rdp_transition(
+        tmp_path,
+        {"episodes": 2},
+        mode="continuous",
+        preinsert_max_steps=1500,
+        task_id="gear_assembly",
+        grasp_planning={
+            "minimum_lift_m": 0.02,
+            "position_tolerance_m": 0.003,
+            "handoff_position_tolerance_m": 0.005,
+            "lift_clearance_m": 0.08,
+        },
+    )
+
+    assert summary["rdp_insertion_entry_mode"] == "continuous"
+    assert summary["insertion_entry_count"] == 1
+    assert summary["insertion_entry_rate"] == pytest.approx(0.5)
+    diagnostics = json.loads(
+        (tmp_path / "rdp_transition_diagnostics.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert diagnostics["requires_motion_stability"] is False
+    assert diagnostics["requires_handoff_pose"] is False
+    assert diagnostics["criterion"] == "gear_assembly_socket_region"
+    assert diagnostics["preserves_policy_session"] is True
+    assert diagnostics["per_episode"] == [
+        {"episode_index": 0, "insertion_entry_step": 413},
+        {"episode_index": 1, "insertion_entry_step": None},
+    ]
+
+
+def test_checkpoint_watcher_propagates_mjlab_backend(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    commands = []
+    environments = []
+    monkeypatch.setattr(
+        "policy.RDP.watch_eval_checkpoints.subprocess.run",
+        lambda command, check, env: (
+            commands.append(command)
+            or environments.append(env)
+            or SimpleNamespace(returncode=0)
+        ),
+    )
+    args = SimpleNamespace(
+        eval_root=tmp_path / "eval",
+        dataset_dir=tmp_path / "dataset",
+        environment_config_path=tmp_path / "environment.yaml",
+        gpu_id="2",
+        benchmark_backend="mjlab",
+        benchmark_device="cuda:0",
+        port=10093,
+        episodes=3,
+        max_steps=500,
+        source_dataset_meta=None,
+    )
+
+    evaluate_watched_checkpoint(args, tmp_path / "epoch_0050.ckpt", 50)
+
+    assert "--benchmark-backend" in commands[0]
+    assert commands[0][commands[0].index("--benchmark-backend") + 1] == "mjlab"
+    assert commands[0][commands[0].index("--benchmark-device") + 1] == "cuda:0"
+    assert environments[0]["CUDA_VISIBLE_DEVICES"] == "2"
+    assert environments[0]["MUJOCO_GL"] == "egl"
+    assert environments[0]["MUJOCO_EGL_DEVICE_ID"] == "2"
+    assert environments[0]["PYOPENGL_PLATFORM"] == "egl"
+
+
+def test_private_rdp_eval_forces_egl_before_mjlab_import() -> None:
+    source = (ROOT / "policy" / "RDP" / "eval_rdp.py").read_text(
+        encoding="utf-8"
+    )
+    egl_assignment = source.index('os.environ["MUJOCO_GL"] = "egl"')
+    benchmark_import = source.index("from benchmark.evaluation import")
+
+    assert egl_assignment < benchmark_import
+    assert 'os.environ["PYOPENGL_PLATFORM"] = "egl"' in source
 
 
 def test_discover_checkpoints_uses_named_epochs_and_unique_latest(

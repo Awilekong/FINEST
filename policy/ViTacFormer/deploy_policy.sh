@@ -3,7 +3,7 @@ set -euo pipefail
 
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco-mjlab}"
+CONDA_ENV="${CONDA_ENV:-finest-vitacformer}"
 GPU_ID="${GPU_ID:-0}"
 CONFIG_PATH="${VITACFORMER_DEPLOY_CONFIG:-${POLICY_DIR}/deploy_policy.yaml}"
 TRACE_POLICY_IO="${INSERTJOCO_TRACE_POLICY_IO:-0}"

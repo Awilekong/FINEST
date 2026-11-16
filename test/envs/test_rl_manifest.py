@@ -40,7 +40,7 @@ def test_manifest_records_resolved_task_backend_and_contract() -> None:
         "task_id": "connector_insert",
         "task_variant": "connector_insert_v1",
         "family": "connector",
-        "asset_id": "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        "asset_id": "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
     }
     assert manifest["backend"] == "cpu_sb3"
     assert manifest["action_contract"]["shape"] == [6]

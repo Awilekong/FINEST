@@ -1,0 +1,33 @@
+expert:
+  checkpoint: ''
+  device: cuda
+  deterministic: true
+
+collection:
+  dataset_name: profile
+  grasp_dataset_name: profile
+  output_dir: ${finest_path:data}
+  camera_keys: [front, wrist]
+  target_success_episodes: 100
+  seed_start: 400000
+  max_steps_per_attempt: 500
+  stable_success_steps: 30
+  max_attempts: null
+  resume: true
+  num_workers: 1
+  egl_device_ids: [1]
+  torch_num_threads: 1
+  reset_protocol_override:
+    mode: fixed_peg_random_socket_v1
+    table_height_delta_m: 0.025
+    canonical_peg_tip_xy_m: [-0.10, 0.16]
+    canonical_peg_yaw_rad: 0.0
+    relative_xy_m:
+      low: [-0.020, -0.020]
+      high: [0.020, 0.020]
+    tip_to_entry_height_m: 0.028
+    relative_yaw_rad: [-0.5235987755982988, 0.5235987755982988]
+
+storage:
+  video_crf: 18
+  video_profile: high

@@ -2,7 +2,7 @@
 experiment:
   name: 4mm_std_step_noise
 run:
-  dir: logs/rl/cpu_sb3/${environment.task_id}/${experiment.name}/${now:%Y%m%d_%H%M%S}
+  dir: ${finest_path:outputs}/logs/rl/cpu_sb3/${environment.task_id}/${experiment.name}/${now:%Y%m%d_%H%M%S}
   resume: false
   resume_checkpoint: null
 training:

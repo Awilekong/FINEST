@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/type_c_v3_handle7p8_arc4_no_observation_noise_staged_typec_qacc_physicsdiag_30m_grasp_then_insert/train@_global_
+- _self_
+
+task_mode: grasp_then_insert
+experiment:
+  name: type_c_v3_handle7p8_arc4_no_observation_noise_staged_typec_qacc_physicsdiag_30m_grasp_then_insert_handoff_yaw_v2

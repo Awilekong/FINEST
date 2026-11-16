@@ -11,10 +11,11 @@ from types import ModuleType
 import numpy as np
 import tqdm
 
-from openpi.shared import normalize
 
 from .config import load_train_config
-from .contract import PI05_LEROBOT_CONTRACT_V1
+from .contract import pi05_contract_for_task_mode, pi05_contract_for_workflow, pi05_contract_from_metadata
+from .config import Pi05TrainConfig
+from policy.workflow import resolve_il_workflow
 from .openpi_config import build_openpi_train_config
 from .openpi_config import configure_dataset_root
 from .openpi_runtime import vendored_openpi_root
@@ -31,8 +32,8 @@ def _load_upstream_stats(openpi_root: Path) -> ModuleType:
     return importlib.import_module("scripts.compute_norm_stats")
 
 
-def _validate_stats(stats: dict) -> None:
-    contract = PI05_LEROBOT_CONTRACT_V1
+def _validate_stats(stats: dict, contract=None) -> None:
+    contract = contract or pi05_contract_for_task_mode("insert_only")
     expected_shapes = {
         "state": (contract.state_dim,),
         "actions": (contract.action_dim,),
@@ -50,13 +51,41 @@ def _validate_stats(stats: dict) -> None:
             raise ValueError(f"π0.5 {key} has degenerate q01/q99 dimensions")
 
 
+def _regularize_constant_stats(stats: dict) -> None:
+    # Zero state and unused action channels are intentionally constant. Give
+    # them a finite symmetric range so quantile normalization maps them to zero.
+    for value in stats.values():
+        constant = np.asarray(value.q99) - np.asarray(value.q01) <= 1e-8
+        value.q01 = np.where(constant, value.mean - 1.0, value.q01)
+        value.q99 = np.where(constant, value.mean + 1.0, value.q99)
+        value.std = np.where(constant, 1.0, value.std)
+
+
 def main() -> None:
+    from openpi.shared import normalize
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--max-frames", type=int)
+    parser.add_argument("--task")
+    parser.add_argument("--profile")
+    parser.add_argument("--episodes", type=int)
     args = parser.parse_args()
 
     config = load_train_config(args.config)
+    values = (args.task, args.profile, args.episodes)
+    if any(value is not None for value in values):
+        if any(value is None for value in values):
+            parser.error("--task, --profile and --episodes must be provided together")
+        workflow = resolve_il_workflow(policy_directory="pi05", task_id=args.task,
+                                       profile_ref=args.profile, episode_count=args.episodes)
+        contract = pi05_contract_for_workflow(workflow)
+        payload = config.model_dump()
+        payload["task_mode"] = workflow.task_mode
+        payload["dataset_contract"] = contract.to_metadata()
+        payload["dataset"].update(root=str(workflow.processed_dataset), repo_id=contract.repo_id)
+        config = Pi05TrainConfig.model_validate(payload)
+    contract = (pi05_contract_for_task_mode(config.task_mode) if config.dataset_contract is None
+                else pi05_contract_from_metadata(config.dataset_contract))
     configure_dataset_root(config)
     openpi_root = vendored_openpi_root()
     verify_openpi_import()
@@ -99,7 +128,8 @@ def main() -> None:
                 f"{state_samples} != {expected_samples}"
             )
     stats = {key: accumulator.get_statistics() for key, accumulator in running.items()}
-    _validate_stats(stats)
+    _regularize_constant_stats(stats)
+    _validate_stats(stats, contract)
     output = train_config.assets_dirs / config.dataset.repo_id
     normalize.save(output, stats)
     print(

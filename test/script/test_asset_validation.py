@@ -33,10 +33,12 @@ def test_asset_metadata_paths_stay_inside_the_platform_layout() -> None:
             assert preview_path.is_file(), metadata_path
             assert preview_path.is_relative_to(ROOT / "assets" / "mujoco"), metadata_path
 
-        for mesh_path in metadata.get("mesh_paths", {}).values():
-            resolved_mesh = ROOT / mesh_path
-            assert resolved_mesh.is_file(), metadata_path
-            assert resolved_mesh.is_relative_to(ASSET_ROOT), metadata_path
+        for value in metadata.get("mesh_paths", {}).values():
+            mesh_paths = value if isinstance(value, list) else [value]
+            for mesh_path in mesh_paths:
+                resolved_mesh = ROOT / mesh_path
+                assert resolved_mesh.is_file(), metadata_path
+                assert resolved_mesh.is_relative_to(ASSET_ROOT), metadata_path
 
 
 def test_specialized_assets_are_supported_by_the_asset_validator() -> None:

@@ -1,0 +1,5 @@
+-r requirements-common.txt
+mujoco==3.4.0
+torch==2.12.1
+stable-baselines3==2.9.0
+sb3-contrib==2.9.0

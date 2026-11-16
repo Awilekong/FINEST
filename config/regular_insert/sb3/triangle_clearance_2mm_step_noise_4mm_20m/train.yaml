@@ -6,8 +6,8 @@ defaults:
 experiment:
   name: main_ppo_triangle_upright_2mm_v2_20m
 run:
-  resume: true
-  resume_checkpoint: checkpoints/model_18999696_steps.zip
+  resume: false
+  resume_checkpoint: null
 training:
   total_timesteps: 1000304
   max_total_timesteps: 20000000

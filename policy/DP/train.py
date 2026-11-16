@@ -56,16 +56,31 @@ def _compose_robotwin_config(config: dict[str, Any], dataset_meta: dict[str, Any
     loader = config["dataloader"]
     experiment = config["experiment"]
     dataset = config["dataset"]
-    contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    contract = dp_contract_for_task_mode(
+        str(config["task_mode"])
+    )
 
     _set(cfg, "task.name", task_id)
     _set(cfg, "task_name", task_id)
     _set(cfg, "task.dataset.zarr_path", str(repo_path(dataset["directory"])))
     _set(cfg, "task.dataset.val_ratio", float(dataset["validation_ratio"]))
-    _set(cfg, "shape_meta.obs.agent_pos.shape", [contract.state_dim])
-    _set(cfg, "shape_meta.action.shape", [contract.action_dim])
-    _set(cfg, "task.shape_meta.obs.agent_pos.shape", [contract.state_dim])
-    _set(cfg, "task.shape_meta.action.shape", [contract.action_dim])
+    _set(cfg, "task.dataset.batch_size", int(loader["batch_size"]))
+    obs_shape_meta = {
+        "agent_pos": {"shape": [contract.state_dim], "type": "low_dim"},
+    }
+    for model_camera_key in contract.model_camera_keys:
+        obs_shape_meta[model_camera_key] = {
+            "shape": list(contract.image_shape_chw),
+            "type": "rgb",
+        }
+    shape_meta = {
+        "obs": obs_shape_meta,
+        "action": {"shape": [contract.action_dim]},
+    }
+    _set(cfg, "shape_meta", shape_meta)
+    _set(cfg, "task.shape_meta", shape_meta)
+    _set(cfg, "policy.shape_meta", shape_meta)
+    _set(cfg, "policy.obs_encoder.shape_meta", shape_meta)
     _set(cfg, "horizon", int(model["horizon"]))
     _set(cfg, "n_obs_steps", int(model["n_obs_steps"]))
     _set(cfg, "n_action_steps", int(model["n_action_steps"]))
@@ -110,7 +125,9 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
         raise FileNotFoundError(f"Converted DP metadata is missing: {dataset_meta_path}")
     dataset_meta = json.loads(dataset_meta_path.read_text(encoding="utf-8"))
     contract = validate_contract_metadata(dataset_meta.get("dp_contract", {}))
-    expected_contract = dp_contract_for_task_mode(str(config["task_mode"]))
+    expected_contract = dp_contract_for_task_mode(
+        str(config["task_mode"])
+    )
     if contract != expected_contract:
         raise ValueError("DP training task_mode does not match converted dataset")
     if dataset_meta.get("demonstration_mode") != config["task_mode"]:
@@ -170,6 +187,7 @@ def train_dp(config: dict[str, Any]) -> dict[str, Any]:
         "checkpoint_epoch": int(getattr(workspace, "epoch", 0)),
         "environment_identity": dataset_meta["environment_identity"],
         "environment_config": dataset_meta["environment_config"],
+        "effective_reset_contract": dataset_meta.get("effective_reset_contract"),
         "dataset_path": str(dataset_dir),
         "dataset_meta_sha256": canonical_hash(dataset_meta),
         "episode_count": int(dataset_meta["episode_count"]),
@@ -252,6 +270,13 @@ def main() -> None:
             repo_path(config["dataset"]["directory"]) / "dataset_meta.json"
         ).read_text(encoding="utf-8")
     )
+    contract = validate_contract_metadata(dataset_meta.get("dp_contract", {}))
+    state_fields = [
+        "eef_pos",
+        "eef_quat_wxyz",
+        "gripper_width",
+    ]
+    state_fields.insert(2, "wrist_wrench_processed")
     package_checkpoint(
         policy_name="dp",
         native_weight=metadata["checkpoint_path"],
@@ -260,13 +285,8 @@ def main() -> None:
         dataset_metadata=dataset_meta,
         prediction_horizon=int(config["model"]["n_action_steps"]),
         observation_requirements={
-            "state_fields": [
-                "eef_pos",
-                "eef_quat_wxyz",
-                "wrist_wrench_processed",
-                "gripper_width",
-            ],
-            "image_fields": ["front"],
+            "state_fields": state_fields,
+            "image_fields": list(contract.camera_names),
         },
     )
 

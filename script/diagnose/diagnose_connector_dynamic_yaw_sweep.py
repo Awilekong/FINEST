@@ -28,7 +28,7 @@ from envs.rl.sb3.config import compose_single_arm_config  # noqa: E402
 from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: E402
 
 
-DEFAULT_ASSET_ID = "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+DEFAULT_ASSET_ID = "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3"
 DEFAULT_YAW_DEGREES = (
     -45.0,
     -30.0,

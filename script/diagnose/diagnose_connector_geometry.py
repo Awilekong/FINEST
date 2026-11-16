@@ -21,8 +21,8 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: 
 
 
 DEFAULT_ASSET_IDS = (
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
 )
 YAW_DEGREES = (0.0, 1.0, 2.0, 3.0, 5.0, 7.5, 10.0, 15.0, 30.0, 45.0, 90.0, 180.0)
 STRICT_PENETRATION_THRESHOLD_M = 0.001

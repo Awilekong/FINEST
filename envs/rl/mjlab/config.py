@@ -47,15 +47,15 @@ DEFAULT_NUM_ENVS = 256
 DEFAULT_WORLD_SIZE = 1
 TASK_EPISODE_STEPS = 500
 TRAIN_EVAL_EPISODES = 256
-EVAL_NUM_ENVS = 256
+EVAL_NUM_ENVS = 32
 EVAL_SEED = 100_000
 EVAL_DEVICE = "cuda:0"
-VIDEO_EPISODES = 1
+VIDEO_EPISODES = 5
 VIDEO_SEED = 200_000
 VIDEO_DEVICE = "cuda:0"
 VIDEO_CAMERAS = ("front", "wrist")
-VIDEO_WIDTH = 320
-VIDEO_HEIGHT = 240
+VIDEO_WIDTH = 640
+VIDEO_HEIGHT = 640
 CAPACITY_CANDIDATES = (64, 128, 256)
 CAPACITY_WARMUP_ITERATIONS = 5
 CAPACITY_MEASURE_ITERATIONS = 15
@@ -100,13 +100,66 @@ class _VectorBounds(_ConfigModel):
         return self
 
 
+class _PlanarBounds(_ConfigModel):
+    low: list[float]
+    high: list[float]
+
+    @model_validator(mode="after")
+    def _ordered_vectors(self) -> "_PlanarBounds":
+        if len(self.low) != 2 or len(self.high) != 2:
+            raise ValueError("low and high must each contain two values")
+        if not all(math.isfinite(item) for item in (*self.low, *self.high)):
+            raise ValueError("values must be finite")
+        if any(low > high for low, high in zip(self.low, self.high, strict=True)):
+            raise ValueError("low must not exceed high")
+        return self
+
+
+class _FixedPegRandomSocketReset(_ConfigModel):
+    table_height_delta_m: float = Field(ge=0.0)
+    canonical_peg_tip_xy_m: list[float]
+    canonical_peg_yaw_rad: float
+    relative_xy_m: _PlanarBounds
+    tip_to_entry_height_m: float = Field(gt=0.0)
+    relative_yaw_rad: _ScalarRange
+
+    @model_validator(mode="after")
+    def _finite_pose(self) -> "_FixedPegRandomSocketReset":
+        if len(self.canonical_peg_tip_xy_m) != 2 or not all(
+            math.isfinite(item) for item in self.canonical_peg_tip_xy_m
+        ):
+            raise ValueError("canonical_peg_tip_xy_m must contain two finite values")
+        if not math.isfinite(self.canonical_peg_yaw_rad):
+            raise ValueError("canonical_peg_yaw_rad must be finite")
+        return self
+
+
 class _ResetRandomization(_ConfigModel):
+    mode: Literal[
+        "socket_anchored_random_hand_v1",
+        "fixed_peg_random_socket_v1",
+    ] = "socket_anchored_random_hand_v1"
+    fixed_peg_random_socket: _FixedPegRandomSocketReset | None = None
     table_height_m: _ScalarRange
     socket_position_m: _VectorBounds
     socket_yaw_rad: _ScalarRange
     hand_position_m: _VectorBounds
     hand_yaw_rad: _ScalarRange
     held_peg_position_m: _VectorBounds
+
+    @model_validator(mode="after")
+    def _mode_has_matching_parameters(self) -> "_ResetRandomization":
+        fixed = self.fixed_peg_random_socket
+        if self.mode == "fixed_peg_random_socket_v1" and fixed is None:
+            raise ValueError(
+                "fixed_peg_random_socket is required for fixed_peg_random_socket_v1"
+            )
+        if self.mode == "socket_anchored_random_hand_v1" and fixed is not None:
+            raise ValueError(
+                "fixed_peg_random_socket is only valid for "
+                "fixed_peg_random_socket_v1"
+            )
+        return self
 
 
 class _SocketPositionNoise(_ConfigModel):
@@ -152,10 +205,48 @@ class _PhaseObservation(_ConfigModel):
         return self
 
 
+class _ActionInput(_ConfigModel):
+    position_threshold_m: list[float]
+
+    @model_validator(mode="after")
+    def _valid_position_threshold(self) -> _ActionInput:
+        if len(self.position_threshold_m) != 3:
+            raise ValueError("position_threshold_m must contain three values")
+        if not all(
+            math.isfinite(value) and value > 0.0
+            for value in self.position_threshold_m
+        ):
+            raise ValueError("position_threshold_m values must be finite and positive")
+        return self
+
+
 class _MjlabPhaseGatingRewardConfig(PhaseGatingRewardConfig):
     z_gate_fine_weight: float = Field(default=0.2, ge=0.0, le=1.0)
     z_gate_fine_activation_depths: float | None = Field(default=None, ge=0.0)
     z_gate_fine_activation_width_depths: float = Field(default=0.25, gt=0.0)
+
+
+class _StagedInsertionAlignmentGateConfig(_ConfigModel):
+    enabled: StrictBool = False
+    xy_threshold_m: float = Field(default=0.00075, ge=0.0)
+    xy_width_m: float = Field(default=0.00025, gt=0.0)
+    yaw_threshold_mode: Literal["asset_tolerance", "fixed"] = "asset_tolerance"
+    yaw_threshold_deg: float = Field(default=2.0, ge=0.0)
+    yaw_width_deg: float = Field(default=1.0, gt=0.0)
+
+
+class _QaccSafetyRewardConfig(_ConfigModel):
+    enabled: StrictBool = False
+    soft_threshold: float = Field(default=2000.0, ge=0.0)
+    invalid_threshold: float = Field(default=5000.0, gt=0.0)
+    risk_scale: float = Field(default=2.0, ge=0.0)
+    invalid_terminal_scale: float = Field(default=10.0, ge=0.0)
+
+    @model_validator(mode="after")
+    def _ordered_thresholds(self) -> _QaccSafetyRewardConfig:
+        if self.invalid_threshold <= self.soft_threshold:
+            raise ValueError("invalid_threshold must exceed soft_threshold")
+        return self
 
 
 class _MjlabTacInsertRewardConfig(TacInsertRewardConfig):
@@ -165,10 +256,21 @@ class _MjlabTacInsertRewardConfig(TacInsertRewardConfig):
     xy_fine_activation_width_depths: float = Field(default=0.25, gt=0.0)
     z_linear_dist_scale: float = Field(default=0.0, ge=0.0)
     z_linear_dist_max_depths: float = Field(default=8.0, gt=0.0)
+    z_map_by_insertion_depth: StrictBool = False
+    z_reference_depth_m: float = Field(default=0.0375, gt=0.0)
     staged_z_progress_enabled: bool = False
+    staged_z_normalize_by_insertion_depth: bool = False
+    staged_split_gating_enabled: bool = False
     entry_progress_scale: float = Field(default=0.0, ge=0.0)
     insertion_depth_scale: float = Field(default=0.0, ge=0.0)
     insertion_progress_scale: float = Field(default=0.0, ge=0.0)
+    entry_z_gate_sharpness: float = Field(default=250.0, ge=0.0)
+    staged_insertion_alignment_gate: _StagedInsertionAlignmentGateConfig = Field(
+        default_factory=_StagedInsertionAlignmentGateConfig
+    )
+    qacc_safety: _QaccSafetyRewardConfig = Field(
+        default_factory=_QaccSafetyRewardConfig
+    )
     phase_gating: _MjlabPhaseGatingRewardConfig = Field(
         default_factory=_MjlabPhaseGatingRewardConfig
     )
@@ -180,6 +282,17 @@ class _MjlabTacInsertRewardConfig(TacInsertRewardConfig):
             or any(value <= 0.0 for value in self.xy_fine_dist_coef)
         ):
             raise ValueError("xy_fine_dist_coef must contain two positive values")
+        if self.staged_split_gating_enabled and not self.staged_z_progress_enabled:
+            raise ValueError(
+                "staged_split_gating_enabled requires staged_z_progress_enabled"
+            )
+        if (
+            self.staged_insertion_alignment_gate.enabled
+            and not self.staged_split_gating_enabled
+        ):
+            raise ValueError(
+                "staged insertion alignment requires staged split gating"
+            )
         return self
 
 
@@ -192,6 +305,9 @@ class _MjlabRewardConfig(_ConfigModel):
 class _EnvironmentInput(_ConfigModel):
     task_id: str
     asset_id: str | None = None
+    reset_mode: Literal["synchronized", "independent"] = "synchronized"
+    physics_diagnostics_enabled: bool = False
+    action: _ActionInput | None = None
     reset_randomization: _ResetRandomization
     observation_noise: _ObservationNoise
     phase_observation: _PhaseObservation
@@ -246,6 +362,7 @@ class _Runtime(_ConfigModel):
 class _Training(_ConfigModel):
     total_timesteps: int = Field(gt=0)
     recipe: str = "factory_v1"
+    checkpoint_every_timesteps: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _known_recipe(self) -> "_Training":
@@ -260,6 +377,7 @@ class _Training(_ConfigModel):
 class _EvaluationSchedule(_ConfigModel):
     enabled: StrictBool
     evaluations_per_training: int = Field(gt=0)
+    milestone_timesteps: list[int] | None = None
 
 
 class _VideoToggle(_ConfigModel):
@@ -294,6 +412,31 @@ class _TrainConfig(_ConfigModel):
             raise ValueError(
                 "evaluation.evaluations_per_training must not exceed total_timesteps"
             )
+        milestones = self.evaluation.milestone_timesteps
+        if milestones is not None:
+            if not milestones:
+                raise ValueError("evaluation.milestone_timesteps must not be empty")
+            if any(
+                isinstance(step, bool) or step <= 0
+                for step in milestones
+            ):
+                raise ValueError(
+                    "evaluation.milestone_timesteps must contain positive integers"
+                )
+            if milestones != sorted(set(milestones)):
+                raise ValueError(
+                    "evaluation.milestone_timesteps must be strictly increasing"
+                )
+            if milestones[-1] != self.training.total_timesteps:
+                raise ValueError(
+                    "evaluation.milestone_timesteps must end at "
+                    "training.total_timesteps"
+                )
+            if len(milestones) != self.evaluation.evaluations_per_training:
+                raise ValueError(
+                    "evaluation.evaluations_per_training must match the number "
+                    "of explicit milestone_timesteps"
+                )
         if self.video.enabled and not self.evaluation.enabled:
             raise ValueError("video.enabled requires evaluation.enabled")
         return self
@@ -840,6 +983,24 @@ def config_fingerprint(config: Mapping[str, Any], *, world_size: int) -> str:
     return _contract_fingerprint(_fingerprint_contract(config, world_size=world_size))
 
 
+def resume_compatibility_fingerprint(
+    config: Mapping[str, Any],
+    *,
+    world_size: int,
+    source_total_timesteps: int,
+) -> str:
+    """Fingerprint a resume request against its source run budget.
+
+    The target iteration count is part of the persisted run contract, but it
+    does not change checkpoint state.  Pinning only that value to the source
+    budget permits a true resume to extend a run while preserving every other
+    task, agent, environment-allocation, and GPU-topology check.
+    """
+    compatible = copy.deepcopy(dict(config))
+    compatible["training"]["total_timesteps"] = int(source_total_timesteps)
+    return config_fingerprint(compatible, world_size=world_size)
+
+
 def warm_start_fingerprint(
     config: Mapping[str, Any], *, world_size: int
 ) -> str:
@@ -932,6 +1093,16 @@ def task_calibrated_agent_contract(
     }
 
 
+def checkpoint_interval_iterations(
+    config: Mapping[str, Any],
+    plan: TrainingPlan,
+) -> int:
+    requested_timesteps = config["training"].get("checkpoint_every_timesteps")
+    if requested_timesteps is None:
+        return 4
+    return max(1, round(int(requested_timesteps) / plan.global_batch_size))
+
+
 def wandb_product_config(
     config: Mapping[str, Any],
     plan: TrainingPlan,
@@ -939,6 +1110,7 @@ def wandb_product_config(
     """Build the CPU-shaped, user-facing W&B configuration for a GPU run."""
     recipe = training_recipe(config)
     agent = task_calibrated_agent_contract(plan, recipe=recipe)
+    checkpoint_every_iterations = checkpoint_interval_iterations(config, plan)
     algorithm = agent["algorithm"]
     policy = copy.deepcopy(POLICY_CONTRACT)
     policy.update({"log_std_init": 0.0, "use_sde": False})
@@ -1000,14 +1172,19 @@ def wandb_product_config(
         "policy": policy,
         "normalization": copy.deepcopy(agent["normalization"]),
         "checkpoint": {
-            "every_iterations": 4,
-            "every_timesteps": 4 * plan.global_batch_size,
+            "every_iterations": checkpoint_every_iterations,
+            "every_timesteps": (
+                checkpoint_every_iterations * plan.global_batch_size
+            ),
         },
         "environment": copy.deepcopy(dict(config["environment"])),
         "eval_video": {
             "enabled": bool(config["evaluation"]["enabled"]),
             "evaluations_per_training": int(
                 config["evaluation"]["evaluations_per_training"]
+            ),
+            "milestone_timesteps": config["evaluation"].get(
+                "milestone_timesteps"
             ),
             "episodes": TRAIN_EVAL_EPISODES,
             "max_steps": TASK_EPISODE_STEPS,
@@ -1098,6 +1275,17 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
     expanded["task_id"] = task_id
     expanded["asset_id"] = asset_id
+    if parsed.reset_mode == "independent":
+        # Keep the historical synchronized contract byte-for-byte stable for
+        # existing checkpoints.  The opt-in mode is fingerprinted only for
+        # runs that explicitly request independent world resets.
+        expanded["reset_mode"] = parsed.reset_mode
+    if parsed.physics_diagnostics_enabled:
+        expanded["physics_diagnostics_enabled"] = True
+    if parsed.action is not None:
+        expanded["position_action_threshold_m"] = list(
+            parsed.action.position_threshold_m
+        )
     if (
         resolved_task.asset is not None
         and "held_mass_kg" in resolved_task.asset.rl_calibration
@@ -1144,6 +1332,15 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
             "high": held_high,
         },
     }
+    if reset.mode == "fixed_peg_random_socket_v1":
+        fixed = reset.fixed_peg_random_socket
+        assert fixed is not None
+        expanded["randomization"]["reset"].update(
+            {
+                "mode": reset.mode,
+                "fixed_peg_random_socket": fixed.model_dump(mode="python"),
+            }
+        )
     expanded["observation_noise"]["socket_position"] = {
         "enabled": True,
         "episode_bias_std": episode_std,
@@ -1182,7 +1379,7 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
         raise ValueError(
             "Stored socket position observation noise is outside the current contract"
         )
-    return {
+    compact = {
         "task_id": value["task_id"],
         "asset_id": value.get("asset_id"),
         "phase_observation": value["phase_observation"],
@@ -1224,6 +1421,47 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             },
         },
     }
+    reset_mode = str(reset.get("mode", "socket_anchored_random_hand_v1"))
+    if reset_mode == "fixed_peg_random_socket_v1":
+        fixed = reset.get("fixed_peg_random_socket")
+        if not isinstance(fixed, Mapping):
+            raise ValueError(
+                "Stored fixed_peg_random_socket_v1 environment is missing its "
+                "fixed_peg_random_socket parameters"
+            )
+        compact["reset_randomization"].update(
+            {
+                "mode": reset_mode,
+                "fixed_peg_random_socket": copy.deepcopy(dict(fixed)),
+            }
+        )
+    elif reset_mode != "socket_anchored_random_hand_v1":
+        raise ValueError(f"Unknown stored reset randomization mode: {reset_mode}")
+    if value.get("reset_mode", "synchronized") == "independent":
+        compact["reset_mode"] = "independent"
+    if bool(value.get("physics_diagnostics_enabled", False)):
+        compact["physics_diagnostics_enabled"] = True
+    if "position_action_threshold_m" in value:
+        compact["action"] = {
+            "position_threshold_m": value["position_action_threshold_m"]
+        }
+    return compact
+
+
+def environment_with_fixed_peg_random_socket_reset(
+    environment: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return a canonical environment with the opt-in fixed-peg reset protocol."""
+
+    compact = _compact_environment_from_resolved(environment)
+    compact["reset_randomization"].update(
+        {
+            "mode": "fixed_peg_random_socket_v1",
+            "fixed_peg_random_socket": copy.deepcopy(dict(parameters)),
+        }
+    )
+    return _expand_environment(compact)
 
 
 def _canonical_environment(value: Any) -> dict[str, Any]:
@@ -1236,11 +1474,13 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
         "reward",
     }
     keys = {str(key) for key in mapping}
-    allowed_minimal_keys = (
-        minimal_keys,
-        minimal_keys | {"asset_id"},
-    )
-    if keys in allowed_minimal_keys:
+    optional_minimal_keys = {
+        "asset_id",
+        "reset_mode",
+        "physics_diagnostics_enabled",
+        "action",
+    }
+    if minimal_keys <= keys <= minimal_keys | optional_minimal_keys:
         minimal = copy.deepcopy(dict(mapping))
         minimal.setdefault("asset_id", None)
         return _expand_environment(minimal)

@@ -19,7 +19,7 @@ from benchmark.contract import (  # noqa: E402
     BENCHMARK_DATASET_CONTRACT_V3,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
 )
-from policy.DP.contract import DP_CONTRACT_V3  # noqa: E402
+from policy.DP.contract import DP_CONTRACT_V4  # noqa: E402
 from policy.DP.conversion import convert_dataset as convert_dp  # noqa: E402
 from policy.ViTacFormer.contract import VITACFORMER_CONTRACT_V3  # noqa: E402
 from policy.ViTacFormer.conversion import (  # noqa: E402
@@ -160,8 +160,10 @@ def test_dp_and_vitacformer_conversion_share_cartesian_proprioception(
         task_mode="insert_only",
         compression_level=1,
     )
-    assert dp_summary["dp_contract"] == DP_CONTRACT_V3.to_metadata()
+    assert dp_summary["dp_contract"] == DP_CONTRACT_V4.to_metadata()
     dp_root = zarr.open_group(str(dp_output), mode="r")
+    assert dp_root["data/head_camera"].shape == (3, 224, 224, 3)
+    assert dp_root["data/wrist_camera"].shape == (3, 224, 224, 3)
     np.testing.assert_allclose(
         dp_root["data/state"][:], np.concatenate((pose, extras[:3]), axis=1)
     )

@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 TRAINING_ROOT="${SCRIPT_DIR}/rdp_training"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 
@@ -18,15 +19,19 @@ SEED="42"
 ACTIVE_PID=""
 EVAL_PID=""
 EVAL_ENVIRONMENT_CONFIG=""
+EVAL_USE_DATASET_ENVIRONMENT="false"
 EVAL_GPU_ID=""
+EVAL_BACKEND="cpu_sb3"
+EVAL_DEVICE=""
 EVAL_EPISODES="10"
+EVAL_MAX_STEPS="500"
 EVAL_EVERY_EPOCHS="50"
 EVAL_PORT="10093"
 EVAL_STOP_FILE=""
 ALLOW_SHARED_EVAL_GPU="false"
 
 usage() {
-    echo "Usage: bash policy/RDP/train_rdp.sh --dataset-dir DIR --run-dir DIR [--mode smoke|full] [--stage all|at|ldp] [--gpu-id N] [--seed N] [--batch-size N] [--eval-environment-config FILE --eval-gpu-id N [--allow-shared-eval-gpu]]"
+    echo "Usage: bash policy/RDP/train_rdp.sh --dataset-dir DIR --run-dir DIR [--mode smoke|full] [--stage all|at|ldp] [--gpu-id N] [--seed N] [--batch-size N] [(--eval-environment-config FILE | --eval-use-dataset-environment) --eval-gpu-id N [--eval-backend cpu_sb3|mjlab] [--eval-device DEVICE] [--eval-max-steps N] [--allow-shared-eval-gpu]]"
 }
 
 while (($#)); do
@@ -75,8 +80,20 @@ while (($#)); do
             EVAL_ENVIRONMENT_CONFIG="$2"
             shift 2
             ;;
+        --eval-use-dataset-environment)
+            EVAL_USE_DATASET_ENVIRONMENT="true"
+            shift
+            ;;
         --eval-gpu-id)
             EVAL_GPU_ID="$2"
+            shift 2
+            ;;
+        --eval-backend)
+            EVAL_BACKEND="$2"
+            shift 2
+            ;;
+        --eval-device)
+            EVAL_DEVICE="$2"
             shift 2
             ;;
         --allow-shared-eval-gpu)
@@ -85,6 +102,10 @@ while (($#)); do
             ;;
         --eval-episodes)
             EVAL_EPISODES="$2"
+            shift 2
+            ;;
+        --eval-max-steps)
+            EVAL_MAX_STEPS="$2"
             shift 2
             ;;
         --eval-every-epochs)
@@ -133,21 +154,41 @@ if [[ ! "${SEED}" =~ ^[0-9]+$ ]]; then
     echo "[RDP] --seed must be a non-negative integer"
     exit 2
 fi
+if [[ "${EVAL_BACKEND}" != "cpu_sb3" && "${EVAL_BACKEND}" != "mjlab" ]]; then
+    echo "[RDP] --eval-backend must be cpu_sb3 or mjlab"
+    exit 2
+fi
+if [[ "${EVAL_BACKEND}" == "mjlab" && -n "${EVAL_DEVICE}" && "${EVAL_DEVICE}" != cuda* ]]; then
+    echo "[RDP] MJLab --eval-device must be a CUDA device"
+    exit 2
+fi
+if [[ ! "${EVAL_MAX_STEPS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[RDP] --eval-max-steps must be a positive integer"
+    exit 2
+fi
 
 DATASET_DIR="$("${PYTHON_BIN}" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "${DATASET_DIR}")"
 RUN_DIR="$("${PYTHON_BIN}" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "${RUN_DIR}")"
+if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" && "${EVAL_USE_DATASET_ENVIRONMENT}" == "true" ]]; then
+    echo "[RDP] choose either --eval-environment-config or --eval-use-dataset-environment"
+    exit 2
+fi
 if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
     EVAL_ENVIRONMENT_CONFIG="$("${PYTHON_BIN}" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "${EVAL_ENVIRONMENT_CONFIG}")"
+    if [[ ! -f "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
+        echo "[RDP] eval environment config missing: ${EVAL_ENVIRONMENT_CONFIG}"
+        exit 2
+    fi
+fi
+EVAL_ENABLED="false"
+if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" || "${EVAL_USE_DATASET_ENVIRONMENT}" == "true" ]]; then
+    EVAL_ENABLED="true"
     if [[ -z "${EVAL_GPU_ID}" ]]; then
         echo "[RDP] --eval-gpu-id is required with checkpoint evaluation"
         exit 2
     fi
     if [[ "${EVAL_GPU_ID}" == "${GPU_ID}" && "${ALLOW_SHARED_EVAL_GPU}" != "true" ]]; then
         echo "[RDP] shared training/eval GPU requires --allow-shared-eval-gpu"
-        exit 2
-    fi
-    if [[ ! -f "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
-        echo "[RDP] eval environment config missing: ${EVAL_ENVIRONMENT_CONFIG}"
         exit 2
     fi
     if [[ "${EVAL_GPU_ID}" == "${GPU_ID}" ]]; then
@@ -161,12 +202,12 @@ if [[ "${MODE}" == "smoke" ]]; then
 fi
 
 mkdir -p "${RUN_DIR}"
-export PYTHONPATH="${TRAINING_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${PROJECT_ROOT}:${TRAINING_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 export CUDA_VISIBLE_DEVICES="${GPU_ID}"
 export HYDRA_FULL_ERROR=1
 export WANDB_SILENT=true
 
-"${PYTHON_BIN}" "${SCRIPT_DIR}/check_training.py" --dataset-dir "${DATASET_DIR}"
+"${PYTHON_BIN}" -m policy.RDP.check_training --dataset-dir "${DATASET_DIR}"
 
 cleanup() {
     if [[ -n "${ACTIVE_PID}" ]] && kill -0 "${ACTIVE_PID}" 2>/dev/null; then
@@ -190,7 +231,7 @@ run_stage() {
     mkdir -p "${output_dir}"
     cp "${DATASET_DIR}/dataset_meta.json" "${output_dir}/dataset_meta.json"
     echo "[RDP] ${stage_name} started mode=${MODE} output=${output_dir}"
-    "$@" >"${console_log}" 2>&1 &
+    "$@" >>"${console_log}" 2>&1 &
     ACTIVE_PID="$!"
 
     while kill -0 "${ACTIVE_PID}" 2>/dev/null; do
@@ -273,18 +314,31 @@ start_checkpoint_watcher() {
     EVAL_STOP_FILE="${eval_root}/.training_completed"
     mkdir -p "${eval_root}"
     rm -f "${EVAL_STOP_FILE}"
+    local benchmark_device_args=()
+    local environment_config_args=()
+    if [[ -n "${EVAL_DEVICE}" ]]; then
+        benchmark_device_args=(--benchmark-device "${EVAL_DEVICE}")
+    fi
+    if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
+        environment_config_args=(
+            --environment-config-path "${EVAL_ENVIRONMENT_CONFIG}"
+        )
+    fi
     "${PYTHON_BIN}" "${SCRIPT_DIR}/watch_eval_checkpoints.py" \
         --checkpoint-dir "${LDP_DIR}/checkpoints" \
         --dataset-dir "${DATASET_DIR}" \
-        --environment-config-path "${EVAL_ENVIRONMENT_CONFIG}" \
+        "${environment_config_args[@]}" \
         --eval-root "${eval_root}" \
         --stop-file "${EVAL_STOP_FILE}" \
         --gpu-id "${EVAL_GPU_ID}" \
+        --benchmark-backend "${EVAL_BACKEND}" \
+        "${benchmark_device_args[@]}" \
         --port "${EVAL_PORT}" \
         --episodes "${EVAL_EPISODES}" \
+        --max-steps "${EVAL_MAX_STEPS}" \
         --every-epochs "${EVAL_EVERY_EPOCHS}" &
     EVAL_PID="$!"
-    echo "[RDP] checkpoint eval enabled gpu=${EVAL_GPU_ID} every=${EVAL_EVERY_EPOCHS} epochs=${EVAL_EPISODES} episodes"
+    echo "[RDP] checkpoint eval enabled backend=${EVAL_BACKEND} gpu=${EVAL_GPU_ID} every=${EVAL_EVERY_EPOCHS} epochs=${EVAL_EPISODES} episodes"
 }
 
 stop_checkpoint_watcher() {
@@ -315,7 +369,7 @@ if [[ "${STAGE}" == "all" || "${STAGE}" == "ldp" ]]; then
         echo "[RDP] LDP cannot start: AT checkpoint missing at ${AT_CHECKPOINT}"
         exit 1
     fi
-    if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
+    if [[ "${EVAL_ENABLED}" == "true" ]]; then
         start_checkpoint_watcher
     fi
     run_stage "LDP" "${LDP_DIR}" \
@@ -331,7 +385,7 @@ if [[ "${STAGE}" == "all" || "${STAGE}" == "ldp" ]]; then
         "hydra.run.dir=${LDP_DIR}" \
         "${LDP_DATALOADER_OVERRIDES[@]}" \
         "${DEBUG_OVERRIDE[@]}"
-    if [[ -n "${EVAL_ENVIRONMENT_CONFIG}" ]]; then
+    if [[ "${EVAL_ENABLED}" == "true" ]]; then
         stop_checkpoint_watcher
     fi
 fi

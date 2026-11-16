@@ -22,15 +22,16 @@ from hydra.core.hydra_config import HydraConfig
 from mjlab.scripts.train import TrainConfig
 from mjlab.utils.gpu import select_gpus
 from omegaconf import DictConfig
+from envs.rl.common.process import cleanup_training_children
 
 from benchmark.console import console
 from benchmark.logging import configure_logging
 from envs.rl.common.manifest import write_run_manifest
 from envs.tasks import BackendId
 from envs.rl.mjlab.config import (
-    config_fingerprint,
     derive_training_plan,
     load_run_config,
+    resume_compatibility_fingerprint,
     resolved_config,
     warm_start_fingerprint,
 )
@@ -109,7 +110,18 @@ def _launch_training(
                 f"Resume checkpoint is missing source metadata: {metadata_path}"
             )
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        expected = config_fingerprint(config, world_size=num_gpus)
+        source_total_timesteps = int(metadata["target_timesteps"])
+        requested_total_timesteps = int(config["training"]["total_timesteps"])
+        if requested_total_timesteps < source_total_timesteps:
+            raise ValueError(
+                "Resume training.total_timesteps cannot be lower than the "
+                "source run target"
+            )
+        expected = resume_compatibility_fingerprint(
+            config,
+            world_size=num_gpus,
+            source_total_timesteps=source_total_timesteps,
+        )
         if metadata.get("config_fingerprint") != expected:
             raise ValueError(
                 "Resume checkpoint does not match the MJLab task contract, "
@@ -218,11 +230,12 @@ def train_from_config(source: DictConfig) -> None:
         gpu_ids=config["runtime"]["gpu_ids"],
         video=False,
     )
-    _launch_training(
-        config=config,
-        task_id=task_id,
-        args=args,
-        max_iterations=max_iterations,
-        selected_gpus=selected_gpus,
-        num_gpus=num_gpus,
-    )
+    with cleanup_training_children():
+        _launch_training(
+            config=config,
+            task_id=task_id,
+            args=args,
+            max_iterations=max_iterations,
+            selected_gpus=selected_gpus,
+            num_gpus=num_gpus,
+        )

@@ -1,5 +1,5 @@
 policy:
-  checkpoint: policy/DP/checkpoints/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
+  checkpoint: ${finest_path:outputs}/policy/DP/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
   device: cuda:0
   precision: fp32
   num_inference_steps: 100
@@ -12,6 +12,7 @@ input:
     gripper_width: gripper_width
   images:
     front: front
+    wrist: wrist
 
 server:
   host: 127.0.0.1

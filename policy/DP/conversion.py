@@ -26,7 +26,7 @@ from .contract import DP_CONTRACT_V1, DpContract, dp_contract_for_task_mode
 from policy.proprioception import tcp_pose_9d
 
 
-def _decode_front_video(
+def _decode_video(
     path: Path,
     length: int,
     *,
@@ -47,16 +47,19 @@ def _decode_front_video(
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             if rgb.shape[:2] != (height, width):
                 rgb = cv2.resize(rgb, (width, height), interpolation=cv2.INTER_AREA)
-            frames.append(np.moveaxis(rgb, -1, 0))
+            frames.append(rgb)
     finally:
         capture.release()
     if len(frames) != length:
         raise ValueError(f"{path} decoded {len(frames)} frames, expected {length}")
     value = np.stack(frames).astype(np.uint8, copy=False)
-    expected = (length, 3, height, width)
+    expected = (length, height, width, 3)
     if value.shape != expected:
         raise ValueError(f"{path} has image shape {value.shape}, expected {expected}")
     return value
+
+
+_decode_front_video = _decode_video
 
 
 def _success_entries(source_dir: Path) -> list[dict[str, Any]]:
@@ -139,15 +142,7 @@ def _create_arrays(
     )
     data = root.create_group("data")
     meta = root.create_group("meta")
-    return {
-        "head_camera": data.create_dataset(
-            "head_camera",
-            shape=(0, 3, height, width),
-            chunks=(1, 3, height, width),
-            dtype="uint8",
-            compressor=compressor,
-            overwrite=True,
-        ),
+    arrays = {
         "state": data.create_dataset(
             "state",
             shape=(0, contract.state_dim),
@@ -167,6 +162,16 @@ def _create_arrays(
         "meta_group": meta,
         "compressor": compressor,
     }
+    for dataset_camera_key in contract.dataset_camera_keys:
+        arrays[dataset_camera_key] = data.create_dataset(
+            dataset_camera_key,
+            shape=(0, height, width, 3),
+            chunks=(1, height, width, 3),
+            dtype="uint8",
+            compressor=compressor,
+            overwrite=True,
+        )
+    return arrays
 
 
 def _append(array: Any, value: np.ndarray) -> tuple[int, int]:
@@ -286,17 +291,38 @@ def convert_dataset(
             stable_steps = int(dataset_meta["stable_success_steps"])
             if length < stable_steps or not success[-stable_steps:].all():
                 raise ValueError(f"Episode does not end in stable success: {source_episode}")
-            images = _decode_front_video(
-                source_episode / "videos" / f"{contract.camera_name}.mp4",
-                length,
-                height=image_height,
-                width=image_width,
-            )
+            camera_names = set(str(name) for name in meta.get("camera_names", ()))
+            missing_cameras = sorted(set(contract.camera_names) - camera_names)
+            if missing_cameras:
+                raise ValueError(
+                    f"Raw episode {source_episode} is missing cameras: "
+                    f"{missing_cameras}"
+                )
+            images = {
+                dataset_camera_key: _decode_video(
+                    source_episode / "videos" / f"{camera_name}.mp4",
+                    length,
+                    height=image_height,
+                    width=image_width,
+                )
+                for camera_name, dataset_camera_key in zip(
+                    contract.camera_names,
+                    contract.dataset_camera_keys,
+                )
+            }
             starts = {
-                "image": _append(arrays["head_camera"], images),
                 "state": _append(arrays["state"], state),
                 "action": _append(arrays["action"], action),
             }
+            starts.update(
+                {
+                    dataset_camera_key: _append(
+                        arrays[dataset_camera_key],
+                        images[dataset_camera_key],
+                    )
+                    for dataset_camera_key in contract.dataset_camera_keys
+                }
+            )
             if len(set(starts.values())) != 1:
                 raise RuntimeError("DP converted arrays became misaligned")
             total_steps += length
@@ -336,6 +362,9 @@ def convert_dataset(
             "dp_contract": contract.to_metadata(),
             "environment_identity": dataset_meta["environment_identity"],
             "environment_config": dataset_meta["environment_config"],
+            "effective_reset_contract": dataset_meta.get(
+                "effective_reset_contract"
+            ),
             "rollout_contract": rollout_contract,
             "source_dataset": str(source_dir),
             "source_dataset_meta_sha256": canonical_hash(dataset_meta),

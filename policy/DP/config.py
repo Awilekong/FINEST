@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from benchmark.common import load_yaml
+from benchmark.config import load_config as load_yaml
 
 
 class _ConfigModel(BaseModel):
@@ -101,6 +101,7 @@ class _StateInputs(_ConfigModel):
 
 class _ImageInputs(_ConfigModel):
     front: str = Field(min_length=1)
+    wrist: str | None = Field(default=None, min_length=1)
 
 
 class _Inputs(_ConfigModel):

@@ -1,5 +1,5 @@
 policy:
-  checkpoint: policy/pi05/checkpoints/regular_insert/sb3/default/300/42/run/checkpoints/latest
+  checkpoint: ${finest_path:outputs}/policy/pi05/regular_insert/sb3/default/300/42/run/checkpoints/latest
   device: cuda:0
   flow_denoising_steps: 10
   pytorch_compile_mode: null

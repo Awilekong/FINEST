@@ -399,13 +399,37 @@ def validate_dataset(
             raise ValueError(
                 f"Episode {episode_index} source indices are not increasing"
             )
-        if np.any(target_indices <= source_indices):
+        if np.any(target_indices[:-1] <= source_indices[:-1]):
             raise ValueError(
                 f"Episode {episode_index} target is not after observation"
             )
         if not np.array_equal(target_indices[:-1], source_indices[1:]):
             raise ValueError(
                 f"Episode {episode_index} action does not target next sample"
+            )
+        terminal_repeated = bool(record.get("terminal_target_repeated", False))
+        actual_terminal_repeated = bool(
+            target_indices[-1] == source_indices[-1]
+        )
+        if target_indices[-1] < source_indices[-1]:
+            raise ValueError(
+                f"Episode {episode_index} terminal target precedes observation"
+            )
+        if actual_terminal_repeated != terminal_repeated:
+            raise ValueError(
+                f"Episode {episode_index} terminal target repetition mismatch"
+            )
+        if int(record["terminal_target_source_frame"]) != int(
+            target_indices[-1]
+        ):
+            raise ValueError(
+                f"Episode {episode_index} terminal target manifest mismatch"
+            )
+        if terminal_repeated and target_indices[-1] != int(
+            record["source_steps"]
+        ) - 1:
+            raise ValueError(
+                f"Episode {episode_index} repeated target is not terminal"
             )
         expected_time_delta = np.diff(source_indices) * identity_control_dt
         if not np.allclose(

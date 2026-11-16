@@ -4,10 +4,10 @@ experiment:
   name: vitacformer_circle_2mm_100ep_epnoise0mm_step0
   seed: 42
   device: cuda
-  output_dir: outputs/vitacformer/circle_2mm_100ep_epnoise0mm_step0
+  output_dir: ${finest_path:outputs}/outputs/vitacformer/circle_2mm_100ep_epnoise0mm_step0
 
 dataset:
-  directory: data/vitacformer/processed/circle_2mm_100ep_epnoise0mm_step0
+  directory: ${finest_path:data}/vitacformer/processed/circle_2mm_100ep_epnoise0mm_step0
 
 model: &model
   hidden_dim: 256

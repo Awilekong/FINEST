@@ -7,9 +7,9 @@ experiment:
   seed: 42
 
 dataset:
-  root: data/pi05/lerobot
+  root: ${finest_path:data}/pi05/lerobot
   repo_id: insertjoco/pi05_regular_insert_circle_2mm_7d
-  assets_base_dir: data/pi05/openpi_assets
+  assets_base_dir: ${finest_path:data}/pi05/openpi_assets
 
 model:
   pi05: true
@@ -19,7 +19,7 @@ model:
   discrete_state_input: false
 
 base_checkpoint:
-  directory: checkpoints/pi05/base/pi05_base_pytorch
+  directory: ${finest_path:models}/pi05/base/pi05_base_pytorch
 
 optimization:
   precision: bfloat16
@@ -42,7 +42,7 @@ training:
   checkpoint_enabled: true
   keep_period: 1000
   max_to_keep: 3
-  checkpoint_base_dir: checkpoints/pi05
+  checkpoint_base_dir: ${finest_path:outputs}/policy/pi05
   overwrite: false
   resume: false
   wandb_enabled: true

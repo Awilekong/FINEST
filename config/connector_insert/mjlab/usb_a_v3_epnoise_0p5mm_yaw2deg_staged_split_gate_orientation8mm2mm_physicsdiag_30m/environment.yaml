@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/usb_a_v3_epnoise_0p5mm_yaw2deg_staged_split_gate_physicsdiag_30m/environment@_global_
+- _self_
+environment:
+  reward:
+    tacinsert:
+      orientation:
+        entry_gate_start_height_m: 0.008
+        entry_gate_full_height_m: 0.002

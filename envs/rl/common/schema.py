@@ -87,16 +87,29 @@ class OrientationRewardConfig(ConfigModel):
     ] = "none"
     scale: float = Field(default=0.0, ge=0.0)
     dist_coef: list[float] = Field(default_factory=lambda: [50.0, 2.0])
+    normalize_by_asset_tolerance: bool = False
     xy_gate_sharpness: float = Field(default=100.0, ge=0.0)
     axial_gate_start_m: float = Field(default=0.002, ge=0.0)
     axial_gate_full_depth_m: float = Field(default=0.004, ge=0.0)
+    entry_gate_enabled: bool = False
+    entry_gate_start_height_m: float = Field(default=0.005, ge=0.0)
+    entry_gate_full_height_m: float = Field(default=0.001, ge=0.0)
 
     @model_validator(mode="after")
-    def _consistent_mode(self) -> "OrientationRewardConfig":
+    def _consistent_mode(self) -> OrientationRewardConfig:
         if self.enabled == (self.mode == "none"):
             raise ValueError("enabled and mode are inconsistent")
         if len(self.dist_coef) != 2 or any(value <= 0.0 for value in self.dist_coef):
             raise ValueError("dist_coef must contain two positive values")
+        if (
+            self.entry_gate_enabled
+            and self.entry_gate_full_height_m
+            >= self.entry_gate_start_height_m
+        ):
+            raise ValueError(
+                "entry_gate_full_height_m must be smaller than "
+                "entry_gate_start_height_m"
+            )
         return self
 
 
@@ -106,6 +119,9 @@ class PhaseGatingRewardConfig(ConfigModel):
     z_gate_periodic_sharpness: float = Field(default=1.0, ge=0.0)
     z_gate_threshold_deg: float = Field(default=5.0, ge=0.0)
     milestone_gate_enabled: bool = True
+    milestone_gate_mode: Literal["threshold", "asset_tolerance"] = (
+        "asset_tolerance"
+    )
     milestone_threshold_deg: float = Field(default=3.0, ge=0.0)
 
 
@@ -127,6 +143,7 @@ class TacInsertRewardConfig(ConfigModel):
     engage_half_scale: float = 1.0
     engage_scale: float = 1.0
     success_scale: float = 1.0
+    strict_success_reward_enabled: bool = False
     force_limit: ForceLimitRewardConfig = Field(default_factory=ForceLimitRewardConfig)
     orientation: OrientationRewardConfig = Field(
         default_factory=OrientationRewardConfig

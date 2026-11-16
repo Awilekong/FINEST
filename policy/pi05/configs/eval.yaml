@@ -6,7 +6,7 @@ policy_endpoint:
 benchmark:
   task_id: regular_insert
   environment_config: null
-  environment_config_path: data/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/source_params.yaml
+  environment_config_path: ${finest_path:data}/pi05/raw/pi05_regular_insert_circle_2mm_raw_v2/source_params.yaml
   camera_keys: [front, wrist]
 
 evaluation:
@@ -26,5 +26,5 @@ evaluation:
     execution_horizon: 1
     temporal_ensemble_decay: 0.25
     query_interval: 1
-  output_dir: logs/pi05/evaluation_no_state_step3000
+  output_dir: ${finest_path:outputs}/logs/pi05/evaluation_no_state_step3000
   resume: false

@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from benchmark.collection import collect_expert_dataset  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 from benchmark.evaluation import evaluate_policy  # noqa: E402
 from benchmark.terminal import CollectionTerminal  # noqa: E402
 from benchmark.terminal import EvaluationTerminal  # noqa: E402
@@ -317,7 +318,7 @@ def main() -> None:
     parser.add_argument(
         "--output-root",
         type=Path,
-        default=Path("outputs/single_arm_insert_act_real_smoke"),
+        default=output_root() / "single_arm_insert_act_real_smoke",
     )
     args = parser.parse_args()
     result = run_smoke(args.output_root)

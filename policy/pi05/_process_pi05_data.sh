@@ -22,7 +22,7 @@ usage() {
     "  --validate-config      Validate the conversion config and exit." \
     "  -h, --help             Show this help message." \
     "" \
-    "Environment: PI05_PROCESS_CONFIG, PI05_UV_CACHE_DIR, PI05_VENV_DIR"
+    "Environment: PI05_PROCESS_CONFIG, PI05_CONDA_ENV"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -53,24 +53,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -x "${PI05_UV_BIN}" ]] || {
-  echo "uv is not executable at ${PI05_UV_BIN}" >&2
-  exit 1
-}
-[[ -f "${OPENPI_PROJECT}/uv.lock" ]] || {
-  echo "vendored OpenPI runtime is incomplete at ${OPENPI_PROJECT}" >&2
-  exit 1
-}
-mkdir -p "${PI05_UV_CACHE_DIR}" "$(dirname "${PI05_VENV_DIR}")"
-
 cd "${PROJECT_ROOT}"
-  HF_LEROBOT_HOME="${PROJECT_ROOT}/data/pi05/lerobot" \
-  UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR}" \
-  UV_CACHE_DIR="${PI05_UV_CACHE_DIR}" \
-  UV_LINK_MODE=copy \
-  UV_PROJECT_ENVIRONMENT="${PI05_VENV_DIR}" \
   PYTHONUNBUFFERED=1 \
-  "${PI05_UV_BIN}" run --project "${OPENPI_PROJECT}" --frozen \
+  "${PI05_RUN[@]}" \
   python -m policy.pi05.process_data \
   --config "${CONFIG_PATH}" \
   "${PYTHON_ARGS[@]}"

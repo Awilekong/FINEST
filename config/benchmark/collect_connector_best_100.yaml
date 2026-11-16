@@ -1,0 +1,50 @@
+expert:
+  checkpoint: ''
+  device: cuda
+  deterministic: true
+
+collection:
+  dataset_name: profile
+  grasp_dataset_name: profile
+  output_dir: ${finest_path:data}
+  camera_keys: [front, wrist]
+  target_success_episodes: 100
+  seed_start: 200000
+  max_steps_per_attempt: 500
+  stable_success_steps: 30
+  max_attempts: null
+  resume: true
+  num_workers: 1
+  egl_device_ids: [0]
+  torch_num_threads: 1
+
+storage:
+  video_crf: 18
+  video_profile: high
+
+grasp_planning:
+  table_anchor_xy: [-0.10, 0.04]
+  placement_xy_jitter_m: 0.01
+  placement_clearance_m: 0.001
+  placement_settle_steps: 250
+  initial_gripper_width_m: 0.06
+  pregrasp_clearance_m: 0.06
+  lift_clearance_m: 0.08
+  max_translation_speed_m_s: 0.45
+  max_yaw_speed_rad_s: 1.7
+  alignment_timeout_s: 2.0
+  close_ramp_s: 0.6
+  close_timeout_s: 1.0
+  handoff_timeout_s: 8.0
+  max_planning_steps: 1000
+  stability_window_steps: 5
+  position_tolerance_m: 0.003
+  hand_orientation_tolerance_deg: 15.0
+  orientation_tolerance_deg: 2.0
+  close_orientation_tolerance_deg: 8.0
+  handoff_position_tolerance_m: 0.005
+  handoff_orientation_tolerance_deg: 6.0
+  linear_velocity_tolerance_m_s: 0.02
+  angular_velocity_tolerance_rad_s: 0.2
+  placement_tilt_tolerance_deg: 5.0
+  minimum_lift_m: 0.02

@@ -143,9 +143,7 @@ class EvaluationTerminal:
                 )
         elif event == "evaluation_episode_completed":
             videos = payload.get("videos") or {}
-            video_status = (
-                f"videos={len(videos)}" if videos else "videos=skipped"
-            )
+            video_status = f"videos={len(videos)}" if videos else "videos=skipped"
             metric_status = ""
             if "metrics_schema_version" in payload:
                 censored = " censored" if payload["execution_time_censored"] else ""
@@ -160,25 +158,6 @@ class EvaluationTerminal:
                 f"steps={payload['steps']} | invalid={payload['invalid_physics']} | "
                 f"return={payload['return']:.4f}{metric_status} | {video_status}"
             )
-            boundary = payload.get("failure_boundary")
-            if not payload["stable_success"] and isinstance(boundary, dict):
-                yaw = boundary.get("yaw_error_at_deepest_deg")
-                yaw_text = "n/a" if yaw is None else f"{float(yaw):.2f}deg"
-                labels = ", ".join(payload.get("failure_labels") or ())
-                console.print(
-                    "  failure boundary | "
-                    f"progress={float(boundary['max_insertion_progress_fraction']):.1%} | "
-                    f"xy={float(boundary['alignment_error_at_deepest_m']) * 1e3:.3f}mm | "
-                    f"yaw={yaw_text} | labels={labels}"
-                )
-            elif (
-                not payload["stable_success"]
-                and "metrics_schema_version" in payload
-            ):
-                labels = ", ".join(payload.get("failure_labels") or ())
-                console.print(
-                    f"  failure boundary | not reached | labels={labels}"
-                )
         elif event == "evaluation_completed":
             rows = [
                 ("Policy", payload["policy_name"]),
@@ -189,6 +168,16 @@ class EvaluationTerminal:
                     f"{payload['stable_success_count']}/{payload['episodes']}",
                 ),
                 ("Stable success rate", f"{payload['stable_success_rate']:.2%}"),
+                ("Ever success rate", f"{payload['ever_success_rate']:.2%}"),
+                (
+                    "Ever strict success rate",
+                    f"{payload['ever_strict_success_rate']:.2%}",
+                ),
+                (
+                    "Valid strict success rate",
+                    f"{payload['valid_strict_success_rate']:.2%}",
+                ),
+                ("Invalid physics rate", f"{payload['invalid_physics_rate']:.2%}"),
                 ("Mean return", payload["return_mean"]),
             ]
             metrics = payload.get("evaluation_metrics")
@@ -218,37 +207,6 @@ class EvaluationTerminal:
                         ),
                     ]
                 )
-                boundary = metrics["failure_boundary"]
-                rows.extend(
-                    [
-                        (
-                            "Failure deepest XY",
-                            _format_metric_stats(
-                                boundary["alignment_error_at_deepest_m"],
-                                unit="mm",
-                                scale=1e3,
-                            ),
-                        ),
-                        (
-                            "Failure max progress",
-                            _format_metric_stats(
-                                boundary["max_insertion_progress_fraction"],
-                                unit="%",
-                                scale=100.0,
-                            ),
-                        ),
-                        (
-                            "Failure labels",
-                            ", ".join(
-                                f"{label}={count}"
-                                for label, count in metrics[
-                                    "failure_label_counts"
-                                ].items()
-                            )
-                            or "none",
-                        ),
-                    ]
-                )
             rows.extend(
                 [
                     (
@@ -263,9 +221,7 @@ class EvaluationTerminal:
                 ]
             )
             if isinstance(metrics, dict):
-                rows.append(
-                    ("Results", Path(payload["output"]) / "summary.json")
-                )
+                rows.append(("Results", Path(payload["output"]) / "summary.json"))
                 if payload.get("metric_distribution_plot"):
                     rows.append(
                         (

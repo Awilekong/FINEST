@@ -29,8 +29,8 @@ RLSCALE1P5_V2_PANELS = [
     PanelSpec("Triangle", "triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2"),
     PanelSpec("Pentagon", "pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2"),
     PanelSpec("Octagon", "octagon_clearance_1mm_rect_fixture_rlscale1p5_v2"),
-    PanelSpec("USB-A", "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"),
-    PanelSpec("Type-C", "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2"),
+    PanelSpec("USB-A", "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3"),
+    PanelSpec("Type-C", "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3"),
 ]
 
 

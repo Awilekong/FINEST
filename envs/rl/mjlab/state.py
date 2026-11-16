@@ -1,11 +1,11 @@
 from __future__ import annotations
+
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import mujoco
 import numpy as np
 import torch
-
 from mjlab.managers.event_manager import RecomputeLevel
 from mjlab.utils.lab_api.math import (
     axis_angle_from_quat,
@@ -17,8 +17,6 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs.tasks import BackendId, TaskFamily, resolve_task
-from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as CONTRACT
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
@@ -26,7 +24,8 @@ from envs.rl.mjlab.math import (
     rotation_error,
 )
 from envs.rl.mjlab.task_geometry import ChargerTaskGeometry, GearTaskGeometry
-
+from envs.tasks import BackendId, TaskFamily, resolve_task
+from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2 as CONTRACT
 
 _PREFIX = "task/"
 _ACTION_DIM = 6
@@ -72,6 +71,9 @@ class SingleArmInsertState:
         self.num_envs = env.num_envs
         self.config = _plain(config)
         self.cfg = self.config["environment"]
+        self.physics_diagnostics_enabled = bool(
+            self.cfg.get("physics_diagnostics_enabled", False)
+        )
         self.resolved_task = resolve_task(
             str(self.cfg["task_id"]),
             self.cfg.get("asset_id"),
@@ -393,13 +395,17 @@ class SingleArmInsertState:
             self.model.geom_solimp[self.profile_geom_ids.cpu().numpy()]
         ).clone()
         if self.socket_entry_site_id is not None:
-            self.socket_top_local_z = float(
-                self.model.site_pos[self.socket_entry_site_id, 2]
-            )
+            self.socket_entry_local = tensor(
+                self.model.site_pos[self.socket_entry_site_id]
+            ).clone()
+            self.socket_top_local_z = float(self.socket_entry_local[2])
         else:
             self.socket_top_local_z = max(
                 float(self.model.geom_pos[index, 2] + self.model.geom_size[index, 2])
                 for index in self.socket_wall_geom_ids
+            )
+            self.socket_entry_local = tensor(
+                [0.0, 0.0, self.socket_top_local_z]
             )
         self.insertion_depth_m = insert_assets.insertion_depth_m(
             self.model,
@@ -480,6 +486,14 @@ class SingleArmInsertState:
             )
             self.invalid_peg_tilt_deg = float(CONTRACT.invalid_peg_tilt_deg)
             self.invalid_pinch_to_grasp = float(CONTRACT.invalid_pinch_to_grasp)
+        position_action_threshold = self.cfg.get("position_action_threshold_m")
+        if position_action_threshold is not None:
+            self.pos_action_threshold = torch.tensor(
+                position_action_threshold,
+                device=self.device,
+                dtype=torch.float32,
+            )
+        self.z_action_threshold_m = float(self.pos_action_threshold[2].item())
         self.gripper_hold_width = float(self.cfg["gripper_hold_width"])
         self.gripper_stiffness = float(self.cfg["gripper_stiffness"])
         self.gripper_damping = float(self.cfg["gripper_damping"])
@@ -605,6 +619,43 @@ class SingleArmInsertState:
         self.step_noise = {
             name: zeros(self.num_envs, size) for name, size in noise_dims.items()
         }
+        self._last_step_physics_diagnostics: dict[str, torch.Tensor] = {}
+        self._episode_diagnostics_step = -1
+        self._diag_episode_steps = torch.zeros(
+            self.num_envs, device=self.device, dtype=torch.int64
+        )
+        self._diag_ever_success = torch.zeros(
+            self.num_envs, device=self.device, dtype=torch.bool
+        )
+        self._diag_ever_strict_success = torch.zeros_like(self._diag_ever_success)
+        self._diag_first_success_step = torch.full(
+            (self.num_envs,), -1, device=self.device, dtype=torch.int64
+        )
+        self._diag_first_strict_success_step = torch.full_like(
+            self._diag_first_success_step, -1
+        )
+        self._diag_qacc_at_first_success = zeros(self.num_envs)
+        self._diag_max_qacc_until_first_success = zeros(self.num_envs)
+        self._diag_max_qacc_after_success = zeros(self.num_envs)
+        self._diag_post_success_steps = torch.zeros_like(self._diag_episode_steps)
+        self._diag_post_success_downward_steps = torch.zeros_like(
+            self._diag_episode_steps
+        )
+        self._diag_min_root_z_after_success = torch.full(
+            (self.num_envs,), float("inf"), device=self.device
+        )
+        self._diag_max_force_after_success = zeros(self.num_envs)
+        self._diag_max_penetration_after_success = zeros(self.num_envs)
+        self._diag_max_active_contacts = torch.zeros_like(self._diag_episode_steps)
+        self._diag_max_nefc = torch.zeros_like(self._diag_episode_steps)
+        self._diag_overflow_or = torch.zeros_like(self._diag_episode_steps)
+        self._diag_max_solver_iterations = torch.zeros_like(self._diag_episode_steps)
+        self._diag_success_before_step = torch.zeros_like(self._diag_ever_success)
+        self._diag_new_success_this_step = torch.zeros_like(self._diag_ever_success)
+        self._contact_capacity_per_world = max(
+            1, int(self.data.naconmax) // self.num_envs
+        )
+        self._constraint_capacity_per_world = int(self.data.njmax)
 
     @property
     def all_env_ids(self) -> torch.Tensor:
@@ -620,16 +671,80 @@ class SingleArmInsertState:
         high_t = torch.as_tensor(high, device=self.device, dtype=torch.float32)
         return torch.rand(shape, device=self.device) * (high_t - low_t) + low_t
 
+    def _reset_randomization_mode(self) -> str:
+        return str(
+            self.cfg["randomization"]["reset"].get(
+                "mode",
+                "socket_anchored_random_hand_v1",
+            )
+        )
+
+    def _fixed_peg_reset_config(self) -> Mapping[str, Any]:
+        reset_cfg = self.cfg["randomization"]["reset"]
+        fixed = reset_cfg.get("fixed_peg_random_socket")
+        if not isinstance(fixed, Mapping):
+            raise RuntimeError(
+                "fixed_peg_random_socket_v1 requires resolved reset parameters"
+            )
+        return fixed
+
+    def _fixed_peg_grasp_target(
+        self,
+        env_ids: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        fixed = self._fixed_peg_reset_config()
+        count = len(env_ids)
+        peg_yaw = torch.full(
+            (count,),
+            float(fixed["canonical_peg_yaw_rad"]),
+            device=self.device,
+            dtype=torch.float32,
+        )
+        zeros = torch.zeros_like(peg_yaw)
+        peg_quat = torch.stack(
+            (torch.cos(peg_yaw / 2), zeros, zeros, torch.sin(peg_yaw / 2)),
+            dim=-1,
+        )
+        tip = torch.zeros(count, 3, device=self.device, dtype=torch.float32)
+        tip[:, :2] = torch.as_tensor(
+            fixed["canonical_peg_tip_xy_m"],
+            device=self.device,
+            dtype=torch.float32,
+        )
+        tip[:, 2] = (
+            self.socket_pos0[2]
+            + self.delta_h[env_ids]
+            + self.socket_top_local_z
+            + float(fixed["tip_to_entry_height_m"])
+        )
+        grasp_from_tip = self.peg_grasp_local - self.peg_tip_local
+        grasp_target = tip + quat_apply(
+            peg_quat,
+            grasp_from_tip.repeat(count, 1),
+        )
+        return grasp_target, peg_yaw
+
     def _set_model_values(self, env_ids: torch.Tensor) -> torch.Tensor:
         n = len(env_ids)
         reset_cfg = self.cfg["randomization"]["reset"]
-        table_cfg = reset_cfg["table_height"]
-        if table_cfg["enabled"]:
-            delta_h = self._uniform(
-                float(table_cfg["low"]), float(table_cfg["high"]), (n,)
+        reset_mode = self._reset_randomization_mode()
+        fixed_reset = reset_mode == "fixed_peg_random_socket_v1"
+        if fixed_reset:
+            fixed = self._fixed_peg_reset_config()
+            delta_h = torch.full(
+                (n,),
+                float(fixed["table_height_delta_m"]),
+                device=self.device,
+                dtype=torch.float32,
             )
         else:
-            delta_h = torch.zeros(n, device=self.device)
+            table_cfg = reset_cfg["table_height"]
+            if table_cfg["enabled"]:
+                delta_h = self._uniform(
+                    float(table_cfg["low"]), float(table_cfg["high"]), (n,)
+                )
+            else:
+                delta_h = torch.zeros(n, device=self.device)
         self.delta_h[env_ids] = delta_h
         table_pos = self.table_pos0.repeat(n, 1)
         table_pos[:, 2] += delta_h
@@ -640,26 +755,55 @@ class SingleArmInsertState:
                 env_ids[:, None], self.table_leg_geom_ids[None, :], 1
             ] = self.table_leg_half_len0[None, :] + delta_h[:, None]
 
-        socket_cfg = reset_cfg["socket_position"]
         socket_pos = self.socket_pos0.repeat(n, 1)
-        if socket_cfg["enabled"]:
-            offset = self._uniform(socket_cfg["low"], socket_cfg["high"], (n, 3))
-            socket_pos[:, :2] += offset[:, :2]
-            socket_z_offset = offset[:, 2]
-        else:
+        if fixed_reset:
+            relative_xy_cfg = fixed["relative_xy_m"]
+            relative_xy = self._uniform(
+                relative_xy_cfg["low"],
+                relative_xy_cfg["high"],
+                (n, 2),
+            )
+            relative_yaw_range = fixed["relative_yaw_rad"]
+            relative_yaw = self._uniform(
+                float(relative_yaw_range[0]),
+                float(relative_yaw_range[1]),
+                (n,),
+            )
+            socket_yaw = float(fixed["canonical_peg_yaw_rad"]) - relative_yaw
             socket_z_offset = torch.zeros(n, device=self.device)
-        socket_pos[:, 2] = self.socket_pos0[2] + delta_h + socket_z_offset
-        yaw_cfg = reset_cfg["socket_yaw"]
-        socket_yaw = (
-            self._uniform(float(yaw_cfg["low"]), float(yaw_cfg["high"]), (n,))
-            if yaw_cfg["enabled"]
-            else torch.zeros(n, device=self.device)
-        )
+        else:
+            socket_cfg = reset_cfg["socket_position"]
+            if socket_cfg["enabled"]:
+                offset = self._uniform(
+                    socket_cfg["low"], socket_cfg["high"], (n, 3)
+                )
+                socket_pos[:, :2] += offset[:, :2]
+                socket_z_offset = offset[:, 2]
+            else:
+                socket_z_offset = torch.zeros(n, device=self.device)
+            yaw_cfg = reset_cfg["socket_yaw"]
+            socket_yaw = (
+                self._uniform(float(yaw_cfg["low"]), float(yaw_cfg["high"]), (n,))
+                if yaw_cfg["enabled"]
+                else torch.zeros(n, device=self.device)
+            )
         zeros = torch.zeros_like(socket_yaw)
         yaw_quat = torch.stack(
             (torch.cos(socket_yaw / 2), zeros, zeros, torch.sin(socket_yaw / 2)), dim=-1
         )
         socket_quat = quat_mul(yaw_quat, self.socket_quat0.repeat(n, 1))
+        if fixed_reset:
+            entry_offset = quat_apply(
+                socket_quat,
+                self.socket_entry_local.repeat(n, 1),
+            )
+            fixed_tip_xy = torch.as_tensor(
+                fixed["canonical_peg_tip_xy_m"],
+                device=self.device,
+                dtype=torch.float32,
+            )
+            socket_pos[:, :2] = fixed_tip_xy - relative_xy - entry_offset[:, :2]
+        socket_pos[:, 2] = self.socket_pos0[2] + delta_h + socket_z_offset
         self.data.mocap_pos[env_ids, self.socket_mocap_id] = socket_pos
         self.data.mocap_quat[env_ids, self.socket_mocap_id] = socket_quat
 
@@ -724,12 +868,48 @@ class SingleArmInsertState:
         ]
         self.env.sim.recompute_constants(RecomputeLevel.set_const)
 
-    def _settle_grasp(self) -> None:
-        """Settle every rank-local world using synchronized simulation steps."""
+    def _settle_grasp(self, env_ids: torch.Tensor) -> None:
+        """Settle reset grasps without advancing independent healthy worlds."""
+        preserve_mask = torch.ones(
+            self.num_envs, device=self.device, dtype=torch.bool
+        )
+        preserve_mask[env_ids] = False
+        preserve_ids = torch.nonzero(preserve_mask, as_tuple=False).flatten()
+        preserved_data: dict[str, torch.Tensor] = {}
+        preserved_last_arm_tau: torch.Tensor | None = None
+        if len(preserve_ids):
+            # MJWarp advances every world in a Simulation.step().  Snapshot the
+            # integration state of active peers, settle the reset worlds, then
+            # restore the peers and recompute derived kinematics.  This keeps
+            # partial resets from silently consuming 0.25 s of healthy rollout.
+            for name in (
+                "time",
+                "qpos",
+                "qvel",
+                "act",
+                "history",
+                "qacc_warmstart",
+                "ctrl",
+                "qfrc_applied",
+                "xfrc_applied",
+                "eq_active",
+                "mocap_pos",
+                "mocap_quat",
+                "userdata",
+                "tree_asleep",
+            ):
+                value = getattr(self.data, name)
+                preserved_data[name] = value[preserve_ids].clone()
+            preserved_last_arm_tau = self.last_arm_tau[preserve_ids].clone()
         settle_steps = max(1, int(self.gripper_settle_time / self.env.physics_dt))
         for _ in range(settle_steps):
             self.apply_control(reset_controller=True)
             self.env.sim.step()
+        if len(preserve_ids):
+            for name, value in preserved_data.items():
+                getattr(self.data, name)[preserve_ids] = value
+            assert preserved_last_arm_tau is not None
+            self.last_arm_tau[preserve_ids] = preserved_last_arm_tau
         self.env.sim.forward()
 
     def _reset_invariant_violation_mask(self) -> torch.Tensor:
@@ -790,23 +970,24 @@ class SingleArmInsertState:
         self.env.sim.forward()
         self._set_peg_from_grasp(env_ids)
 
-    def _stabilize_reset_grasps(self) -> None:
-        """Retry rejected worlds while keeping rank-local simulation synchronized."""
-        violations = self._reset_invariant_violation_mask()
+    def _stabilize_reset_grasps(self, env_ids: torch.Tensor) -> None:
+        """Retry rejected reset worlds without changing active peers."""
+        violations = self._reset_invariant_violation_mask()[env_ids]
         self.reset_invariant_violations += torch.count_nonzero(violations).to(
             torch.float32
         )
         for _ in range(_RESET_REGRASP_MAX_RETRIES):
             if not bool(torch.any(violations)):
                 return
-            self._regrasp_reset_worlds(torch.nonzero(violations).flatten())
-            self._settle_grasp()
-            violations = self._reset_invariant_violation_mask()
+            rejected = env_ids[torch.nonzero(violations).flatten()]
+            self._regrasp_reset_worlds(rejected)
+            self._settle_grasp(rejected)
+            violations = self._reset_invariant_violation_mask()[env_ids]
             self.reset_invariant_violations += torch.count_nonzero(violations).to(
                 torch.float32
             )
         if bool(torch.any(violations)):
-            rejected = torch.nonzero(violations).flatten()
+            rejected = env_ids[torch.nonzero(violations).flatten()]
             peg_qacc = (
                 self.data.qacc[rejected, self.peg_qvel_adr : self.peg_qvel_adr + 6]
                 .abs()
@@ -824,11 +1005,283 @@ class SingleArmInsertState:
         self.reset_invariant_violations.zero_()
         return value
 
+    def _reset_episode_physics_diagnostics(self, env_ids: torch.Tensor) -> None:
+        self._diag_episode_steps[env_ids] = 0
+        self._diag_ever_success[env_ids] = False
+        self._diag_ever_strict_success[env_ids] = False
+        self._diag_first_success_step[env_ids] = -1
+        self._diag_first_strict_success_step[env_ids] = -1
+        self._diag_qacc_at_first_success[env_ids] = 0.0
+        self._diag_max_qacc_until_first_success[env_ids] = 0.0
+        self._diag_max_qacc_after_success[env_ids] = 0.0
+        self._diag_post_success_steps[env_ids] = 0
+        self._diag_post_success_downward_steps[env_ids] = 0
+        self._diag_min_root_z_after_success[env_ids] = float("inf")
+        self._diag_max_force_after_success[env_ids] = 0.0
+        self._diag_max_penetration_after_success[env_ids] = 0.0
+        self._diag_max_active_contacts[env_ids] = 0
+        self._diag_max_nefc[env_ids] = 0
+        self._diag_overflow_or[env_ids] = 0
+        self._diag_max_solver_iterations[env_ids] = 0
+        self._diag_success_before_step[env_ids] = False
+        self._diag_new_success_this_step[env_ids] = False
+        self._episode_diagnostics_step = -1
+
+    def _active_contact_counts(self) -> torch.Tensor:
+        contact = self.data.contact
+        world = contact.worldid
+        active = torch.arange(
+            contact.type.shape[0], device=self.device
+        ) < self.data.nacon[0]
+        valid = (
+            active
+            & (contact.type > 0)
+            & (world >= 0)
+            & (world < self.num_envs)
+        )
+        counts = torch.zeros(
+            self.num_envs, device=self.device, dtype=torch.int64
+        )
+        counts.scatter_add_(
+            0,
+            world.clamp(0, self.num_envs - 1).long(),
+            valid.to(torch.int64),
+        )
+        return counts
+
+    def _update_episode_physics_diagnostics(
+        self,
+        *,
+        peg_qacc: torch.Tensor,
+        peg_socket_penetration: torch.Tensor,
+        invalid_reason_code: torch.Tensor,
+    ) -> None:
+        if not self.physics_diagnostics_enabled:
+            return
+        step = int(self.env.common_step_counter)
+        if self._episode_diagnostics_step == step:
+            return
+
+        success = self.success()
+        strict_success = success
+        if self.connector_diagnostics_applicable:
+            strict_success = success & (
+                peg_socket_penetration
+                <= CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
+            )
+        success_before = self._diag_ever_success.clone()
+        strict_success_before = self._diag_ever_strict_success.clone()
+        new_success = success & ~success_before
+        new_strict_success = strict_success & ~strict_success_before
+        episode_step = self._diag_episode_steps + 1
+
+        self._diag_first_success_step = torch.where(
+            new_success, episode_step, self._diag_first_success_step
+        )
+        self._diag_first_strict_success_step = torch.where(
+            new_strict_success,
+            episode_step,
+            self._diag_first_strict_success_step,
+        )
+        self._diag_qacc_at_first_success = torch.where(
+            new_success, peg_qacc, self._diag_qacc_at_first_success
+        )
+        self._diag_max_qacc_until_first_success = torch.where(
+            ~success_before,
+            torch.maximum(self._diag_max_qacc_until_first_success, peg_qacc),
+            self._diag_max_qacc_until_first_success,
+        )
+
+        success_now_or_before = success_before | success
+        self._diag_max_qacc_after_success = torch.where(
+            success_now_or_before,
+            torch.maximum(self._diag_max_qacc_after_success, peg_qacc),
+            self._diag_max_qacc_after_success,
+        )
+        self._diag_post_success_steps += success_now_or_before.to(torch.int64)
+        downward = self.actions[:, 2] < 0.0
+        self._diag_post_success_downward_steps += (
+            success_now_or_before & downward
+        ).to(torch.int64)
+        root_z = self.root_to_socket_metrics()[1]
+        force = torch.linalg.vector_norm(
+            self.processed_wrist_wrench[:, :3], dim=-1
+        )
+        self._diag_min_root_z_after_success = torch.where(
+            success_now_or_before,
+            torch.minimum(self._diag_min_root_z_after_success, root_z),
+            self._diag_min_root_z_after_success,
+        )
+        self._diag_max_force_after_success = torch.where(
+            success_now_or_before,
+            torch.maximum(self._diag_max_force_after_success, force),
+            self._diag_max_force_after_success,
+        )
+        self._diag_max_penetration_after_success = torch.where(
+            success_now_or_before,
+            torch.maximum(
+                self._diag_max_penetration_after_success,
+                peg_socket_penetration,
+            ),
+            self._diag_max_penetration_after_success,
+        )
+
+        active_contacts = self._active_contact_counts()
+        nefc = self.data.nefc.to(torch.int64)
+        overflow = self.data.overflow.to(torch.int64)
+        solver_iterations = self.data.solver_niter.to(torch.int64)
+        self._diag_max_active_contacts = torch.maximum(
+            self._diag_max_active_contacts, active_contacts
+        )
+        self._diag_max_nefc = torch.maximum(self._diag_max_nefc, nefc)
+        self._diag_overflow_or = torch.bitwise_or(
+            self._diag_overflow_or, overflow
+        )
+        self._diag_max_solver_iterations = torch.maximum(
+            self._diag_max_solver_iterations, solver_iterations
+        )
+
+        contact_half = max(1, int(np.ceil(self._contact_capacity_per_world * 0.5)))
+        contact_high = max(1, int(np.ceil(self._contact_capacity_per_world * 0.8)))
+        constraint_half = max(
+            1, int(np.ceil(self._constraint_capacity_per_world * 0.5))
+        )
+        constraint_high = max(
+            1, int(np.ceil(self._constraint_capacity_per_world * 0.8))
+        )
+        invalid = invalid_reason_code != 0
+        qacc_invalid = invalid_reason_code == 4
+        penetration_invalid = invalid_reason_code == 6
+        post_success = success_before & invalid
+        self._last_step_physics_diagnostics = {
+            "physics_world_steps": torch.tensor(
+                float(self.num_envs), device=self.device
+            ),
+            "active_contacts_sum": active_contacts.sum().to(torch.float32),
+            "active_contacts_over_50pct_world_steps": torch.count_nonzero(
+                active_contacts >= contact_half
+            ).to(torch.float32),
+            "active_contacts_over_80pct_world_steps": torch.count_nonzero(
+                active_contacts >= contact_high
+            ).to(torch.float32),
+            "nefc_sum": nefc.sum().to(torch.float32),
+            "nefc_over_50pct_world_steps": torch.count_nonzero(
+                nefc >= constraint_half
+            ).to(torch.float32),
+            "nefc_over_80pct_world_steps": torch.count_nonzero(
+                nefc >= constraint_high
+            ).to(torch.float32),
+            "solver_iterations_sum": solver_iterations.sum().to(torch.float32),
+            "overflow_nefc_world_steps": torch.count_nonzero(
+                torch.bitwise_and(overflow, 1) != 0
+            ).to(torch.float32),
+            "overflow_njmax_nnz_world_steps": torch.count_nonzero(
+                torch.bitwise_and(overflow, 2) != 0
+            ).to(torch.float32),
+            "overflow_broadphase_world_steps": torch.count_nonzero(
+                torch.bitwise_and(overflow, 4) != 0
+            ).to(torch.float32),
+            "overflow_narrowphase_world_steps": torch.count_nonzero(
+                torch.bitwise_and(overflow, 8) != 0
+            ).to(torch.float32),
+            "overflow_ccd_world_steps": torch.count_nonzero(
+                torch.bitwise_and(overflow, 16) != 0
+            ).to(torch.float32),
+            "first_success_events": torch.count_nonzero(new_success).to(
+                torch.float32
+            ),
+            "first_strict_success_events": torch.count_nonzero(
+                new_strict_success
+            ).to(torch.float32),
+            "post_success_world_steps": torch.count_nonzero(
+                success_now_or_before
+            ).to(torch.float32),
+            "post_success_downward_world_steps": torch.count_nonzero(
+                success_now_or_before & downward
+            ).to(torch.float32),
+            "post_success_invalid_envs": torch.count_nonzero(post_success).to(
+                torch.float32
+            ),
+            "post_success_invalid_qacc": torch.count_nonzero(
+                success_before & qacc_invalid
+            ).to(torch.float32),
+            "same_step_success_invalid_qacc": torch.count_nonzero(
+                new_success & qacc_invalid
+            ).to(torch.float32),
+            "post_success_invalid_penetration": torch.count_nonzero(
+                success_before & penetration_invalid
+            ).to(torch.float32),
+        }
+        self._diag_success_before_step[:] = success_before
+        self._diag_new_success_this_step[:] = new_success
+        self._diag_ever_success |= success
+        self._diag_ever_strict_success |= strict_success
+        self._diag_episode_steps[:] = episode_step
+        self._episode_diagnostics_step = step
+
+    def last_step_physics_diagnostics(self) -> dict[str, torch.Tensor]:
+        return self._last_step_physics_diagnostics
+
+    def terminal_episode_physics_diagnostics(
+        self, env_ids: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        if not self.physics_diagnostics_enabled:
+            return {}
+        root_z = self.root_to_socket_metrics()[1]
+        peg_qacc = (
+            self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6]
+            .abs()
+            .amax(dim=-1)
+        )
+        min_root_z = self._diag_min_root_z_after_success.clone()
+        min_root_z[torch.isinf(min_root_z)] = torch.nan
+        values = {
+            "episode_steps": self._diag_episode_steps,
+            "ever_success": self._diag_ever_success,
+            "ever_strict_success": self._diag_ever_strict_success,
+            "first_success_step": self._diag_first_success_step,
+            "first_strict_success_step": self._diag_first_strict_success_step,
+            "qacc_at_first_success": self._diag_qacc_at_first_success,
+            "max_qacc_until_first_success": (
+                self._diag_max_qacc_until_first_success
+            ),
+            "max_qacc_after_success": self._diag_max_qacc_after_success,
+            "post_success_steps": self._diag_post_success_steps,
+            "post_success_downward_steps": (
+                self._diag_post_success_downward_steps
+            ),
+            "min_root_z_after_success_m": min_root_z,
+            "max_force_after_success_n": self._diag_max_force_after_success,
+            "max_penetration_after_success_m": (
+                self._diag_max_penetration_after_success
+            ),
+            "max_active_contacts": self._diag_max_active_contacts,
+            "max_nefc": self._diag_max_nefc,
+            "overflow_or": self._diag_overflow_or,
+            "max_solver_iterations": self._diag_max_solver_iterations,
+            "terminal_qacc": peg_qacc,
+            "terminal_action_z": self.actions[:, 2],
+            "terminal_root_z_m": root_z,
+            "terminal_success_before_step": self._diag_success_before_step,
+            "terminal_new_success_this_step": self._diag_new_success_this_step,
+            "contact_capacity_per_world": torch.full_like(
+                self._diag_episode_steps, self._contact_capacity_per_world
+            ),
+            "constraint_capacity_per_world": torch.full_like(
+                self._diag_episode_steps, self._constraint_capacity_per_world
+            ),
+        }
+        return {key: value[env_ids].clone() for key, value in values.items()}
+
     def reset(self, env_ids: torch.Tensor) -> None:
         env_ids = env_ids.to(device=self.device, dtype=torch.long)
         expected = torch.arange(self.num_envs, device=self.device, dtype=torch.long)
-        if len(env_ids) != self.num_envs or not torch.equal(
+        full_reset = len(env_ids) == self.num_envs and torch.equal(
             torch.sort(env_ids).values, expected
+        )
+        if (
+            not full_reset
+            and self.cfg.get("reset_mode", "synchronized") != "independent"
         ):
             raise RuntimeError(
                 "Single-arm task reset requires every rank-local environment"
@@ -852,12 +1305,17 @@ class SingleArmInsertState:
 
         hand_cfg = self.cfg["randomization"]["reset"]["hand_position"]
         yaw_cfg = self.cfg["randomization"]["reset"]["hand_yaw"]
+        fixed_peg_reset = (
+            self._reset_randomization_mode() == "fixed_peg_random_socket_v1"
+        )
         unresolved = env_ids
         for attempt in range(20):
             if len(unresolved) == 0:
                 break
             count = len(unresolved)
-            if hand_cfg["enabled"] and attempt < 19:
+            if fixed_peg_reset:
+                hand_noise = torch.zeros(count, 3, device=self.device)
+            elif hand_cfg["enabled"] and attempt < 19:
                 hand_noise = self._uniform(
                     hand_cfg["low"],
                     hand_cfg["high"],
@@ -865,23 +1323,27 @@ class SingleArmInsertState:
                 )
             else:
                 hand_noise = torch.zeros(count, 3, device=self.device)
-            yaw_noise = (
-                self._uniform(
-                    float(yaw_cfg["low"]),
-                    float(yaw_cfg["high"]),
-                    (count,),
+            if fixed_peg_reset:
+                grasp_target, peg_yaw = self._fixed_peg_grasp_target(unresolved)
+                target_yaw = peg_yaw + self.hand_yaw_offset
+            else:
+                yaw_noise = (
+                    self._uniform(
+                        float(yaw_cfg["low"]),
+                        float(yaw_cfg["high"]),
+                        (count,),
+                    )
+                    if yaw_cfg["enabled"]
+                    else torch.zeros(count, device=self.device)
                 )
-                if yaw_cfg["enabled"]
-                else torch.zeros(count, device=self.device)
-            )
-            grasp_target = (
-                self.grasp_reference_position(unresolved)
-                + self.initial_hand_pos
-                + hand_noise
-            )
-            target_yaw = (
-                self.socket_yaw[unresolved] + self.hand_yaw_offset + yaw_noise
-            )
+                grasp_target = (
+                    self.grasp_reference_position(unresolved)
+                    + self.initial_hand_pos
+                    + hand_noise
+                )
+                target_yaw = (
+                    self.socket_yaw[unresolved] + self.hand_yaw_offset + yaw_noise
+                )
             target_quat = down_quat(target_yaw)
             self.current_yaw[unresolved] = target_yaw
             self._ik(unresolved, grasp_target, target_quat, iterations=250)
@@ -910,8 +1372,8 @@ class SingleArmInsertState:
         self.data.mocap_quat[env_ids, self.mocap_id] = self.target_quat[env_ids]
         self.env.sim.forward()
         self._set_peg_from_grasp(env_ids)
-        self._settle_grasp()
-        self._stabilize_reset_grasps()
+        self._settle_grasp(env_ids)
+        self._stabilize_reset_grasps(env_ids)
 
         # The CPU environment applies mass randomization after grasp settlement.
         self._apply_dynamics_randomization(env_ids)
@@ -936,6 +1398,7 @@ class SingleArmInsertState:
         self.previous_root_xy[env_ids] = root_xy[env_ids]
         self.previous_root_z[env_ids] = root_z[env_ids]
         self.invalid_reason_code[env_ids] = 0
+        self._reset_episode_physics_diagnostics(env_ids)
         self._prepared_step = -1
         self._invalid_physics_step = -1
         self._noise_step = -1
@@ -986,6 +1449,8 @@ class SingleArmInsertState:
         noise = (
             self._uniform(held_cfg["low"], held_cfg["high"], (len(env_ids), 3))
             if held_cfg["enabled"]
+            and self._reset_randomization_mode()
+            != "fixed_peg_random_socket_v1"
             else torch.zeros(len(env_ids), 3, device=self.device)
         )
         # ``current_yaw`` is the hand command.  Some assets (the charger) are
@@ -1029,8 +1494,13 @@ class SingleArmInsertState:
         self.data.mocap_pos[:, self.mocap_id] = self.target_pos
         self.data.mocap_quat[:, self.mocap_id] = self.target_quat
 
-    def process_imitation_action(self, action: torch.Tensor) -> None:
-        """Apply the ACT evaluation contract directly, without RL filtering."""
+    def process_imitation_action(
+        self,
+        action: torch.Tensor,
+        *,
+        clamp_and_bound: bool = False,
+    ) -> None:
+        """Apply an executed IL action, optionally restoring RL safety bounds."""
 
         action = action.to(device=self.device, dtype=torch.float32)
         if action.shape != (self.num_envs, _ACTION_DIM):
@@ -1040,10 +1510,20 @@ class SingleArmInsertState:
             )
         if not bool(torch.isfinite(action).all()):
             raise ValueError("MJLab imitation action contains NaN or Inf")
+        if clamp_and_bound:
+            action = action.clamp(-1.0, 1.0)
         self.prev_actions[:] = self.actions
         self.actions[:] = action
         current_pos = self.data.site_xpos[:, self.pinch_site_id]
-        self.target_pos[:] = current_pos + action[:, :3] * self.pos_action_threshold
+        target_pos = current_pos + action[:, :3] * self.pos_action_threshold
+        if clamp_and_bound:
+            observed_socket = self.fixed_pos_obs_frame + self.fixed_pos_obs_noise
+            delta = torch.maximum(
+                torch.minimum(target_pos - observed_socket, self.pos_action_bounds),
+                -self.pos_action_bounds,
+            )
+            target_pos = observed_socket + delta
+        self.target_pos[:] = target_pos
         self.current_yaw += action[:, 5] * self.rot_action_threshold[2]
         self.target_quat[:] = down_quat(self.current_yaw)
         self.data.mocap_pos[:, self.mocap_id] = self.target_pos
@@ -1265,10 +1745,7 @@ class SingleArmInsertState:
         if env_ids is None:
             env_ids = self.all_env_ids
         socket_rot = self.data.xmat[env_ids, self.socket_body_id]
-        local_top = torch.tensor(
-            [0.0, 0.0, self.socket_top_local_z],
-            device=self.device,
-        ).repeat(len(env_ids), 1)
+        local_top = self.socket_entry_local.repeat(len(env_ids), 1)
         return self.data.xpos[env_ids, self.socket_body_id] + torch.bmm(
             socket_rot,
             local_top.unsqueeze(-1),
@@ -1474,10 +1951,25 @@ class SingleArmInsertState:
         return float(self.insertion_depth_m)
 
     @staticmethod
+    def _map_z_distance_by_insertion_depth(
+        z_disp: torch.Tensor,
+        *,
+        insertion_depth_m: float,
+        reference_depth_m: float,
+    ) -> torch.Tensor:
+        insertion_depth = float(insertion_depth_m)
+        reference_depth = float(reference_depth_m)
+        if insertion_depth <= 0.0 or reference_depth <= 0.0:
+            raise ValueError("insertion and reference depths must be positive")
+        return z_disp.abs() / insertion_depth * reference_depth
+
+    @staticmethod
     def _staged_z_progress(
         z_disp: torch.Tensor,
         previous_z_disp: torch.Tensor,
         entry_remaining_z: float,
+        *,
+        normalization_depth_m: float | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         entry = float(entry_remaining_z)
         approach_error = (z_disp - entry).clamp_min(0.0)
@@ -1486,7 +1978,125 @@ class SingleArmInsertState:
         insertion_depth = (entry - z_disp).clamp(0.0, entry)
         previous_insertion_depth = (entry - previous_z_disp).clamp(0.0, entry)
         insertion_progress = insertion_depth - previous_insertion_depth
+        if normalization_depth_m is not None:
+            normalization_depth = float(normalization_depth_m)
+            if normalization_depth <= 0.0:
+                raise ValueError("normalization_depth_m must be positive")
+            entry_progress = entry_progress / normalization_depth
+            insertion_depth = insertion_depth / normalization_depth
+            insertion_progress = insertion_progress / normalization_depth
         return entry_progress, insertion_depth, insertion_progress
+
+    @staticmethod
+    def _split_staged_z_reward(
+        entry_progress: torch.Tensor,
+        insertion_depth: torch.Tensor,
+        insertion_progress: torch.Tensor,
+        xy_dist: torch.Tensor,
+        phase_gate: torch.Tensor,
+        *,
+        entry_progress_scale: float,
+        insertion_depth_scale: float,
+        insertion_progress_scale: float,
+        entry_xy_gate_sharpness: float,
+        insertion_xy_gate_sharpness: float,
+        insertion_alignment_gate: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Gate approach broadly by XY and insertion by XY plus phase."""
+        approach_xy_gate = torch.exp(
+            -float(entry_xy_gate_sharpness) * xy_dist
+        )
+        if insertion_alignment_gate is None:
+            insertion_gate = torch.exp(
+                -float(insertion_xy_gate_sharpness) * xy_dist
+            ) * phase_gate
+        else:
+            insertion_gate = insertion_alignment_gate
+        return (
+            float(entry_progress_scale) * entry_progress * approach_xy_gate
+            + (
+                float(insertion_depth_scale) * insertion_depth
+                + float(insertion_progress_scale) * insertion_progress
+            )
+            * insertion_gate
+        )
+
+    @staticmethod
+    def _orientation_entry_gate(
+        z_disp: torch.Tensor,
+        *,
+        entry_remaining_z_m: float,
+        start_height_m: float,
+        full_height_m: float,
+    ) -> torch.Tensor:
+        """Smoothly activate orientation reward while approaching the entry."""
+        distance_above_entry = z_disp - float(entry_remaining_z_m)
+        progress = (
+            (float(start_height_m) - distance_above_entry)
+            / (float(start_height_m) - float(full_height_m))
+        ).clamp(0.0, 1.0)
+        return progress.square() * (3.0 - 2.0 * progress)
+
+    @staticmethod
+    def _orientation_reward_error(
+        phase_error: torch.Tensor,
+        *,
+        normalize_by_asset_tolerance: bool,
+        phase_tolerance_deg: float | None,
+    ) -> torch.Tensor:
+        if not normalize_by_asset_tolerance:
+            return phase_error
+        if phase_tolerance_deg is None or phase_tolerance_deg <= 0.0:
+            raise ValueError(
+                "tolerance-normalized orientation reward requires an asset "
+                "with a positive phase_tolerance_deg"
+            )
+        return phase_error / float(np.deg2rad(phase_tolerance_deg))
+
+    @staticmethod
+    def _insertion_alignment_gate(
+        xy_dist: torch.Tensor,
+        phase_error: torch.Tensor,
+        *,
+        xy_threshold_m: float,
+        xy_width_m: float,
+        yaw_threshold_deg: float,
+        yaw_width_deg: float,
+    ) -> torch.Tensor:
+        xy_ready = torch.sigmoid(
+            (float(xy_threshold_m) - xy_dist) / float(xy_width_m)
+        )
+        yaw_ready = torch.sigmoid(
+            (
+                float(np.deg2rad(yaw_threshold_deg)) - phase_error
+            )
+            / float(np.deg2rad(yaw_width_deg))
+        )
+        return xy_ready * yaw_ready
+
+    @staticmethod
+    def _qacc_safety_rewards(
+        peg_qacc: torch.Tensor,
+        *,
+        soft_threshold: float,
+        invalid_threshold: float,
+        risk_scale: float,
+        invalid_terminal_scale: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Penalize each world's qacc risk without penalizing reset peers."""
+        soft = float(soft_threshold)
+        invalid = float(invalid_threshold)
+        if invalid <= soft:
+            raise ValueError("invalid_threshold must exceed soft_threshold")
+        finite_qacc = torch.where(
+            torch.isfinite(peg_qacc), peg_qacc, torch.full_like(peg_qacc, invalid)
+        )
+        risk = ((finite_qacc - soft) / (invalid - soft)).clamp(0.0, 1.0)
+        risk_reward = -float(risk_scale) * risk.square()
+        invalid_reward = -float(invalid_terminal_scale) * (
+            (~torch.isfinite(peg_qacc)) | (peg_qacc > invalid)
+        ).to(peg_qacc.dtype)
+        return risk_reward, invalid_reward
 
     @staticmethod
     def _squash(x: torch.Tensor, a: float, b: float, *, clip: bool) -> torch.Tensor:
@@ -1552,9 +2162,20 @@ class SingleArmInsertState:
             float(reward_cfg.get("xy_progress_scale", 0.0)) * xy_progress
         )
         xy_gate = torch.exp(-float(reward_cfg["z_gate_sharpness"]) * xy_dist)
+        z_reward_distance = z_disp.abs()
+        if bool(reward_cfg.get("z_map_by_insertion_depth", False)):
+            z_reward_distance = self._map_z_distance_by_insertion_depth(
+                z_disp,
+                insertion_depth_m=self.insertion_depth_m,
+                reference_depth_m=float(reward_cfg["z_reference_depth_m"]),
+            )
         z_reward = (
             float(reward_cfg["z_dist_scale"])
-            * self._squash(z_disp.abs(), *reward_cfg["z_dist_coef"], clip=False)
+            * self._squash(
+                z_reward_distance,
+                *reward_cfg["z_dist_coef"],
+                clip=False,
+            )
             * xy_gate
         )
         phase_cfg = reward_cfg["phase_gating"]
@@ -1617,21 +2238,31 @@ class SingleArmInsertState:
         phase_gate_mode = str(phase_cfg.get("mode", "periodic_smooth"))
         if phase_gate_mode == "periodic_smooth":
             z_phase_gate = periodic_phase_gate
-            milestone_phase_gate = strict_phase_gate
         elif phase_gate_mode == "threshold":
             z_phase_gate = (
                 phase_error
                 <= np.deg2rad(float(phase_cfg["z_gate_threshold_deg"]))
             ).float()
+        else:
+            raise ValueError(
+                f"Unknown phase_gating.mode={phase_gate_mode!r}"
+            )
+        milestone_gate_mode = str(
+            phase_cfg.get("milestone_gate_mode", "asset_tolerance")
+        )
+        if milestone_gate_mode == "threshold":
             milestone_phase_gate = (
                 phase_error
                 <= np.deg2rad(
                     float(phase_cfg["milestone_threshold_deg"])
                 )
             ).float()
+        elif milestone_gate_mode == "asset_tolerance":
+            milestone_phase_gate = strict_phase_gate
         else:
             raise ValueError(
-                f"Unknown phase_gating.mode={phase_gate_mode!r}"
+                "Unknown phase_gating.milestone_gate_mode="
+                f"{milestone_gate_mode!r}"
             )
         if phase_cfg["z_gate_enabled"]:
             z_reward *= z_phase_gate
@@ -1640,6 +2271,43 @@ class SingleArmInsertState:
             if phase_cfg["z_gate_enabled"]
             else torch.ones_like(z_phase_gate)
         )
+        insertion_alignment_gate = None
+        insertion_alignment_cfg = reward_cfg.get(
+            "staged_insertion_alignment_gate", {}
+        )
+        if insertion_alignment_cfg.get("enabled", False):
+            yaw_threshold_mode = str(
+                insertion_alignment_cfg.get(
+                    "yaw_threshold_mode", "asset_tolerance"
+                )
+            )
+            if yaw_threshold_mode == "asset_tolerance":
+                yaw_threshold_deg = (
+                    self.asset.phase_tolerance_deg if self.asset else None
+                )
+                if yaw_threshold_deg is None:
+                    raise ValueError(
+                        "staged insertion alignment requires an asset yaw tolerance"
+                    )
+            elif yaw_threshold_mode == "fixed":
+                yaw_threshold_deg = float(
+                    insertion_alignment_cfg["yaw_threshold_deg"]
+                )
+            else:
+                raise ValueError(
+                    "Unknown staged insertion alignment yaw_threshold_mode="
+                    f"{yaw_threshold_mode!r}"
+                )
+            insertion_alignment_gate = self._insertion_alignment_gate(
+                xy_dist,
+                phase_error,
+                xy_threshold_m=float(
+                    insertion_alignment_cfg["xy_threshold_m"]
+                ),
+                xy_width_m=float(insertion_alignment_cfg["xy_width_m"]),
+                yaw_threshold_deg=float(yaw_threshold_deg),
+                yaw_width_deg=float(insertion_alignment_cfg["yaw_width_deg"]),
+            )
         if reward_cfg.get("staged_z_progress_enabled", False):
             (
                 entry_progress,
@@ -1649,13 +2317,47 @@ class SingleArmInsertState:
                 z_disp,
                 previous_z_disp,
                 self.entry_remaining_z_m(),
+                normalization_depth_m=(
+                    self.insertion_depth_m
+                    if reward_cfg.get(
+                        "staged_z_normalize_by_insertion_depth", False
+                    )
+                    else None
+                ),
             )
-            z_reward = (
-                float(reward_cfg["entry_progress_scale"]) * entry_progress
-                + float(reward_cfg["insertion_depth_scale"]) * insertion_depth
-                + float(reward_cfg["insertion_progress_scale"])
-                * insertion_progress
-            ) * xy_gate * phase_gate
+            if reward_cfg.get("staged_split_gating_enabled", False):
+                z_reward = self._split_staged_z_reward(
+                    entry_progress,
+                    insertion_depth,
+                    insertion_progress,
+                    xy_dist,
+                    phase_gate,
+                    entry_progress_scale=float(
+                        reward_cfg["entry_progress_scale"]
+                    ),
+                    insertion_depth_scale=float(
+                        reward_cfg["insertion_depth_scale"]
+                    ),
+                    insertion_progress_scale=float(
+                        reward_cfg["insertion_progress_scale"]
+                    ),
+                    entry_xy_gate_sharpness=float(
+                        reward_cfg["entry_z_gate_sharpness"]
+                    ),
+                    insertion_xy_gate_sharpness=float(
+                        reward_cfg["z_gate_sharpness"]
+                    ),
+                    insertion_alignment_gate=insertion_alignment_gate,
+                )
+            else:
+                z_reward = (
+                    float(reward_cfg["entry_progress_scale"])
+                    * entry_progress
+                    + float(reward_cfg["insertion_depth_scale"])
+                    * insertion_depth
+                    + float(reward_cfg["insertion_progress_scale"])
+                    * insertion_progress
+                ) * xy_gate * phase_gate
         z_linear_scale = float(reward_cfg.get("z_linear_dist_scale", 0.0))
         if (
             z_linear_scale > 0.0
@@ -1722,13 +2424,38 @@ class SingleArmInsertState:
                     * phase_alignment
                 )
             elif orientation_mode == "squashed_phase_error":
-                orientation_reward = float(
+                orientation_error = self._orientation_reward_error(
+                    phase_error,
+                    normalize_by_asset_tolerance=bool(
+                        orientation_cfg.get(
+                            "normalize_by_asset_tolerance", False
+                        )
+                    ),
+                    phase_tolerance_deg=(
+                        self.asset.phase_tolerance_deg if self.asset else None
+                    ),
+                )
+                base_orientation_reward = float(
                     orientation_cfg["scale"]
                 ) * self._squash(
-                    phase_error,
+                    orientation_error,
                     *orientation_cfg["dist_coef"],
                     clip=False,
                 )
+                if bool(orientation_cfg.get("entry_gate_enabled", False)):
+                    entry_gate = self._orientation_entry_gate(
+                        z_disp,
+                        entry_remaining_z_m=self.entry_remaining_z_m(),
+                        start_height_m=float(
+                            orientation_cfg["entry_gate_start_height_m"]
+                        ),
+                        full_height_m=float(
+                            orientation_cfg["entry_gate_full_height_m"]
+                        ),
+                    )
+                    orientation_reward = base_orientation_reward * entry_gate
+                else:
+                    orientation_reward = base_orientation_reward
             else:
                 raise ValueError(
                     f"Unknown orientation reward mode={orientation_mode!r}"
@@ -1752,12 +2479,14 @@ class SingleArmInsertState:
                 float(reward_cfg["engage_fraction"]), threshold
             ).float()
         )
-        success = (
-            float(reward_cfg["success_scale"])
-            * self.geometry_success(
+        success_state = (
+            self.strict_success()
+            if reward_cfg.get("strict_success_reward_enabled", False)
+            else self.geometry_success(
                 float(reward_cfg["success_fraction"]), threshold
-            ).float()
+            )
         )
+        success = float(reward_cfg["success_scale"]) * success_state.float()
         if phase_cfg["milestone_gate_enabled"]:
             engage_half *= milestone_phase_gate
             engage *= milestone_phase_gate
@@ -1773,6 +2502,24 @@ class SingleArmInsertState:
             )
         else:
             force_reward = torch.zeros(self.num_envs, device=self.device)
+        qacc_risk_reward = torch.zeros(self.num_envs, device=self.device)
+        qacc_invalid_reward = torch.zeros(self.num_envs, device=self.device)
+        qacc_safety_cfg = reward_cfg.get("qacc_safety", {})
+        if qacc_safety_cfg.get("enabled", False):
+            peg_qacc = (
+                self.data.qacc[:, self.peg_qvel_adr : self.peg_qvel_adr + 6]
+                .abs()
+                .amax(dim=-1)
+            )
+            qacc_risk_reward, qacc_invalid_reward = self._qacc_safety_rewards(
+                peg_qacc,
+                soft_threshold=float(qacc_safety_cfg["soft_threshold"]),
+                invalid_threshold=float(qacc_safety_cfg["invalid_threshold"]),
+                risk_scale=float(qacc_safety_cfg["risk_scale"]),
+                invalid_terminal_scale=float(
+                    qacc_safety_cfg["invalid_terminal_scale"]
+                ),
+            )
         self.reward_components = {
             "reward_xy": xy_reward,
             "reward_z": z_reward,
@@ -1783,6 +2530,8 @@ class SingleArmInsertState:
             "reward_engage": engage,
             "reward_success": success,
             "reward_force_limit": force_reward,
+            "reward_qacc_risk": qacc_risk_reward,
+            "reward_qacc_invalid": qacc_invalid_reward,
         }
         return sum(self.reward_components.values())
 
@@ -1838,11 +2587,26 @@ class SingleArmInsertState:
             return self._invalid_physics_mask
         peg_table_pen = self.peg_table_penetration_m()
         if str(self.cfg["safety_profile"]) == "current":
-            self.invalid_reason_code[:] = torch.where(
+            code = torch.where(
                 peg_table_pen > self.invalid_peg_table_penetration,
                 7,
                 0,
             )
+            if self.physics_diagnostics_enabled:
+                self.prepare_post_step()
+                peg_qacc = (
+                    self.data.qacc[
+                        :, self.peg_qvel_adr : self.peg_qvel_adr + 6
+                    ]
+                    .abs()
+                    .amax(dim=-1)
+                )
+                self._update_episode_physics_diagnostics(
+                    peg_qacc=peg_qacc,
+                    peg_socket_penetration=self.peg_socket_penetration_m(),
+                    invalid_reason_code=code,
+                )
+            self.invalid_reason_code[:] = code
             self._invalid_physics_mask[:] = self.invalid_reason_code != 0
             self._invalid_physics_step = step
             return self._invalid_physics_mask
@@ -1892,6 +2656,11 @@ class SingleArmInsertState:
             & (self.pinch_to_grasp_distance() > self.invalid_pinch_to_grasp),
             9,
             code,
+        )
+        self._update_episode_physics_diagnostics(
+            peg_qacc=peg_qacc,
+            peg_socket_penetration=peg_socket_pen,
+            invalid_reason_code=code,
         )
         self.invalid_reason_code[:] = code
         self._invalid_physics_mask[:] = code != 0

@@ -6,8 +6,8 @@ defaults:
 experiment:
   name: main_ppo_generated_circle_2mm_v2_20m
 run:
-  resume: true
-  resume_checkpoint: checkpoints/model_10000000_steps.zip
+  resume: false
+  resume_checkpoint: null
 training:
   total_timesteps: 10000000
   max_total_timesteps: 20000000

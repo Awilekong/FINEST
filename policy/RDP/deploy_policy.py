@@ -8,11 +8,17 @@ from typing import Any
 
 import numpy as np
 
-from benchmark.common import canonical_hash, load_yaml
+from benchmark.config import load_config as load_yaml
+from benchmark.common import canonical_hash
 from benchmark.contract import (
     BENCHMARK_OBSERVATION_CONTRACT_ID,
     SINGLE_ARM_DELTA_POSE_GRIPPER_7D,
     verified_observation_requirements,
+)
+from benchmark.policy_manifest import (
+    deployment_metadata,
+    load_policy_manifest,
+    primary_weight_path,
 )
 from benchmark.protocol import (
     POLICY_METADATA_VERSION,
@@ -20,9 +26,7 @@ from benchmark.protocol import (
     PolicyPrediction,
     WebSocketPolicyServer,
 )
-from benchmark.policy_manifest import deployment_metadata
-from benchmark.policy_manifest import load_policy_manifest
-from benchmark.policy_manifest import primary_weight_path
+from policy.RDP.contract import RDP_CONTRACT_V1, validate_contract_metadata
 from policy.RDP.inference import (
     UPSTREAM_COMMIT,
     ReactiveRDPInferenceEngine,
@@ -33,7 +37,6 @@ from policy.RDP.inference import (
     validate_checkpoint_dataset,
 )
 from policy.RDP.reactive_runner import ReactiveRunnerConfig
-from policy.RDP.contract import RDP_CONTRACT_V1, validate_contract_metadata
 
 
 class RDPPolicyAdapter:
@@ -48,6 +51,7 @@ class RDPPolicyAdapter:
         dataset_metadata: dict[str, Any],
         environment_identity: dict[str, Any],
         environment_config: dict[str, Any],
+        backend: str = "cpu_sb3",
         declared_observation_requirements: dict[str, Any] | None = None,
     ) -> None:
         self.engine = engine
@@ -75,6 +79,7 @@ class RDPPolicyAdapter:
             "metadata_version": POLICY_METADATA_VERSION,
             "policy_name": "rdp",
             "policy_revision": UPSTREAM_COMMIT,
+            "backend": str(backend),
             "supported_task_ids": [self.task_id],
             "task_mode": self.contract.task_mode,
             "action_spec": action_spec.to_metadata(),
@@ -150,17 +155,8 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
         manifest = load_policy_manifest(checkpoint_dir)
         if manifest.policy.name != "rdp":
             raise ValueError("Checkpoint manifest policy is not RDP")
-        training_dataset = manifest.training.resolved_config.get("dataset")
-        if (
-            not isinstance(training_dataset, dict)
-            or not training_dataset.get("directory")
-        ):
-            raise ValueError(
-                "RDP manifest resolved training config must declare "
-                "dataset.directory"
-            )
         args.checkpoint = primary_weight_path(checkpoint_dir, manifest)
-        args.dataset_dir = Path(str(training_dataset["directory"]))
+        args.dataset_dir = checkpoint_dir
         args.source_dataset_meta = None
         args.environment_config_path = None
     else:
@@ -274,6 +270,7 @@ def build_adapter(args: argparse.Namespace) -> RDPPolicyAdapter:
         dataset_metadata=dataset_metadata,
         environment_identity=environment_identity,
         environment_config=environment_config,
+        backend=args.backend,
         declared_observation_requirements=(
             None
             if manifest is None
@@ -302,6 +299,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-dataset-meta", type=Path)
     parser.add_argument("--environment-config-path", type=Path)
     parser.add_argument("--device")
+    parser.add_argument(
+        "--backend",
+        choices=("cpu_sb3", "mjlab"),
+        default="cpu_sb3",
+    )
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
     return parser

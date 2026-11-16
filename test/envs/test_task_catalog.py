@@ -1,18 +1,16 @@
 # ruff: noqa: E402
-
 from __future__ import annotations
 
+import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
-from benchmark.contract import action_spec_for_task
+from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D, action_spec_for_task
 from envs.tasks import (
     BackendId,
     TaskFamily,
@@ -22,7 +20,6 @@ from envs.tasks import (
     resolve_task_for_asset,
 )
 from envs.tasks.insertion import RegularInsertionEnv
-
 
 ASSET_ROOT = ROOT / "assets" / "mujoco" / "insertjoco_assets"
 
@@ -52,8 +49,8 @@ def test_task_specs_and_resolved_tasks_are_immutable() -> None:
 @pytest.mark.parametrize(
     "asset_id",
     (
-        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
     ),
 )
 def test_connector_catalog_supports_usb_a_and_type_c_on_both_backends(
@@ -78,6 +75,15 @@ def test_specialized_tasks_resolve_on_both_backends(task_id: str) -> None:
 def test_every_asset_resolves_through_the_single_catalog() -> None:
     asset_ids = sorted(path.parent.name for path in ASSET_ROOT.glob("*/metadata.yaml"))
     assert len(asset_ids) == 40
+    assert {
+        "circle_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "octagon_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "pentagon_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "square_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    } <= set(asset_ids)
     resolved = [
         resolve_task_for_asset(asset_id, BackendId.CPU_SB3)
         for asset_id in asset_ids

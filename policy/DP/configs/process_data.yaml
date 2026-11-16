@@ -1,10 +1,10 @@
 task_mode: insert_only
 
 source:
-  dataset_dir: data/single_arm_insert_dp/raw/single_arm_insert_dp_smoke
+  dataset_dir: ${finest_path:data}/single_arm_insert_dp/raw/single_arm_insert_dp_smoke
 
 output:
-  dataset_dir: data/single_arm_insert_dp/processed/single_arm_insert_dp_tcp_v3.zarr
+  dataset_dir: ${finest_path:data}/single_arm_insert_dp/processed/single_arm_insert_dp_tcp_v3.zarr
   image_height: 224
   image_width: 224
   compression_level: 3

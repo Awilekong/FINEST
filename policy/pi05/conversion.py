@@ -37,6 +37,7 @@ from .contract import (
     PI05_LEROBOT_CONTRACT_V1,
     Pi05LeRobotContract,
     pi05_contract_for_task_mode,
+    pi05_contract_from_metadata,
     regular_insert_2mm_suite_metadata,
     validate_image,
     validate_state_action,
@@ -543,7 +544,9 @@ def convert_dataset(
     *,
     event_callback: EventCallback | None = None,
 ) -> dict[str, Any]:
-    contract = pi05_contract_for_task_mode(config.task_mode)
+    contract = (pi05_contract_from_metadata(config.dataset_contract)
+                if config.dataset_contract is not None
+                else pi05_contract_for_task_mode(config.task_mode))
     source = _prepare_source(
         name="circle",
         task=config.dataset.task,

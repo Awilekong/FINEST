@@ -6,7 +6,7 @@ defaults:
 - /_shared/rewards/connector_insert@_global_
 - _self_
 environment:
-  asset_id: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+  asset_id: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3
   observation_noise:
     relative_yaw_rad:
       episode_bias_std: 0.0

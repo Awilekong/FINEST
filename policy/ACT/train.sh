@@ -2,7 +2,7 @@
 set -euo pipefail
 POLICY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "${POLICY_DIR}/../.." && pwd -P)"
-CONDA_ENV="${CONDA_ENV:-forcejoco}"
+CONDA_ENV="${CONDA_ENV:-finest-act}"
 [[ $# -ge 5 ]] || {
   echo "Usage: bash policy/ACT/train.sh <task> <backend>/<profile> <episodes> <seed> <gpu_id> [--resume|--validate-config]" >&2
   exit 2

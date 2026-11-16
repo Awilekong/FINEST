@@ -1,23 +1,50 @@
-# ACT policy
+# FINEST ACT
 
-This package is the complete ACT policy unit for InsertJoco:
+Cartesian TCP pose, wrist wrench, gripper width and front/wrist RGB; action chunks with temporal execution. The main implementation already contains schema-aware conversion, checkpoint metadata and resumable training. Older joint-only branch variants are not used.
 
-- `conversion.py`: benchmark raw episodes to ACT HDF5 conversion.
-- `process_data.py`, `process_data.sh`: ACT-specific conversion command.
-- `training.py`, `data.py`, `checkpoint.py`: ACT training pipeline.
-- `train.py`, `train.sh`: ACT-specific training command.
-- `inference.py`, `deploy_policy.py`, `deploy_policy.sh`: ACT input mapping,
-  inference and model server built on the benchmark WebSocket transport.
-- `configs/`: ACT processing and training configuration.
-- `deploy_policy.yaml`: deployment, input, and action-execution configuration.
-- `robotwin_adapter.py`: configuration-only bridge to the upstream model.
-- `third_party/robotwin/ACT/`: unmodified RoboTwin ACT source.
+The public workflow accepts all five task IDs (`regular_insert`, `connector_insert`,
+`charger_insert`, `gear_insert`, `gear_assembly`) and `sb3/<profile>` or
+`mjlab/<profile>`. `insert_only` is the release workflow; `grasp_then_insert` is
+experimental. Interface coverage does not establish training quality or success rates.
+No policy weights or demonstration datasets are bundled.
 
-Collection and evaluation rollouts intentionally live in `benchmark`.
+## Environment and storage
 
-The deployable ACT v5 contract uses a 16D state:
-`TCP xyz(3) + rotation6D(6) + processed wrist wrench(6) + gripper width(1)`.
-The policy action remains the benchmark 7D
-`delta EE pose(6) + absolute gripper width(1)`. Raw episodes keep their named
-`eef_pos` and `eef_quat_wxyz` fields; rotation6D is derived inside ACT conversion
-and serving so the platform data contract stays policy independent.
+Run from the repository root. Create the named environment with an external Conda
+manager; configure Conda's environment/package directories outside the checkout:
+
+```bash
+conda env create -f policy/ACT/environment.yml
+```
+
+The environment manifest is a dependency recipe, not a verified CUDA deployment.
+Select a PyTorch build compatible with the machine before training if necessary.
+Launchers never install dependencies and never create `.venv`.
+`FINEST_DATA_ROOT`, `FINEST_MODEL_ROOT`, `FINEST_OUTPUT_ROOT`, `FINEST_CACHE_ROOT`
+select external project directories. Otherwise the shared `DATA_ROOT`, `MODEL_ROOT`,
+`OUTPUT_ROOT` and XDG/home defaults are used by `finest_runtime.py`.
+Config files use explicit `${finest_path:data}`, `${finest_path:models}`,
+`${finest_path:outputs}` interpolation. Pretrained weights belong under the model
+root; conversions and runs belong under the data/output roots.
+
+## Public workflow
+
+Collect raw demonstrations using the root collection workflow first, then:
+
+```bash
+bash policy/ACT/process_data.sh regular_insert sb3/default 300
+bash policy/ACT/train.sh regular_insert sb3/default 300 0 0
+bash policy/ACT/serve_policy.sh --checkpoint /absolute/path/to/packaged/checkpoint --gpu-id 0
+```
+
+The positional training arguments are task, backend/profile, episode count, seed,
+and GPU ID. Set `CONDA_ENV` to override `finest-act`.
+Use the root evaluation client in the environment for the selected simulator backend.
+The checkpoint manifest verifies task/profile identity, observation requirements,
+public action semantics and hashes of packaged files. A checkpoint is tied to its
+training task; support for five tasks does not imply one checkpoint solves all five.
+
+Data: `<data root>/processed/ACT/<task>/<backend>/<profile>/<episodes>`.
+Runs: `<output root>/policy/ACT/<task>/<backend>/<profile>/<episodes>/<seed>/run`.
+
+See the third-party license and provenance notices in this policy directory.

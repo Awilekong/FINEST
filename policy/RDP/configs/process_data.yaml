@@ -1,10 +1,10 @@
 task_mode: insert_only  # insert_only | grasp_then_insert
 
 source:
-  dataset_dir: data
+  dataset_dir: ${finest_path:data}
 
 output:
-  dataset_dir: data/rdp_converted
+  dataset_dir: ${finest_path:data}/rdp_converted
   overwrite: false
 
 image:

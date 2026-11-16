@@ -1,7 +1,7 @@
+# ruff: noqa: E402
 from __future__ import annotations
 
-# ruff: noqa: E402
-
+import copy
 import json
 import os
 import sys
@@ -13,6 +13,7 @@ import pytest
 import torch
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
+from finest_runtime import output_root
 
 pytest.importorskip("mjlab")
 
@@ -20,14 +21,17 @@ pytest.importorskip("mjlab")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.config import (
+    canonical_environment,
     config_fingerprint,
     derive_training_plan,
+    environment_with_fixed_peg_random_socket_reset,
     load_run_config,
     resolved_config,
+    resume_compatibility_fingerprint,
     wandb_product_config,
 )
-from envs.rl.common.profile import compose_profile
 from envs.rl.mjlab.console import (
     format_evaluation_summary,
     format_training_summary,
@@ -38,7 +42,14 @@ from envs.rl.mjlab.env import (
     FORCEBENCH_STEP_METRICS_KEY,
     REWARD_COMPONENT_KEYS,
 )
-from envs.rl.mjlab.state import SingleArmInsertState
+from envs.rl.mjlab.eval import (
+    _accumulate_reward_components,
+    _checkpoint_step,
+    _episode_summary,
+    _recordable_dones,
+    _resolve_checkpoint,
+    _reward_component_summary,
+)
 from envs.rl.mjlab.layout import (
     checkpoints_dir,
     latest_checkpoint,
@@ -46,24 +57,19 @@ from envs.rl.mjlab.layout import (
 )
 from envs.rl.mjlab.normalization import Sb3VecNormalizeWrapper
 from envs.rl.mjlab.runner import ForceBenchOnPolicyRunner
+from envs.rl.mjlab.state import SingleArmInsertState
 from envs.rl.mjlab.task import make_runner_cfg
-from envs.rl.mjlab.wandb_logging import (
-    ForceBenchWandbLogWriter,
-    compatible_resume_run_id,
-    cpu_metric_name,
-)
-from envs.rl.mjlab.eval import (
-    _checkpoint_step,
-    _episode_summary,
-    _reward_component_summary,
-    _resolve_checkpoint,
-)
-from script.visualize.render_single_arm_insert_mjlab import _resolve_camera_name
 from envs.rl.mjlab.train import (
     _configure_logging,
     _configure_run_logging,
     _training_log_dir,
 )
+from envs.rl.mjlab.wandb_logging import (
+    ForceBenchWandbLogWriter,
+    compatible_resume_run_id,
+    cpu_metric_name,
+)
+from script.visualize.render_single_arm_insert_mjlab import _resolve_camera_name
 
 
 def _config() -> dict:
@@ -71,6 +77,133 @@ def _config() -> dict:
         ROOT / "config/regular_insert/mjlab/default/train.yaml"
     )
     return resolved_config(source, mode="train")
+
+
+def test_position_action_threshold_can_be_overridden_per_profile() -> None:
+    _, source = compose_profile(
+        ROOT / "config/regular_insert/mjlab/default/train.yaml"
+    )
+    OmegaConf.update(
+        source,
+        "environment.action.position_threshold_m",
+        [0.01, 0.01, 0.0035],
+        force_add=True,
+    )
+
+    config = resolved_config(source, mode="train")
+
+    assert config["environment"]["position_action_threshold_m"] == [
+        0.01,
+        0.01,
+        0.0035,
+    ]
+
+
+def test_default_profile_keeps_historical_position_action_contract() -> None:
+    assert "position_action_threshold_m" not in _config()["environment"]
+
+
+def test_fixed_peg_random_socket_reset_is_opt_in_and_round_trips() -> None:
+    environment = _config()["environment"]
+    assert "mode" not in environment["randomization"]["reset"]
+
+    fixed = environment_with_fixed_peg_random_socket_reset(
+        environment,
+        {
+            "table_height_delta_m": 0.025,
+            "canonical_peg_tip_xy_m": [-0.10, 0.16],
+            "canonical_peg_yaw_rad": 0.0,
+            "relative_xy_m": {
+                "low": [-0.020, -0.020],
+                "high": [0.020, 0.020],
+            },
+            "tip_to_entry_height_m": 0.028,
+            "relative_yaw_rad": [-0.5235987755982988, 0.5235987755982988],
+        },
+    )
+
+    reset = fixed["randomization"]["reset"]
+    assert reset["mode"] == "fixed_peg_random_socket_v1"
+    assert reset["fixed_peg_random_socket"]["relative_yaw_rad"] == pytest.approx(
+        [-0.5235987755982988, 0.5235987755982988]
+    )
+    assert canonical_environment(fixed) == fixed
+
+
+def test_orientation_entry_gate_is_zero_then_smoothly_reaches_one() -> None:
+    insertion_depth = 0.0375
+    distance_above_entry = torch.tensor([0.009, 0.008, 0.005, 0.002, 0.0])
+    gate = SingleArmInsertState._orientation_entry_gate(
+        insertion_depth + distance_above_entry,
+        entry_remaining_z_m=insertion_depth,
+        start_height_m=0.008,
+        full_height_m=0.002,
+    )
+
+    torch.testing.assert_close(
+        gate,
+        torch.tensor([0.0, 0.0, 0.5, 1.0, 1.0]),
+    )
+
+
+def test_orientation_reward_error_normalizes_by_asset_tolerance() -> None:
+    phase_error = torch.deg2rad(torch.tensor([0.0, 1.25, 2.5]))
+
+    normalized = SingleArmInsertState._orientation_reward_error(
+        phase_error,
+        normalize_by_asset_tolerance=True,
+        phase_tolerance_deg=1.25,
+    )
+
+    torch.testing.assert_close(normalized, torch.tensor([0.0, 1.0, 2.0]))
+    with pytest.raises(ValueError, match="positive phase_tolerance_deg"):
+        SingleArmInsertState._orientation_reward_error(
+            phase_error,
+            normalize_by_asset_tolerance=True,
+            phase_tolerance_deg=None,
+        )
+
+
+def test_square_v3_precision_orientation_profile_preserves_xy_reward_peak() -> None:
+    _, source = compose_profile(
+        ROOT
+        / "config/regular_insert/mjlab/"
+        "square_v3_clearance_0p5mm_episode_noise_1mm_yaw1deg_"
+        "fine_xy_tol_orientation_30m/train.yaml"
+    )
+
+    config = resolved_config(source, mode="train")
+    reward = config["environment"]["reward"]["tacinsert"]
+
+    assert reward["xy_dist_scale"] == pytest.approx(1.0)
+    assert reward["xy_fine_dist_coef"] == pytest.approx([2_000.0, 2.0])
+    assert reward["xy_fine_dist_scale"] == pytest.approx(1.0)
+    assert reward["xy_fine_activation_depths"] == pytest.approx(1.15)
+    assert reward["xy_fine_activation_width_depths"] == pytest.approx(0.05)
+    assert reward["xy_dist_scale"] + reward["xy_fine_dist_scale"] == pytest.approx(
+        2.0
+    )
+    orientation = reward["orientation"]
+    assert orientation["enabled"] is True
+    assert orientation["mode"] == "squashed_phase_error"
+    assert orientation["dist_coef"] == pytest.approx([1.0, 2.0])
+    assert orientation["normalize_by_asset_tolerance"] is True
+    assert orientation["entry_gate_enabled"] is True
+    assert orientation["entry_gate_start_height_m"] == pytest.approx(0.005)
+    assert orientation["entry_gate_full_height_m"] == pytest.approx(0.001)
+
+
+def test_z_distance_maps_asset_depth_to_regular_reference_depth() -> None:
+    mapped = SingleArmInsertState._map_z_distance_by_insertion_depth(
+        torch.tensor([0.01395, 0.0093, 0.00465, 0.0, -0.00093]),
+        insertion_depth_m=0.0093,
+        reference_depth_m=0.0375,
+    )
+
+    torch.testing.assert_close(
+        mapped,
+        torch.tensor([0.05625, 0.0375, 0.01875, 0.0, 0.00375]),
+    )
 
 
 def test_state_contact_queries_ignore_inactive_capacity_slots() -> None:
@@ -233,6 +366,28 @@ def test_gpu_episode_summary_reports_exact_counts() -> None:
     assert summary["mean_episode_return"] == 2.0
 
 
+def test_gpu_eval_records_invalid_world_but_retries_emergency_reset_peers() -> None:
+    active = torch.tensor([True, True, True, False])
+    dones = torch.tensor([True, True, True, True])
+
+    assert _recordable_dones(
+        active,
+        dones,
+        torch.tensor([False, True, False, False]),
+    ).tolist() == [False, True, False, False]
+    assert _recordable_dones(
+        active,
+        dones,
+        torch.zeros(4, dtype=torch.bool),
+    ).tolist() == [True, True, True, False]
+    assert _recordable_dones(
+        active,
+        dones,
+        torch.tensor([False, True, False, False]),
+        synchronized_resets=False,
+    ).tolist() == [True, True, True, False]
+
+
 def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
     rows = [
         {
@@ -246,6 +401,25 @@ def test_gpu_eval_reward_components_match_cpu_step_weighting() -> None:
     ]
     summary = _reward_component_summary(rows)
     assert summary == {f"{key}_mean": 2.5 for key in REWARD_COMPONENT_KEYS}
+
+
+def test_gpu_eval_treats_disabled_reward_components_as_zero() -> None:
+    totals = {
+        "enabled": torch.zeros(2, dtype=torch.float64),
+        "disabled": torch.zeros(2, dtype=torch.float64),
+    }
+    _accumulate_reward_components(
+        totals,
+        {"enabled": torch.tensor([1.0, 2.0])},
+        torch.tensor([True, False]),
+    )
+
+    torch.testing.assert_close(
+        totals["enabled"], torch.tensor([1.0, 0.0], dtype=torch.float64)
+    )
+    torch.testing.assert_close(
+        totals["disabled"], torch.zeros(2, dtype=torch.float64)
+    )
 
 
 def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> None:
@@ -262,6 +436,51 @@ def test_five_fractional_evaluations_align_with_runner_checkpoint_indices() -> N
     assert runner._should_evaluate(364)
     assert runner._should_evaluate(488)
     assert not runner._should_evaluate(610)
+
+
+def test_explicit_gpu_evaluation_milestones_align_with_checkpoints() -> None:
+    runner = object.__new__(ForceBenchOnPolicyRunner)
+    runner.forcebench_config = {
+        "evaluation": {
+            "enabled": True,
+            "evaluations_per_training": 10,
+            "milestone_timesteps": [
+                5_000_000,
+                10_000_000,
+                15_000_000,
+                20_000_000,
+                25_000_000,
+                26_000_000,
+                27_000_000,
+                28_000_000,
+                29_000_000,
+                30_000_000,
+            ],
+        },
+        "training": {"total_timesteps": 30_000_000},
+    }
+    runner.env = type("Env", (), {"num_envs": 256})()
+    runner.cfg = {"num_steps_per_env": 128, "save_interval": 31}
+    runner.gpu_world_size = 1
+    runner._target_iterations = 916
+    runner.training_plan = {"target_timesteps": 30_000_000}
+    expected = {155, 310, 465, 620, 775, 806, 837, 868, 899}
+    assert all(runner._should_evaluate(index) for index in expected)
+    assert not runner._should_evaluate(915)
+
+
+def test_gpu_checkpoint_interval_can_be_requested_in_timesteps() -> None:
+    config = _config()
+    config["training"]["checkpoint_every_timesteps"] = 1_000_000
+
+    runner = make_runner_cfg(config)
+    product = wandb_product_config(config, derive_training_plan(config, world_size=1))
+
+    assert runner.save_interval == 31
+    assert product["checkpoint"] == {
+        "every_iterations": 31,
+        "every_timesteps": 1_015_808,
+    }
 
 
 def test_gpu_eval_promotes_only_the_strongest_checkpoint(tmp_path: Path) -> None:
@@ -389,6 +608,33 @@ def test_resume_fingerprint_covers_world_size_and_task_contract() -> None:
     assert baseline != config_fingerprint(config, world_size=4)
 
 
+def test_resume_fingerprint_allows_only_a_larger_target_budget() -> None:
+    source = _config()
+    source_total = source["training"]["total_timesteps"]
+    baseline = config_fingerprint(source, world_size=1)
+
+    extended = copy.deepcopy(source)
+    extended["training"]["total_timesteps"] = source_total * 3
+    assert (
+        resume_compatibility_fingerprint(
+            extended,
+            world_size=1,
+            source_total_timesteps=source_total,
+        )
+        == baseline
+    )
+
+    extended["environment"]["reward"]["tacinsert"]["action_penalty_scale"] += 0.1
+    assert (
+        resume_compatibility_fingerprint(
+            extended,
+            world_size=1,
+            source_total_timesteps=source_total,
+        )
+        != baseline
+    )
+
+
 def test_checkpoint_fingerprint_accepts_only_the_current_contract() -> None:
     config = _config()
     current = config_fingerprint(config, world_size=1)
@@ -470,7 +716,7 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     }
     assert train["reward_recipe"] == "factory_v1"
     assert train_unresolved["run"]["log_root"] == (
-        "logs/rl/mjlab/${environment.task_id}"
+        "${finest_path:outputs}/logs/rl/mjlab/${environment.task_id}"
     )
     assert "environment" not in evaluation
     assert set(evaluation["run"]) == {"dir", "checkpoint", "output_dir"}
@@ -487,7 +733,7 @@ def test_product_yaml_contains_only_public_runtime_decisions() -> None:
     assert all(key not in serialized for key in forbidden)
 
 
-def test_training_outputs_are_rooted_in_the_current_project_logs(
+def test_training_outputs_are_rooted_in_the_runtime_output_directory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = _config()
@@ -495,10 +741,10 @@ def test_training_outputs_are_rooted_in_the_current_project_logs(
     monkeypatch.setenv("WANDB_DIR", "/tmp/previous-wandb-dir")
 
     _configure_logging(config)
-    run_dir = ROOT / "logs" / "rl" / "mjlab" / "regular_insert" / "test-run"
+    run_dir = output_root() / "logs" / "rl" / "mjlab" / "regular_insert" / "test-run"
     _configure_run_logging(run_dir)
 
-    assert config["run"]["log_root"] == "logs/rl/mjlab/regular_insert"
+    assert Path(config["run"]["log_root"]) == output_root() / "logs/rl/mjlab/regular_insert"
     assert Path(os.environ["WANDB_DIR"]) == run_dir
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -157,6 +157,46 @@ def pi05_contract_for_task_mode(task_mode: str) -> Pi05LeRobotContract:
     raise ValueError(f"Unsupported π0.5 task_mode={task_mode!r}")
 
 
+def pi05_contract_for_workflow(workflow: Any) -> Pi05LeRobotContract:
+    """Bind the representation to the selected task/profile, not a circle default."""
+    import hashlib
+
+    base = pi05_contract_for_task_mode(workflow.task_mode)
+    identity = f"{workflow.task_id}/{workflow.backend}/{workflow.profile}/{workflow.asset_id}"
+    digest = hashlib.sha256(identity.encode()).hexdigest()[:16]
+    return replace(
+        base,
+        repo_id=f"finest/pi05_{workflow.task_id}_{workflow.task_mode}_{digest}",
+        task_id=workflow.task_id,
+        task_variant=workflow.task_variant,
+        asset_id=workflow.asset_id,
+        task=f"{'grasp and ' if workflow.task_mode == 'grasp_then_insert' else ''}complete the {workflow.task_id.replace('_', ' ')} task",
+    )
+
+
+def pi05_contract_from_metadata(metadata: dict[str, Any]) -> Pi05LeRobotContract:
+    """Validate the frozen representation while allowing explicit task identities."""
+    from envs.tasks.catalog import get_task_spec
+
+    base = pi05_contract_for_task_mode(str(metadata.get("task_mode", "")))
+    identity_fields = {"repo_id", "task_id", "task_variant", "asset_id", "task"}
+    expected = base.to_metadata()
+    if set(metadata) != set(expected):
+        raise ValueError("π0.5 contract fields differ from the supported representation")
+    for key, value in expected.items():
+        if key not in identity_fields and metadata[key] != value:
+            raise ValueError(f"π0.5 representation mismatch: {key}")
+    if any(not isinstance(metadata[key], str) or not metadata[key] for key in identity_fields):
+        raise ValueError("π0.5 task identity must contain non-empty strings")
+    repo_id = metadata["repo_id"]
+    if len(repo_id.split('/')) != 2 or any(part in {'', '.', '..'} for part in repo_id.split('/')):
+        raise ValueError("π0.5 repo_id must be namespace/name")
+    spec = get_task_spec(metadata["task_id"])
+    if metadata["task_variant"] != spec.task_variant:
+        raise ValueError("π0.5 task variant differs from the task catalog")
+    return replace(base, **{key: metadata[key] for key in identity_fields})
+
+
 @dataclass(frozen=True)
 class Pi05TaskSpec:
     name: str
@@ -235,7 +275,13 @@ def regular_insert_2mm_suite_metadata(
 def pi05_dataset_contract_for_repo(
     repo_id: str,
     task_mode: str,
+    explicit_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if explicit_contract is not None:
+        contract = pi05_contract_from_metadata(explicit_contract)
+        if contract.repo_id != repo_id or contract.task_mode != task_mode:
+            raise ValueError("π0.5 explicit dataset identity does not match configuration")
+        return contract.to_metadata()
     contract = pi05_contract_for_task_mode(task_mode)
     if repo_id == contract.repo_id:
         return contract.to_metadata()
@@ -321,6 +367,8 @@ __all__ = [
     "pi05_contract_for_schema",
     "pi05_contract_for_task_mode",
     "pi05_dataset_contract_for_repo",
+    "pi05_contract_for_workflow",
+    "pi05_contract_from_metadata",
     "pi05_regular_insert_2mm_tasks",
     "pi05_task_specs_from_dataset_contract",
     "regular_insert_2mm_suite_metadata",

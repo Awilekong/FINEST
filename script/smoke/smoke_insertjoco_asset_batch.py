@@ -17,16 +17,18 @@ from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ASSET_ROOT = REPO_ROOT / "assets" / "mujoco" / "insertjoco_assets"
-DEFAULT_REPORT_DIR = REPO_ROOT / "logs" / "insert_asset_env_smoke"
 
 sys.path.insert(0, str(REPO_ROOT))
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 from benchmark.console import console  # noqa: E402
+from finest_runtime import output_root  # noqa: E402
 from envs.bimanual_assembly import (  # noqa: E402
     PandaBimanualAssemblyGymEnv,
     PandaSingleAssemblyGymEnv,
 )
+
+DEFAULT_REPORT_DIR = output_root() / "logs" / "insert_asset_env_smoke"
 
 
 def parse_args() -> argparse.Namespace:
@@ -35,7 +37,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--asset-list", type=Path, default=None, help="Text file with one asset id per line.")
     parser.add_argument(
         "--asset-glob",
-        default="*_rect_fixture_rlscale1p5_v2",
+        default="*_rect_fixture_rlscale1p5_v*",
         help="Glob under insertjoco_assets when no list is given.",
     )
     parser.add_argument("--steps", type=int, default=2)

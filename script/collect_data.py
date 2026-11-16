@@ -17,6 +17,7 @@ from benchmark.collection import resolve_expert_backend
 from benchmark.config import load_config
 from benchmark.config import validate_collect
 from benchmark.terminal import CollectionTerminal
+from finest_runtime import data_root
 
 
 def main() -> None:
@@ -39,9 +40,7 @@ def main() -> None:
 
     from envs.rl.common.profile import compose_profile
 
-    profile_path = (
-        Path("config") / args.task / args.profile / "environment.yaml"
-    )
+    profile_path = Path("config") / args.task / args.profile / "environment.yaml"
     profile, source = compose_profile(profile_path, expected_mode="environment")
     resolved = OmegaConf.to_container(source, resolve=True)
     if not isinstance(resolved, dict):
@@ -51,10 +50,14 @@ def main() -> None:
         raise ValueError("Task environment profile must declare task_mode")
     config["expert"]["checkpoint"] = str(args.checkpoint)
     config["collection"]["demonstration_mode"] = task_mode
+    if task_mode == "grasp_then_insert":
+        # fixed_peg_random_socket_v1 starts with an already-held peg and is
+        # therefore meaningful only for insert_only collection.
+        config["collection"]["reset_protocol_override"] = None
     config["collection"]["dataset_name"] = profile.profile
     config["collection"]["grasp_dataset_name"] = profile.profile
-    config["collection"]["output_dir"] = (
-        f"data/{profile.task_id}/{profile.backend_name}"
+    config["collection"]["output_dir"] = str(
+        data_root() / profile.task_id / profile.backend_name
     )
     validate_collect(config)
     if args.print_backend:

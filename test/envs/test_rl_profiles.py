@@ -1,5 +1,4 @@
 # ruff: noqa: E402
-
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from envs.rl.common.profile import compose_profile, list_profiles
-
+from script.setup.validate_release_profiles import RELEASE_PROFILES, validate_profiles
 
 BASELINE = ROOT / "test" / "fixtures" / "rl_profile_baseline_v2.json"
 
@@ -33,7 +32,7 @@ def test_all_profiles_have_three_files_and_match_the_frozen_baseline() -> None:
     profiles = list_profiles()
     assert baseline["schema"] == "insertjoco.rl_profile_baseline.v2"
     assert baseline["source_version"] == "single_arm_insertion.v2"
-    assert baseline["profile_count"] == len(profiles) == 28
+    assert baseline["profile_count"] == len(profiles)
 
     actual: dict[str, str] = {}
     for train_profile in profiles:
@@ -87,3 +86,43 @@ def test_profiles_compose_through_the_shared_recipes() -> None:
         for name in ("environment.yaml", "train.yaml", "eval.yaml"):
             text = (profile.directory / name).read_text(encoding="utf-8")
             assert "/_shared/v" not in text
+
+
+def test_profile_outputs_follow_explicit_project_storage(monkeypatch, tmp_path) -> None:
+    output_root = tmp_path / "results"
+    data_root = tmp_path / "demonstrations"
+    monkeypatch.setenv("FINEST_OUTPUT_ROOT", str(output_root))
+    monkeypatch.setenv("FINEST_DATA_ROOT", str(data_root))
+    for backend in ("sb3", "mjlab"):
+        _, train = compose_profile(
+            f"config/regular_insert/{backend}/default/train.yaml"
+        )
+        path = train.run.dir if backend == "sb3" else train.run.log_root
+        assert Path(path).is_relative_to(output_root)
+        _, evaluation = compose_profile(
+            f"config/regular_insert/{backend}/default/eval.yaml"
+        )
+        assert Path(evaluation.policy_evaluation.output_dir).is_relative_to(output_root)
+    collection = OmegaConf.load(ROOT / "config/benchmark/collect.yaml")
+    assert Path(collection.collection.output_dir) == data_root
+
+
+def test_runtime_resolver_rechecks_environment(monkeypatch, tmp_path) -> None:
+    config = OmegaConf.create({"root": "${finest_path:outputs}"})
+    for directory in (tmp_path / "first", tmp_path / "second"):
+        monkeypatch.setenv("FINEST_OUTPUT_ROOT", str(directory))
+        assert Path(config.root) == directory
+
+
+def test_release_profiles_cover_five_tasks_two_backends_and_both_connectors() -> None:
+    assert len(RELEASE_PROFILES) == 12
+    assert {name.split("/")[0] for name in RELEASE_PROFILES} == {
+        "regular_insert", "connector_insert", "charger_insert", "gear_insert",
+        "gear_assembly",
+    }
+    for task in {name.split("/")[0] for name in RELEASE_PROFILES}:
+        assert {name.split("/")[1] for name in RELEASE_PROFILES if name.startswith(task + "/")} == {"sb3", "mjlab"}
+    for name in RELEASE_PROFILES:
+        _, source = compose_profile(ROOT / "config" / name / "environment.yaml")
+        assert source.task_mode == "insert_only"
+    assert len(validate_profiles()) == 36

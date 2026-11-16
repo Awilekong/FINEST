@@ -1,5 +1,5 @@
 policy:
-  checkpoint: policy/RDP/checkpoints/regular_insert/sb3/default/300/42/run/checkpoint
+  checkpoint: ${finest_path:outputs}/policy/RDP/regular_insert/sb3/default/300/42/run/checkpoint
   device: cuda:0
   num_inference_steps: 8
 

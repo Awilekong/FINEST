@@ -18,4 +18,5 @@ environment:
         z_gate_periodic_sharpness: 1.0
         z_gate_threshold_deg: 5.0
         milestone_gate_enabled: true
+        milestone_gate_mode: threshold
         milestone_threshold_deg: 3.0

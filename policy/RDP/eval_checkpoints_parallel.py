@@ -19,7 +19,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from benchmark.common import atomic_write_json, atomic_write_yaml, load_yaml
+from benchmark.config import load_config as load_yaml
+from benchmark.common import atomic_write_json, atomic_write_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EPOCH_PATTERN = re.compile(r"(?:^|[_.-])epoch(?:[=_-])?(\d+)", re.IGNORECASE)
@@ -269,6 +270,8 @@ def _run_shard(
         str(shard_eval_config),
         "--gpu-id",
         str(args.gpu_id),
+        "--benchmark-backend",
+        str(args.benchmark_backend),
         "--port",
         str(port),
         "--episodes",
@@ -280,6 +283,10 @@ def _run_shard(
         "--server-timeout-s",
         str(args.server_timeout_s),
     ]
+    if args.benchmark_device is not None:
+        command.extend(
+            ["--benchmark-device", str(args.benchmark_device)]
+        )
     if args.source_dataset_meta is not None:
         command.extend(["--source-dataset-meta", str(args.source_dataset_meta)])
     if args.video_policy == "none":
@@ -542,6 +549,8 @@ def evaluate_checkpoints(args: argparse.Namespace) -> list[dict[str, Any]]:
     ports = find_available_ports(args.base_port, workers)
     resource_plan = {
         "gpu_id": str(args.gpu_id),
+        "benchmark_backend": str(args.benchmark_backend),
+        "benchmark_device": args.benchmark_device,
         "gpu_free_memory_mib_at_start": free_memory,
         "memory_per_worker_mib": args.memory_per_worker_mib,
         "reserve_memory_mib": args.reserve_memory_mib,
@@ -676,6 +685,12 @@ def _parser() -> argparse.ArgumentParser:
         default=REPO_ROOT / "policy" / "RDP" / "eval_policy.yaml",
     )
     parser.add_argument("--gpu-id", default="0")
+    parser.add_argument(
+        "--benchmark-backend",
+        choices=("cpu_sb3", "mjlab"),
+        default="cpu_sb3",
+    )
+    parser.add_argument("--benchmark-device")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--seed-start", type=int, default=200000)
     parser.add_argument("--max-steps", type=int, default=500)

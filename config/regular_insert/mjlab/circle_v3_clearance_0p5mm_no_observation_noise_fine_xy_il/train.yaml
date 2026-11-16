@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+- /_shared/mjlab/train@_global_
+- environment@_global_
+- /_shared/reward_recipes/mjlab@_global_: factory_v1
+- _self_
+experiment:
+  name: circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il
+runtime:
+  gpu_ids: [1]
+  num_envs: 256

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from benchmark.common import canonical_hash, file_sha256, repo_path
+from benchmark.common import atomic_write_json, canonical_hash, file_sha256, repo_path
 from benchmark.contract import SINGLE_ARM_DELTA_POSE_GRIPPER_7D
 from benchmark.policy_manifest import POLICY_MANIFEST_FILENAME
 from benchmark.policy_manifest import PolicyManifest
@@ -43,6 +43,47 @@ def package_checkpoint(
         native = native_checkpoint / "model.safetensors"
     if not native.is_file():
         raise FileNotFoundError(native)
+    dataset_dir = repo_path(training_config["dataset"]["directory"])
+    parts = dataset_dir.parts
+    try:
+        # Public workflows write data_root()/processed/<policy>/<task>/... .
+        marker = len(parts) - 4
+        if len(parts) < 6 or parts[-6] != "processed":
+            raise ValueError("Missing processed workflow path")
+        task_id, backend_directory, profile, episode_text = parts[marker:marker + 4]
+        if len(parts) != marker + 4 or int(episode_text) <= 0:
+            raise ValueError("Invalid processed dataset layout")
+    except (ValueError, IndexError) as error:
+        raise ValueError(
+            "Processed dataset must match "
+            "<data root>/processed/<policy>/<task>/<backend>/<profile>/<episodes>"
+        ) from error
+    identity = dataset_metadata.get("environment_identity")
+    environment = dataset_metadata.get("environment_config")
+    if not isinstance(identity, dict) or not isinstance(environment, dict):
+        # ViTacFormer stores identity once per source dataset. A public package
+        # has one task/profile identity; mixed-environment training needs an
+        # explicit multi-task manifest rather than silently choosing a source.
+        sources = dataset_metadata.get("sources", [])
+        identities = {
+            canonical_hash((source.get("environment_identity"), source.get("environment_config"))): source
+            for source in sources if isinstance(source, dict)
+        }
+        if len(identities) == 1:
+            source = next(iter(identities.values()))
+            identity = source.get("environment_identity")
+            environment = source.get("environment_config")
+        if not isinstance(identity, dict) or not isinstance(environment, dict):
+            raise ValueError("Dataset metadata must identify one environment/profile")
+    if identity.get("task_id") != task_id:
+        raise ValueError("Dataset path and environment task identity differ")
+    task_mode = str(
+        dataset_metadata.get("demonstration_mode")
+        or dataset_metadata.get("task_mode")
+        or training_config.get("task_mode")
+        or ""
+    )
+    backend = "cpu_sb3" if backend_directory == "sb3" else backend_directory
     run = repo_path(run_directory)
     if native_checkpoint is None:
         checkpoint_id = native.stem.replace(".", "_")
@@ -56,44 +97,20 @@ def package_checkpoint(
     else:
         checkpoint = native_checkpoint
         packaged_weight = native
-    packaged_artifacts = (
-        []
-        if native_checkpoint is None
-        else sorted(
-            (
-                path
-                for path in checkpoint.rglob("*")
-                if path.is_file()
-                and path != packaged_weight
-                and path.name != POLICY_MANIFEST_FILENAME
-            ),
-            key=lambda path: path.relative_to(checkpoint).as_posix(),
-        )
+    if policy_name == "dp":
+        candidates = [native.with_name(native.name + ".meta.json"),
+                      native.parent.parent / "checkpoint_meta.json"]
+        sidecar = next((path for path in candidates if path.is_file()), None)
+        if sidecar is None:
+            raise FileNotFoundError("DP checkpoint requires its training metadata sidecar")
+        shutil.copy2(sidecar, checkpoint / (packaged_weight.name + ".meta.json"))
+    atomic_write_json(checkpoint / "dataset_meta.json", dataset_metadata)
+    packaged_artifacts = sorted(
+        (path for path in checkpoint.rglob("*")
+         if path.is_file() and path != packaged_weight
+         and path.name != POLICY_MANIFEST_FILENAME),
+        key=lambda path: path.relative_to(checkpoint).as_posix(),
     )
-
-    dataset_dir = repo_path(training_config["dataset"]["directory"])
-    parts = dataset_dir.parts
-    try:
-        marker = parts.index("processed_data")
-        task_id, backend_directory, profile, episode_text = parts[
-            marker + 1 : marker + 5
-        ]
-    except (ValueError, IndexError) as error:
-        raise ValueError(
-            "Processed dataset must match "
-            "policy/<baseline>/processed_data/<task>/<backend>/<profile>/<episodes>"
-        ) from error
-    identity = dataset_metadata.get("environment_identity")
-    environment = dataset_metadata.get("environment_config")
-    if not isinstance(identity, dict) or not isinstance(environment, dict):
-        raise ValueError("Dataset metadata lacks environment identity/config")
-    task_mode = str(
-        dataset_metadata.get("demonstration_mode")
-        or dataset_metadata.get("task_mode")
-        or training_config.get("task_mode")
-        or ""
-    )
-    backend = "cpu_sb3" if backend_directory == "sb3" else backend_directory
     manifest = PolicyManifest.model_validate(
         {
             "policy": {"name": policy_name, "revision": _revision()},

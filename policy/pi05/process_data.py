@@ -6,11 +6,11 @@ import argparse
 from pathlib import Path
 
 from benchmark.console import console
-from benchmark.common import load_yaml
+from benchmark.config import load_config as load_yaml
 from policy.workflow import resolve_il_workflow
 
 from .config import ConvertConfig
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_contract_for_workflow
 from .conversion import convert_dataset
 from .terminal import ConversionTerminal
 
@@ -52,8 +52,9 @@ def main() -> None:
             profile_ref=args.profile,
             episode_count=args.episodes,
         )
-        contract = pi05_contract_for_task_mode(workflow.task_mode)
+        contract = pi05_contract_for_workflow(workflow)
         payload["task_mode"] = workflow.task_mode
+        payload["dataset_contract"] = contract.to_metadata()
         payload["source"]["dataset_dir"] = str(workflow.raw_dataset)
         payload["source"]["max_episodes"] = workflow.episode_count
         payload["dataset"].update(

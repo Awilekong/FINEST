@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from benchmark.common import load_yaml
+from benchmark.config import load_config as load_yaml
 
 
 class _ConfigModel(BaseModel):
@@ -135,7 +135,7 @@ class _Server(_ConfigModel):
 
 
 class _Execution(_ConfigModel):
-    strategy: Literal["temporal_ensemble"] = "temporal_ensemble"
+    strategy: Literal["temporal_ensemble", "receding_horizon"] = "temporal_ensemble"
     temporal_ensemble_decay: float = Field(default=0.25, ge=0.0)
     query_interval: int = Field(default=1, gt=0)
 

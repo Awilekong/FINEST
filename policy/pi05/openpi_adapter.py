@@ -50,7 +50,7 @@ class InsertJocoInputs(transforms.DataTransformFn):
             )
 
         result = {
-            "state": state,
+            "state": np.zeros_like(state),
             "image": {
                 "base_0_rgb": front,
                 "left_wrist_0_rgb": wrist,

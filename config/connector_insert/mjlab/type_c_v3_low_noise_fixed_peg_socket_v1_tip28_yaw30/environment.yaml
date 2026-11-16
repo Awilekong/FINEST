@@ -1,0 +1,41 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/connector_insert@_global_
+- /_shared/mjlab/environment@_global_
+- /_shared/rewards/connector_insert_staged_split_gate@_global_
+- _self_
+environment:
+  asset_id: type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+  reset_mode: synchronized
+  physics_diagnostics_enabled: true
+  action:
+    position_threshold_m: [0.010, 0.010, 0.007]
+  observation_noise:
+    socket_position_m:
+      episode_bias_std: [0.0005, 0.0005, 0.0005]
+      step_noise_std: [0.0, 0.0, 0.0]
+    relative_yaw_rad:
+      episode_bias_std: 0.03490658503988659
+      step_noise_std: 0.0
+  reward:
+    tacinsert:
+      xy_fine_dist_coef: [2000.0, 2.0]
+      xy_fine_dist_scale: 1.0
+      xy_fine_activation_depths: 1.25
+      xy_fine_activation_width_depths: 0.20
+      entry_progress_scale: 1.0
+      insertion_depth_scale: 0.5
+      insertion_progress_scale: 0.5
+      staged_insertion_alignment_gate:
+        enabled: true
+        xy_threshold_m: 0.00075
+        xy_width_m: 0.00025
+        yaw_threshold_mode: asset_tolerance
+        yaw_width_deg: 1.0
+      qacc_safety:
+        enabled: true
+        soft_threshold: 2000.0
+        invalid_threshold: 5000.0
+        risk_scale: 2.0
+        invalid_terminal_scale: 10.0

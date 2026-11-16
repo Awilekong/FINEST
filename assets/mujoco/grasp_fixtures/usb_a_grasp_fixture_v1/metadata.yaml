@@ -1,7 +1,8 @@
 schema_version: '0.1'
 fixture_id: usb_a_grasp_fixture_v1
 compatible_insert_asset_ids:
-- usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+- usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+- usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3
 supported_backends:
 - cpu_sb3
 - mjlab
@@ -24,6 +25,7 @@ appearance:
   - 0.42
   - 0.1
   - 1.0
+  lip_visual_thickness_m: 5.0e-05
 names:
   body: usb_a_grasp_fixture_v1_body
   collision_geoms:

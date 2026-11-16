@@ -25,9 +25,9 @@ ASSET_ROOT = (
 @pytest.mark.parametrize(
     "asset_id, expected_peg_mm, expected_socket_mm",
     [
-        ("circle_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 12.0, 12.5),
-        ("usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 18.0, 18.5),
-        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 12.6, 13.1),
+        ("circle_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 12.0, 12.5),
+        ("usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 18.0, 18.5),
+        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 12.6, 13.1),
     ],
 )
 def test_generated_asset_clearance_is_absolute_after_geometry_scale(
@@ -984,9 +984,9 @@ def test_tacinsert_force_limit_penalizes_only_squared_excess_force():
 @pytest.mark.parametrize(
     ("asset_id", "yaw_deg", "expected_error_deg"),
     [
-        ("usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 180.0, 180.0),
-        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 180.0, 0.0),
-        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2", 170.0, 10.0),
+        ("usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 180.0, 180.0),
+        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 180.0, 0.0),
+        ("type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3", 170.0, 10.0),
     ],
 )
 def test_connector_yaw_error_respects_profile_symmetry(
@@ -1023,7 +1023,7 @@ def test_connector_yaw_error_respects_profile_symmetry(
 def test_usb_yaw_error_preserves_wrapped_direction(yaw_deg, expected_signed_error_deg):
     env = _make_env(
         seed=84,
-        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
         render_mode=None,
     )
     try:
@@ -1053,7 +1053,7 @@ def test_usb_yaw_error_preserves_wrapped_direction(yaw_deg, expected_signed_erro
 def test_reward_has_no_continuous_orientation_shaping_component():
     env = _make_env(
         seed=85,
-        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
         render_mode=None,
     )
     try:
@@ -1070,7 +1070,7 @@ def test_reward_has_no_continuous_orientation_shaping_component():
 def test_periodic_phase_gate_smoothly_suppresses_z_and_strictly_gates_milestones():
     env = _make_env(
         seed=86,
-        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
         render_mode=None,
     )
     try:
@@ -1286,12 +1286,12 @@ def test_generated_v2_socket_is_fixed_but_reset_pose_is_randomized():
 
 def test_connector_v2_loads_shell_and_socket_tongue_collision():
     expected_entry_z = {
-        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2": 0.0225,
-        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2": 0.0138,
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3": 0.0225,
+        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3": 0.0138,
     }
     expected_insertion_depth = {
-        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2": 0.018,
-        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2": 0.0093,
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3": 0.018,
+        "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3": 0.0093,
     }
     for asset_id, entry_z in expected_entry_z.items():
         env = _make_env(seed=91, asset_id=asset_id, render_mode=None)
@@ -1348,24 +1348,31 @@ def test_connector_v2_loads_shell_and_socket_tongue_collision():
             env.close()
 
 
-def test_connector_info_reports_unified_strict_success() -> None:
+def test_connector_info_separates_ordinary_and_strict_success(monkeypatch) -> None:
     env = _make_env(
         seed=95,
-        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+        asset_id="usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
         render_mode=None,
     )
     try:
         env.reset(seed=95)
         base = _base(env)
         base._set_peg_to_success_pose()
+        monkeypatch.setattr(
+            base,
+            "_max_penetration_between_bodies",
+            lambda *_args, **_kwargs: 0.002,
+        )
+        assert base._compute_success_metrics() is True
         info = base._compute_info(True, base._compute_reward())
+        assert info["is_success"] is True
         assert info["position_success"] is True
         assert info["task_geometry_success"] is True
         assert info["phase_success"] is True
         assert info["connector_diagnostics_applicable"] is True
-        assert info["strict_success"] is True
+        assert info["strict_success"] is False
         assert info["yaw_error_deg"] == pytest.approx(0.0)
-        assert info["peg_socket_max_penetration"] <= 0.001
+        assert info["peg_socket_max_penetration"] == pytest.approx(0.002)
     finally:
         env.close()
 
@@ -1394,12 +1401,12 @@ def test_triangle_v2_uses_circular_handle_for_grasp_width():
     ("asset_id", "grip_width", "pregrasp_width"),
     (
         (
-            "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
             0.00675,
             0.0084375,
         ),
         (
-            "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+            "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
             0.0039,
             0.004875,
         ),

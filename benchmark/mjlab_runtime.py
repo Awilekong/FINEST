@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R
@@ -13,14 +14,15 @@ from benchmark.config import (
     apply_asset_grasp_planning_calibration,
     resolve_grasp_planning_config,
 )
-from benchmark.grasp_planning import DemonstrationPhase
-from benchmark.grasp_planning import HandoffTarget
-from benchmark.grasp_planning import PlannedStep
-from benchmark.grasp_planning import PlanningFailure
-from benchmark.grasp_planning import lift_transfer_waypoints
+from benchmark.grasp_planning import (
+    DemonstrationPhase,
+    HandoffTarget,
+    PlannedStep,
+    PlanningFailure,
+    lift_transfer_waypoints,
+)
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 from envs.tasks.insertion.cpu_contract import SingleArmInsertRolloutSnapshot
-
 
 _CAMERA_ALIASES = {"front": "front", "wrist": "handcam_rgb"}
 
@@ -31,6 +33,11 @@ def _wrap_angle(value: float) -> float:
 
 def _minimum_jerk(value: np.ndarray) -> np.ndarray:
     return 10.0 * value**3 - 15.0 * value**4 + 6.0 * value**5
+
+
+def _yaw(rotation: R) -> float:
+    matrix = rotation.as_matrix()
+    return float(math.atan2(matrix[1, 0], matrix[0, 0]))
 
 
 def _to_numpy(value: Any) -> np.ndarray:
@@ -84,12 +91,19 @@ class MjlabBenchmarkEnvironment:
         environment: Any,
         *,
         camera_keys: Sequence[str],
+        imitation_action_mode: str = "direct",
     ) -> None:
         import gymnasium as gym
         import torch
 
         self.environment = environment
         self.state = environment.forcebench_state
+        if imitation_action_mode not in {"direct", "rl_clamp_workspace"}:
+            raise ValueError(
+                "Unsupported MJLab imitation action mode="
+                f"{imitation_action_mode!r}"
+            )
+        self.imitation_action_mode = str(imitation_action_mode)
         self.device = torch.device(environment.device)
         self.camera_keys = tuple(str(value) for value in camera_keys)
         self._camera_names = {
@@ -161,7 +175,10 @@ class MjlabBenchmarkEnvironment:
             value[None, :], device=self.device, dtype=torch.float32
         )
         observation, reward, terminated, truncated, extras = (
-            self.environment.step_imitation_action(action_tensor)
+            self.environment.step_imitation_action(
+                action_tensor,
+                mode=self.imitation_action_mode,
+            )
         )
         del observation
         return (
@@ -185,16 +202,6 @@ class MjlabBenchmarkEnvironment:
         strict_success = bool(self.state.strict_success()[0].item())
         task_geometry_success = bool(self.state.geometry_success()[0].item())
         phase_success = bool(self.state.phase_success()[0].item())
-        if self.state.connector_diagnostics_applicable:
-            from envs.rl.mjlab.state import (
-                CONNECTOR_STRICT_PENETRATION_THRESHOLD_M,
-            )
-
-            task_geometry_success = bool(
-                task_geometry_success
-                and self.state.peg_socket_penetration_m()[0].item()
-                <= CONNECTOR_STRICT_PENETRATION_THRESHOLD_M
-            )
         invalid = bool(self.state.invalid_physics()[0].item())
         root_xy, root_z = self.state.root_to_socket_metrics()
         tip_xy, tip_z = self.state.tip_to_socket_metrics()
@@ -355,6 +362,7 @@ class MjlabBenchmarkEnvironment:
 
     def rollout_snapshot(self) -> SingleArmInsertRolloutSnapshot:
         from mjlab.utils.lab_api.math import quat_from_matrix
+
         from envs.tasks import get_task_spec
 
         state = self.state
@@ -466,12 +474,15 @@ def make_mjlab_benchmark_environment(
     device: str,
     camera_keys: Sequence[str],
     include_grasp_fixture: bool = False,
+    imitation_action_mode: str = "direct",
 ) -> MjlabBenchmarkEnvironment:
     import torch
     from mjlab.utils.torch import configure_torch_backends
 
-    from envs.rl.mjlab.env import ForceBenchManagerBasedRlEnv
-    from envs.rl.mjlab.env import make_single_arm_insert_env_cfg
+    from envs.rl.mjlab.env import (
+        ForceBenchManagerBasedRlEnv,
+        make_single_arm_insert_env_cfg,
+    )
 
     torch_device = torch.device(device)
     if torch_device.type != "cuda" or not torch.cuda.is_available():
@@ -494,7 +505,11 @@ def make_mjlab_benchmark_environment(
         device=str(torch_device),
         render_mode="rgb_array",
     )
-    return MjlabBenchmarkEnvironment(environment, camera_keys=camera_keys)
+    return MjlabBenchmarkEnvironment(
+        environment,
+        camera_keys=camera_keys,
+        imitation_action_mode=imitation_action_mode,
+    )
 
 
 class MjlabCollectionVecAdapter:
@@ -640,14 +655,17 @@ def make_mjlab_collection_runtime(
     device: str,
     camera_keys: Sequence[str],
     include_grasp_fixture: bool = False,
+    environment_config: Mapping[str, Any] | None = None,
 ) -> tuple[MjlabCollectionVecAdapter, MjlabCollectionPolicy, MjlabBenchmarkEnvironment]:
-    from envs.rl.mjlab.config import load_run_config
-    from envs.rl.mjlab.config import task_config
+    from envs.rl.mjlab.config import load_run_config, task_config
     from envs.rl.mjlab.layout import run_dir_from_checkpoint
 
     source_config = load_run_config(run_dir_from_checkpoint(checkpoint))
+    runtime_task_config = task_config(source_config)
+    if environment_config is not None:
+        runtime_task_config["environment"] = dict(environment_config)
     raw_env = make_mjlab_benchmark_environment(
-        task_config(source_config),
+        runtime_task_config,
         seed=seed,
         device=device,
         camera_keys=camera_keys,
@@ -743,25 +761,56 @@ class MjlabGraspThenInsertAdapter:
         snapshot = self.env.rollout_snapshot()
         hand_position = np.asarray(snapshot.eef_pos, dtype=np.float64)
         peg_position = np.asarray(snapshot.held_pose_wxyz[:3], dtype=np.float64)
-        sampled_hand_rotation = R.from_quat(
+        contract = str(
+            getattr(self, "config", {}).get("handoff_target_contract")
+            or "native_rl_reset_pose_v2"
+        )
+        if contract == "canonical_pose_v1":
+            sampled_hand_rotation = R.from_quat(
+                snapshot.eef_quat_wxyz, scalar_first=True
+            )
+            relative_position = sampled_hand_rotation.inv().apply(
+                peg_position - hand_position
+            )
+            hand_yaw = 0.0
+            hand_rotation = R.from_euler("z", hand_yaw) * R.from_euler(
+                "x", np.pi
+            )
+            peg_rotation = R.identity()
+            canonical_peg_position = hand_position + hand_rotation.apply(
+                relative_position
+            )
+            return HandoffTarget(
+                hand_position=hand_position.copy(),
+                hand_quaternion_wxyz=hand_rotation.as_quat(scalar_first=True),
+                hand_yaw=hand_yaw,
+                peg_position=canonical_peg_position,
+                peg_quaternion_wxyz=peg_rotation.as_quat(scalar_first=True),
+                hand_to_peg_position=relative_position.copy(),
+                hand_to_peg_rotation=hand_rotation.inv() * peg_rotation,
+            )
+        if contract != "native_rl_reset_pose_v2":
+            raise ValueError(f"Unsupported handoff target contract={contract!r}")
+        hand_rotation = R.from_quat(
             snapshot.eef_quat_wxyz, scalar_first=True
         )
-        relative_position = sampled_hand_rotation.inv().apply(
+        peg_rotation = R.from_quat(
+            snapshot.held_pose_wxyz[3:], scalar_first=True
+        )
+        relative_position = hand_rotation.inv().apply(
             peg_position - hand_position
         )
-        hand_yaw = 0.0
-        hand_rotation = R.from_euler("z", hand_yaw) * R.from_euler("x", np.pi)
-        hand_quaternion = hand_rotation.as_quat(scalar_first=True)
-        peg_rotation = R.identity()
-        canonical_peg_position = hand_position + hand_rotation.apply(
-            relative_position
-        )
+        hand_yaw = _wrap_angle(float(self.state.current_yaw[0].item()))
         return HandoffTarget(
             hand_position=hand_position.copy(),
-            hand_quaternion_wxyz=hand_quaternion,
+            hand_quaternion_wxyz=np.asarray(
+                snapshot.eef_quat_wxyz, dtype=np.float64
+            ).copy(),
             hand_yaw=hand_yaw,
-            peg_position=canonical_peg_position,
-            peg_quaternion_wxyz=peg_rotation.as_quat(scalar_first=True),
+            peg_position=peg_position.copy(),
+            peg_quaternion_wxyz=np.asarray(
+                snapshot.held_pose_wxyz[3:], dtype=np.float64
+            ).copy(),
             hand_to_peg_position=relative_position.copy(),
             hand_to_peg_rotation=hand_rotation.inv() * peg_rotation,
         )
@@ -818,6 +867,7 @@ class MjlabGraspThenInsertAdapter:
 
     def _stage(self, seed: int) -> tuple[np.ndarray, float]:
         import torch
+
         from envs.rl.mjlab.math import down_quat
 
         if self.target is None:
@@ -866,7 +916,10 @@ class MjlabGraspThenInsertAdapter:
         )
         self.environment.sim.forward()
 
-        hand_rotation = R.from_euler("x", np.pi)
+        table_hand_rotation = R.from_quat(
+            peg_quaternion, scalar_first=True
+        ) * self.target.hand_to_peg_rotation.inv()
+        table_grasp_yaw = _yaw(table_hand_rotation)
         nominal_peg_position = peg_position.copy()
         nominal_peg_position[:2] = anchor
         fixed_start = nominal_peg_position + np.asarray(
@@ -877,13 +930,18 @@ class MjlabGraspThenInsertAdapter:
             fixed_start[None, :], device=state.device, dtype=torch.float32
         )
         target_quat = down_quat(
-            torch.zeros(1, device=state.device, dtype=torch.float32)
+            torch.full(
+                (1,),
+                table_grasp_yaw,
+                device=state.device,
+                dtype=torch.float32,
+            )
         )
         state._ik(env_ids, target_pos, target_quat, iterations=250)
         actual = state.data.site_xpos[0, state.pinch_site_id]
         if float(torch.linalg.vector_norm(actual - target_pos[0]).item()) > 0.002:
             raise PlanningFailure("ik_failed", "MJLab table-start IK did not converge")
-        state.current_yaw[:] = 0.0
+        state.current_yaw[:] = table_grasp_yaw
         state.target_pos[:] = target_pos
         state.target_quat[:] = target_quat
         state.data.mocap_pos[:, state.mocap_id] = target_pos
@@ -955,7 +1013,7 @@ class MjlabGraspThenInsertAdapter:
         self._grasp_position = settled_peg - hand_rotation.apply(
             self.target.hand_to_peg_position
         )
-        self._grasp_yaw = 0.0
+        self._grasp_yaw = _yaw(hand_rotation)
         self._phase_ready_streak.clear()
         state.actions.zero_()
         state.prev_actions.zero_()
@@ -1040,6 +1098,8 @@ class MjlabGraspThenInsertAdapter:
         def add(
             start_position,
             end_position,
+            start_yaw,
+            end_yaw,
             phase,
             start_width,
             end_width,
@@ -1049,8 +1109,8 @@ class MjlabGraspThenInsertAdapter:
             segment, applied = self._segment(
                 np.asarray(start_position),
                 np.asarray(end_position),
-                0.0,
-                0.0,
+                float(start_yaw),
+                float(end_yaw),
                 start_width,
                 end_width,
                 phase,
@@ -1060,14 +1120,35 @@ class MjlabGraspThenInsertAdapter:
             steps.extend(segment)
 
         grasp = self._grasp_position
+        start_yaw = float(self.state.current_yaw[0].item())
+        grasp_yaw = float(self._grasp_yaw)
+        handoff_yaw = float(self.target.hand_yaw)
         approach = grasp + np.asarray(
             [0.0, 0.0, float(self.config["pregrasp_clearance_m"])]
         )
-        add(start, approach, DemonstrationPhase.APPROACH, open_width, open_width)
-        add(approach, grasp, DemonstrationPhase.DESCEND, open_width, open_width)
+        add(
+            start,
+            approach,
+            start_yaw,
+            grasp_yaw,
+            DemonstrationPhase.APPROACH,
+            open_width,
+            open_width,
+        )
+        add(
+            approach,
+            grasp,
+            grasp_yaw,
+            grasp_yaw,
+            DemonstrationPhase.DESCEND,
+            open_width,
+            open_width,
+        )
         add(
             grasp,
             grasp,
+            grasp_yaw,
+            grasp_yaw,
             DemonstrationPhase.DESCEND,
             open_width,
             open_width,
@@ -1079,6 +1160,8 @@ class MjlabGraspThenInsertAdapter:
         add(
             grasp,
             grasp,
+            grasp_yaw,
+            grasp_yaw,
             DemonstrationPhase.CLOSE,
             open_width,
             closed_width,
@@ -1092,6 +1175,8 @@ class MjlabGraspThenInsertAdapter:
             add(
                 grasp,
                 grasp,
+                grasp_yaw,
+                grasp_yaw,
                 DemonstrationPhase.CLOSE,
                 closed_width,
                 closed_width,
@@ -1102,10 +1187,20 @@ class MjlabGraspThenInsertAdapter:
             self.target.hand_position,
             float(self.config["lift_clearance_m"]),
         )
-        add(grasp, lift, DemonstrationPhase.LIFT, closed_width, closed_width)
+        add(
+            grasp,
+            lift,
+            grasp_yaw,
+            grasp_yaw,
+            DemonstrationPhase.LIFT,
+            closed_width,
+            closed_width,
+        )
         add(
             lift,
             lift,
+            grasp_yaw,
+            grasp_yaw,
             DemonstrationPhase.LIFT,
             closed_width,
             closed_width,
@@ -1120,6 +1215,8 @@ class MjlabGraspThenInsertAdapter:
         add(
             lift,
             transfer_target,
+            grasp_yaw,
+            handoff_yaw,
             DemonstrationPhase.TRANSFER,
             closed_width,
             closed_width,
@@ -1127,6 +1224,8 @@ class MjlabGraspThenInsertAdapter:
         add(
             transfer_target,
             self.target.hand_position,
+            handoff_yaw,
+            handoff_yaw,
             DemonstrationPhase.HANDOFF,
             closed_width,
             closed_width,
@@ -1134,6 +1233,8 @@ class MjlabGraspThenInsertAdapter:
         add(
             self.target.hand_position,
             self.target.hand_position,
+            handoff_yaw,
+            handoff_yaw,
             DemonstrationPhase.HANDOFF,
             closed_width,
             closed_width,
@@ -1158,18 +1259,58 @@ class MjlabGraspThenInsertAdapter:
         self._capture_runtime()
         return self._stage(seed)
 
+    def configure_end_to_end_evaluation(self, *, max_steps: int) -> None:
+        """Enable task safety without requiring the collection handoff gate."""
+
+        if max_steps <= 0:
+            raise ValueError("End-to-end evaluation max_steps must be positive")
+        self.environment.cfg.episode_length_s = int(max_steps) * self.env.control_dt
+        self.environment.episode_length_buf.zero_()
+        self.state.pos_action_bounds.copy_(self._saved["position_bounds"])
+        for name, value in self._saved["safety"].items():
+            setattr(
+                self.state,
+                name,
+                float("inf") if name == "invalid_pinch_to_grasp" else float(value),
+            )
+        self._end_to_end_grasp_observed = False
+        root_xy, root_z = self.state.root_to_socket_metrics()
+        self.state.previous_root_xy.copy_(root_xy)
+        self.state.previous_root_z.copy_(root_z)
+        self.state.previous_phase_error.copy_(
+            self.state.symmetry_yaw_error_rad(source="peg")
+        )
+        self.state.invalid_reason_code.zero_()
+        self.state._reset_episode_physics_diagnostics(self.state.all_env_ids)
+        self.state._invalid_physics_step = -1
+        self.state._prepared_step = -1
+        self.state._noise_step = -1
+
+    def update_end_to_end_safety(self, *, grasp_established: bool) -> None:
+        """Arm grasp-relative safety once the policy has acquired the object."""
+
+        if grasp_established and not self._end_to_end_grasp_observed:
+            self._end_to_end_grasp_observed = True
+            self.state.invalid_pinch_to_grasp = float(
+                self._saved["safety"]["invalid_pinch_to_grasp"]
+            )
+            self.state._invalid_physics_step = -1
+
     def before_step(self, step: PlannedStep) -> np.ndarray:
         self.state.gripper_hold_width = float(step.action[6])
         current_position = _to_numpy(
             self.state.data.site_xpos[0, self.state.pinch_site_id]
         )
-        command = np.zeros(6, dtype=np.float64)
-        command[:3] = (
+        desired = np.zeros(6, dtype=np.float64)
+        desired[:3] = (
             np.asarray(step.target_position) - current_position
         ) / _to_numpy(self.state.pos_action_threshold)
-        command[5] = _wrap_angle(
+        desired[5] = _wrap_angle(
             float(step.target_yaw) - float(self.state.current_yaw[0].item())
         ) / float(self.state.rot_action_threshold[2].item())
+        alpha = float(self.state.ema_factor)
+        previous = _to_numpy(self.state.actions[0])
+        command = (desired - (1.0 - alpha) * previous) / alpha
         return np.asarray(
             [*np.clip(command, -1.0, 1.0), float(step.action[6])],
             dtype=np.float32,
@@ -1334,10 +1475,7 @@ class MjlabGraspThenInsertAdapter:
                 and self._motion_stable()
             )
         elif phase == DemonstrationPhase.HANDOFF:
-            # Handoff readiness already includes pose, grasp, and motion checks.
-            # Requiring another stability streak creates a visible idle period
-            # before the unchanged RL rollout starts from its native reset state.
-            return self._handoff_ready()
+            ready = self._handoff_ready()
         else:
             return False
         if not ready:
@@ -1375,6 +1513,42 @@ class MjlabGraspThenInsertAdapter:
             <= float(self.config["handoff_orientation_tolerance_deg"])
             and self._motion_stable()
         )
+
+    def handoff_diagnostics(self) -> dict[str, Any]:
+        """Return terminal handoff errors and each readiness predicate."""
+
+        hand_error, hand_angle, relative_error, relative_angle = (
+            self._relative_errors()
+        )
+        snapshot = self.env.rollout_snapshot()
+        grasp_established = self.grasp_established()
+        hand_position_tolerance = float(self.config["position_tolerance_m"])
+        linear_velocity_tolerance = float(
+            self.config["linear_velocity_tolerance_m_s"]
+        )
+        motion_stable = self._motion_stable()
+        return {
+            "hand_position_error_m": hand_error,
+            "hand_orientation_error_deg": hand_angle,
+            "relative_position_error_m": relative_error,
+            "relative_orientation_error_deg": relative_angle,
+            "eef_linear_speed_m_s": float(np.linalg.norm(snapshot.eef_linvel)),
+            "eef_angular_speed_rad_s": float(np.linalg.norm(snapshot.eef_angvel)),
+            "finger_contact_count": len(self._finger_contacts()),
+            "grasp_established": grasp_established,
+            "hand_position_tolerance_m": hand_position_tolerance,
+            "linear_velocity_tolerance_m_s": linear_velocity_tolerance,
+            "motion_stable": motion_stable,
+            "within_hand_position_tolerance": hand_error
+            <= hand_position_tolerance,
+            "within_hand_orientation_tolerance": hand_angle
+            <= float(self.config["hand_orientation_tolerance_deg"]),
+            "within_relative_position_tolerance": relative_error
+            <= float(self.config["handoff_position_tolerance_m"]),
+            "within_relative_orientation_tolerance": relative_angle
+            <= float(self.config["handoff_orientation_tolerance_deg"]),
+            "ready": self._handoff_ready(),
+        }
 
     def try_activate_insertion(self) -> bool:
         if not self._handoff_ready():

@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from benchmark.common import load_yaml
+from benchmark.config import load_config as load_yaml
 
 from .contract import (
     PI05_LEROBOT_CONTRACT_V3,
-    PI05_LEROBOT_GRASP_CONTRACT_V3,
     PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
     PI05_REGULAR_INSERT_2MM_REPO_ID,
     pi05_regular_insert_2mm_tasks,
     pi05_contract_for_task_mode,
+    pi05_contract_from_metadata,
 )
 
 
@@ -37,15 +37,6 @@ class DatasetConfig(_ConfigModel):
     action_horizon: int = Field(gt=0)
     action_execution: str = Field(min_length=1)
 
-    @model_validator(mode="after")
-    def _frozen_contract(self) -> DatasetConfig:
-        if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V3.repo_id,
-            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
-        }:
-            raise ValueError("π0.5 repo_id does not match a frozen contract")
-        return self
-
 
 class OutputConfig(_ConfigModel):
     dataset_dir: str = Field(min_length=1)
@@ -55,6 +46,7 @@ class OutputConfig(_ConfigModel):
 
 
 class ConvertConfig(_ConfigModel):
+    dataset_contract: dict[str, Any] | None = None
     task_mode: Literal["insert_only", "grasp_then_insert"]
     source: SourceConfig
     dataset: DatasetConfig
@@ -62,7 +54,13 @@ class ConvertConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _task_contract(self) -> ConvertConfig:
-        contract = pi05_contract_for_task_mode(self.task_mode)
+        contract = (
+            pi05_contract_for_task_mode(self.task_mode)
+            if self.dataset_contract is None
+            else pi05_contract_from_metadata(self.dataset_contract)
+        )
+        if contract.task_mode != self.task_mode:
+            raise ValueError("π0.5 contract task mode differs from configuration")
         values = {
             "repo_id": contract.repo_id,
             "robot_type": contract.robot_type,
@@ -157,18 +155,6 @@ class TrainDatasetConfig(_ConfigModel):
     repo_id: str = Field(min_length=1)
     assets_base_dir: str = Field(min_length=1)
 
-    @model_validator(mode="after")
-    def _frozen_contract(self) -> TrainDatasetConfig:
-        if self.repo_id not in {
-            PI05_LEROBOT_CONTRACT_V3.repo_id,
-            PI05_LEROBOT_GRASP_CONTRACT_V3.repo_id,
-            PI05_REGULAR_INSERT_2MM_REPO_ID,
-            PI05_REGULAR_INSERT_2MM_GRASP_REPO_ID,
-        }:
-            raise ValueError(
-                "π0.5 training repo_id must match a frozen LeRobot contract"
-            )
-        return self
 
 
 class TrainModelConfig(_ConfigModel):
@@ -176,7 +162,7 @@ class TrainModelConfig(_ConfigModel):
     action_dim: Literal[32] = 32
     action_horizon: Literal[10] = 10
     max_token_len: Literal[200] = 200
-    discrete_state_input: bool = True
+    discrete_state_input: Literal[False] = False
 
 
 class BaseCheckpointConfig(_ConfigModel):
@@ -195,9 +181,13 @@ class OptimizationConfig(_ConfigModel):
     eps: float = Field(gt=0.0)
     weight_decay: float = Field(ge=0.0)
     clip_gradient_norm: float = Field(gt=0.0)
+    ema_decay: float | None = Field(default=None, gt=0.0, lt=1.0)
+    ema_rank: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _schedule_order(self) -> OptimizationConfig:
+        if self.ema_decay is None and self.ema_rank != 0:
+            raise ValueError("ema_rank must be zero when EMA is disabled")
         if self.warmup_steps >= self.decay_steps:
             raise ValueError("warmup_steps must be smaller than decay_steps")
         return self
@@ -226,6 +216,7 @@ class TrainRuntimeConfig(_ConfigModel):
 
 
 class Pi05TrainConfig(_ConfigModel):
+    dataset_contract: dict[str, Any] | None = None
     task_mode: Literal["insert_only", "grasp_then_insert"]
     experiment: TrainExperimentConfig
     dataset: TrainDatasetConfig
@@ -236,7 +227,13 @@ class Pi05TrainConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _task_contract(self) -> Pi05TrainConfig:
-        contract = pi05_contract_for_task_mode(self.task_mode)
+        contract = (
+            pi05_contract_for_task_mode(self.task_mode)
+            if self.dataset_contract is None
+            else pi05_contract_from_metadata(self.dataset_contract)
+        )
+        if contract.task_mode != self.task_mode:
+            raise ValueError("π0.5 contract task mode differs from configuration")
         allowed_repo_ids = {
             contract.repo_id,
             (

@@ -25,7 +25,7 @@ from benchmark.protocol import (
 from benchmark.policy_manifest import deployment_metadata
 from benchmark.policy_manifest import load_policy_manifest
 from benchmark.policy_manifest import primary_weight_path
-from policy.action_execution import TemporalEnsembleExecutor
+from policy.action_execution import RecedingHorizonExecutor, TemporalEnsembleExecutor
 
 from .config import load_config, validate_serve
 from .contract import vitacformer_contract_for_task_mode
@@ -68,11 +68,19 @@ class ViTacFormerPolicyAdapter:
         if self.task_mode not in {"insert_only", "grasp_then_insert"}:
             raise ValueError("ViTacFormer checkpoint metadata must declare task_mode")
         execution = dict(execution_config or {})
-        self._executor = TemporalEnsembleExecutor(
-            engine.chunk_size,
-            decay=float(execution.get("temporal_ensemble_decay", 0.25)),
-            query_interval=int(execution.get("query_interval", 1)),
-        )
+        strategy = str(execution.get("strategy", "temporal_ensemble"))
+        if strategy == "receding_horizon":
+            self._executor = RecedingHorizonExecutor(
+                engine.chunk_size, int(execution.get("query_interval", 1))
+            )
+        elif strategy == "temporal_ensemble":
+            self._executor = TemporalEnsembleExecutor(
+                engine.chunk_size,
+                decay=float(execution.get("temporal_ensemble_decay", 0.25)),
+                query_interval=int(execution.get("query_interval", 1)),
+            )
+        else:
+            raise ValueError(f"Unknown ViTacFormer execution strategy: {strategy}")
         self._proprio_history: list[np.ndarray] = []
         self._tactile_history: list[np.ndarray] = []
         state_fields = [
@@ -106,7 +114,7 @@ class ViTacFormerPolicyAdapter:
             "task_mode": self.task_mode,
             "action_spec": SINGLE_ARM_DELTA_POSE_GRIPPER_7D.to_metadata(),
             "execution": {
-                "strategy": "temporal_ensemble",
+                "strategy": strategy,
                 "prediction_horizon": engine.chunk_size,
                 "response_horizon": 1,
             },

@@ -284,10 +284,10 @@ class BatchSampler:
         seed: int = 0,
         drop_last: bool = True,
     ):
-        assert drop_last
+        self.drop_last = drop_last
         self.data_size = data_size
         self.batch_size = batch_size
-        self.num_batch = data_size // batch_size
+        self.num_batch = data_size // batch_size if drop_last else (data_size + batch_size - 1) // batch_size
         self.discard = data_size - batch_size * self.num_batch
         self.shuffle = shuffle
         self.rng = np.random.default_rng(seed) if shuffle else None
@@ -297,14 +297,17 @@ class BatchSampler:
             perm = self.rng.permutation(self.data_size)
         else:
             perm = np.arange(self.data_size)
-        if self.discard > 0:
+        if self.drop_last and self.discard > 0:
             perm = perm[:-self.discard]
-        perm = perm.reshape(self.num_batch, self.batch_size)
-        for i in range(self.num_batch):
-            yield perm[i]
+        for offset in range(0, len(perm), self.batch_size):
+            yield perm[offset:offset + self.batch_size]
 
     def __len__(self):
         return self.num_batch
+
+
+def _single_batch(samples):
+    return samples[0]
 
 
 def create_dataloader(
@@ -317,19 +320,15 @@ def create_dataloader(
     persistent_workers: bool,
     seed: int = 0,
 ):
-    batch_sampler = BatchSampler(len(dataset), batch_size, shuffle=shuffle, seed=seed, drop_last=True)
-
-    def collate(x):
-        assert len(x) == 1
-        return x[0]
+    batch_sampler = BatchSampler(len(dataset), batch_size, shuffle=shuffle, seed=seed, drop_last=False)
 
     dataloader = DataLoader(
         dataset,
-        collate_fn=collate,
+        collate_fn=_single_batch,
         sampler=batch_sampler,
         num_workers=num_workers,
-        pin_memory=False,
-        persistent_workers=persistent_workers,
+        pin_memory=pin_memory,
+        persistent_workers=persistent_workers and num_workers > 0,
     )
     return dataloader
 

@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/usb_a_v3_epnoise_1mm_yaw2deg_staged_split_gate_physicsdiag_30m_grasp_then_insert/train@_global_
+- _self_
+
+task_mode: grasp_then_insert
+experiment:
+  name: usb_a_v3_epnoise_1mm_yaw2deg_staged_split_gate_physicsdiag_30m_grasp_then_insert_handoff_yaw_v2

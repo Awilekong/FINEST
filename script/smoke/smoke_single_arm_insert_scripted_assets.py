@@ -18,6 +18,7 @@ from scipy.spatial.transform import Rotation as R
 
 from benchmark.console import console
 from envs.tasks import BackendId, create_cpu_environment, resolve_task_for_asset
+from finest_runtime import output_root
 
 
 DEFAULT_ASSETS = (
@@ -26,8 +27,8 @@ DEFAULT_ASSETS = (
     "triangle_upright_clearance_1mm_rect_fixture_rlscale1p5_v2",
     "pentagon_clearance_1mm_rect_fixture_rlscale1p5_v2",
     "octagon_clearance_1mm_rect_fixture_rlscale1p5_v2",
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
 )
 
 DETAIL_FIELDS = (
@@ -108,7 +109,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("logs/single_arm_scripted_insert_smoke/latest"),
+        default=output_root() / "logs/single_arm_scripted_insert_smoke/latest",
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num-seeds", type=int, default=3)

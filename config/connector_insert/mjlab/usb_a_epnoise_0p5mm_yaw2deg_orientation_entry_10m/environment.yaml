@@ -1,0 +1,28 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/connector_insert@_global_
+- /_shared/mjlab/environment@_global_
+- /_shared/rewards/connector_insert@_global_
+- _self_
+environment:
+  asset_id: usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+  observation_noise:
+    socket_position_m:
+      episode_bias_std:
+      - 0.0005
+      - 0.0005
+      - 0.0005
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    relative_yaw_rad:
+      episode_bias_std: 0.03490658503988659
+      step_noise_std: 0.0
+  reward:
+    tacinsert:
+      orientation:
+        entry_gate_enabled: true
+        entry_gate_start_height_m: 0.005
+        entry_gate_full_height_m: 0.001

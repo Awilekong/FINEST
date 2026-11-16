@@ -20,8 +20,8 @@ from envs.rl.mjlab.env import _task_spec
 
 
 CONNECTOR_ASSET_IDS = (
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
 )
 SPECIALIZED_ASSET_IDS = (
     "native_z_involute_gear_recess_v1",

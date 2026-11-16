@@ -1,0 +1,81 @@
+name: FINEST checks
+
+on:
+  push:
+    branches: [main, integrate/finest-release]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finest-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-contracts:
+    name: CPU contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MUJOCO_GL: egl
+      PYTHONDONTWRITEBYTECODE: "1"
+      FINEST_DATA_ROOT: ${{ runner.temp }}/finest/data
+      FINEST_MODEL_ROOT: ${{ runner.temp }}/finest/models
+      FINEST_OUTPUT_ROOT: ${{ runner.temp }}/finest/outputs
+      FINEST_CACHE_ROOT: ${{ runner.temp }}/finest/cache
+      WANDB_MODE: disabled
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: envs/requirements-*.txt
+      - name: Install headless runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libgl1-mesa-dri libglfw3 ffmpeg
+      - name: Install CPU and development requirements
+        run: python -m pip install -r envs/requirements-cpu.txt -r envs/requirements-dev.txt
+      - name: Check source formatting boundaries
+        run: git diff --check
+      - name: Run focused CPU contracts
+        run: |
+          python -m pytest -q -rs \
+            test/script/test_runtime_paths.py \
+            test/script/test_package_layout.py \
+            test/envs/test_task_catalog.py \
+            test/benchmark/test_collection_success.py \
+            test/benchmark/test_policy_manifest.py \
+            test/benchmark/test_evaluation_metrics.py \
+            test/policy/test_policy_action_execution.py \
+            --junitxml="${RUNNER_TEMP}/finest-cpu-contracts.xml"
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-contract-results
+          path: ${{ runner.temp }}/finest-cpu-contracts.xml
+          if-no-files-found: warn
+
+  documentation:
+    name: English and Chinese documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - name: Install documentation requirements
+        run: python -m pip install -r docs/requirements.txt
+      - name: Build with warnings as errors
+        run: python -m sphinx -nW --keep-going -b html docs "${RUNNER_TEMP}/finest-docs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finest-documentation
+          path: ${{ runner.temp }}/finest-docs

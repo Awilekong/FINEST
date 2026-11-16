@@ -23,7 +23,7 @@ from .openpi_runtime import vendored_openpi_revision
 from .openpi_runtime import vendored_openpi_root
 from .openpi_runtime import verify_openpi_import
 from .terminal import install_training_terminal
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_contract_for_workflow
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs/train_smoke.yaml"
@@ -159,8 +159,9 @@ def _apply_overrides(
             episode_count=args.episodes,
             seed=args.seed,
         )
-        contract = pi05_contract_for_task_mode(workflow.task_mode)
+        contract = pi05_contract_for_workflow(workflow)
         payload["task_mode"] = workflow.task_mode
+        payload["dataset_contract"] = contract.to_metadata()
         payload["experiment"]["config_name"] = str(args.seed)
         payload["experiment"]["name"] = "run"
         payload["experiment"]["seed"] = int(args.seed)

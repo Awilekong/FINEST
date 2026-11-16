@@ -83,6 +83,11 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
             if lastest_ckpt_path.is_file():
                 accelerator.print(f"Resuming from checkpoint {lastest_ckpt_path}")
                 self.load_checkpoint(path=lastest_ckpt_path)
+                # Checkpoints are written after the recorded epoch finishes,
+                # but before the end-of-epoch counters advance.
+                self.epoch += 1
+                self.global_step += 1
+                accelerator.print(f"Continuing at epoch {self.epoch}")
 
         # configure dataset
         dataset: BaseImageDataset
@@ -179,7 +184,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         # training loop
         log_path = os.path.join(self.output_dir, 'logs.json.txt')
         with JsonLogger(log_path) as json_logger:
-            for local_epoch_idx in range(cfg.training.num_epochs):
+            while self.epoch < cfg.training.num_epochs:
                 step_log = dict()
                 # ========= train for this epoch ==========
                 if cfg.training.freeze_encoder:

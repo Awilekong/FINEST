@@ -22,6 +22,9 @@ from policy.RDP.rdp_training.reactive_diffusion_policy.common.space_utils import
     ortho6d_to_rotation_matrix,
 )
 
+GRIPPER_WIDTH_MAX_M = 0.08
+GRIPPER_OBSERVATION_TOLERANCE_M = 1.0e-4
+
 
 @dataclass(frozen=True)
 class ReactiveRunnerConfig:
@@ -141,6 +144,7 @@ def benchmark_observation_to_rdp(
     nominal_gripper_width: float,
     image_mapping: dict[str, str],
     contract: RdpContract,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, np.ndarray]:
     """Map raw benchmark fields to the exact arrays used by RDP training."""
 
@@ -169,12 +173,40 @@ def benchmark_observation_to_rdp(
         ) from error
     if external.dtype != np.uint8 or wrist.dtype != np.uint8:
         raise ValueError("RDP benchmark RGB images must be uint8")
+    raw_gripper_width = gripper_width.copy()
+    if not np.isfinite(raw_gripper_width).all():
+        raise ValueError(
+            "RDP gripper observation contains NaN or Inf: "
+            f"{raw_gripper_width.tolist()!r}"
+        )
     if (
-        not np.isfinite(gripper_width).all()
-        or np.any(gripper_width < 0.0)
-        or np.any(gripper_width > 0.08)
+        np.any(raw_gripper_width < -GRIPPER_OBSERVATION_TOLERANCE_M)
+        or np.any(
+            raw_gripper_width
+            > GRIPPER_WIDTH_MAX_M + GRIPPER_OBSERVATION_TOLERANCE_M
+        )
     ):
-        raise ValueError("RDP gripper observation must be finite and in [0.0, 0.08]")
+        raise ValueError(
+            "RDP gripper observation exceeds the mechanical range "
+            f"[0.0, {GRIPPER_WIDTH_MAX_M}] with tolerance "
+            f"{GRIPPER_OBSERVATION_TOLERANCE_M}: "
+            f"{raw_gripper_width.tolist()!r}"
+        )
+    gripper_width = np.clip(
+        raw_gripper_width,
+        0.0,
+        GRIPPER_WIDTH_MAX_M,
+    ).astype(np.float32, copy=False)
+    if diagnostics is not None:
+        diagnostics.update(
+            {
+                "observed_gripper_width_raw": float(raw_gripper_width[0]),
+                "observed_gripper_width": float(gripper_width[0]),
+                "observed_gripper_width_clipped": bool(
+                    gripper_width[0] != raw_gripper_width[0]
+                ),
+            }
+        )
     return {
         "external_img": _letterbox_rgb(external, image_transform),
         "left_wrist_img": _letterbox_rgb(wrist, image_transform),

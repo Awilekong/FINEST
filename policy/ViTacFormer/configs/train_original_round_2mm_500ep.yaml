@@ -4,10 +4,10 @@ experiment:
   name: vitacformer_original_round_2mm_500ep_v1
   seed: 42
   device: cuda
-  output_dir: outputs/vitacformer/original_round_2mm_500ep_v1
+  output_dir: ${finest_path:outputs}/outputs/vitacformer/original_round_2mm_500ep_v1
 
 dataset:
-  directory: data/vitacformer/processed/original_round_2mm_500ep_v1
+  directory: ${finest_path:data}/vitacformer/processed/original_round_2mm_500ep_v1
 
 model:
   hidden_dim: 256

@@ -25,5 +25,5 @@ evaluation:
     strategy: temporal_ensemble
     temporal_ensemble_decay: 0.25
     query_interval: 1
-  output_dir: outputs/vitacformer/circle_2mm_v1/evaluation
+  output_dir: ${finest_path:outputs}/outputs/vitacformer/circle_2mm_v1/evaluation
   resume: false

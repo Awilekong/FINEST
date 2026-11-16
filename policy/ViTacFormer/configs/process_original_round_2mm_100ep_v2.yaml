@@ -2,13 +2,13 @@ task_mode: insert_only
 
 source:
   dataset_dirs:
-    - data/expert_raw/original_round_2mm_expert_100ep_v2
+    - ${finest_path:data}/expert_raw/original_round_2mm_expert_100ep_v2
 
 split:
   train_ratio: 0.9
   seed: 42
 
 output:
-  dataset_dir: data/vitacformer/processed/original_round_2mm_100ep_v2
+  dataset_dir: ${finest_path:data}/vitacformer/processed/original_round_2mm_100ep_v2
   compression_level: 4
   overwrite: false

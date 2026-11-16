@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from benchmark.common import load_yaml
+from benchmark.config import load_config as load_yaml
 from policy.workflow import resolve_il_workflow
 from policy.RDP.contract import ImageTransform
 from policy.RDP.conversion import (

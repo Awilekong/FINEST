@@ -1,49 +1,16 @@
-# 合并请求
+## Problem and resulting behavior
 
-## 变更摘要
+<!-- Describe the concrete trigger and what changes for users. -->
 
-<!-- 简要说明这次合并请求做了什么，以及为什么需要这样改。 -->
+## Validation
 
-## 验证方式
+<!-- Exact commands, environments, hardware, and passed/failed/skipped counts. Distinguish static, mocked, smoke, and trained-checkpoint evidence. -->
 
-请写明实际运行过的命令、脚本或人工检查结果。
+## Contracts and release scope
 
-```bash
-# 在这里填写实际运行过的验证命令；如果是人工检查，也请在下方说明。
-```
+<!-- List any task/asset/action/observation/schema/dependency changes and compatibility implications. -->
 
-## 提交信息和更新日志
-
-- [ ] 提交信息符合 `CONTRIBUTING.md` 中的中文格式要求
-- [ ] 已更新 `CHANGELOG.md`
-- [ ] 本合并请求不需要更新 `CHANGELOG.md`，原因：
-
-## 是否影响关键模块
-
-- [ ] MuJoCo 环境或资产
-- [ ] 初始状态重置逻辑
-- [ ] 控制器或夹爪参数
-- [ ] 奖励或终止逻辑
-- [ ] 观测或动作空间
-- [ ] 训练脚本
-- [ ] 评估、视频或可视化脚本
-- [ ] 文档或协作流程
-- [ ] 不影响以上关键模块
-
-## 详细总结相比 main 分支有哪些改动
-
-- [ ] 由略到详总结添加的功能和模块
-- [ ] 由略到详总结添加的脚本、目录、文件
-- [ ] 总结直接合入 main 分支的安全项、风险项、高风险项
-
-## 大文件检查
-
-- [ ] 没有提交训练日志
-- [ ] 没有提交模型检查点或模型权重
-- [ ] 没有提交数据集
-- [ ] 没有提交策略执行或评估视频
-- [ ] 如需共享大文件，已在合并请求描述中写明外部存放位置
-
-## 风险和备注
-
-<!-- 写明潜在风险、还没验证的部分、需要 reviewer 重点看的地方。 -->
+- [ ] Relevant tests and English/Chinese documentation updated
+- [ ] CHANGELOG updated, or no user-visible change explained
+- [ ] No datasets, weights, recordings, logs, or caches committed
+- [ ] Third-party licenses and provenance preserved

@@ -8,6 +8,7 @@ from pathlib import Path
 from omegaconf import OmegaConf
 
 from envs.rl.common.profile import compose_profile
+from finest_runtime import data_root, output_root
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,8 @@ class IlWorkflow:
     raw_dataset: Path
     processed_dataset: Path
     training_run: Path | None
+    asset_id: str
+    task_variant: str
 
 
 def resolve_il_workflow(
@@ -49,11 +52,14 @@ def resolve_il_workflow(
     task_mode = str(resolved.get("task_mode") or "")
     if task_mode not in {"insert_only", "grasp_then_insert"}:
         raise ValueError("Task environment profile must declare task_mode")
-    raw = Path("data") / task_id / backend / profile_name
+    from envs.tasks import resolve_task
+
+    environment = resolved["environment"]
+    task = resolve_task(task_id, environment.get("asset_id"), profile.backend_id)
+    raw = data_root() / task_id / backend / profile_name
     processed = (
-        Path("policy")
+        data_root() / "processed"
         / policy_directory
-        / "processed_data"
         / task_id
         / backend
         / profile_name
@@ -62,9 +68,8 @@ def resolve_il_workflow(
     run = (
         None
         if seed is None
-        else Path("policy")
+        else output_root() / "policy"
         / policy_directory
-        / "checkpoints"
         / task_id
         / backend
         / profile_name
@@ -81,6 +86,8 @@ def resolve_il_workflow(
         raw_dataset=raw,
         processed_dataset=processed,
         training_run=run,
+        asset_id=str(environment["asset_id"]),
+        task_variant=task.spec.task_variant,
     )
 
 

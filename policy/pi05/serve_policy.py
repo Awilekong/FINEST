@@ -31,7 +31,6 @@ from .config import load_serve_config
 from .contract import PI05_LEROBOT_CONTRACT_V1
 from .contract import Pi05LeRobotContract
 from .contract import Pi05TaskSpec
-from .contract import pi05_contract_for_task_mode
 from .contract import pi05_task_specs_from_dataset_contract
 from .contract import validate_image
 
@@ -149,6 +148,8 @@ class Pi05PolicyAdapter:
             raise ValueError("π0.5 engine action dimension must be 32")
         if contract.state_dim != 14 or contract.action_dim != 7:
             raise ValueError("π0.5 checkpoint does not use its deployable 14D/7D contract")
+        if engine.model_config.get("discrete_state_input", False) is not False:
+            raise ValueError("π0.5 visual baseline refuses state-conditioned checkpoints")
         self.engine = engine
         task_mode = str(dataset_metadata.get("demonstration_mode") or "")
         if task_mode not in {"insert_only", "grasp_then_insert"}:
@@ -169,11 +170,7 @@ class Pi05PolicyAdapter:
         observation_requirements = verified_observation_requirements(
             dataset_metadata.get("observation_requirements"),
             {
-                "state_fields": [
-                    "joint_pos",
-                    "wrist_wrench_processed",
-                    "gripper_width",
-                ],
+                "state_fields": [],
                 "image_fields": ["front", "wrist"],
             },
         )
@@ -240,14 +237,12 @@ class Pi05PolicyAdapter:
         if self._rng is None:
             raise RuntimeError("π0.5 reset is required before inference")
         task = observation.get("task")
-        state = observation.get("state")
         images = observation.get("images")
         if (
             not isinstance(task, dict)
-            or not isinstance(state, dict)
             or not isinstance(images, dict)
         ):
-            raise ValueError("π0.5 requires benchmark task, state, and images mappings")
+            raise ValueError("π0.5 requires benchmark task and images mappings")
         contract = self.contract
         if task.get("task_id") != self.environment_identity["task_id"]:
             raise ValueError(f"π0.5 received unsupported task {task.get('task_id')!r}")
@@ -256,19 +251,8 @@ class Pi05PolicyAdapter:
         if task.get("asset_id") != self.environment_identity["asset_id"]:
             raise ValueError("π0.5 asset differs from the training dataset")
         try:
-            model_state = np.concatenate(
-                (
-                    np.asarray(state["joint_pos"], dtype=np.float32),
-                    np.asarray(state["wrist_wrench_processed"], dtype=np.float32),
-                    *(
-                        (np.atleast_1d(
-                            np.asarray(state["gripper_width"], dtype=np.float32)
-                        ),)
-                        if contract.state_dim == 14
-                        else ()
-                    ),
-                )
-            )
+            # OpenPI retains a padded state field; the visual baseline never consumes it.
+            model_state = np.zeros(contract.state_dim, dtype=np.float32)
             front = validate_image(
                 "front", np.asarray(images["front"]), contract=contract
             )
@@ -346,7 +330,6 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
     manifest = load_policy_manifest(checkpoint)
     if manifest.policy.name != "pi05":
         raise ValueError("Checkpoint manifest policy is not π0.5")
-    selected_contract = pi05_contract_for_task_mode(manifest.task.task_mode)
 
     from .inference import load_inference_engine
 
@@ -356,7 +339,8 @@ def build_policy_server(config: Pi05ServeConfig) -> Pi05PolicyServer:
         flow_denoising_steps=config.policy.flow_denoising_steps,
         pytorch_compile_mode=config.policy.pytorch_compile_mode,
     )
-    if engine.contract != selected_contract:
+    if (engine.contract.task_mode != manifest.task.task_mode
+            or engine.contract.task_id != manifest.task.task_id):
         raise ValueError("π0.5 checkpoint contract does not match its manifest")
     manifest_metadata = deployment_metadata(manifest)
     dataset_metadata = {

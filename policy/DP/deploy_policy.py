@@ -68,6 +68,14 @@ class DpPolicyAdapter:
             raise ValueError("DP checkpoint metadata must declare task_mode")
         self.supported_task_ids = [str(identity["task_id"])]
         self._pending_actions: deque[np.ndarray] = deque()
+        self.image_mapping = {}
+        for camera_name in self.contract.camera_names:
+            image_field = self.input_config["images"].get(camera_name)
+            if not image_field:
+                raise ValueError(
+                    f"DP deployment config must map camera {camera_name!r}"
+                )
+            self.image_mapping[camera_name] = str(image_field)
         observation_requirements = verified_observation_requirements(
             checkpoint_metadata.get("observation_requirements"),
             {
@@ -77,7 +85,7 @@ class DpPolicyAdapter:
                     self.input_config["state"]["wrist_wrench"],
                     self.input_config["state"]["gripper_width"],
                 ],
-                "image_fields": [self.input_config["images"]["front"]],
+                "image_fields": list(self.image_mapping.values()),
             },
         )
         self._metadata = {
@@ -137,7 +145,6 @@ class DpPolicyAdapter:
             raise ValueError(f"DP does not support task_id={task_id!r}")
         try:
             state_mapping = self.input_config["state"]
-            image_mapping = self.input_config["images"]
             model_state = dp_state(
                 state[state_mapping["eef_pos"]],
                 state[state_mapping["eef_quat_wxyz"]],
@@ -145,11 +152,14 @@ class DpPolicyAdapter:
                 state[state_mapping["gripper_width"]],
                 contract=self.contract,
             )
-            front = np.asarray(images[image_mapping["front"]])
+            model_images = {
+                camera_name: np.asarray(images[image_field])
+                for camera_name, image_field in self.image_mapping.items()
+            }
         except KeyError as error:
             raise ValueError(f"DP benchmark observation is missing {error.args[0]!r}") from error
 
-        self.engine.observe(model_state, front)
+        self.engine.observe(model_state, model_images)
         queried_model = False
         if not self._pending_actions:
             chunk = self.engine.predict_chunk()

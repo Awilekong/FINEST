@@ -1,0 +1,21 @@
+# @package _global_
+defaults:
+- /_shared/environment@_global_
+- /_shared/tasks/regular_insert@_global_
+- /_shared/mjlab/environment@_global_
+- _self_
+environment:
+  asset_id: triangle_upright_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+  observation_noise:
+    socket_position_m:
+      episode_bias_std:
+      - 0.001
+      - 0.001
+      - 0.001
+      step_noise_std:
+      - 0.0
+      - 0.0
+      - 0.0
+    relative_yaw_rad:
+      episode_bias_std: 0.017453292519943295
+      step_noise_std: 0.0

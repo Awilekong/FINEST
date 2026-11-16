@@ -6,8 +6,8 @@ defaults:
 experiment:
   name: main_ppo_pentagon_2mm_v2_20m
 run:
-  resume: true
-  resume_checkpoint: checkpoints/model_14999760_steps.zip
+  resume: false
+  resume_checkpoint: null
 training:
   total_timesteps: 5000240
   max_total_timesteps: 20000000

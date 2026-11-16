@@ -165,7 +165,7 @@ def _checkpoint_metadata(
                 "action_dim": 32,
                 "action_horizon": 10,
                 "max_token_len": 200,
-                "discrete_state_input": True,
+                "discrete_state_input": False,
             },
             "data": {"repo_id": repo_id},
             "policy_metadata": policy,

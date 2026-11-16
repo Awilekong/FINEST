@@ -1,7 +1,8 @@
 schema_version: '0.1'
 fixture_id: type_c_grasp_fixture_v1
 compatible_insert_asset_ids:
-- type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2
+- type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3
+- type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3
 supported_backends:
 - cpu_sb3
 - mjlab
@@ -24,6 +25,7 @@ appearance:
   - 0.42
   - 0.1
   - 1.0
+  lip_visual_thickness_m: 5.0e-05
 names:
   body: type_c_grasp_fixture_v1_body
   collision_geoms:

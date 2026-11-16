@@ -25,8 +25,8 @@ from envs.tasks import BackendId, create_cpu_environment, resolve_task  # noqa: 
 
 
 DEFAULT_ASSET_IDS = (
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
 )
 
 

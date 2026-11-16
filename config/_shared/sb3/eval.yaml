@@ -21,7 +21,7 @@ policy_evaluation:
   video_every_n: 1
   save_terminal_frame: true
   video_crf: 23
-  output_dir: eval_result
+  output_dir: ${finest_path:outputs}/evaluation
   namespace_by_policy: true
   resume: false
 eval:
@@ -54,7 +54,7 @@ matrix_eval:
   force_mode: raw
   force_plot_height: 224
 sweep:
-  output_dir: logs/single_arm_insert_controller_sweep
+  output_dir: ${finest_path:outputs}/logs/single_arm_insert_controller_sweep
   episodes: 1
   steps: 100
   seeds:
@@ -74,7 +74,7 @@ sweep:
   cameras:
   - front
 diagnostics:
-  output_dir: logs/single_arm_insert_diagnostics
+  output_dir: ${finest_path:outputs}/logs/single_arm_insert_diagnostics
   doc_path: null
   phases:
   - A
@@ -109,4 +109,4 @@ hydra:
   job:
     chdir: false
   run:
-    dir: outputs/single_arm_insert_tools/${now:%Y%m%d_%H%M%S}
+    dir: ${finest_path:outputs}/single_arm_insert_tools/${now:%Y%m%d_%H%M%S}

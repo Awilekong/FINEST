@@ -1,5 +1,5 @@
 policy:
-  checkpoint: policy/ViTacFormer/checkpoints/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
+  checkpoint: ${finest_path:outputs}/policy/ViTacFormer/regular_insert/sb3/default_insert_only/300/0/run/checkpoint
   device: cuda:0
   precision: bf16
   environment_source_index: 0

@@ -12,7 +12,7 @@ from benchmark.common import repo_path
 
 from .config import Pi05TrainConfig
 from .contract import pi05_dataset_contract_for_repo
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_contract_for_task_mode, pi05_contract_from_metadata
 
 if TYPE_CHECKING:
     from openpi.training.config import TrainConfig
@@ -45,6 +45,7 @@ def _load_training_dataset_contract(config: Pi05TrainConfig) -> dict:
     expected = pi05_dataset_contract_for_repo(
         config.dataset.repo_id,
         config.task_mode,
+        config.dataset_contract,
     )
     if dataset_contract != expected:
         raise ValueError("π0.5 conversion dataset contract mismatch")
@@ -60,7 +61,9 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
 
     from .openpi_adapter import InsertJocoLeRobotDataConfig
 
-    contract = pi05_contract_for_task_mode(config.task_mode)
+    contract = (pi05_contract_from_metadata(config.dataset_contract)
+                if config.dataset_contract is not None
+                else pi05_contract_for_task_mode(config.task_mode))
     dataset_contract = _load_training_dataset_contract(config)
     model = pi0_config.Pi0Config(
         pi05=config.model.pi05,
@@ -96,7 +99,8 @@ def build_openpi_train_config(config: Pi05TrainConfig) -> "TrainConfig":
             weight_decay=config.optimization.weight_decay,
             clip_gradient_norm=config.optimization.clip_gradient_norm,
         ),
-        ema_decay=None,
+        ema_decay=config.optimization.ema_decay,
+        ema_rank=config.optimization.ema_rank,
         data=data,
         assets_base_dir=str(repo_path(config.dataset.assets_base_dir)),
         checkpoint_base_dir=str(repo_path(config.training.checkpoint_base_dir)),

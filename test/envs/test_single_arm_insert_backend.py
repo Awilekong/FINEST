@@ -618,6 +618,83 @@ def test_staged_z_progress_caps_approach_reward_at_entry_plane() -> None:
     )
 
 
+def test_staged_z_progress_can_be_normalized_by_insertion_depth() -> None:
+    entry_progress, insertion_depth, insertion_progress = (
+        SingleArmInsertState._staged_z_progress(
+            torch.tensor([0.020, 0.008]),
+            torch.tensor([0.030, 0.010]),
+            entry_remaining_z=0.010,
+            normalization_depth_m=0.010,
+        )
+    )
+    assert entry_progress.tolist() == pytest.approx([1.0, 0.0])
+    assert insertion_depth.tolist() == pytest.approx([0.0, 0.2])
+    assert insertion_progress.tolist() == pytest.approx([0.0, 0.2])
+
+
+def test_split_staged_z_reward_does_not_phase_gate_approach() -> None:
+    reward = SingleArmInsertState._split_staged_z_reward(
+        entry_progress=torch.tensor([0.1, 0.1, 0.0]),
+        insertion_depth=torch.tensor([0.0, 0.0, 0.5]),
+        insertion_progress=torch.tensor([0.0, 0.0, 0.1]),
+        xy_dist=torch.tensor([0.0, 0.002, 0.0]),
+        phase_gate=torch.tensor([0.0, 0.0, 0.5]),
+        entry_progress_scale=1.0,
+        insertion_depth_scale=1.0,
+        insertion_progress_scale=1.0,
+        entry_xy_gate_sharpness=100.0,
+        insertion_xy_gate_sharpness=500.0,
+    )
+    assert reward.tolist() == pytest.approx(
+        [0.1, 0.1 * torch.exp(torch.tensor(-0.2)).item(), 0.3]
+    )
+
+
+def test_split_staged_z_reward_accepts_continuous_alignment_gate() -> None:
+    reward = SingleArmInsertState._split_staged_z_reward(
+        entry_progress=torch.tensor([0.1, 0.0]),
+        insertion_depth=torch.tensor([0.0, 0.5]),
+        insertion_progress=torch.tensor([0.0, 0.1]),
+        xy_dist=torch.tensor([0.002, 0.002]),
+        phase_gate=torch.tensor([0.0, 0.0]),
+        entry_progress_scale=1.0,
+        insertion_depth_scale=1.0,
+        insertion_progress_scale=1.0,
+        entry_xy_gate_sharpness=100.0,
+        insertion_xy_gate_sharpness=500.0,
+        insertion_alignment_gate=torch.tensor([0.0, 0.25]),
+    )
+    assert reward.tolist() == pytest.approx(
+        [0.1 * torch.exp(torch.tensor(-0.2)).item(), 0.15]
+    )
+
+
+def test_qacc_safety_penalizes_only_the_world_with_high_qacc() -> None:
+    risk, invalid = SingleArmInsertState._qacc_safety_rewards(
+        torch.tensor([1000.0, 3500.0, 5000.0, 5001.0]),
+        soft_threshold=2000.0,
+        invalid_threshold=5000.0,
+        risk_scale=2.0,
+        invalid_terminal_scale=10.0,
+    )
+    assert risk.tolist() == pytest.approx([0.0, -0.5, -2.0, -2.0])
+    assert invalid.tolist() == pytest.approx([0.0, 0.0, 0.0, -10.0])
+
+
+def test_staged_insertion_gate_requires_xy_and_yaw_alignment() -> None:
+    gate = SingleArmInsertState._insertion_alignment_gate(
+        torch.tensor([0.0, 0.003, 0.0]),
+        torch.deg2rad(torch.tensor([0.0, 0.0, 10.0])),
+        xy_threshold_m=0.00075,
+        xy_width_m=0.00025,
+        yaw_threshold_deg=2.0,
+        yaw_width_deg=0.5,
+    )
+    assert gate[0] > 0.9
+    assert gate[1] < 1.0e-3
+    assert gate[2] < 1.0e-6
+
+
 def test_fast_gpu_recipe_reduces_recurrent_compute() -> None:
     runner = make_runner_cfg(
         _gpu_config(["training.recipe=factory_force_insert_fast_v1"])
@@ -654,9 +731,9 @@ def test_gpu_regular_and_connector_assets_are_selected_by_task_profile() -> None
     assert _gpu_config()["environment"]["asset_id"] is None
 
     assert _connector_gpu_config()["environment"]["asset_id"] == (
-        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+        "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3"
     )
-    asset_id = "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2"
+    asset_id = "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3"
     config = _connector_gpu_config([f"environment.asset_id={asset_id}"])
     assert config["environment"]["asset_id"] == asset_id
 

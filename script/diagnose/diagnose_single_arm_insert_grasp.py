@@ -21,8 +21,8 @@ DEFAULT_ASSETS = (
     "",
     "circle_clearance_1mm_rect_fixture_rlscale1p5_v2",
     "square_clearance_1mm_rect_fixture_rlscale1p5_v2",
-    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
-    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v2",
+    "usb_a_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
+    "type_c_clearance_0p5mm_rect_fixture_rlscale1p5_v3",
 )
 
 METRIC_KEYS = (

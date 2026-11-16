@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Iterable
 
 from hydra import compose, initialize_config_dir
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
+
+from finest_runtime import runtime_path
 
 from envs.tasks import BackendId, resolve_task
 
@@ -19,6 +21,10 @@ _BACKEND_DIRECTORIES = {
     "sb3": BackendId.CPU_SB3,
     "mjlab": BackendId.MJLAB,
 }
+
+# Shared by RL profiles and the public collection/evaluation configuration.
+# Do not cache: launchers may select project roots after importing this module.
+OmegaConf.register_new_resolver("finest_path", runtime_path, replace=True)
 
 
 @dataclass(frozen=True)

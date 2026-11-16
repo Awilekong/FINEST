@@ -14,6 +14,7 @@ from .contract import (
     Pi05LeRobotContract,
     pi05_dataset_contract_for_repo,
     pi05_contract_for_task_mode,
+    pi05_contract_from_metadata,
     pi05_task_specs_from_dataset_contract,
 )
 from .openpi_runtime import verify_openpi_import
@@ -61,15 +62,15 @@ def _validate_checkpoint_contract(
     }
     if mismatches:
         raise ValueError(f"π0.5 checkpoint model contract mismatch: {mismatches}")
-    if type(model.get("discrete_state_input")) is not bool:
+    if model.get("discrete_state_input") is not False:
         raise ValueError(
-            "π0.5 checkpoint discrete_state_input must be a boolean"
+            "π0.5 visual baseline requires discrete_state_input=false"
         )
     if not isinstance(policy, dict):
         raise ValueError("π0.5 checkpoint metadata is missing policy_metadata")
     contract_payload = policy.get("model_input_contract")
     if isinstance(contract_payload, dict):
-        contract = pi05_contract_for_task_mode(str(policy.get("task_mode") or ""))
+        contract = pi05_contract_from_metadata(contract_payload)
         if contract_payload != contract.to_metadata():
             raise ValueError("π0.5 checkpoint model_input_contract mismatch")
     else:
@@ -82,6 +83,7 @@ def _validate_checkpoint_contract(
     expected_dataset_contract = pi05_dataset_contract_for_repo(
         str(data["repo_id"]),
         task_mode,
+        contract_payload if isinstance(contract_payload, dict) and not policy.get("dataset_contract", {}).get("tasks") else None,
     )
     dataset_contract = policy.get("dataset_contract")
     if dataset_contract is None:

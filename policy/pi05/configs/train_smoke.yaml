@@ -7,19 +7,19 @@ experiment:
   seed: 42
 
 dataset:
-  root: data/pi05/lerobot
+  root: ${finest_path:data}/pi05/lerobot
   repo_id: insertjoco/pi05_regular_insert_circle_2mm_7d
-  assets_base_dir: data/pi05/openpi_assets
+  assets_base_dir: ${finest_path:data}/pi05/openpi_assets
 
 model:
   pi05: true
   action_dim: 32
   action_horizon: 10
   max_token_len: 200
-  discrete_state_input: true
+  discrete_state_input: false
 
 base_checkpoint:
-  directory: checkpoints/pi05/base/pi05_base_pytorch
+  directory: ${finest_path:models}/pi05/base/pi05_base_pytorch
 
 optimization:
   precision: bfloat16
@@ -42,7 +42,7 @@ training:
   checkpoint_enabled: true
   keep_period: 10   # 已经保存的 checkpoint 中，step 能被 10 整除的会作为里程碑永久保留
   max_to_keep: 2    # 始终保留最近 2 个完整 checkpoint
-  checkpoint_base_dir: smoke/runs/pi05_training
+  checkpoint_base_dir: ${finest_path:outputs}/smoke/runs/pi05_training
   overwrite: true
   resume: false
   wandb_enabled: false

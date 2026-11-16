@@ -14,6 +14,7 @@ def main() -> None:
     parser.add_argument("--profile", required=True)
     parser.add_argument("--episodes", required=True, type=int)
     parser.add_argument("--seed", required=True, type=int)
+    parser.add_argument("--print-paths", action="store_true")
     args = parser.parse_args()
 
     workflow = resolve_il_workflow(
@@ -23,6 +24,10 @@ def main() -> None:
         episode_count=args.episodes,
         seed=args.seed,
     )
+    if args.print_paths:
+        print(workflow.processed_dataset)
+        print(workflow.training_run)
+        return
     metadata_path = workflow.processed_dataset / "dataset_meta.json"
     if not metadata_path.is_file():
         raise FileNotFoundError(

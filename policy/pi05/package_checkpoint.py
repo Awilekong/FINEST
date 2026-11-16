@@ -10,7 +10,7 @@ from policy.checkpoint_manifest import package_checkpoint
 from policy.workflow import resolve_il_workflow
 
 from .config import load_train_config
-from .contract import pi05_contract_for_task_mode
+from .contract import pi05_contract_for_workflow
 
 
 def _latest_checkpoint(run: Path) -> Path:
@@ -51,7 +51,7 @@ def main() -> None:
     )
     if workflow.training_run is None:
         raise RuntimeError("π0.5 training run was not resolved")
-    contract = pi05_contract_for_task_mode(workflow.task_mode)
+    contract = pi05_contract_for_workflow(workflow)
     dataset_directory = workflow.processed_dataset / contract.repo_id
     metadata = json.loads(
         (dataset_directory / "insertjoco_conversion_meta.json").read_text(
@@ -60,6 +60,7 @@ def main() -> None:
     )
     native_config = load_train_config(args.config).model_dump(mode="json")
     native_config["task_mode"] = workflow.task_mode
+    native_config["dataset_contract"] = contract.to_metadata()
     native_config["experiment"].update(
         {"config_name": str(args.seed), "name": "run", "seed": args.seed}
     )
@@ -84,11 +85,7 @@ def main() -> None:
         dataset_metadata=metadata,
         prediction_horizon=contract.action_horizon,
         observation_requirements={
-            "state_fields": [
-                "joint_pos",
-                "wrist_wrench_processed",
-                "gripper_width",
-            ],
+            "state_fields": [],
             "image_fields": ["front", "wrist"],
         },
     )

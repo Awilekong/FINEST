@@ -93,11 +93,18 @@ def _build_backbone(config: ViTacFormerModelConfig) -> nn.Module:
 
 
 def _masked_l1(
-    prediction: torch.Tensor, target: torch.Tensor, is_pad: torch.Tensor
+    prediction: torch.Tensor, target: torch.Tensor, is_pad: torch.Tensor,
+    dimension_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     valid = (~is_pad).unsqueeze(-1).to(prediction.dtype)
-    denominator = valid.sum().clamp_min(1.0) * prediction.shape[-1]
+    if dimension_mask is not None:
+        valid = valid * dimension_mask.to(prediction)
+    denominator = valid.expand_as(prediction).sum().clamp_min(1.0)
     return (torch.abs(prediction - target) * valid).sum() / denominator
+
+
+def _mask_padded_steps(sequence: torch.Tensor, is_pad: torch.Tensor | None) -> torch.Tensor:
+    return sequence if is_pad is None else sequence.masked_fill(is_pad.unsqueeze(-1), 0.0)
 
 
 def _kl_divergence(mu: torch.Tensor, logvar: torch.Tensor) -> torch.Tensor:
@@ -129,6 +136,9 @@ class InsertJocoViTacFormer(nn.Module):
         self.latent_encoder = build_encoder(args)
         hidden = config.hidden_dim
         action_dim = self.contract.action_dim
+        mask = torch.zeros(action_dim, dtype=torch.bool)
+        mask[list(self.contract.effective_action_indices)] = True
+        self.register_buffer("action_dimension_mask", mask, persistent=False)
         proprio_dim = (
             self.contract.proprio_history
             * self.contract.proprio_dim
@@ -189,7 +199,9 @@ class InsertJocoViTacFormer(nn.Module):
             raise ValueError("action_is_pad is required during training")
         cls = self.cls_embedding.weight.unsqueeze(0).expand(batch, -1, -1)
         proprio_token = self.encoder_proprio_projection(proprio).unsqueeze(1)
-        action_tokens = self.encoder_action_projection(actions)
+        action_tokens = self.encoder_action_projection(
+            _mask_padded_steps(actions, action_is_pad) * self.action_dimension_mask
+        )
         encoder_input = torch.cat((cls, proprio_token, action_tokens), dim=1)
         encoder_input = encoder_input.permute(1, 0, 2)
         prefix_mask = torch.zeros(
@@ -271,6 +283,7 @@ class InsertJocoViTacFormer(nn.Module):
                 if teacher_force_tactile and tactile_next is not None
                 else tactile_prediction
             )
+            tactile_for_action = _mask_padded_steps(tactile_for_action, tactile_next_is_pad)
             predicted_tactile_token = self.tactile_projection(
                 tactile_for_action.reshape(batch, -1)
             )
@@ -296,7 +309,7 @@ class InsertJocoViTacFormer(nn.Module):
             if action_is_pad is None or mu is None or logvar is None:
                 raise ValueError("Training targets and masks must be provided together")
             action_l1 = _masked_l1(
-                action_prediction, actions, action_is_pad
+                action_prediction, actions, action_is_pad, self.action_dimension_mask
             )
             kl = _kl_divergence(mu, logvar)
             loss = action_l1 + self.config.kl_weight * kl
