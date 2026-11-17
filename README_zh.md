@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/_static/finest-banner.svg" alt="FINEST — 精密插入与装配" width="960" />
+  <img src="docs/_static/finest-banner.svg" alt="FINEST：论文中的十种仿真插入任务与非夕 Rizon 4s 真机实验装置" width="960" />
 </p>
 
 <p align="center">

@@ -5,7 +5,8 @@ hide-toc: true
 # FINEST documentation
 
 ```{image} _static/finest-banner.svg
-:alt: FINEST — precision insertion and assembly, with a schematic peg and socket
+:alt: Ten simulated insertion tasks and the Flexiv Rizon 4s experimental setup from the FINEST paper.
+:target: _static/finest-banner.svg
 :class: finest-banner
 ```
 

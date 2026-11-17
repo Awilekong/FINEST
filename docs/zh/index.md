@@ -5,7 +5,8 @@ hide-toc: true
 # FINEST 文档
 
 ```{image} ../_static/finest-banner.svg
-:alt: FINEST 精密插入与装配平台：插杆与插孔对齐示意图
+:alt: FINEST 论文中的十种仿真插入任务与非夕 Rizon 4s 真机实验装置。
+:target: ../_static/finest-banner.svg
 :class: finest-banner
 ```
 

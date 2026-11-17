@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/_static/finest-banner.svg" alt="FINEST — precision insertion and assembly" width="960" />
+  <img src="docs/_static/finest-banner.svg" alt="FINEST: ten simulated insertion tasks and the paper’s Flexiv Rizon 4s experimental setup" width="960" />
 </p>
 
 <p align="center">

@@ -1,0 +1,100 @@
+{
+  "source": "FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback",
+  "source_file": "FINEST.pdf",
+  "source_sha256": "c71509705c3c5540f59ee86bbed3d1680c431f87a8f317689e1794bf235bdcd0",
+  "provided_by": "paper author",
+  "figures": [
+    {
+      "figure": 2,
+      "page": 3,
+      "image_xref": 525,
+      "alpha_mask_xref": 526,
+      "size_px": [
+        1892,
+        899
+      ],
+      "use": "Ten task panels, cropped without changing their contents.",
+      "crops_xyxy": {
+        "Circle": [
+          12,
+          64,
+          312,
+          380
+        ],
+        "Triangle": [
+          342,
+          64,
+          635,
+          380
+        ],
+        "Square": [
+          671,
+          64,
+          964,
+          376
+        ],
+        "Pentagon": [
+          1005,
+          64,
+          1296,
+          375
+        ],
+        "Octagon": [
+          1335,
+          64,
+          1630,
+          375
+        ],
+        "USB-A": [
+          28,
+          544,
+          320,
+          846
+        ],
+        "Type-C": [
+          353,
+          544,
+          640,
+          846
+        ],
+        "Charger": [
+          681,
+          544,
+          967,
+          846
+        ],
+        "Gear meshing": [
+          1011,
+          544,
+          1300,
+          846
+        ],
+        "Peg-gear assembly": [
+          1334,
+          544,
+          1617,
+          846
+        ]
+      }
+    },
+    {
+      "figure": 6,
+      "page": 7,
+      "image_xref": 609,
+      "alpha_mask_xref": 610,
+      "size_px": [
+        785,
+        920
+      ],
+      "use": "Real-robot experimental setup, with original annotations.",
+      "crop_xyxy": [
+        5,
+        0,
+        785,
+        915
+      ]
+    }
+  ],
+  "layout": "Self-contained SVG. PDF images are composited on white using their original alpha masks, JPEG-encoded at quality 90, and embedded. Crops, typography, and arrangement are new. No generated robot imagery or experimental results.",
+  "scope": "The hardware photograph depicts the paper experiment, not hardware deployment support in this repository."
+}
