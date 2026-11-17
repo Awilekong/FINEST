@@ -27,6 +27,7 @@ from envs.rl.common.schema import (
     TacInsertRewardConfig,
 )
 from envs.tasks import BackendId, resolve_task
+from envs.robots import get_robot
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
 TASK_ID = "Mjlab-Manipulation-SingleArmInsert-Panda"
@@ -304,6 +305,7 @@ class _MjlabRewardConfig(_ConfigModel):
 
 
 class _EnvironmentInput(_ConfigModel):
+    robot_id: Literal["panda", "flexiv_rizon4s_grav"] = "panda"
     task_id: str
     asset_id: str | None = None
     reset_mode: Literal["synchronized", "independent"] = "synchronized"
@@ -468,6 +470,7 @@ class _EvalVideo(_ConfigModel):
 
 
 class _EvalConfig(_ConfigModel):
+    environment: _EnvironmentInput | None = None
     task_mode: Literal["insert_only", "grasp_then_insert"] = "insert_only"
     # Platform post-training evaluation settings. MJLab's private evaluator
     # deliberately ignores these explicit, separately named sections.
@@ -1276,6 +1279,11 @@ def _expand_environment(value: Mapping[str, Any]) -> dict[str, Any]:
 
     expanded = copy.deepcopy(_FROZEN_ENVIRONMENT_CONTRACT)
     expanded["task_id"] = task_id
+    robot = get_robot(parsed.robot_id)
+    if robot.robot_id != "panda":
+        expanded["robot_id"] = robot.robot_id
+        for key, parameter in zip(("gripper_stiffness", "gripper_damping", "gripper_force_limit"), robot.gripper_pd):
+            expanded[key] = parameter
     expanded["asset_id"] = asset_id
     if parsed.reset_mode == "independent":
         # Keep the historical synchronized contract byte-for-byte stable for
@@ -1382,6 +1390,7 @@ def _compact_environment_from_resolved(value: Mapping[str, Any]) -> dict[str, An
             "Stored socket position observation noise is outside the current contract"
         )
     compact = {
+        "robot_id": value.get("robot_id", "panda"),
         "task_id": value["task_id"],
         "asset_id": value.get("asset_id"),
         "phase_observation": value["phase_observation"],
@@ -1477,6 +1486,7 @@ def _canonical_environment(value: Any) -> dict[str, Any]:
     }
     keys = {str(key) for key in mapping}
     optional_minimal_keys = {
+        "robot_id",
         "asset_id",
         "reset_mode",
         "physics_diagnostics_enabled",
@@ -1511,7 +1521,13 @@ def canonical_environment(value: Any) -> dict[str, Any]:
 
 def _validate_train(value: Mapping[str, Any]) -> None:
     _TrainConfig.model_validate(value)
+    if value.get("task_mode", "insert_only") != "insert_only" and value["environment"].get("robot_id", "panda") != "panda":
+        raise ValueError("Flexiv currently supports insert_only RL")
 
 
 def _validate_eval(value: Mapping[str, Any]) -> None:
     _EvalConfig.model_validate(value)
+    if value.get("environment") is not None:
+        robot = get_robot(value["environment"].get("robot_id", "panda"))
+        if robot.robot_id != "panda" and value.get("task_mode", "insert_only") != "insert_only":
+            raise ValueError("Flexiv currently supports insert_only RL")

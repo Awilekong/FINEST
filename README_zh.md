@@ -51,6 +51,8 @@ FINEST 将这个问题拆成三个可独立控制的因素：
 
 五种策略共用采集与评测接口，同时保留各自的训练环境。ViTacFormer 使用 RGB、本体状态和腕力/力矩；π0.5 使用双路 RGB 与任务提示。当前代码的实际运行检查见[验证记录](docs/validation.md)。
 
+默认机械臂为 Panda。**Flexiv Rizon 4S + Grav** 可用于两种后端的 `insert_only` RL 训练与评估，安装及配置命令见[中文指南](docs/zh/guide.md#flexiv-rizon-4s--grav)。
+
 ## 🚀 快速开始
 
 创建 CPU 环境，并检查一份训练配置：

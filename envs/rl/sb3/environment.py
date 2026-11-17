@@ -72,6 +72,7 @@ def make_single_arm_environment(
     asymmetric = _as_mapping(policy.get("asymmetric"))
     return create_cpu_environment(
         resolved_task,
+        robot_id=environment.get("robot_id", "panda"),
         policy_mode=True,
         render_mode=render_mode,
         seed=seed,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ from typing import Any, Mapping
 from omegaconf import DictConfig, OmegaConf
 
 from envs.tasks import BackendId, resolve_task
+from envs.robots import get_robot
 from envs.tasks.insertion.contract import INSERTION_CONTRACT_V2
 
 
@@ -31,7 +33,9 @@ def _plain_config(config: DictConfig | Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _config_fingerprint(config: Mapping[str, Any]) -> str:
-    stable = dict(config)
+    stable = copy.deepcopy(dict(config))
+    if stable.get("environment", {}).get("robot_id") == "panda":
+        stable["environment"].pop("robot_id")
     stable.pop("hydra", None)
     stable.pop("run", None)
     payload = json.dumps(
@@ -96,6 +100,7 @@ def build_run_manifest(
             "asset_id": resolved.asset_id,
         },
         "backend": backend.value,
+        "robot": get_robot(environment.get("robot_id", "panda")).identity(),
         "seed": seed,
         "experiment": experiment,
         "config_fingerprint": _config_fingerprint(value),
@@ -145,6 +150,11 @@ def validate_run_manifest(
         raise RuntimeError(f"Current RL run requires {RUN_MANIFEST_NAME}: {run_dir}")
     existing = json.loads(path.read_text(encoding="utf-8"))
     expected = build_run_manifest(config, backend=backend)
+    if "robot" not in existing:
+        if expected["robot"]["robot_id"] != "panda":
+            raise ValueError("Legacy Panda checkpoint cannot be loaded on Flexiv")
+    elif existing["robot"] != expected["robot"]:
+        raise ValueError(f"Run manifest mismatch for robot: {path}")
     keys = [
         "schema",
         "task",

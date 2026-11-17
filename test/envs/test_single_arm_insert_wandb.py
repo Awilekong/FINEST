@@ -91,6 +91,7 @@ def test_eval_hydra_config_forwards_yaml_options(monkeypatch, tmp_path):
     assert captured["episodes"] == 7
     assert captured["seed"] == 123
     assert captured["cameras"] == ("front", "wrist")
+    assert captured["expected_robot_id"] == "panda"
 
 
 def test_tiny_hydra_training_saves_resolved_config_without_legacy_event_files():

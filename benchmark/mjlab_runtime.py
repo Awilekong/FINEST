@@ -484,6 +484,9 @@ def make_mjlab_benchmark_environment(
         make_single_arm_insert_env_cfg,
     )
 
+    from envs.robots import require_panda_workflow
+
+    require_panda_workflow(dict(task_config["environment"]), "benchmark collection/IL")
     torch_device = torch.device(device)
     if torch_device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("Native MJLab benchmark execution requires CUDA")

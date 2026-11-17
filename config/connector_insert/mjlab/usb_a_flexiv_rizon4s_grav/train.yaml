@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/usb_a_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: usb_a_flexiv_rizon4s_grav

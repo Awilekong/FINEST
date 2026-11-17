@@ -17,6 +17,7 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
+from envs.robots import get_robot
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
@@ -71,6 +72,7 @@ class SingleArmInsertState:
         self.num_envs = env.num_envs
         self.config = _plain(config)
         self.cfg = self.config["environment"]
+        self.robot = get_robot(self.cfg.get("robot_id", "panda"))
         self.physics_diagnostics_enabled = bool(
             self.cfg.get("physics_diagnostics_enabled", False)
         )
@@ -110,7 +112,7 @@ class SingleArmInsertState:
 
     def _resolve_indices(self) -> None:
         joint_ids = [
-            self._id(mujoco.mjtObj.mjOBJ_JOINT, f"joint{i}") for i in range(1, 8)
+            self._id(mujoco.mjtObj.mjOBJ_JOINT, name) for name in self.robot.arm_joints
         ]
         self.arm_joint_ids = torch.tensor(
             joint_ids, device=self.device, dtype=torch.long
@@ -126,18 +128,17 @@ class SingleArmInsertState:
         )
         self.arm_ctrl_ids = torch.tensor(
             [
-                self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, f"actuator{i}")
-                for i in range(1, 8)
+                self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+                for name in self.robot.arm_actuators
             ],
             device=self.device,
             dtype=torch.long,
         )
         self.gripper_ctrl_id = self._id(
-            mujoco.mjtObj.mjOBJ_ACTUATOR, "gripper_actuator"
+            mujoco.mjtObj.mjOBJ_ACTUATOR, self.robot.gripper_actuator
         )
         finger_joint_ids = [
-            self._id(mujoco.mjtObj.mjOBJ_JOINT, "finger_joint1"),
-            self._id(mujoco.mjtObj.mjOBJ_JOINT, "finger_joint2"),
+            self._id(mujoco.mjtObj.mjOBJ_JOINT, name) for name in self.robot.finger_joints
         ]
         self.finger_qpos_ids = torch.tensor(
             [int(self.model.jnt_qposadr[index]) for index in finger_joint_ids],
@@ -151,7 +152,7 @@ class SingleArmInsertState:
         self.peg_qpos_adr = int(self.model.jnt_qposadr[peg_joint])
         self.peg_qvel_adr = int(self.model.jnt_dofadr[peg_joint])
 
-        self.pinch_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "pinch")
+        self.pinch_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, self.robot.tcp_site)
         self.peg_grasp_site_id = self._id(
             mujoco.mjtObj.mjOBJ_SITE,
             self.asset_names.get("grasp_site", insert_assets.DEFAULT_PEG_GRASP_SITE),
@@ -259,11 +260,11 @@ class SingleArmInsertState:
             )
         hand_body_ids = {
             self._id(mujoco.mjtObj.mjOBJ_BODY, name)
-            for name in ("panda_hand", "left_finger", "right_finger")
+            for name in self.robot.hand_bodies
         }
         finger_body_ids = {
             self._id(mujoco.mjtObj.mjOBJ_BODY, name)
-            for name in ("left_finger", "right_finger")
+            for name in self.robot.finger_bodies
         }
         self._hand_geom_mask = self._geom_mask_for_bodies(hand_body_ids)
         self._finger_geom_mask = self._geom_mask_for_bodies(finger_body_ids)
@@ -336,11 +337,11 @@ class SingleArmInsertState:
             device=self.device,
             dtype=torch.long,
         )
-        self.wrist_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, "attachment_site")
+        self.wrist_site_id = self._id(mujoco.mjtObj.mjOBJ_SITE, self.robot.wrist_site)
         self.wrist_body_id = int(self.model.site_bodyid[self.wrist_site_id])
         self.wrist_root_body_id = int(self.model.body_rootid[self.wrist_body_id])
-        self.wrist_sensor_slice = self._sensor_slice("panda/wrist_force", 3)
-        self.wrist_torque_sensor_slice = self._sensor_slice("panda/wrist_torque", 3)
+        self.wrist_sensor_slice = self._sensor_slice(self.robot.force_sensor, 3)
+        self.wrist_torque_sensor_slice = self._sensor_slice(self.robot.torque_sensor, 3)
 
         dense_indices = np.full((7, 7), -1, dtype=np.int64)
         for local_row, global_row in enumerate(arm_dof_ids):
@@ -506,10 +507,10 @@ class SingleArmInsertState:
             self.held_peg_mass / self.peg_mass_xml
         )
         self.home = torch.tensor(
-            CONTRACT.panda_home, device=self.device, dtype=torch.float32
+            self.robot.home, device=self.device, dtype=torch.float32
         )
         self.default_dof_pos = torch.tensor(
-            CONTRACT.isaaclab_default_dof_position,
+            self.robot.home if self.robot.robot_id != "panda" else CONTRACT.isaaclab_default_dof_position,
             device=self.device,
             dtype=torch.float32,
         )
@@ -561,7 +562,7 @@ class SingleArmInsertState:
             np.clip(
                 pregrasp_width,
                 0.0,
-                CONTRACT.gripper_home_width,
+                self.robot.max_width,
             )
         )
         self.hand_yaw_offset = float(
@@ -947,7 +948,7 @@ class SingleArmInsertState:
         """Rebuild only rejected grasps before the next synchronized settle."""
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids] = 0.0
-        pregrasp = self.pregrasp_width * 0.5
+        pregrasp = torch.as_tensor(self.robot.finger_positions(self.pregrasp_width), device=self.device, dtype=torch.float32)
         self.data.qpos[env_ids[:, None], self.finger_qpos_ids[None, :]] = pregrasp
         self.ik_solved[env_ids] = False
         self.env.sim.forward()
@@ -1293,7 +1294,7 @@ class SingleArmInsertState:
 
         self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = self.home
         self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
-        pregrasp = self.pregrasp_width * 0.5
+        pregrasp = torch.as_tensor(self.robot.finger_positions(self.pregrasp_width), device=self.device, dtype=torch.float32)
         self.data.qpos[env_ids[:, None], self.finger_qpos_ids[None, :]] = pregrasp
         self.data.qvel[env_ids, self.peg_qvel_adr : self.peg_qvel_adr + 6] = 0.0
         self.env.sim.forward()
@@ -1628,10 +1629,9 @@ class SingleArmInsertState:
         null_filter = identity - jac.transpose(-1, -2) @ jac_bar.transpose(-1, -2)
         tau += (null_filter @ (mass @ u_null.unsqueeze(-1))).squeeze(-1)
         tau += self.data.qfrc_bias[:, self.arm_dof_ids]
-        return tau.clamp(
-            -CONTRACT.isaaclab_torque_limit,
-            CONTRACT.isaaclab_torque_limit,
-        )
+        limits = (torch.tensor(self.robot.torque_limits, device=self.device)
+                  if self.robot.robot_id != "panda" else CONTRACT.isaaclab_torque_limit)
+        return tau.clamp(-limits, limits)
 
     def arm_torque(self, reset_controller: bool = False) -> torch.Tensor:
         if self.controller_mode == "mujoco_opspace":
@@ -1644,10 +1644,7 @@ class SingleArmInsertState:
         tau = self.arm_torque(reset_controller)
         self.last_arm_tau[:] = tau
         self.data.ctrl[:, self.arm_ctrl_ids] = tau
-        gripper_ctrl = max(
-            0.0,
-            min(float(CONTRACT.gripper_ctrl_max), self.gripper_hold_width * 0.5),
-        )
+        gripper_ctrl = self.robot.width_to_control(self.gripper_hold_width)
         self.data.ctrl[:, self.gripper_ctrl_id] = gripper_ctrl
         self.data.qfrc_applied[:] = 0.0
 

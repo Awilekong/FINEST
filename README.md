@@ -51,6 +51,8 @@ These instances map to **five code-level task IDs**, with **CPU/SB3** and **GPU/
 
 The five policy adapters share collection and evaluation interfaces while retaining their own training environments. ViTacFormer uses RGB, proprioception, and wrist F/T; π0.5 uses dual RGB and a task prompt. Current runtime checks are recorded in [validation](docs/validation.md).
 
+Panda remains the default robot. **Flexiv Rizon 4S + Grav** is selectable for `insert_only` RL on both backends; see the [setup and profile commands](docs/quickstart.md#flexiv-rizon-4s--grav).
+
 ## 🚀 Quickstart
 
 Create the CPU environment and validate a training configuration:

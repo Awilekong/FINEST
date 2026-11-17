@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /connector_insert/sb3/usb_a_phase_episode_noise_5deg_5m/environment@_global_
+- _self_
+environment:
+  robot_id: flexiv_rizon4s_grav

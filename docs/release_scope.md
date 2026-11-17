@@ -22,6 +22,14 @@ The tabletop randomization pool contains 13 materials with verified upstream tex
 
 The experimental grasp planner uses privileged simulator poses and geometry to stage demonstrations and plan handoff. This is not an end-to-end learned grasping result. CPU placement waits for the object and open gripper to remain stable, with a bounded settling budget; exhausted budgets reject the episode rather than relaxing velocity tolerances.
 
+## Robot selection
+
+Panda is the default. `environment.robot_id: flexiv_rizon4s_grav` selects Rizon 4S with the Grav parallel gripper for all five task IDs on CPU/SB3 and GPU/MJLab. Dedicated profiles cover both connector variants. The scope is `insert_only` RL training, checkpoint resume and RL evaluation. Flexiv collection, IL evaluation, bimanual operation and `grasp_then_insert` are rejected explicitly. Real-robot deployment and a new Isaac Lab/DisplayPort task are outside this integration.
+
+The arm, six coupled gripper hinges, torque limits, TCP, sensors and model identity are robot-specific; the six-dimensional Cartesian action and existing task observations/rewards retain their contracts. Flexiv uses 0.5 ms physics steps with the existing 20 ms control interval. CPU Flexiv recomputes constants after mass/gravcomp updates and uses multi-contact collision detection without the noslip post-solver. Panda keeps its existing physics settings.
+
+The Grav collision pad approximates the distal manufacturer mesh with a flat box, retaining the manufacturer visual mesh and linkage. This is a simulation model, not calibrated hardware identification. Its angular actuator uses stiffness 200 Nm/rad, damping 4 Nm·s/rad and effort limit 2 Nm; Panda slide-joint gain values cannot be reused with these hinges. Robot metadata and asset hashes prevent loading Panda checkpoints on Flexiv or silently resuming after a model change.
+
 ## Policy coverage
 
 | Adapter | Engineering target | Important boundary |

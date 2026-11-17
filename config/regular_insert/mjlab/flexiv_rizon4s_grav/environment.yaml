@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /regular_insert/mjlab/default/environment@_global_
+- _self_
+environment:
+  robot_id: flexiv_rizon4s_grav

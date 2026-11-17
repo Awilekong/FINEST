@@ -26,13 +26,23 @@ RELEASE_PROFILES = tuple(
     for variant in ("usb_a", "type_c")
 )
 
+FLEXIV_RELEASE_PROFILES = tuple(
+    f"{task}/{backend}/flexiv_rizon4s_grav"
+    for task in ("regular_insert", "charger_insert", "gear_insert", "gear_assembly")
+    for backend in ("sb3", "mjlab")
+) + tuple(
+    f"connector_insert/{backend}/{variant}_flexiv_rizon4s_grav"
+    for backend in ("sb3", "mjlab")
+    for variant in ("usb_a", "type_c")
+)
+
 
 def validate_profiles(*, all_profiles: bool = False) -> list[dict[str, str]]:
     """Validate schema, task/asset routing and storage interpolation for profiles."""
     directories = (
         [profile.directory for profile in list_profiles()]
         if all_profiles
-        else [CONFIG_ROOT / name for name in RELEASE_PROFILES]
+        else [CONFIG_ROOT / name for name in (*RELEASE_PROFILES, *FLEXIV_RELEASE_PROFILES)]
     )
     records = []
     for directory in directories:

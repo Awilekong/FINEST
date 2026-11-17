@@ -17,8 +17,6 @@ from envs.bimanual_assembly import (
     _DEFAULT_PEG_GRASP_SITE,
     _DEFAULT_PEG_TIP_SITE,
     _DEFAULT_SOCKET_SITE,
-    _GRIPPER_HOME_WIDTH,
-    _PANDA_HOME,
     _PandaAssemblyBase,
 )
 from envs.controllers import opspace
@@ -190,8 +188,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._gripper_hold_width = (
             _RL_GRIPPER_CLOSED_WIDTH
             if gripper_hold_width is None
-            else float(np.clip(gripper_hold_width, 0.0, _GRIPPER_HOME_WIDTH))
+            else float(np.clip(gripper_hold_width, 0.0, self.robot.max_width))
         )
+        if self.robot_id != "panda":
+            gripper_stiffness, gripper_damping, gripper_force_limit = self.robot.gripper_pd
         self._gripper_stiffness = float(gripper_stiffness)
         self._gripper_damping = float(gripper_damping)
         self._gripper_force_limit = float(gripper_force_limit)
@@ -312,20 +312,17 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             np.clip(
                 pregrasp_width,
                 0.0,
-                _GRIPPER_HOME_WIDTH,
+                self.robot.max_width,
             )
         )
         self._hand_yaw_offset = float(calibration.get("hand_yaw_offset_rad", 0.0))
         self._held_gravcomp = float(calibration.get("held_gravcomp", 1.0))
         self._gripper_settle_time = float(calibration.get("settle_time_s", 0.25))
         self._hand_body_ids = {
-            self._model.body("panda_hand").id,
-            self._model.body("left_finger").id,
-            self._model.body("right_finger").id,
+            self._model.body(name).id for name in self.robot.hand_bodies
         }
         self._finger_body_ids = {
-            self._model.body("left_finger").id,
-            self._model.body("right_finger").id,
+            self._model.body(name).id for name in self.robot.finger_bodies
         }
         profile_geom_ids = {
             *[int(gid) for gid in self._peg_profile_geom_ids],
@@ -440,6 +437,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _configure_single_rl_physics(self) -> None:
         self._apply_held_peg_nominal_dynamics()
         self._apply_physics_profile()
+        if self.robot_id != "panda":
+            # Grav's coupled hinges use the same friction solve as MJWarp.
+            self._model.opt.noslip_iterations = 0
+            self._model.opt.enableflags |= int(mujoco.mjtEnableBit.mjENBL_MULTICCD)
         self._model.body_gravcomp[self._peg_body_id] = self._held_gravcomp
         gripper_id = self._gripper_ctrl_ids["single"]
         self._model.actuator_gainprm[gripper_id, 0] = self._gripper_stiffness
@@ -449,6 +450,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             [-self._gripper_force_limit, self._gripper_force_limit],
             dtype=np.float64,
         )
+        if self.robot_id != "panda":
+            # Updated mass/inertia and gravcomp require derived constants
+            # (including inverse constraint weights). Preserve rollout data.
+            mujoco.mj_setConst(self._model, mujoco.MjData(self._model))
 
     def _randomize_table_height(self) -> None:
         config = self._reset_randomization_config["table_height"]
@@ -548,9 +553,8 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             )
             camera_fovy_degrees[key] = float(self._model.cam_fovy[camera_id])
 
-        finger_ids = self._finger_qpos_ids["single"]
         gripper_width = np.asarray(
-            [sum(float(self._data.qpos[index]) for index in finger_ids)],
+            [self.robot.measured_width(self._data.qpos[list(self._finger_qpos_ids["single"])])],
             dtype=np.float32,
         )
         held_pose = np.concatenate(
@@ -623,12 +627,12 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         return self._observation_episode_bias[name] + self._observation_step_noise[name]
 
     def _reset_robot_home(self) -> None:
-        self._data.qpos[self._panda_qpos_ids["single"]] = _PANDA_HOME
+        self._data.qpos[self._panda_qpos_ids["single"]] = np.asarray(self.robot.home)
         self._data.qvel[self._panda_dof_ids["single"]] = 0.0
-        self._set_gripper_qpos("single", _GRIPPER_HOME_WIDTH)
+        self._set_gripper_qpos("single", self.robot.max_width)
         mujoco.mj_forward(self._model, self._data)
-        self._data.mocap_pos[self._mocap_ids["single"]] = self._data.sensor("franka/flange_pos").data
-        self._data.mocap_quat[self._mocap_ids["single"]] = self._data.sensor("franka/flange_quat").data
+        self._data.mocap_pos[self._mocap_ids["single"]] = self._data.sensor(self.robot.position_sensor).data
+        self._data.mocap_quat[self._mocap_ids["single"]] = self._data.sensor(self.robot.orientation_sensor).data
 
     def _reset_single_robot_pregrasp(self) -> None:
         self._reset_robot_home()
@@ -658,7 +662,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             delta_q = jac.T @ np.linalg.solve(lhs, delta_pose)
             self._data.qpos[qpos_ids] += np.clip(delta_q, -0.05, 0.05)
 
-            for joint_name, qpos_id in zip((f"joint{i}" for i in range(1, 8)), qpos_ids):
+            for joint_name, qpos_id in zip(self.robot.arm_joints, qpos_ids):
                 joint_id = self._model.joint(joint_name).id
                 if self._model.jnt_limited[joint_id]:
                     lo, hi = self._model.jnt_range[joint_id]
@@ -712,7 +716,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             dof_ids=self._panda_dof_ids["single"],
             pos=self._data.mocap_pos[self._mocap_ids["single"]],
             ori=self._data.mocap_quat[self._mocap_ids["single"]],
-            joint=_PANDA_HOME,
+            joint=np.asarray(self.robot.home),
             gravity_comp=True,
             pos_gains=pos_gains,
             ori_gains=ori_gains,
@@ -758,7 +762,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
 
         mass = self._arm_mass_matrix(dof_ids)
         qpos = self._data.qpos[qpos_ids].copy()
-        joint_dist = (_RL_ISAACLAB_DEFAULT_DOF_POS - qpos + np.pi) % (2.0 * np.pi) - np.pi
+        joint_dist = ((np.asarray(self.robot.home) if self.robot_id != "panda" else _RL_ISAACLAB_DEFAULT_DOF_POS) - qpos + np.pi) % (2.0 * np.pi) - np.pi
         u_null = _RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist - _RL_ISAACLAB_NULLSPACE_DAMPING * qvel
         mass_inv = np.linalg.pinv(mass, rcond=1.0e-6)
         task_mass_inv = jac @ mass_inv @ jac.T
@@ -768,7 +772,8 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         tau = tau + nullspace_filter @ (mass @ u_null)
 
         tau = tau + self._data.qfrc_bias[dof_ids]
-        return np.clip(tau, -_RL_ISAACLAB_TORQUE_LIMIT, _RL_ISAACLAB_TORQUE_LIMIT)
+        limits = np.asarray(self.robot.torque_limits) if self.robot_id != "panda" else _RL_ISAACLAB_TORQUE_LIMIT
+        return np.clip(tau, -limits, limits)
 
     @final
     def _compute_arm_torque(self, reset_controller: bool = False) -> np.ndarray:
@@ -987,6 +992,10 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
                 self._socket_inertia0,
                 mass,
             )
+
+        if self.robot_id != "panda":
+            mujoco.mj_setConst(self._model, mujoco.MjData(self._model))
+            mujoco.mj_forward(self._model, self._data)
 
         self.env_step = 0
         self._actions[:] = 0.0

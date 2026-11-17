@@ -824,6 +824,9 @@ def evaluate_from_config(config: dict[str, Any]) -> dict[str, Any]:
         None if run["checkpoint"] is None else str(run["checkpoint"]),
     )
     params = _load_training_params(run_dir)
+    requested = config.get("environment")
+    if requested is not None and requested.get("robot_id", "panda") != params["environment"].get("robot_id", "panda"):
+        raise ValueError("Evaluation robot_id does not match checkpoint robot")
     checkpoint_step = _checkpoint_step(checkpoint, params)
     output_dir = (
         Path(str(run["output_dir"])).expanduser().resolve()

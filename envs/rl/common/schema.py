@@ -196,6 +196,7 @@ class RandomizationConfig(ConfigModel):
 
 
 class EnvironmentConfig(ConfigModel):
+    robot_id: Literal["panda", "flexiv_rizon4s_grav"] = "panda"
     task_id: str = "regular_insert"
     asset_id: str | None = None
     cameras: list[str] = Field(default_factory=lambda: ["front"])

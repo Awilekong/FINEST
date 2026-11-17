@@ -5,6 +5,7 @@ FINEST's top-level MIT license applies to project-owned code. The copies of upst
 | Component | Source record in this checkout | License record |
 | --- | --- | --- |
 | Panda MJCF and meshes | `assets/mujoco/franka_emika_panda/README.md` describes derivation from Franka robot descriptions | `assets/mujoco/franka_emika_panda/LICENSE` (Apache-2.0) |
+| Flexiv Rizon 4S + Grav (downloaded externally) | `assets/robots/flexiv_sources.json`: MuJoCo Menagerie `370c43965323c0944b433b202aac5058b5f907a9` and official `flexivrobotics/flexiv_description` `2fc4f62329fa95e0280b7a1e45c4392397b401fb` | Apache-2.0; downloaded `arm/flexiv_rizon4s/LICENSE` and `grav/LICENSE` remain beside the external models |
 | Allegro assets | `assets/mujoco/wonik_allegro/README.md` | `assets/mujoco/wonik_allegro/LICENSE` (SimLab BSD-style redistribution terms) |
 | RoboTwin/ACT | `policy/ACT/third_party/robotwin/UPSTREAM.md` | RoboTwin MIT, nested ACT MIT, nested DETR Apache-2.0 licenses are retained |
 | Diffusion Policy import | `policy/DP/UPSTREAM.md` and `upstream_manifest.json`; content-verified RoboTwin baseline `7a98861914e940e6802bbcd16cefdb578c396065`, with local adaptations listed | `policy/DP/LICENSE`; nested library licenses remain in `diffusion_policy/` |

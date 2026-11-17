@@ -549,6 +549,9 @@ class RolloutWorker:
             from stable_baselines3 import PPO
             from stable_baselines3.common.vec_env import VecNormalize
 
+            from envs.robots import require_panda_workflow
+
+            require_panda_workflow(dict(self.params["environment"]), "demonstration collection")
             raw_vec = make_single_arm_vec_env(
                 num_envs=1,
                 seed=int(config["collection"]["seed_start"]) + worker_index,

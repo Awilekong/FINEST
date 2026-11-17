@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+- /regular_insert/sb3/default/train@_global_
+- environment@_global_
+- _self_
+experiment:
+  name: regular_insert_flexiv_rizon4s_grav

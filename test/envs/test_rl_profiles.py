@@ -126,7 +126,7 @@ def test_release_profiles_cover_five_tasks_two_backends_and_both_connectors() ->
     for name in RELEASE_PROFILES:
         _, source = compose_profile(ROOT / "config" / name / "environment.yaml")
         assert source.task_mode == "insert_only"
-    assert len(validate_profiles()) == 36
+    assert len(validate_profiles()) == 72
 
 
 def test_experimental_mjlab_evaluation_validates_grasp_planning() -> None:

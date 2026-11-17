@@ -9,6 +9,7 @@ from gymnasium import spaces
 from scipy.spatial.transform import Rotation as R
 
 from . import assets as insert_assets
+from .robots import get_robot
 from .controllers import opspace
 from ._base_env import GymRenderingSpec, MujocoGymEnv
 from .utils.rendering import MujocoRenderer
@@ -71,7 +72,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
         action_scale: np.ndarray = np.asarray([0.1, 1]),
         seed: int = 0,
         control_dt: float = 0.02,
-        physics_dt: float = 0.002,
+        physics_dt: float | None = None,
         time_limit: float = 10.0,
         render_spec: GymRenderingSpec = GymRenderingSpec(),
         render_mode: Literal["rgb_array", "human"] | None = "rgb_array",
@@ -82,8 +83,11 @@ class _PandaAssemblyBase(MujocoGymEnv):
         hz=30,
         camera_keys: Tuple[str, ...] | None = None,
         asset_id: str | None = None,
+        robot_id: str = "panda",
         include_grasp_fixture: bool = False,
     ):
+        self.robot = get_robot(robot_id)
+        self.robot_id = self.robot.robot_id
         self.bimanual = bimanual
         self.asset_id = asset_id
         self._asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
@@ -103,18 +107,13 @@ class _PandaAssemblyBase(MujocoGymEnv):
         self._randomize_dynamics = randomize_dynamics
 
         super().__init__(
-            xml_path=(
-                insert_assets.build_insert_arena_xml(
-                    self._asset,
-                    bimanual=bimanual,
-                    include_grasp_fixture=include_grasp_fixture,
-                )
-                if self._asset
-                else (_BIMANUAL_XML_PATH if bimanual else _SINGLE_XML_PATH)
+            xml_path=insert_assets.build_robot_arena_xml(
+                self._asset, bimanual=bimanual, robot_id=robot_id,
+                include_grasp_fixture=include_grasp_fixture,
             ),
             seed=seed,
             control_dt=control_dt,
-            physics_dt=physics_dt,
+            physics_dt=self.robot.physics_dt if physics_dt is None else physics_dt,
             time_limit=time_limit,
             render_spec=render_spec,
         )
@@ -152,10 +151,10 @@ class _PandaAssemblyBase(MujocoGymEnv):
                 [
                     int(
                         self._model.jnt_dofadr[
-                            self._model.joint(f"joint{i}{suffix}").id
+                            self._model.joint(f"{joint_name}{suffix}").id
                         ]
                     )
-                    for i in range(1, 8)
+                    for joint_name in self.robot.arm_joints
                 ],
                 dtype=int,
             )
@@ -163,34 +162,26 @@ class _PandaAssemblyBase(MujocoGymEnv):
                 [
                     int(
                         self._model.jnt_qposadr[
-                            self._model.joint(f"joint{i}{suffix}").id
+                            self._model.joint(f"{joint_name}{suffix}").id
                         ]
                     )
-                    for i in range(1, 8)
+                    for joint_name in self.robot.arm_joints
                 ],
                 dtype=int,
             )
             self._panda_ctrl_ids[arm] = np.asarray(
-                [self._model.actuator(f"actuator{i}{suffix}").id for i in range(1, 8)],
+                [self._model.actuator(f"{name}{suffix}").id for name in self.robot.arm_actuators],
                 dtype=int,
             )
-            self._site_ids[arm] = self._model.site(f"pinch{suffix}").id
+            self._site_ids[arm] = self._model.site(f"{self.robot.tcp_site}{suffix}").id
             mocap_body_id = self._model.body(self._mocap_body[arm]).id
             self._mocap_ids[arm] = int(self._model.body_mocapid[mocap_body_id])
             self._gripper_ctrl_ids[arm] = self._model.actuator(
-                f"gripper_actuator{suffix}"
+                f"{self.robot.gripper_actuator}{suffix}"
             ).id
-            self._finger_qpos_ids[arm] = (
-                int(
-                    self._model.jnt_qposadr[
-                        self._model.joint(f"finger_joint1{suffix}").id
-                    ]
-                ),
-                int(
-                    self._model.jnt_qposadr[
-                        self._model.joint(f"finger_joint2{suffix}").id
-                    ]
-                ),
+            self._finger_qpos_ids[arm] = tuple(
+                int(self._model.jnt_qposadr[self._model.joint(f"{name}{suffix}").id])
+                for name in self.robot.finger_joints
             )
 
         peg_joint_name = self._asset.peg_joint if self._asset else _DEFAULT_PEG_JOINT
@@ -359,7 +350,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
             {
                 "tcp_pose": spaces.Box(-np.inf, np.inf, shape=(7 * arm_count,)),
                 "gripper_pose": spaces.Box(
-                    0.0, _GRIPPER_HOME_WIDTH, shape=(arm_count,)
+                    0.0, self.robot.max_width, shape=(arm_count,)
                 ),
                 "wrist_force": spaces.Box(-np.inf, np.inf, shape=(6 * arm_count,)),
                 "socket_ori_pose": spaces.Box(-np.inf, np.inf, shape=(7,)),
@@ -382,14 +373,14 @@ class _PandaAssemblyBase(MujocoGymEnv):
         if self.bimanual:
             per_arm = spaces.Box(
                 low=np.asarray([-np.inf] * 7 + [0.0], dtype=np.float32),
-                high=np.asarray([np.inf] * 7 + [_GRIPPER_HOME_WIDTH], dtype=np.float32),
+                high=np.asarray([np.inf] * 7 + [self.robot.max_width], dtype=np.float32),
                 dtype=np.float32,
             )
             self.action_space = spaces.Dict({"right": per_arm, "left": per_arm})
         else:
             self.action_space = spaces.Box(
                 low=np.asarray([-np.inf] * 7 + [0.0], dtype=np.float32),
-                high=np.asarray([np.inf] * 7 + [_GRIPPER_HOME_WIDTH], dtype=np.float32),
+                high=np.asarray([np.inf] * 7 + [self.robot.max_width], dtype=np.float32),
                 dtype=np.float32,
             )
 
@@ -501,17 +492,10 @@ class _PandaAssemblyBase(MujocoGymEnv):
             )
 
     def _set_gripper_width(self, arm: str, width: float) -> None:
-        width = float(np.clip(width, 0.0, _GRIPPER_HOME_WIDTH))
-        ctrl = width * 0.5
-        self._data.ctrl[self._gripper_ctrl_ids[arm]] = np.clip(
-            ctrl, 0.0, _GRIPPER_CTRL_MAX
-        )
+        self._data.ctrl[self._gripper_ctrl_ids[arm]] = self.robot.width_to_control(width)
 
     def _set_gripper_qpos(self, arm: str, width: float) -> None:
-        per_finger = float(np.clip(width * 0.5, 0.0, _GRIPPER_CTRL_MAX))
-        q0, q1 = self._finger_qpos_ids[arm]
-        self._data.qpos[q0] = per_finger
-        self._data.qpos[q1] = per_finger
+        self._data.qpos[list(self._finger_qpos_ids[arm])] = self.robot.finger_positions(width)
         self._set_gripper_width(arm, width)
 
     def randomize_lighting(self):
@@ -616,17 +600,17 @@ class _PandaAssemblyBase(MujocoGymEnv):
         )
 
         for arm in self._arms:
-            self._data.qpos[self._panda_qpos_ids[arm]] = _PANDA_HOME
-            self._set_gripper_qpos(arm, _GRIPPER_HOME_WIDTH)
+            self._data.qpos[self._panda_qpos_ids[arm]] = np.asarray(self.robot.home)
+            self._set_gripper_qpos(arm, self.robot.max_width)
         mujoco.mj_forward(self._model, self._data)
 
         for arm in self._arms:
             suffix = self._suffix[arm]
             self._data.mocap_pos[self._mocap_ids[arm]] = self._data.sensor(
-                f"franka/flange_pos{suffix}"
+                f"{self.robot.position_sensor}{suffix}"
             ).data
             self._data.mocap_quat[self._mocap_ids[arm]] = self._data.sensor(
-                f"franka/flange_quat{suffix}"
+                f"{self.robot.orientation_sensor}{suffix}"
             ).data
 
         if self.randomize:
@@ -706,7 +690,7 @@ class _PandaAssemblyBase(MujocoGymEnv):
                     dof_ids=self._panda_dof_ids[arm],
                     pos=self._data.mocap_pos[self._mocap_ids[arm]],
                     ori=self._data.mocap_quat[self._mocap_ids[arm]],
-                    joint=_PANDA_HOME,
+                    joint=np.asarray(self.robot.home),
                     gravity_comp=True,
                     pos_gains=(400.0, 400.0, 400.0),
                     damping_ratio=4,
@@ -791,23 +775,26 @@ class _PandaAssemblyBase(MujocoGymEnv):
         suffix = self._suffix[arm]
         return np.concatenate(
             [
-                self._data.sensor(f"franka/flange_pos{suffix}").data,
-                self._data.sensor(f"franka/flange_quat{suffix}").data,
+                self._data.sensor(f"{self.robot.position_sensor}{suffix}").data,
+                self._data.sensor(f"{self.robot.orientation_sensor}{suffix}").data,
             ]
         )
 
     def _arm_gripper_width(self, arm: str) -> float:
-        suffix = self._suffix[arm]
-        f1 = float(self._data.sensor(f"panda/finger_joint1_pos{suffix}").data[0])
-        f2 = float(self._data.sensor(f"panda/finger_joint2_pos{suffix}").data[0])
-        return f1 + f2
+        if self.robot_id == "panda":
+            suffix = self._suffix[arm]
+            return sum(
+                float(self._data.sensor(f"panda/finger_joint{i}_pos{suffix}").data[0])
+                for i in (1, 2)
+            )
+        return self.robot.measured_width(self._data.qpos[list(self._finger_qpos_ids[arm])])
 
     def _arm_wrist_wrench(self, arm: str) -> np.ndarray:
         suffix = self._suffix[arm]
         return np.concatenate(
             [
-                self._data.sensor(f"panda/wrist_force{suffix}").data,
-                self._data.sensor(f"panda/wrist_torque{suffix}").data,
+                self._data.sensor(f"{self.robot.force_sensor}{suffix}").data,
+                self._data.sensor(f"{self.robot.torque_sensor}{suffix}").data,
             ]
         )
 

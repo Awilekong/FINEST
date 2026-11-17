@@ -265,9 +265,19 @@ def structure_single_arm_config(config_name: str, source: DictConfig) -> DictCon
             eval_video.pop("max_evaluations", None)
             eval_video.setdefault("evaluations_per_training", 5)
         source = OmegaConf.create(value)
+    if source.get("task_mode", "insert_only") != "insert_only" and source.get("environment", {}).get("robot_id", "panda") != "panda":
+        raise ValueError("Flexiv currently supports insert_only RL")
     schema = _SCHEMAS[config_name]
     defaults = OmegaConf.create(schema().model_dump(mode="python"))
     cfg = OmegaConf.merge(defaults, source)
+    if cfg.environment.get("robot_id", "panda") != "panda":
+        from envs.robots import get_robot
+
+        robot = get_robot(cfg.environment.robot_id)
+        for key, value in zip(
+            ("gripper_stiffness", "gripper_damping", "gripper_force_limit"), robot.gripper_pd
+        ):
+            cfg.environment[key] = value
     validate_config(config_name, cfg)
     OmegaConf.set_struct(cfg, True)
     return cfg

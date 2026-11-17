@@ -423,6 +423,9 @@ def _make_environment(
     from envs.rl.sb3.environment import make_single_arm_environment
 
     policy_config = {"asymmetric": {"enabled": False, "critic_state_order": None}}
+    from envs.robots import require_panda_workflow
+
+    require_panda_workflow(dict(environment), "IL evaluation")
     eval_env = make_single_arm_environment(
         seed=seed,
         camera_keys=camera_keys,

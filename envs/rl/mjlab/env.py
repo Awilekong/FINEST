@@ -27,6 +27,7 @@ from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.viewer import ViewerConfig
 
 from envs import assets as insert_assets
+from envs.robots import get_robot
 from envs.rl.mjlab.state import SingleArmInsertState
 from envs.tasks import BackendId, resolve_task
 
@@ -98,6 +99,7 @@ DIAGNOSTIC_METRIC_KEYS = (
 def _task_spec(
     asset_id: str | None = None,
     include_grasp_fixture: bool = False,
+    robot_id: str = "panda",
 ) -> mujoco.MjSpec:
     asset = insert_assets.load_insert_asset(asset_id) if asset_id else None
     if include_grasp_fixture and asset is not None:
@@ -106,14 +108,9 @@ def _task_spec(
             raise ValueError(
                 f"Grasp fixture {fixture.fixture_id!r} does not support mjlab"
             )
-    xml_path = (
-        insert_assets.build_insert_arena_xml(
-            asset,
-            bimanual=False,
-            include_grasp_fixture=include_grasp_fixture,
-        )
-        if asset
-        else _XML_PATH
+    robot = get_robot(robot_id)
+    xml_path = insert_assets.build_robot_arena_xml(
+        asset, bimanual=False, robot_id=robot_id, include_grasp_fixture=include_grasp_fixture,
     )
     spec = mujoco.MjSpec.from_file(str(xml_path))
     # MuJoCo Warp initializes static geom transforms once when the GPU model is
@@ -137,7 +134,7 @@ def _task_spec(
         # round asset includes. Once the socket is represented as a GPU-safe
         # mocap body, the qpos layout matches the round baseline again. Restore
         # the same 7 arm + 2 finger + 7 peg-pose home state required by MJLab.
-        if asset.shape == "gear_assembly":
+        if asset.shape == "gear_assembly" or robot_id != "panda":
             spec.add_key(name="home", qpos=spec.compile().qpos0.tolist())
         else:
             spec.add_key(
@@ -150,6 +147,16 @@ def _task_spec(
                     *insert_assets.GENERATED_PEG_INIT_QUAT,
                 ],
             )
+    if robot_id != "panda":
+        compiled = spec.compile()
+        home = compiled.qpos0.copy()
+        for name, value in zip(robot.arm_joints, robot.home):
+            home[compiled.jnt_qposadr[compiled.joint(name).id]] = value
+        for name, value in zip(robot.finger_joints, robot.finger_positions(robot.max_width)):
+            home[compiled.jnt_qposadr[compiled.joint(name).id]] = value
+        for key in list(spec.keys):
+            spec.delete(key)
+        spec.add_key(name="home", qpos=home.tolist())
     # MuJoCo Warp does not implement the CPU XML's noslip pass.  Make the
     # task-contract override explicit before MJLab attaches the Entity, instead
     # of relying on its parent-option conflict policy.
@@ -518,6 +525,7 @@ def make_single_arm_insert_env_cfg(
         enable_corruption=False,
     )
     asset_id = config["environment"].get("asset_id")
+    robot = get_robot(config["environment"].get("robot_id", "panda"))
     resolved_task = resolve_task(
         str(config["environment"]["task_id"]),
         asset_id,
@@ -556,7 +564,7 @@ def make_single_arm_insert_env_cfg(
             time_out=True,
         )
     return ManagerBasedRlEnvCfg(
-        decimation=10,
+        decimation=round(0.02 / robot.physics_dt),
         scene=SceneCfg(
             num_envs=num_envs,
             env_spacing=2.0,
@@ -565,6 +573,7 @@ def make_single_arm_insert_env_cfg(
                     spec_fn=partial(
                         _task_spec,
                         asset_id=asset_id,
+                        robot_id=robot.robot_id,
                         include_grasp_fixture=include_grasp_fixture,
                     ),
                     # MJLab rewrites the root body pose from ``init_state`` while
@@ -572,7 +581,7 @@ def make_single_arm_insert_env_cfg(
                     # authored in finest_panda_hand.xml instead of accepting
                     # the generic identity default.
                     init_state=EntityCfg.InitialStateCfg(
-                        pos=(-0.8, 0.0, 0.924),
+                        pos=robot.base_position,
                         joint_pos=None,
                     ),
                 )
@@ -616,7 +625,7 @@ def make_single_arm_insert_env_cfg(
             nconmax=nconmax,
             njmax=njmax,
             mujoco=MujocoCfg(
-                timestep=0.002,
+                timestep=robot.physics_dt,
                 integrator="euler",
                 impratio=impratio,
                 cone=cone,

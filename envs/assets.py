@@ -595,6 +595,45 @@ def build_insert_arena_xml(
     return arena_path
 
 
+def build_robot_arena_xml(
+    asset: InsertAsset | None, *, bimanual: bool, robot_id: str = "panda",
+    include_grasp_fixture: bool = False,
+) -> Path:
+    """Compose the existing task arena with the selected robot."""
+    from envs.robots import get_robot, robot_xml
+
+    robot = get_robot(robot_id)
+    if robot_id != "panda" and (bimanual or include_grasp_fixture):
+        raise ValueError("Flexiv currently supports single-arm insert_only RL")
+    source = (
+        build_insert_arena_xml(asset, bimanual=bimanual, include_grasp_fixture=include_grasp_fixture)
+        if asset else (BIMANUAL_XML_PATH if bimanual else SINGLE_XML_PATH)
+    )
+    if robot_id == "panda":
+        return source
+    model_path = robot_xml(robot_id)
+    fingerprint = hashlib.sha256(
+        source.read_bytes() + str(source).encode() + model_path.read_bytes()
+        + str(robot.identity()).encode()
+    ).hexdigest()[:16]
+    destination = GENERATED_ARENA_ROOT / f"{robot_id}_{fingerprint}.xml"
+    if destination.is_file():
+        return destination
+    root = ET.parse(source).getroot()
+    for element in root.iter():
+        filename = element.get("file")
+        if filename:
+            path = (source.parent / filename).resolve()
+            element.set("file", str(model_path if path.name == "finest_panda_hand.xml" else path))
+    for key in root.findall("keyframe"):
+        root.remove(key)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
+    ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=True)
+    os.replace(temporary, destination)
+    return destination
+
+
 def insertion_depth_m(
     model: mujoco.MjModel,
     asset: InsertAsset | None,

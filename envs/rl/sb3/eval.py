@@ -201,6 +201,7 @@ def _controller_kwargs(params: dict[str, Any]) -> dict[str, Any]:
     environment = params["environment"]
     return {
         "asset_id": environment.get("asset_id"),
+        "robot_id": environment.get("robot_id", "panda"),
         "controller_mode": environment["controller_mode"],
         "controller_preset": environment["controller_preset"],
         "gripper_hold_width": environment["gripper_hold_width"],
@@ -731,12 +732,15 @@ def evaluate_checkpoint(
     seed: int = 0,
     device: str = "cpu",
     overlay_enabled: bool = True,
+    expected_robot_id: str | None = None,
 ) -> Path:
     run_dir = Path(run_dir)
     output_dir = Path(output_dir) if output_dir is not None else run_dir / "eval"
     output_dir.mkdir(parents=True, exist_ok=True)
     cameras = _parse_cameras(cameras)
     params = _load_params(run_dir)
+    if expected_robot_id is not None and expected_robot_id != params["environment"].get("robot_id", "panda"):
+        raise ValueError("Evaluation robot_id does not match checkpoint robot")
 
     rows = _rollout_trained(
         run_dir=run_dir,
@@ -785,4 +789,5 @@ def evaluate_from_config(cfg: DictConfig) -> Path:
         seed=int(options.seed),
         device=str(options.device),
         overlay_enabled=bool(options.overlay_enabled),
+        expected_robot_id=cfg.environment.robot_id,
     )

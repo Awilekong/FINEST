@@ -1,0 +1,174 @@
+{
+  "sources": [
+    {
+      "repository": "google-deepmind/mujoco_menagerie",
+      "revision": "370c43965323c0944b433b202aac5058b5f907a9",
+      "directory": "arm",
+      "files": [
+        {
+          "path": "flexiv_rizon4s/flexiv_rizon4s.xml",
+          "git_blob_sha1": "6278ccaf9c48d944b2837f316cfd976d638eda6a"
+        },
+        {
+          "path": "flexiv_rizon4s/LICENSE",
+          "git_blob_sha1": "28e7e888b675f9a2909aa679d4887a3334865010"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link0/link0.obj",
+          "git_blob_sha1": "b34159cf7b0736256d8d92f55f21dcefc20cc183"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link0/material.mtl",
+          "git_blob_sha1": "b8313478196042d396047b4b20927d4ac5000e93"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link1/link1_0.obj",
+          "git_blob_sha1": "2b39bbc27c1c6165e809c5b8af086da602140552"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link1/link1_1.obj",
+          "git_blob_sha1": "a0260ad4e409e72cd9275071af96da357b06e5b5"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link1/material.mtl",
+          "git_blob_sha1": "b8313478196042d396047b4b20927d4ac5000e93"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link2/link2_0.obj",
+          "git_blob_sha1": "9e1c5a15bb2c4e18a638ceda4d6d9b5c7487f155"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link2/link2_1.obj",
+          "git_blob_sha1": "81429d226a2649a742850c2c03140c2c478b8e4e"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link2/material.mtl",
+          "git_blob_sha1": "5bf03d67e61228f3a811cccf9b01a6edb79a6c31"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link3/link3_0.obj",
+          "git_blob_sha1": "a86762a7231f9818382557d8b8624c46ad7ce032"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link3/link3_1.obj",
+          "git_blob_sha1": "9a8d368920f2dcdf8550ce88a1ee138fef41506a"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link3/material.mtl",
+          "git_blob_sha1": "5bf03d67e61228f3a811cccf9b01a6edb79a6c31"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link4/link4_0.obj",
+          "git_blob_sha1": "0fde0564bdd63550e80a138f84573f7b6acfc89f"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link4/link4_1.obj",
+          "git_blob_sha1": "31f84939af6d8e9bc88d454630609b6d69ddc438"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link4/material.mtl",
+          "git_blob_sha1": "b8313478196042d396047b4b20927d4ac5000e93"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link5/link5_0.obj",
+          "git_blob_sha1": "ab592b0e955e3e9c9c5a9baaa3493a7e7b1bcc96"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link5/link5_1.obj",
+          "git_blob_sha1": "a59b52cc5d5830a9c56114b583cdf63487942247"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link5/material.mtl",
+          "git_blob_sha1": "5bf03d67e61228f3a811cccf9b01a6edb79a6c31"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link6/link6_0.obj",
+          "git_blob_sha1": "57a7b82697eab640402378de8cc0a21a7626b626"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link6/link6_1.obj",
+          "git_blob_sha1": "f98d0f05dde704b1267ba50195c8d42bc105eb4b"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link6/material.mtl",
+          "git_blob_sha1": "5bf03d67e61228f3a811cccf9b01a6edb79a6c31"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link7/link7.obj",
+          "git_blob_sha1": "13b5e2121a740a74e2311a756571d7e14a3d1099"
+        },
+        {
+          "path": "flexiv_rizon4s/assets/link7/material.mtl",
+          "git_blob_sha1": "b8313478196042d396047b4b20927d4ac5000e93"
+        }
+      ]
+    },
+    {
+      "repository": "flexivrobotics/flexiv_description",
+      "revision": "2fc4f62329fa95e0280b7a1e45c4392397b401fb",
+      "directory": "grav",
+      "files": [
+        {
+          "path": "LICENSE",
+          "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        },
+        {
+          "path": "urdf/common/grav_macro.xacro",
+          "git_blob_sha1": "5f5543bacacbb869fd5d6ac03e5d0a5423b26ecb"
+        },
+        {
+          "path": "config/Rizon4s/default_kinematics.yaml",
+          "git_blob_sha1": "224ebc4d88acbb69c9df228f513aacd4fa60095e"
+        },
+        {
+          "path": "meshes/Grav/collision/base.stl",
+          "git_blob_sha1": "9f49772d06ff397987617c51299e2abc5d384c43"
+        },
+        {
+          "path": "meshes/Grav/collision/finger_tip.stl",
+          "git_blob_sha1": "8c3ab33ce7a5457f66027d751f4372b0eb20dc83"
+        },
+        {
+          "path": "meshes/Grav/collision/inner_bar.stl",
+          "git_blob_sha1": "899a84e8455d09ba45b2e7fd6a651042bb278eaf"
+        },
+        {
+          "path": "meshes/Grav/collision/outer_bar.stl",
+          "git_blob_sha1": "04443fb722d39cd28725c3bc8faf41593715fad8"
+        },
+        {
+          "path": "meshes/Grav/collision/static_assembly.stl",
+          "git_blob_sha1": "d578c16e99891ea1da2f2d5eaa09d0b1367bbd4f"
+        },
+        {
+          "path": "meshes/Grav/visual/base.stl",
+          "git_blob_sha1": "e94004b8b11cd2a191e7db1670ccd89f90d05adc"
+        },
+        {
+          "path": "meshes/Grav/visual/finger_mount.stl",
+          "git_blob_sha1": "ce08fc111688111ff5016329a17da791b27e725e"
+        },
+        {
+          "path": "meshes/Grav/visual/finger_tip.mtl",
+          "git_blob_sha1": "0d13eda2ce7d0fb8d0bc4fd9880b445a20dd4b8d"
+        },
+        {
+          "path": "meshes/Grav/visual/finger_tip.obj",
+          "git_blob_sha1": "f4ac740771a75b500b44777cfae7c8b8e983e449"
+        },
+        {
+          "path": "meshes/Grav/visual/inner_bar.stl",
+          "git_blob_sha1": "4b15f4b7cdfefddbe1ede86e28dbe383ddba849d"
+        },
+        {
+          "path": "meshes/Grav/visual/outer_bar.stl",
+          "git_blob_sha1": "30e015dcb3300c6f561ac95ac283664d640abaa4"
+        },
+        {
+          "path": "meshes/Grav/visual/static_assembly.stl",
+          "git_blob_sha1": "616e59891671b36a3b042ebe68afd7f2f80d146a"
+        }
+      ]
+    }
+  ]
+}

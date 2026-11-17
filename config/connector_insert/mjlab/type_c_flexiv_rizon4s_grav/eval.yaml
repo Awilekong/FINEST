@@ -1,0 +1,5 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/type_c_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/eval@_global_
+- environment@_global_
+- _self_

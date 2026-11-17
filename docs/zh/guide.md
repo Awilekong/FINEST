@@ -150,3 +150,26 @@ CONDA_ENV=finest bash eval_policy.sh \
 | 接入新策略 | [自定义策略](../custom_policy_integration.md) |
 | 添加新 RL 任务 | [任务扩展](../adding_rl_task.md) |
 | 查看资产来源与历史分支 | [来源与归档](../provenance.md) |
+
+## Flexiv Rizon 4S + Grav
+
+默认仍为 Panda。选择非夕机械臂时，在相应 Conda 环境运行以下命令；先按[存储说明](../runtime.md)设置仓库外模型和输出目录。
+
+```bash
+conda activate finest
+python -m script.setup.prepare_flexiv_assets
+python -m script.rl.train \
+  --config config/gear_assembly/sb3/flexiv_rizon4s_grav/train.yaml \
+  training.device=cpu
+
+# GPU 训练，使用已有 MJLab 环境：
+conda activate finest-mjlab
+python -m script.rl.train \
+  --config config/gear_assembly/mjlab/flexiv_rizon4s_grav/train.yaml
+```
+
+`regular_insert`、`charger_insert`、`gear_insert`、`gear_assembly` 均有 `flexiv_rizon4s_grav` profile；连接器使用 `usb_a_flexiv_rizon4s_grav` 或 `type_c_flexiv_rizon4s_grav`。选择字段是 `environment.robot_id: flexiv_rizon4s_grav`，每份 profile 同时提供 environment/train/eval 三个文件。评估时选用同一机器人对应的 `eval.yaml`，SB3 传入 `eval.run_dir=实际训练目录`，MJLab 传入 `run.dir=实际训练目录`。
+
+模型由固定版本 MuJoCo Menagerie 机械臂与非夕官方 Grav 描述生成，包含资源哈希和许可，存入模型目录的 `robots/flexiv_rizon4s_grav/`。无需安装 Isaac Sim。Grav 指尖使用按原网格尺寸构造的平面碰撞体，保留原视觉网格和联动关节；物理步长为 0.5 ms，控制周期仍为 20 ms。夹爪为转动关节，使用机器人专属的角度驱动增益，不沿用 Panda 滑动关节的数值。
+
+当前支持五种任务的 **insert_only RL 训练、恢复训练与评估**，包含 USB-A 和 Type-C。未接入非夕数据采集、IL 评估、双臂、grasp_then_insert 或真机部署，这些入口会明确报错。Panda checkpoint 不能直接用于 Flexiv，模型指纹变化也会阻止误恢复。短训练验证不代表策略已收敛；来源与自检命令见[英文说明](../quickstart.md#flexiv-rizon-4s--grav)，实测记录见[验证记录](../validation.md)。

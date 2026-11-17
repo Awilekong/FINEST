@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+- /connector_insert/mjlab/usb_a_v3_low_noise_fixed_peg_socket_v1_tip28_yaw30/environment@_global_
+- _self_
+environment:
+  robot_id: flexiv_rizon4s_grav
