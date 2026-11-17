@@ -1,50 +1,71 @@
 # Quickstart
 
-Activate the appropriate [component environment](installation.md), configure [external roots](runtime.md), and work from the repository root.
+Start with a single CPU simulation, then choose expert training or imitation learning. Run all commands from the repository root after [installing the CPU environment](installation.md) and [setting your storage paths](runtime.md).
 
-## Validate a profile
+## 1. Check your configuration
 
 ```bash
+conda activate finest
 python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
-python -m script.rl.eval \
-  --config config/regular_insert/sb3/default/eval.yaml --resolve
 ```
 
-These commands resolve and validate configuration; they do not train a policy or measure success. Use the matching `mjlab` profile in the GPU environment for GPU validation.
+The command prints the resolved settings and ends with `profile=regular_insert/sb3/default`. It checks configuration without starting training.
 
-## Train and evaluate an expert
+Each experiment is selected by **task → backend → profile**:
+
+```text
+config/regular_insert/sb3/default/
+├── environment.yaml   # Task, geometry, observations and task mode
+├── train.yaml         # Expert training
+└── eval.yaml          # Expert and learned-policy evaluation
+```
+
+Use an existing profile for a different task or asset. Connector profiles explicitly select USB-A or Type-C; see the [task and backend guide](multi_task_rl_architecture.md).
+
+## 2. Run and render a small scene
+
+On a machine with working EGL:
+
+```bash
+MUJOCO_GL=egl python -m script.smoke.smoke_finest_asset_env \
+  --asset-id square_clearance_0p5mm_rect_fixture_rlscale1p5_v3 \
+  --steps 5
+```
+
+This loads a V3 asset, resets the single-arm scene, advances five steps and saves a front-camera PNG. The command prints the output path under your [output root](runtime.md). It needs no trained checkpoint.
+
+## 3. Train an expert
+
+The full profile is a training experiment with a large step budget. Inspect its resolved configuration before launching it. For the CPU environment, explicitly choose CPU inference:
 
 ```bash
 python -m script.rl.train \
-  --config config/regular_insert/sb3/default/train.yaml
+  --config config/regular_insert/sb3/default/train.yaml \
+  training.device=cpu
 ```
 
-Training creates an external run directory with a manifest. Select the produced compatible checkpoint in the evaluation profile before running:
+The terminal reports a run directory containing configuration, a run manifest and checkpoints. To evaluate that CPU run, replace the placeholder with its actual directory:
 
 ```bash
 python -m script.rl.eval \
-  --config config/regular_insert/sb3/default/eval.yaml
+  --config config/regular_insert/sb3/default/eval.yaml \
+  eval.run_dir=/absolute/path/to/training/run
 ```
 
-Do not assume that a repository checkout includes a trained checkpoint. For a smoke run, set short run limits in a copied external experiment configuration or supported profile overrides, and label the result as a smoke check.
+For parallel GPU simulation, activate `finest-mjlab` and use an `mjlab` profile after completing the [GPU setup](installation.md). CPU and GPU runs have separate environments and checkpoint formats.
 
-## Collect and use demonstrations
+## 4. Collect demonstrations and train a policy
 
-```bash
-bash collect_data.sh regular_insert sb3/default 0 \
-  --checkpoint /absolute/path/to/compatible/expert.zip
-bash policy/ACT/process_data.sh regular_insert sb3/default 300 --validate-config
-bash policy/ACT/train.sh regular_insert sb3/default 300 42 0 --validate-config
+Once you have a usable expert, continue with the [imitation-learning workflow](il_product_workflow.md). It walks through collection, ACT as a first baseline, checkpoint packaging, and a policy server connected to the shared evaluator.
+
+| Your next step | Guide |
+| --- | --- |
+| Train with another task or backend | [Task profiles and RL architecture](multi_task_rl_architecture.md) |
+| Collect demonstrations and train ACT, DP, RDP, ViTacFormer or π0.5 | [Imitation learning](il_product_workflow.md) |
+| Compare trained policies | [Evaluation](evaluation.md) |
+| Add your own policy | [Custom policy integration](custom_policy_integration.md) |
+
+```{note}
+A short scene run checks installation and rendering. A short training run checks execution. Measured policy quality requires evaluation of a suitably trained, matching checkpoint; see the [recorded validation](validation.md).
 ```
-
-The collection command needs a real trained expert. Configuration validation does not prove that 300 episodes exist or that training succeeds. See the [IL workflow](il_product_workflow.md) before removing `--validate-config`.
-
-## Run focused regression checks
-
-```bash
-python -m pytest -q test/script/test_runtime_paths.py \
-  test/script/test_package_layout.py test/benchmark/test_collection_success.py
-```
-
-For release validation, also run [the backend and policy checks](validation.md). Success rates require actual rollout evidence; neither configuration resolution nor mocked contract tests provide that evidence.

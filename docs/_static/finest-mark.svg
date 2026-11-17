@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title desc">
+  <title id="title">FINEST</title>
+  <desc id="desc">A square peg aligned with an open socket, with a small orange contact point.</desc>
+  <rect width="96" height="96" rx="22" fill="#102234"/>
+  <path d="M26 47v25h44V47" fill="none" stroke="#eaf3f6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="40" y="20" width="16" height="35" rx="3" fill="#6ed8ca"/>
+  <path d="M48 8v5M48 81v6" stroke="#6ed8ca" stroke-width="2" stroke-linecap="round" opacity=".5"/>
+  <circle cx="48" cy="63" r="3" fill="#f6ad72"/>
+</svg>

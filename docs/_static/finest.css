@@ -1,0 +1,84 @@
+/* The approved FINEST layout, layered over Furo's accessible navigation. */
+.sidebar-logo {
+  width: 48px;
+  height: 48px;
+}
+
+.sidebar-brand {
+  flex-direction: row;
+  gap: 12px;
+  justify-content: flex-start;
+}
+
+.sidebar-brand-text {
+  font-size: 1.3rem;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+
+.sidebar-logo-container {
+  margin: 0;
+}
+
+.content {
+  padding-top: 2.4rem;
+}
+
+article h1 {
+  font-size: 2.8rem;
+  line-height: 1.12;
+  letter-spacing: -.045em;
+}
+
+article h2 {
+  font-size: 1.55rem;
+  letter-spacing: -.025em;
+  margin-top: 2.2rem;
+}
+
+article p {
+  line-height: 1.75;
+}
+
+.finest-banner {
+  width: 100%;
+  border-radius: 16px;
+  margin-bottom: 1.4rem;
+}
+
+.finest-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.2rem;
+  margin: 1.6rem 0;
+}
+
+.finest-step {
+  padding-top: 1rem;
+  border-top: 2px solid var(--color-brand-primary);
+}
+
+.finest-step strong {
+  display: block;
+  margin: .5rem 0;
+  font-size: 1.05rem;
+}
+
+.finest-step span {
+  color: var(--color-foreground-secondary);
+  font-size: .85rem;
+}
+
+.finest-step a {
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .finest-steps {
+    grid-template-columns: 1fr;
+  }
+
+  article h1 {
+    font-size: 2.2rem;
+  }
+}

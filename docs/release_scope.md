@@ -4,6 +4,8 @@ The first FINEST release consolidates the maintained insertion platform. A suppo
 
 ## Tasks and backends
 
+The paper groups **ten concrete tasks into four suites**: five Peg-in-Hole shapes, two connectors, one charger, and two gear tasks. The implementation organizes these instances under the **five task IDs** below. See [research design](research_design.md#four-suites-and-ten-tasks) for the mapping and the controlled-clearance, demonstration, and force-feedback studies.
+
 | Task ID | Contents | CPU/SB3 target | GPU/MJLab target |
 | --- | --- | --- | --- |
 | `regular_insert` | Circle and regular polygon insertion | Included | Included |
@@ -12,7 +14,7 @@ The first FINEST release consolidates the maintained insertion platform. A suppo
 | `gear_insert` | Gear insertion | Included | Included |
 | `gear_assembly` | Medium gear placement and meshing | Included | Included |
 
-The seven 0.5 mm regular/connector assets (circle, square, triangle, pentagon, octagon, USB-A, Type-C) use V3 in maintained profiles. Other clearances without a V3 replacement retain their existing version. V3 asset versions do not rename specialized charger/gear assets to an artificial V3. Task IDs and supported backends are owned by `envs/tasks/catalog.py`.
+The seven 0.5 mm regular/connector assets (circle, square, triangle, pentagon, octagon, USB-A, Type-C) use V3 in maintained profiles. Here, 0.5 mm is the **total size difference**, equivalent to a 0.25 mm per-side gap; see [clearance conventions](research_design.md#paper-and-code-units). Other clearances without a V3 replacement retain their existing version. V3 asset versions do not rename specialized charger/gear assets to an artificial V3. Task IDs and supported backends are owned by `envs/tasks/catalog.py`.
 
 The tabletop randomization pool contains 13 materials with verified upstream texture sources. Seven historical textures with unresolved origins remain only in archive tags; the visual sampling distribution therefore differs from the former 20-material pool. Source hashes and notices are recorded in `assets/mujoco/table_arena/`.
 
@@ -24,11 +26,11 @@ The experimental grasp planner uses privileged simulator poses and geometry to s
 
 | Adapter | Engineering target | Important boundary |
 | --- | --- | --- |
-| ACT | All five tasks | Task-matched observation/action and checkpoint contracts |
-| DP | All five tasks | Model-specific conversion and diffusion execution |
-| RDP | All five tasks | Reactive execution remains owned by the policy service |
-| ViTacFormer | All five tasks | Dual RGB, Cartesian proprioception, and wrist force/torque proxy; no tactile-image sensor claim |
-| π0.5 | All five tasks | Visual-only dual RGB and task prompt; no state/wrench input; external base weights for fine-tuning |
+| ACT | All five task IDs | Task-matched observation/action and checkpoint contracts |
+| DP | All five task IDs | Model-specific conversion and diffusion execution |
+| RDP | All five task IDs | Reactive execution remains owned by the policy service |
+| ViTacFormer | All five task IDs | Dual RGB, Cartesian proprioception, and wrist force/torque proxy; no tactile-image sensor claim |
+| π0.5 | All five task IDs | Visual-only dual RGB and task prompt; no state/wrench input; external base weights for fine-tuning |
 
 The five policy families share collection and evaluation. They are not one merged Python dependency environment. Learned-policy quality and availability of compatible checkpoints are separate from adapter coverage.
 

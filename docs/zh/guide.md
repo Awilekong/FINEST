@@ -1,49 +1,21 @@
-# 安装、使用与发布边界
+# 快速上手
 
-发布版桌面外观随机化保留 13 种来源已核验的材质；另外 7 张来源无法核实的历史纹理仅保留在归档标签中，因此与原来的 20 种材质采样分布不同。来源哈希与许可记录见 `assets/mujoco/table_arena/`。Factory 齿轮已保留官方许可和 NIST 署名，并记录 Isaac 转换声明及内部文件连续性；原始 USD 版本和转换脚本未保存，不宣称能够逐字节复现该转换。
+从一个小型仿真开始，再进入专家训练、示范采集和策略评测。以下命令均从仓库根目录运行，使用 Python 3.11 和独立 Conda 环境。
 
-## 发布范围
-
-| 任务 ID | 内容 | 后端工程目标 |
-| --- | --- | --- |
-| `regular_insert` | 圆形及规则多边形插入 | CPU/SB3、GPU/MJLab |
-| `connector_insert` | USB-A 与 Type-C 接头插入 | CPU/SB3、GPU/MJLab |
-| `charger_insert` | 充电器插入 | CPU/SB3、GPU/MJLab |
-| `gear_insert` | 齿轮插入 | CPU/SB3、GPU/MJLab |
-| `gear_assembly` | 齿轮放置与啮合装配 | CPU/SB3、GPU/MJLab |
-
-ACT、DP、RDP、ViTacFormer 和纯视觉 π0.5 均面向这五个任务提供工程接入。这个矩阵不代表每个组合已有训练成功率实测，实际验证需查看[验收记录](../validation.md)。
-
-`insert_only` 为正式流程；`grasp_then_insert` 为实验流程，需显式选择对应 profile。已有 V3 的规则几何/接头 0.5 mm 资产替代对应 V2，其他间隙资产及充电器、齿轮资产保持自身版本。ViTacFormer 默认使用双 RGB、笛卡尔本体状态和腕部力/力矩代理信号，不将该代理信号描述为触觉图像传感器。π0.5 只使用双 RGB 和任务提示，不输入本体状态或力信号。
-
-实验性抓取规划器使用仿真器中的真实位姿和几何等特权信息来生成演示和交接，不代表端到端学习抓取已验证。发布的 IL 数据与五种策略统一使用七维动作：六维笛卡尔位姿增量加以米为单位的绝对夹爪宽度；原生插入 RL 专家使用六维位姿增量，采集时显式补入夹爪宽度。
-
-墙面 pivot、snap-fit、表面处理、虚拟引导、通用控制、可解释性、xArm/Flexiv 真机、遥操作与硬件设计均只保留在历史归档。FTP 不属于本次 baseline。旧接口、旧 schema、旧 checkpoint 和旧路径不作兼容输入。
-
-## 环境安装
-
-使用 Python 3.11，从仓库根目录运行。不安装根目录 editable package，不在代码目录创建环境。
+## 1. 安装 CPU 环境
 
 ```bash
 conda env create -f envs/environment.yml
 conda activate finest
-python -m pip install -r envs/requirements-dev.txt
 python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-MJLab 单独使用 GPU 环境：
+最后一个命令解析并检查配置，不启动训练。输出末尾应显示 `profile=regular_insert/sb3/default`。环境建在源码目录之外，无需对仓库根目录执行 `pip install -e .`。
 
-```bash
-conda env create -f envs/rl/mjlab/environment.yml
-conda activate finest-mjlab
-python -m script.rl.train \
-  --config config/regular_insert/mjlab/default/train.yaml --resolve
-```
+## 2. 配置数据与输出目录
 
-策略依赖按各自组件安装。ACT 环境文件为 `policy/ACT/environment.yml`；调用 shell wrapper 时可通过 `CONDA_ENV` 显式指定。π0.5 还需外部兼容基础权重；仓库不内置这些权重。无头渲染需配置可用 EGL 或其他受支持的 OpenGL backend。
-
-## 外部数据与输出
+把下面的示例改为数据盘上的实际绝对路径，并在训练、服务和评测终端中保持一致：
 
 ```bash
 export FINEST_DATA_ROOT=/absolute/path/to/finest/data
@@ -52,48 +24,129 @@ export FINEST_OUTPUT_ROOT=/absolute/path/to/finest/outputs
 export FINEST_CACHE_ROOT=/absolute/path/to/finest/cache
 ```
 
-项目专用变量表示精确目录。若只设置通用 `DATA_ROOT`、`MODEL_ROOT`、`OUTPUT_ROOT`，会在其下添加 `finest` 子目录；缓存可跟随 `XDG_CACHE_HOME/finest`。未设置时使用用户 XDG 目录，不回落到当前仓库。
+| 目录 | 用途 |
+| --- | --- |
+| Data | 原始示范、各策略转换后的数据集 |
+| Models | 外部基础模型和模型资产 |
+| Outputs | 训练日志、checkpoint、评测报告和视频 |
+| Cache | 生成的仿真场景与 FINEST 缓存 |
 
-代码统一调用 `finest_runtime.data_root()`、`model_root()`、`output_root()`、`cache_root()`。配置使用 `${finest_path:data}`、`${finest_path:models}`、`${finest_path:outputs}`、`${finest_path:cache}`。路径必须为绝对路径，解析不会创建目录。变量不会替换任意硬编码路径，已运行的进程也不会自动取得新变量。
+未设置项目变量时，系统会使用通用根目录下的 `finest` 子目录，或用户 XDG 目录。解析路径不会创建目录，也不会自动搬迁已有文件。完整优先级见[数据与输出路径](../runtime.md)。共享服务器上应先确认持久化挂载与主机存储规则。
 
-在托管服务器上，先验证持久化挂载，再通过存储入口启动环境；Conda、下载缓存、运行缓存和输出遵守服务器各自目录约定。
+## 3. 运行并渲染场景
 
-## 训练、采集与策略评测
+在已配置 EGL 的机器上运行：
+
+```bash
+MUJOCO_GL=egl python -m script.smoke.smoke_finest_asset_env \
+  --asset-id square_clearance_0p5mm_rect_fixture_rlscale1p5_v3 \
+  --steps 5
+```
+
+命令会加载 V3 方形资产、重置单臂场景、推进五步，并将前视图 PNG 保存到输出根目录。终端会打印图片路径；此步骤不需要训练权重。
+
+## 4. 选择任务与后端
+
+| 任务 ID | 内容 |
+| --- | --- |
+| `regular_insert` | 圆形与规则多边形插入 |
+| `connector_insert` | USB-A、Type-C 接头插入 |
+| `charger_insert` | 充电器双插片插入 |
+| `gear_insert` | 齿轮插入 |
+| `gear_assembly` | 中齿轮放置与啮合装配 |
+
+五类任务都提供 CPU/SB3 和 GPU/MJLab 接入。配置按照 `config/<任务>/<后端>/<profile>/` 组织，每组包含 `environment.yaml`、`train.yaml` 和 `eval.yaml`。接头 profile 分别选择 USB-A 或 Type-C。
+
+`insert_only` 是正式流程。`grasp_then_insert` 是实验流程，必须选择对应 profile；其中抓取规划会使用仿真器中的物体真实位姿和几何信息。
+
+已有 V3 的七种 0.5 mm 规则几何和接头资产使用 V3，其他规格保留各自版本。完整支持范围见[发布范围](../release_scope.md)。
+
+## 5. 训练与评估专家
+
+先查看解析后的训练预算与设备配置。默认 profile 是完整训练实验；在 CPU 环境中明确选择 CPU：
 
 ```bash
 python -m script.rl.train \
-  --config config/regular_insert/sb3/default/train.yaml
-# 将匹配的 checkpoint 配置到 eval profile 后：
-python -m script.rl.eval \
-  --config config/regular_insert/sb3/default/eval.yaml
-
-bash collect_data.sh regular_insert sb3/default 0 \
-  --checkpoint /absolute/path/to/compatible/expert.zip
-bash policy/ACT/process_data.sh regular_insert sb3/default 300 --validate-config
-bash policy/ACT/train.sh regular_insert sb3/default 300 42 0 --validate-config
+  --config config/regular_insert/sb3/default/train.yaml \
+  training.device=cpu
 ```
 
-采集必须有真实可用专家，`--validate-config` 只校验配置。策略转换保持原始 episode 的时间对齐，模型专有数据放到策略自己的外部数据目录。服务负责 action chunk、temporal ensemble 或 reactive 状态；公共 evaluator 每个控制步接收一个决定好的动作。任务、模式、后端、资产和观测/动作契约不匹配时应在 rollout 前拒绝。
-
-正式插入使用 6 维插入动作契约；实验抓取还需夹爪控制。不能为通过校验而静默截断、填充或重新解释动作。
-
-## 评测指标
-
-本次只发布基本指标：任务稳定成功及成功率、完成控制步数对应的仿真用时、全回合处理后腕力和力矩范数峰值。处理后信号指环境配置的去皮/滤波信号，峰值不是只在接触时统计的 AA/MA 指标。仿真用时也不是墙钟耗时。
-
-成功要求整个回合没有无效物理状态；曾满足稳定条件但之后物理失效的回合仍计为失败，原始稳定标记仅留作诊断。成功完成时间截至首次稳定成功帧，失败用时记录已执行时长并标注右删失；继续 rollout 时，完整回合用时另存为 `rollout_sim_time_s`。报告同时记录实际去皮开关及 EMA 系数。包含失败回合的平均用时不代表预期成功所需时间。
-
-细粒度失败诊断、接触 mask 指标和论文专用分析图不进入本次正式接口。smoke 验证只能说明流程可执行或信号有限，不能用作策略性能结论。
-
-## 验收、文档和归档
-
-验收分别记录静态/配置检查、CPU 契约与运行、GPU/MJLab、各策略流程、文档构建和全新 checkout 安装。每项保留 commit、环境、硬件、命令、通过/失败/跳过数量及产物位置。缺依赖、缺 GPU 或缺权重不得当作测试通过。
+终端会报告训练 run 目录，其中包含配置、manifest 和 checkpoint。将实际 run 目录传给专家评估入口：
 
 ```bash
-conda create -n finest-docs python=3.11 pip
-conda activate finest-docs
-python -m pip install -r docs/requirements.txt
-python -m sphinx -nW --keep-going -b html docs /absolute/output/path/finest-docs
+python -m script.rl.eval \
+  --config config/regular_insert/sb3/default/eval.yaml \
+  eval.run_dir=/absolute/path/to/training/run
 ```
 
-最终维护分支为 `main`，另保留三个备份阶段：旧主线、整合后改名前、首次发布快照。所有旧分支头使用 `archive/insertjoco/<原分支名>` 标签保存，完成验证和恢复检查后才能删除旧分支。标签记录历史，不意味着其全部实验功能受 FINEST 支持。来源和取舍见[归档台账](../provenance.md)。
+需要 GPU 并行仿真时，单独安装 MJLab 环境并执行接触计算补丁：
+
+```bash
+conda env create -f envs/rl/mjlab/environment.yml
+conda activate finest-mjlab
+python -m script.setup.patch_mujoco_warp_epa_horizon
+python -m script.setup.patch_mujoco_warp_epa_horizon --check
+python -m script.rl.train \
+  --config config/regular_insert/mjlab/default/train.yaml --resolve
+```
+
+补丁适用于依赖中固定的 `mujoco-warp==3.10.0.2`。CPU 与 GPU 后端分别使用各自环境和 checkpoint；完整设备与依赖要求见[安装说明](../installation.md)。
+
+## 6. 采集数据与训练 ACT
+
+公共流程为 **专家采集 → 策略转换 → 训练 → 打包 → 服务 → 统一评测**。以 CPU `regular_insert` 和 ACT 为例，先准备可用专家及 ACT 环境：
+
+```bash
+conda env create -f policy/ACT/environment.yml
+bash collect_data.sh regular_insert sb3/default 0 \
+  --checkpoint /absolute/path/to/compatible/expert.zip
+bash policy/ACT/process_data.sh regular_insert sb3/default 300
+bash policy/ACT/train.sh regular_insert sb3/default 300 42 0
+```
+
+采集默认请求 300 个成功回合。运行前检查 `config/benchmark/collect.yaml` 中的采集数量、worker 数和 EGL 设备列表，按实际硬件设置。训练参数依次是任务、后端/profile、数据数量、训练 seed、GPU ID。转换和训练命令加上 `--validate-config` 可只检查配置。
+
+策略脚本默认使用各自的命名环境，例如 `finest-act`；可用 `CONDA_ENV` 指定其他环境名。训练预算、预训练 backbone 和日志设置由策略配置控制。ACT 终端打印的原生文件如 `<run>/checkpoints/step_000100000.ckpt`，训练成功后对应的打包目录为 `<run>/step_000100000/`。确认其中包含 `policy_manifest.json`，用该目录启动服务：
+
+```bash
+bash policy/ACT/serve_policy.sh \
+  --checkpoint /absolute/path/to/packaged/checkpoint --gpu-id 0
+```
+
+在另一终端连接服务并评测：
+
+```bash
+CONDA_ENV=finest bash eval_policy.sh \
+  regular_insert sb3/default 200000 --check-server
+CONDA_ENV=finest bash eval_policy.sh \
+  regular_insert sb3/default 200000
+```
+
+`200000` 是评测起始 seed。默认服务地址为 `127.0.0.1:10093`。GPU evaluator 使用相应的 `mjlab` profile 和 `CONDA_ENV=finest-mjlab`。数据位置、续训和其他策略说明见[模仿学习流程](../il_product_workflow.md)。
+
+## 策略与公共接口
+
+平台提供 ACT、DP、RDP、ViTacFormer 和 π0.5 适配器，各策略保留自己的依赖环境、数据格式和模型实现。
+
+- ViTacFormer 默认使用双路 RGB、笛卡尔本体状态和腕部力/力矩代理信号；该信号不是触觉图像。
+- π0.5 使用双路 RGB 和任务提示，不输入本体状态或腕力；微调需要外部兼容基础权重。
+- 五种 IL 策略在两种模式下均使用 **7 维动作：6 维位姿增量＋以米为单位的夹爪绝对开度**。原生插入 RL 专家使用 6 维位姿增量，采集时显式补入夹爪宽度。
+
+任务、后端、模式、资产和观测/动作定义通过 manifest 校验。旧开发阶段的接口与 checkpoint 不作为兼容输入；一个任务的 checkpoint 也不会因为公共接口统一而自动适用于全部任务。
+
+## 查看评测结果
+
+评测输出目录包含 `summary.json`、逐回合 `episodes.jsonl`、逐步 `steps.jsonl`、配置与服务元数据，并按设置保存视频和指标分布图。
+
+基本指标是稳定成功率、仿真完成时间，以及全回合处理后腕力和力矩范数峰值。成功要求整个评测回合没有无效物理状态；首次稳定成功之后出现物理失效也记为失败。失败回合的时长标记为右删失，不能当作成功所需时间。
+
+指标定义与比较方法见[评测说明](../evaluation.md)。短流程运行证明安装与执行链路可用，策略性能需通过充分训练后的真实评测确认；实际完成的检查单独记录在[验证记录](../validation.md)。
+
+## 继续阅读
+
+| 目标 | 文档 |
+| --- | --- |
+| 了解数据、checkpoint 和协议 | [公共接口](../contracts.md) |
+| 接入新策略 | [自定义策略](../custom_policy_integration.md) |
+| 添加新 RL 任务 | [任务扩展](../adding_rl_task.md) |
+| 查看资产来源与历史分支 | [来源与归档](../provenance.md) |

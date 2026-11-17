@@ -1,52 +1,81 @@
-# FINEST
+<p align="center">
+  <img src="docs/_static/finest-banner.svg" alt="FINEST — precision insertion and assembly" width="960" />
+</p>
 
-FINEST is a MuJoCo platform for contact-rich precision insertion and assembly. It brings task assets, CPU/SB3 and GPU/MJLab experts, demonstration collection, imitation-learning adapters, and common evaluation into one repository.
+<p align="center">
+  <strong>A benchmark for submillimeter insertion with exploratory demonstrations and force feedback.</strong><br />
+  Controlled clearances · Exploratory demonstrations · Force feedback
+</p>
 
-[中文](README_zh.md) · [Documentation](docs/index.md) · [Release scope](docs/release_scope.md) · [Validation](docs/validation.md)
+<p align="center">
+  <a href="docs/installation.md"><img src="https://img.shields.io/badge/Python-3.11-3977A8?style=flat-square" alt="Python 3.11" /></a>
+  <a href="docs/release_scope.md"><img src="https://img.shields.io/badge/Simulation-MuJoCo%20%2B%20MJLab-087F8C?style=flat-square" alt="MuJoCo and MJLab simulation" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="Project license: MIT" /></a>
+</p>
 
-## Included in this release
+<p align="center">
+  <a href="docs/index.md"><strong>Documentation</strong></a> ·
+  <a href="docs/quickstart.md">Quickstart</a> ·
+  <a href="docs/research_design.md">Research design</a> ·
+  <a href="README_zh.md">中文</a>
+</p>
 
-- Five tasks: regular insertion, USB-A/Type-C connector insertion, charger insertion, gear insertion, and gear assembly.
-- V3 regular/connector assets where available; CPU/SB3 and GPU/MJLab backends.
-- Formal `insert_only` workflows; `grasp_then_insert` remains experimental.
-- ACT, DP, RDP, ViTacFormer, and visual-only π0.5 policy adapters.
-- Shared collection, policy serving, and evaluation contracts. Evaluation reports success, simulated elapsed time, and full-rollout processed wrist-force/torque peaks.
+**FINEST** — **Force-aware INsertion with Exploratory Search Trajectories** — studies insertion when residual alignment error exceeds the available clearance. A nominal align-and-insert trajectory can then fail: the robot needs to probe contact, correct its pose, and sometimes withdraw and retry.
 
-This is an engineering release. The [support matrix](docs/release_scope.md) describes the intended integration coverage; it is not a claim that every task/policy combination has achieved a measured success rate. Datasets, trained weights, and performance reproduction are not prerequisites for this release. Recorded validation and outstanding checks are listed separately.
+## 🔬 Research idea
 
-## Start from a checkout
+FINEST makes three parts of this problem controllable:
 
-Run commands from the repository root. FINEST uses component environments and is not installed as an editable root package.
+| Design | What it enables |
+| --- | --- |
+| **Controlled assembly clearances** | Vary peg–hole fit alongside geometry, initial pose, and friction to study where insertion policies reach their precision limits. |
+| **Exploratory demonstration generation** | Perturb a force-aware RL expert's target-pose observations to elicit probing, correction, withdrawal, and retry. Retain successful rollouts, including their recovery behavior. |
+| **Independent force-feedback comparisons** | Treat demonstration regime and policy access to six-axis wrist force–torque observations as separate experimental factors. |
+
+Exploration comes from the expert's learned contact response, without hand-scripted search motions or added random-action bias. The paper finds complementary roles: **exploratory demonstrations provide corrective experience during training; force feedback supplies contact evidence during execution**. The [research design](docs/research_design.md) explains the mechanism, clearance conventions, and how the paper maps to this codebase.
+
+## 🧩 Tasks and policies
+
+**Ten concrete tasks across four suites** cover different mating geometries and contact constraints:
+
+| Suite | Tasks |
+| --- | --- |
+| **Peg-in-Hole · 5** | Circle, Triangle, Square, Pentagon, Octagon |
+| **Connector · 2** | Type-C, USB-A |
+| **Charger · 1** | Charger Insertion |
+| **Gear · 2** | Gear Meshing, Peg-Gear Assembly |
+
+These instances map to **five code-level task IDs**, with **CPU/SB3** and **GPU/MJLab** backends. `insert_only` is the formal workflow; `grasp_then_insert` remains experimental. See the [task mapping](docs/research_design.md) and [support matrix](docs/release_scope.md).
+
+[**ACT**](policy/ACT/README.md) · [**DP**](policy/DP/README.md) · [**RDP**](policy/RDP/README.md) · [**ViTacFormer**](policy/ViTacFormer/README.md) · [**π0.5**](policy/pi05/README.md)
+
+The five policy adapters share collection and evaluation interfaces while retaining their own training environments. ViTacFormer uses RGB, proprioception, and wrist F/T; π0.5 uses dual RGB and a task prompt. Current runtime checks are recorded in [validation](docs/validation.md).
+
+## 🚀 Quickstart
+
+Create the CPU environment and validate a training configuration:
 
 ```bash
+git clone https://github.com/Awilekong/InsertJoco.git FINEST
+cd FINEST
 conda env create -f envs/environment.yml
 conda activate finest
+
 python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-Set external locations before collecting data or training:
+`--resolve` checks configuration without starting training. Run commands from the repository root, and configure [external storage](docs/runtime.md) before generating data or checkpoints. For GPU setup and the complete train → collect → learn → evaluate workflow, follow the [installation guide](docs/installation.md) and [quickstart](docs/quickstart.md).
 
-```bash
-export FINEST_DATA_ROOT=/absolute/path/to/finest/data
-export FINEST_MODEL_ROOT=/absolute/path/to/finest/models
-export FINEST_OUTPUT_ROOT=/absolute/path/to/finest/outputs
-export FINEST_CACHE_ROOT=/absolute/path/to/finest/cache
-```
+## 📖 Explore
 
-See [installation](docs/installation.md), [runtime paths](docs/runtime.md), and the [quickstart](docs/quickstart.md) for GPU environments and smoke checks. Training checkpoints must match the selected task, backend, profile, assets, and current FINEST contracts.
-
-## Layout
-
-| Directory | Responsibility |
+| I want to… | Start here |
 | --- | --- |
-| `assets/` | Versioned MuJoCo assets and metadata |
-| `envs/` | Task catalog, environments, controllers, RL backends |
-| `benchmark/` | Common collection, storage, policy protocol, evaluation |
-| `policy/` | Model-specific conversion, training, serving adapters |
-| `config/` | Task/backend/profile configuration triplets |
-| `script/` | Training, evaluation, asset, and smoke entrypoints |
-| `test/` | Regression and integration tests |
-| `docs/` | English and Chinese Sphinx documentation |
+| Control clearances and generate exploratory demonstrations | [Research design](docs/research_design.md) · [Quickstart](docs/quickstart.md) |
+| Train and evaluate a learned policy | [Imitation-learning workflow](docs/il_product_workflow.md) |
+| Understand observations, actions, and metrics | [Public contracts](docs/contracts.md) · [Evaluation](docs/evaluation.md) |
+| Add a task or bring my own policy | [New tasks](docs/adding_rl_task.md) · [Custom policies](docs/custom_policy_integration.md) |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for code and asset provenance. The project's [MIT license](LICENSE) does not replace the licenses shipped with third-party components.
+---
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). FINEST is released under the [MIT license](LICENSE); third-party components retain their own licenses, documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

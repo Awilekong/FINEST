@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-labelledby="title desc">
+  <title id="title">FINEST research design: clearance, exploratory demonstrations, and force feedback</title>
+  <desc id="desc">Three conceptual panels explain the study. First, a constant square peg is paired with a wider and a tighter socket to vary geometric clearance. Second, a biased target-pose observation leads a learned reinforcement-learning expert to probe contact, correct alignment, withdraw, and retry; the illustrated path is not an action-noise prescription or a recorded trajectory. Third, a two-by-two experimental grid separates direct versus exploratory training demonstrations from the absence or presence of wrist force-torque feedback during execution, for policies that support both sensing variants. The grid contains conditions, not performance values. All geometry and trajectories are illustrative.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="m1 1 4 2-4 2" fill="none" stroke="#6ed8ca" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="288" rx="18" fill="#102234"/>
+  <path d="M400 24v230M800 24v230" stroke="#325064" stroke-width="1"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+    <g fill="#6ed8ca" font-size="11" font-weight="600" letter-spacing="1.2">
+      <text x="24" y="35">01</text>
+      <text x="424" y="35">02</text>
+      <text x="824" y="35">03</text>
+    </g>
+    <g fill="#f0f6f8" font-size="15" font-weight="650" letter-spacing=".7">
+      <text x="54" y="35">CONTROLLED CLEARANCE</text>
+      <text x="454" y="35">EXPLORATORY DEMONSTRATIONS</text>
+      <text x="854" y="35">FORCE FEEDBACK</text>
+    </g>
+    <g fill="#bed0dd" font-size="14">
+      <text x="24" y="61">Change the fit, keep the geometry.</text>
+      <text x="424" y="61">Perturb observations, learn recovery.</text>
+      <text x="824" y="61">Separate training data from sensing.</text>
+    </g>
+
+    <!-- A constant peg size makes the geometric gap the only visual change. -->
+    <g stroke-linejoin="round">
+      <path d="M60 94h104v104H60Zm11 11v82h82v-82Z" fill="#29485c" fill-rule="evenodd" stroke="#789aaf" stroke-width="1.3"/>
+      <path d="M260 94h104v104H260Zm25 25v54h54v-54Z" fill="#29485c" fill-rule="evenodd" stroke="#789aaf" stroke-width="1.3"/>
+      <rect x="87" y="121" width="50" height="50" rx="1" fill="#6ed8ca" fill-opacity=".22" stroke="#6ed8ca" stroke-width="1.8"/>
+      <rect x="287" y="121" width="50" height="50" rx="1" fill="#6ed8ca" fill-opacity=".22" stroke="#6ed8ca" stroke-width="1.8"/>
+      <path d="M71 146h16m-16-4v8m16-8v8M137 146h16m-16-4v8m16-8v8M285 146h2m50 0h2" stroke="#f6ad72" stroke-width="1.6"/>
+      <path d="M188 146h43" stroke="#6ed8ca" stroke-width="1.6" marker-end="url(#arrow)"/>
+    </g>
+    <g fill="#f0f6f8" font-size="14" text-anchor="middle">
+      <text x="112" y="220">Wider fit</text>
+      <text x="312" y="220">Tighter fit</text>
+    </g>
+    <text x="200" y="247" text-anchor="middle" fill="#92afc2" font-size="13">A controlled spectrum of insertion difficulty</text>
+
+    <!-- The left inset is an observation error; the right path is learned feedback behavior. -->
+    <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <rect x="440" y="97" width="112" height="102" rx="8" stroke="#325064"/>
+      <circle cx="480" cy="157" r="15" stroke="#6ed8ca" stroke-width="1.5"/>
+      <path d="M458 157h44m-22-22v44" stroke="#6ed8ca" stroke-opacity=".6"/>
+      <circle cx="513" cy="125" r="15" stroke="#f6ad72" stroke-width="1.5" stroke-dasharray="3 4"/>
+      <path d="M491 125h44m-22-22v44M492 145l9-9" stroke="#f6ad72" stroke-opacity=".7"/>
+      <path d="M562 146h24" stroke="#6ed8ca" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <path d="M597 160h102v29h20v-29h44" stroke="#789aaf" stroke-width="2"/>
+      <path d="M612 102v54h43v-24h54v47" stroke="#6ed8ca" stroke-width="2.5" marker-end="url(#arrow)"/>
+      <path d="M699 189h20" stroke="#6ed8ca" stroke-width="2"/>
+      <circle cx="612" cy="156" r="3.5" fill="#f6ad72" stroke="#f6ad72"/>
+      <circle cx="655" cy="156" r="3.5" fill="#f6ad72" stroke="#f6ad72"/>
+    </g>
+    <g fill="#f0f6f8" font-size="13" text-anchor="middle">
+      <text x="496" y="220">Biased target pose</text>
+      <text x="680" y="220">Contact-guided search</text>
+    </g>
+    <text x="600" y="247" text-anchor="middle" fill="#92afc2" font-size="13">Probe · Correct · Withdraw · Retry</text>
+
+    <!-- Equal markers identify experimental conditions without implying their outcomes. -->
+    <g fill="#bed0dd" font-size="12.5" text-anchor="middle">
+      <text x="992" y="94">Without F/T</text>
+      <text x="1098" y="94">With F/T</text>
+    </g>
+    <g fill="#f0f6f8" font-size="13" text-anchor="end">
+      <text x="926" y="138">Direct demos</text>
+      <text x="926" y="190">Exploratory demos</text>
+    </g>
+    <rect x="940" y="108" width="211" height="104" rx="7" fill="#193348" stroke="#789aaf" stroke-width="1.1"/>
+    <path d="M1045.5 108v104M940 160h211" stroke="#456377" stroke-width="1"/>
+    <g fill="#6ed8ca" fill-opacity=".16" stroke="#6ed8ca" stroke-width="1.5">
+      <circle cx="992" cy="134" r="7"/>
+      <circle cx="1098" cy="134" r="7"/>
+      <circle cx="992" cy="186" r="7"/>
+      <circle cx="1098" cy="186" r="7"/>
+    </g>
+    <text x="1000" y="247" text-anchor="middle" fill="#92afc2" font-size="12.5">Matched policies with and without force inputs</text>
+
+    <text x="600" y="275" text-anchor="middle" fill="#92afc2" font-size="10.5">Conceptual study design — not measured trajectories or results</text>
+  </g>
+</svg>

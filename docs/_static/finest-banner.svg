@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">FINEST — Precision insertion and assembly</title>
+  <desc id="desc">FINEST wordmark beside an illustrative square peg and socket alignment schematic. This drawing represents the platform's precision-insertion focus; it is not a simulation result.</desc>
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#94c4d6" stroke-opacity=".07"/>
+    </pattern>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#102234"/>
+      <stop offset="1" stop-color="#142e40"/>
+    </linearGradient>
+    <linearGradient id="peg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#6ed8ca"/>
+      <stop offset="1" stop-color="#239f9f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="20" fill="url(#background)"/>
+  <rect x="700" y="20" width="472" height="260" rx="12" fill="url(#grid)"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+    <text x="66" y="60" fill="#6ed8ca" font-size="12" font-weight="600" letter-spacing="2.6">CONTACT-RICH ROBOT LEARNING</text>
+    <text x="62" y="153" fill="#f0f6f8" font-size="86" font-weight="700" letter-spacing="3">FINEST</text>
+    <text x="66" y="194" fill="#bed0dd" font-size="23" font-weight="400">Precision insertion &amp; assembly</text>
+    <path d="M66 230h28" stroke="#6ed8ca" stroke-width="2"/>
+    <text x="108" y="235" fill="#92afc2" font-size="12" font-weight="500" letter-spacing="1.6">SIMULATE · LEARN · EVALUATE</text>
+  </g>
+  <g transform="translate(701 -4) scale(.92)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M240 25v287M62 224h356" fill="none" stroke="#84b6c7" stroke-opacity=".4" stroke-dasharray="3 6"/>
+    <path d="M109 224 240 290 371 224v20l-131 66-131-66Z" fill="#1b3449" stroke="#7695aa" stroke-width="1.5"/>
+    <path d="M240 290v20" stroke="#7695aa" stroke-width="1.5"/>
+    <path d="m240 158 131 66-131 66-131-66Zm0 38-56 28 56 28 56-28Z" fill="#28475b" stroke="#9ebcca" stroke-width="1.5" fill-rule="evenodd"/>
+    <path d="m240 196 56 28-56 28-56-28Z" fill="#102234" fill-opacity=".48" stroke="#6ed8ca" stroke-width="1.5"/>
+    <path d="m240 68-36-18v108l36 18Z" fill="url(#peg)" stroke="#97ede0" stroke-width="1.5"/>
+    <path d="m240 68 36-18v108l-36 18Z" fill="#258e91" stroke="#6ed8ca" stroke-width="1.5"/>
+    <path d="m240 32 36 18-36 18-36-18Z" fill="#9aeadc" stroke="#c3f5ec" stroke-width="1.5"/>
+    <path d="M204 158v56m72-56v56" fill="none" stroke="#6ed8ca" stroke-opacity=".6" stroke-dasharray="3 5"/>
+    <path d="M153 88v64m-6-7 6 7 6-7" fill="none" stroke="#6ed8ca" stroke-width="2"/>
+    <path d="M327 92h28m-14-14v28" stroke="#7597ac" stroke-width="1.5" opacity=".6"/>
+    <circle cx="204" cy="214" r="3" fill="#f6ad72"/>
+    <circle cx="276" cy="214" r="3" fill="#f6ad72"/>
+  </g>
+</svg>

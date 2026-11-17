@@ -1,27 +1,67 @@
-# Runtime paths
+# Data and output paths
 
-FINEST keeps generated data, checkpoints, results, and caches outside the code checkout. `finest_runtime.py` is the dependency-free path authority.
+Keep the checkout for source code. FINEST stores datasets, downloaded models, training runs and caches in external directories so that experiments survive a new clone or a code update.
 
-| Function | Project override | Shared root | Fallback |
-| --- | --- | --- | --- |
-| `data_root()` | `FINEST_DATA_ROOT` | `DATA_ROOT/finest` | `$XDG_DATA_HOME/finest/data`, or `~/.local/share/finest/data` |
-| `model_root()` | `FINEST_MODEL_ROOT` | `MODEL_ROOT/finest` | `$XDG_DATA_HOME/finest/models`, or `~/.local/share/finest/models` |
-| `output_root()` | `FINEST_OUTPUT_ROOT` | `OUTPUT_ROOT/finest` | `$XDG_STATE_HOME/finest/outputs`, or `~/.local/state/finest/outputs` |
-| `cache_root()` | `FINEST_CACHE_ROOT` | `XDG_CACHE_HOME/finest` | `~/.cache/finest` |
+## Set your project directories
 
-A project override names the exact project directory. A shared root is namespaced with `finest`. Explicit roots must be absolute after home expansion. Resolving a root does not create directories. Applications must use these functions or configuration interpolation rather than guessing paths from the working directory.
+Replace these example paths with absolute locations on your data disk, then export them in every terminal used for collection, training or serving:
 
-```python
-from finest_runtime import data_root, model_root, output_root, cache_root
-
-print(data_root())
-print(model_root())
-print(output_root())
-print(cache_root())
+```bash
+export FINEST_DATA_ROOT=/absolute/path/to/finest/data
+export FINEST_MODEL_ROOT=/absolute/path/to/finest/models
+export FINEST_OUTPUT_ROOT=/absolute/path/to/finest/outputs
+export FINEST_CACHE_ROOT=/absolute/path/to/finest/cache
 ```
 
-Configuration interpolation uses `${finest_path:data}`, `${finest_path:models}`, `${finest_path:outputs}`, and `${finest_path:cache}`. Functions are singular (`model_root`, `output_root`); interpolation keys use the names above.
+| Directory | Contents |
+| --- | --- |
+| Data | Raw demonstrations and policy-specific converted datasets |
+| Models | Downloaded base models and supplied model assets |
+| Outputs | Training runs, checkpoints, evaluation reports and videos |
+| Cache | Generated simulation scenes and FINEST runtime caches |
 
-User-provided checkpoint and dataset arguments must point to actual compatible artifacts. Storage roots do not rewrite arbitrary absolute paths in external code. Changing a shell variable does not update a Python process that is already running.
+Conda environments and package-manager download caches follow your host configuration separately. These four variables do not configure Conda, pip or every third-party model downloader.
 
-On a shared server, verify that persistent mounts are present before creating large outputs. FINEST's portable path helper does not mount storage or know the server's quota. Conda environments, generated simulation scenes, model downloads, and training results must follow the host's storage policy.
+## Check the resolved paths
+
+From the repository root, in any Python environment:
+
+```bash
+python - <<'PY'
+from finest_runtime import data_root, model_root, output_root, cache_root
+
+for name, path in (
+    ("data", data_root()), ("models", model_root()),
+    ("outputs", output_root()), ("cache", cache_root()),
+):
+    print(f"{name}: {path}")
+PY
+```
+
+Path resolution does not create directories. A `FINEST_*_ROOT` override selects the exact project directory; a shared root adds a `finest` subdirectory.
+
+## Defaults and precedence
+
+FINEST uses the first configured option in each row:
+
+| Purpose | Project override | Shared root | User fallback |
+| --- | --- | --- | --- |
+| Data | `FINEST_DATA_ROOT` | `$DATA_ROOT/finest` | `$XDG_DATA_HOME/finest/data` or `~/.local/share/finest/data` |
+| Models | `FINEST_MODEL_ROOT` | `$MODEL_ROOT/finest` | `$XDG_DATA_HOME/finest/models` or `~/.local/share/finest/models` |
+| Outputs | `FINEST_OUTPUT_ROOT` | `$OUTPUT_ROOT/finest` | `$XDG_STATE_HOME/finest/outputs` or `~/.local/state/finest/outputs` |
+| Cache | `FINEST_CACHE_ROOT` | `$XDG_CACHE_HOME/finest` | `~/.cache/finest` |
+
+Paths must be absolute after `~` expansion. Defaults use user storage, not the current checkout. On a shared server, use its assigned storage locations and verify that the required mounts are present before starting a large run.
+
+## Use paths in code and configuration
+
+The dependency-free `finest_runtime.py` owns these locations. Python code calls `data_root()`, `model_root()`, `output_root()` and `cache_root()`; YAML uses the corresponding resolver keys:
+
+```yaml
+output_dir: ${finest_path:outputs}/my_experiment
+dataset_dir: ${finest_path:data}/my_dataset
+```
+
+The other interpolation keys are `${finest_path:models}` and `${finest_path:cache}`.
+
+Explicit checkpoint or dataset arguments still need to point to the actual files. Changing a root does not move existing data, rewrite arbitrary paths in third-party code or update already-running Python processes. Restart those processes after changing their environment.

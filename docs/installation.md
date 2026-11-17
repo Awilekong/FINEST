@@ -1,18 +1,23 @@
 # Installation
 
-Use Python 3.11 and run commands from the repository root. Components own their environments; there is no root `pip install -e .`. Keep Conda environments outside the checkout.
+FINEST uses Python 3.11 and separate Conda environments for simulation backends and policies. Start with the CPU environment; add the GPU backend or a policy when you need it. Run commands from the repository root. There is no root editable-package installation.
 
 ## CPU/SB3
 
 ```bash
 conda env create -f envs/environment.yml
 conda activate finest
-python -m pip install -r envs/requirements-dev.txt
+python -m script.rl.train \
+  --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-The explicit pip dependency list is `envs/requirements-cpu.txt`; the Conda recipe is the user-facing environment setup. The development list adds test and lint tools. A CPU smoke run does not validate MJLab or optional policy dependencies.
+The recipe includes the CPU runtime and development tools. Its dependency lists are `envs/requirements-cpu.txt` and `envs/requirements-dev.txt`. The final command validates a profile without starting training.
+
+Continue with [storage setup](runtime.md), then the [quickstart](quickstart.md).
 
 ## GPU/MJLab
+
+Use a CUDA-capable NVIDIA host and keep this environment separate from CPU/SB3:
 
 ```bash
 conda env create -f envs/rl/mjlab/environment.yml
@@ -23,15 +28,36 @@ python -m script.rl.train \
   --config config/regular_insert/mjlab/default/train.yaml --resolve
 ```
 
-Use the pinned MuJoCo/MJLab/Warp stack in this recipe and a CUDA-capable NVIDIA environment. The patch sets `MJ_MAX_EPAHORIZON=64` in the pinned `mujoco-warp==3.10.0.2`; the validation commands require it. Keep the CPU and GPU stacks independent. Check project setup instructions before using a different Warp version; a dependency change must rerun geometry and contact smoke tests.
+The pinned stack requires the included patch: it sets `MJ_MAX_EPAHORIZON=64` in `mujoco-warp==3.10.0.2` for the contact geometries used by FINEST. Apply it after installation and confirm that `--check` passes. A different Warp version needs its own geometry and contact validation.
 
-## Imitation-learning policies
+The GPU and policy recipes explicitly select PyTorch and torchvision CUDA 12.6 wheels. Keep their `+cu126` version suffixes and wheel index together. The validation host uses NVIDIA driver 535; an unqualified PyPI installation can instead choose a CUDA 13 build that cannot run on that host.
 
-ACT, DP, RDP, ViTacFormer, and π0.5 each have a component environment at `policy/<policy>/environment.yml` (π0.5 uses `policy/pi05`). Create the environment for the policy you intend to run, then explicitly select it when using shell wrappers (`CONDA_ENV=<environment>`). The recipes include policy-specific conversion, training, and serving dependencies; ACT, DP, RDP, and ViTacFormer also include the CPU evaluator stack.
+## Policy environments
 
-The five policy recipes and the MJLab recipe select `torch==2.12.1+cu126` and `torchvision==0.27.1+cu126` from the official CUDA 12.6 wheel index. Keep the `+cu126` suffix and index together: installing the unqualified PyPI build can select CUDA 13, which does not work with the validation server's NVIDIA 535 driver. Other hosts still need a driver compatible with their selected wheel runtime.
+Create only the environment for the policy you want to use:
 
-For CPU policy checks, generate a temporary recipe before installation so that Conda does not first download the CUDA stack. For example, from the repository root:
+| Policy | Recipe | Environment |
+| --- | --- | --- |
+| ACT | `policy/ACT/environment.yml` | `finest-act` |
+| DP | `policy/DP/environment.yml` | `finest-dp` |
+| RDP | `policy/RDP/environment.yml` | `finest-rdp` |
+| ViTacFormer | `policy/ViTacFormer/environment.yml` | `finest-vitacformer` |
+| π0.5 | `policy/pi05/environment.yml` | `finest-pi05` |
+
+For example:
+
+```bash
+conda env create -f policy/ACT/environment.yml
+conda activate finest-act
+```
+
+Policy shell wrappers select their named environment. Set `CONDA_ENV` explicitly if you use another environment name. Conversion, training and serving stay in the policy environment; run the evaluator in the environment for its selected simulation backend.
+
+π0.5 pins a LeRobot source revision that requires Gymnasium 0.29.1. Keep its service in `finest-pi05` and connect over WebSocket to the evaluator in `finest` or `finest-mjlab`. Fine-tuning also requires compatible external base weights; follow the π0.5 component README in the checkout. Do not override its dependency resolver to force the CPU simulator's Gymnasium version into the policy environment.
+
+### Use CPU policy wheels
+
+To avoid downloading CUDA packages for a CPU-only policy run, create a temporary CPU recipe **before** installation. For example:
 
 ```bash
 policy_recipe=policy/RDP/environment.yml
@@ -43,23 +69,40 @@ conda activate finest-rdp
 rm "$cpu_recipe"
 ```
 
-Choose the matching recipe and environment name for another policy. CPU training and serving also require selecting `device=cpu` in that policy's configuration or command. The recorded policy smoke runs used combined CPU environments with PyTorch 2.12.1, torchvision 0.27.1, and MuJoCo 3.4.0; each complete recipe has not been independently installed and validated from scratch. See [validation evidence](validation.md) for the scope of each run.
+Select `cpu` for the device in the policy's configuration as well. Policy smoke runs and installation coverage are recorded in [validation](validation.md); the complete recipes have not all been independently installed from scratch.
 
-π0.5 pins a LeRobot source archive by commit. That revision requires Gymnasium 0.29.1, so keep its policy server in `finest-pi05` and run the CPU evaluator in `finest` (or the GPU evaluator in `finest-mjlab`) over the shared WebSocket protocol. Do not force Gymnasium 1.0 into the π0.5 environment or bypass the resolver with `--no-deps`. π0.5 additionally needs compatible external model weights. Missing weights are not repaired by a package installation or by changing manifest labels. The public release does not bundle those weights.
+## Headless rendering
 
-## Headless rendering and storage
+On a host with working EGL, set:
 
-Set `MUJOCO_GL=egl` on a configured EGL host. A machine without working EGL needs an appropriate headless OpenGL backend before rendering tests can pass. Record the renderer and device with smoke results.
+```bash
+export MUJOCO_GL=egl
+```
 
-Configure [runtime roots](runtime.md) before running collection/training or downloading model assets. On the managed server, use its storage-aware launcher and independent Conda environment; do not create `.venv` or `venv` inside the code repository.
+The [quickstart scene](quickstart.md) checks rendering and writes an image. If EGL is unavailable, configure a supported headless OpenGL backend before running rendering or video collection.
 
-## Documentation only
+Keep Conda environments outside the checkout. Configure [external data and output paths](runtime.md) before collecting demonstrations, training, or downloading model assets.
+
+## Build the documentation
+
+The documentation has its own small environment and imports no simulation modules:
 
 ```bash
 conda create -n finest-docs python=3.11 pip
 conda activate finest-docs
 python -m pip install -r docs/requirements.txt
-python -m sphinx -nW --keep-going -b html docs /absolute/output/path/finest-docs
+python -m sphinx -nW --keep-going -b html \
+  -d /absolute/cache/path/finest-docs \
+  docs /absolute/output/path/finest-docs
 ```
 
-The documentation build imports no simulation modules. The repository contains one Sphinx documentation site, with English navigation and a Chinese guide; there is no separately maintained marketing website.
+Open the generated `index.html`, or serve that output directory locally:
+
+```bash
+python -m http.server 8000 --bind 127.0.0.1 \
+  --directory /absolute/output/path/finest-docs
+```
+
+Visit `http://127.0.0.1:8000` on the same machine. For a remote server, use SSH port forwarding to preview locally. This command does not publish the site.
+
+English documentation and the Chinese guide are built together with the Furo theme, local search, a light/dark appearance switch, and copy buttons for code examples. The generated static site is compatible with GitHub Pages; publication is a separate step.
