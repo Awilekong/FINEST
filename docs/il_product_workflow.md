@@ -1,10 +1,6 @@
 # Imitation learning
 
-Train a policy from expert demonstrations, then evaluate it through the same interface as the other baselines:
-
-**Collect → Convert → Train → Serve → Evaluate**
-
-ACT, DP, RDP, ViTacFormer and π0.5 share task/profile identity and evaluation, while keeping their own data representations and model code. The walkthrough below uses ACT on `regular_insert` with `sb3/default`.
+This guide collects demonstrations from an RL expert, trains ACT, and evaluates the resulting policy on `regular_insert` with `sb3/default`. DP, RDP, ViTacFormer, and π0.5 follow the same steps, with their own data conversion and training code.
 
 ## Before you start
 
@@ -15,13 +11,13 @@ Have these ready:
 - External [data and output directories](runtime.md), exported in each terminal.
 - A working renderer for front and wrist camera observations.
 
-Use the same task, backend and profile throughout the workflow. An expert checkpoint, raw dataset and packaged IL checkpoint are different artifacts; their manifests record the identity needed at each step.
+Use the same task, backend, and profile at every step. The expert run, dataset, and IL checkpoint each record these settings in a manifest, which is checked when they are loaded.
 
 ## 1. Collect demonstrations
 
-Choose the demonstration regime before training the expert. FINEST generates exploration by perturbing the expert's **target-pose observations**, allowing its learned force-aware response to produce probing and recovery. The collector retains complete successful episodes, including those corrections. It does not add search motions to an otherwise direct expert.
+For exploratory demonstrations, train the expert with perturbed target-pose observations so that it learns to probe and correct errors using force feedback. The collector runs that expert and keeps complete successful episodes, including the corrections.
 
-For direct-versus-exploratory comparisons, use experts trained under the intended uncertainty regimes, separate their datasets, and match the other experimental settings. Episode-fixed bias and per-step noise are different controls; the generic profile below is an interface walkthrough, not a paper ablation preset. See [exploratory demonstrations](research_design.md#exploratory-demonstrations) for the mechanism and existing noise-profile examples.
+To compare direct and exploratory demonstrations, train separate experts with the intended observation perturbations and keep their datasets separate. See [exploratory demonstrations](research_design.md#exploratory-demonstrations) for fixed-bias and per-step-noise settings. The default profile below illustrates the workflow; choose matched experiment profiles for a paper comparison.
 
 ```bash
 bash collect_data.sh regular_insert sb3/default 0 \
@@ -61,7 +57,7 @@ bash policy/ACT/train.sh regular_insert sb3/default 300 42 0
 
 The arguments are **task, backend/profile, episode count, training seed, GPU ID**. The ACT wrapper defaults to `finest-act`; use `CONDA_ENV` to select a different environment. Review `policy/ACT/configs/train.yaml` for the training budget, device, pretrained backbone and experiment logging settings before a full run.
 
-Training saves the native model and packages the last checkpoint with `policy_manifest.json` and the required metadata. Use the packaged **directory** when starting the server. The manifest verifies model files, observation requirements, actions and task identity.
+Training saves the native weights and packages the last checkpoint with `policy_manifest.json`. Use that packaged directory to start the server; loading checks the files, input fields, action format, and task settings.
 
 For this example, the locations are:
 
@@ -71,7 +67,7 @@ For this example, the locations are:
 | ACT conversion | `<data root>/processed/ACT/regular_insert/sb3/default/300/` |
 | ACT training run | `<output root>/policy/ACT/regular_insert/sb3/default/300/42/run/` |
 
-The terminal reports the native checkpoint, for example `<run>/checkpoints/step_000100000.ckpt`. After successful training, its service-ready package is `<run>/step_000100000/`: the native filename without its extension, directly inside the run directory. Confirm that this directory contains `policy_manifest.json`, and pass the directory to the server. The native `.ckpt` file and the run directory itself are not the packaged checkpoint.
+For a native checkpoint such as `<run>/checkpoints/step_000100000.ckpt`, training creates the service package at `<run>/step_000100000/`. Pass this directory to the server and check that it contains `policy_manifest.json`.
 
 Add `--resume` to the training command to continue a compatible existing run.
 
@@ -84,7 +80,7 @@ bash policy/ACT/serve_policy.sh \
   --checkpoint /absolute/path/to/packaged/checkpoint --gpu-id 0
 ```
 
-ACT's default service listens on `127.0.0.1:10093`. Its deployment configuration is `policy/ACT/deploy_policy.yaml`. The service owns action chunks, temporal execution and recurrent/reactive state; the evaluator receives one selected action per control step.
+ACT's default service listens on `127.0.0.1:10093`. Its deployment configuration is `policy/ACT/deploy_policy.yaml`. The service manages action chunks, temporal execution, and recurrent or reactive state; the evaluator receives one selected action per control step.
 
 ## 5. Evaluate in a second terminal
 
@@ -102,7 +98,7 @@ When using an MJLab profile, select `CONDA_ENV=finest-mjlab` for the evaluator. 
 
 ## Use another policy
 
-Each policy has conversion, training and serving instructions in its component README under `policy/`. The shared workflow keeps the same task/profile identity, but model-specific preparation differs:
+Each policy has conversion, training and serving instructions in its component README under `policy/`. The task and profile stay the same, while data preparation and inference differ:
 
 | Adapter | Main distinction |
 | --- | --- |
@@ -116,8 +112,8 @@ ViTacFormer's force branch uses processed wrist wrench, not tactile images. Disa
 
 ## Modes and action semantics
 
-`insert_only` is the formal workflow. For experimental `grasp_then_insert`, select a profile that explicitly declares that mode; it is part of the checkpoint identity. Its grasp planner uses privileged simulator poses and geometry.
+`insert_only` is the standard mode. For experimental `grasp_then_insert`, select a profile that explicitly declares that mode; it is part of the checkpoint identity. Its grasp planner uses privileged simulator poses and geometry.
 
 The five IL adapters use **seven action values in both modes**: six Cartesian pose increments and an absolute gripper width in metres. Native insertion RL experts use six pose increments; collection adds the recorded gripper width. Preserve these semantics during conversion and serving rather than padding or truncating actions.
 
-Task coverage and completed runtime checks are recorded separately in [release scope](release_scope.md) and [validation](validation.md). A task-specific checkpoint does not become a universal five-task policy through this shared interface.
+See [supported features](release_scope.md) for task coverage and [test results](validation.md) for completed checks. Train and evaluate each checkpoint on its matching task.

@@ -1,35 +1,24 @@
 # FINEST π0.5 visual baseline
 
-Front/wrist RGB and a task prompt are the only conditioning inputs. The OpenPI state tensor is zero-filled and discrete_state_input must be false. Dataset identities bind task, backend, profile and asset; they are not fixed to the historical circle experiment. Optional FP32 EMA keeps inference weights separate from online weights for resume; optimization.ema_decay defaults to null and ema_rank to 0.
+π0.5 uses front/wrist RGB and a task prompt. The adapter fills the OpenPI state tensor with zeros and requires `discrete_state_input=false`, so neither proprioception nor wrist wrench reaches the model.
 
-The public workflow accepts all five task IDs (`regular_insert`, `connector_insert`,
-`charger_insert`, `gear_insert`, `gear_assembly`) and `sb3/<profile>` or
-`mjlab/<profile>`. `insert_only` is the release workflow; `grasp_then_insert` is
-experimental. Interface coverage does not establish training quality or success rates.
-No policy weights or demonstration datasets are bundled.
+The adapter accepts all five task IDs (`regular_insert`, `connector_insert`, `charger_insert`, `gear_insert`, `gear_assembly`) with `sb3/<profile>` or `mjlab/<profile>`. Use `insert_only` for the standard workflow; `grasp_then_insert` is experimental. You will need a dataset and a task-specific checkpoint. Completed runtime checks are listed in [validation](../../docs/validation.md).
 
-## Environment and storage
+## Setup
 
-Run from the repository root. Create the named environment with an external Conda
-manager; configure Conda's environment/package directories outside the checkout:
+Run commands from the repository root. Create the policy environment outside the checkout:
 
 ```bash
 conda env create -f policy/pi05/environment.yml
 ```
 
-The environment manifest is a dependency recipe, not a verified CUDA deployment.
-Select a PyTorch build compatible with the machine before training if necessary.
-Launchers never install dependencies and never create `.venv`.
-`FINEST_DATA_ROOT`, `FINEST_MODEL_ROOT`, `FINEST_OUTPUT_ROOT`, `FINEST_CACHE_ROOT`
-select external project directories. Otherwise the shared `DATA_ROOT`, `MODEL_ROOT`,
-`OUTPUT_ROOT` and XDG/home defaults are used by `finest_runtime.py`.
-Config files use explicit `${finest_path:data}`, `${finest_path:models}`,
-`${finest_path:outputs}` interpolation. Pretrained weights belong under the model
-root; conversions and runs belong under the data/output roots.
+See [installation](../../docs/installation.md#policy-environments) for CUDA requirements and CPU-only options. Configure [data, model, output, and cache paths](../../docs/runtime.md) before starting. The launchers use the existing environment and do not install dependencies.
 
-## Public workflow
+## Train and evaluate
 
-Collect raw demonstrations using the root collection workflow first, then:
+First [collect demonstrations](../../docs/il_product_workflow.md#1-collect-demonstrations) from a trained RL expert, then convert the data, train, and start the policy service.
+
+Before training, run `bash policy/pi05/prepare_base.sh` to download the upstream base model into the configured model directory. Check available storage and GPU memory first. After conversion, run the normalization command below for your dataset.
 
 ```bash
 bash policy/pi05/process_data.sh regular_insert sb3/default 300
@@ -38,26 +27,21 @@ bash policy/pi05/train.sh regular_insert sb3/default 300 0 0
 bash policy/pi05/serve_policy.sh --checkpoint /absolute/path/to/packaged/checkpoint --gpu-id 0
 ```
 
-The positional training arguments are task, backend/profile, episode count, seed,
-and GPU ID. Set `PI05_CONDA_ENV` to override `finest-pi05`.
-Use the root evaluation client in the environment for the selected simulator backend.
-The checkpoint manifest verifies task/profile identity, observation requirements,
-public action semantics and hashes of packaged files. A checkpoint is tied to its
-training task; support for five tasks does not imply one checkpoint solves all five.
+Training arguments are task, backend/profile, episode count, seed, and GPU ID. Set `PI05_CONDA_ENV` to use an environment other than `finest-pi05`.
 
-Data: `<data root>/processed/pi05/<task>/<backend>/<profile>/<episodes>`.
-Runs: `<output root>/policy/pi05/<task>/<backend>/<profile>/<episodes>/<seed>/run`.
+Pass the packaged checkpoint directory, containing `policy_manifest.json`, to the server. Loading checks the task/profile, input fields, action format, and file hashes. Run the [evaluator](../../docs/evaluation.md) in the environment for the selected simulator backend.
 
-Before training, run `bash policy/pi05/prepare_base.sh` to prepare the upstream
-base model in the configured model root. This is an explicit large download; check
-storage and GPU memory first. Run normalization statistics with
-`bash policy/pi05/compute_norm_stats.sh --task regular_insert --profile sb3/default --episodes 300`
-for the converted dataset. OpenPI and its client are loaded from the vendored source by
-`runtime_env.sh`; LeRobot is pinned in `environment.yml`.
+| Output | Location |
+| --- | --- |
+| Converted data | `<data root>/processed/pi05/<task>/<backend>/<profile>/<episodes>` |
+| Training run | `<output root>/policy/pi05/<task>/<backend>/<profile>/<episodes>/<seed>/run` |
 
-The upstream transformer patch is installed into the dedicated environment by
-`prepare_base.py`. Keep this environment separate from other projects. Full π0.5
-training, GPU inference and EMA distributed resume require the external model and
-have not been validated by the source contract tests.
+## Implementation details
 
-See the third-party license and provenance notices in this policy directory.
+Dataset metadata records the task, backend, profile, and asset. Optional FP32 EMA keeps inference weights separate from the online weights used to resume training. `optimization.ema_decay` defaults to `null` and `ema_rank` to `0`.
+
+`runtime_env.sh` loads OpenPI and its client from the vendored source. `environment.yml` pins LeRobot, and `prepare_base.py` installs the upstream transformer patch into the dedicated environment. Keep this environment separate from other projects.
+
+Full fine-tuning, GPU inference, and distributed EMA resume require external base weights and have not yet been validated. See the [test record](../../docs/validation.md) for the architecture and serving checks that have run.
+
+Third-party licenses and source notices are included in this directory.

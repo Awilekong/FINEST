@@ -1,10 +1,10 @@
 # Platform and RL architecture
 
-The repository is a root-level platform. `envs/` owns simulation and expert learning; `benchmark/` owns policy-independent collection and evaluation; `policy/` owns model-specific preprocessing, training, and action execution.
+FINEST has three main components: `envs/` implements simulation and RL experts, `benchmark/` handles collection and evaluation, and `policy/` contains imitation-learning models and their training and inference code.
 
 ## Task selection
 
-`envs/tasks/catalog.py` maps the five public task IDs to environment classes, accepted asset families, default assets, backend support, and action specifications. A task/backend/profile selects three files:
+`envs/tasks/catalog.py` maps the five task IDs to environment classes, asset families, default assets, supported backends, and action formats. Each task/backend/profile has three files:
 
 ```text
 config/<task>/<backend>/<profile>/environment.yaml
@@ -12,16 +12,16 @@ config/<task>/<backend>/<profile>/train.yaml
 config/<task>/<backend>/<profile>/eval.yaml
 ```
 
-Shared recipes live under `config/_shared/`. Resolve the configuration before launching a job. Task mode belongs to the profile, not an ad hoc evaluator override.
+Shared recipes live in `config/_shared/`. Resolve the configuration before starting a job. Choose the task mode in the profile; it cannot be changed through an evaluator override.
 
 ## Backends
 
-CPU/SB3 and GPU/MJLab share task identity and public contracts but have separate simulation/training stacks and checkpoints. Collection reads the expert run manifest to choose the correct runtime. A checkpoint from one backend is not adapted silently to the other.
+CPU/SB3 and GPU/MJLab use the same task IDs and data interfaces, with separate simulation stacks, training code, and checkpoints. The collector reads the expert run manifest to select the appropriate runtime. Checkpoints cannot be transferred between backends.
 
-CPU and GPU observations, randomization, reset geometry, reward semantics, and success conditions need explicit parity tests. Identical task names do not establish numerical equivalence or equal performance.
+CPU/GPU consistency tests cover observations, randomization, reset geometry, rewards, and success conditions. Sharing a task name does not guarantee identical numerical results or policy performance.
 
-## Assets and artifacts
+## Assets and generated files
 
-Maintained profiles use V3 for the seven regular/connector 0.5 mm assets where replacements exist; other clearances retain their existing version. Geometry identities and resolved environment configurations are recorded with artifacts. Specialized charger and gear assets keep their own versions. Regenerating assets or changing control semantics requires revalidation; do not relabel historical weights as compatible.
+Profiles use V3 assets for the seven regular/connector geometries with a 0.5 mm total gap. Other clearances, charger assets, and gear assets retain their own versions. Saved datasets and checkpoints record the geometry and resolved environment configuration. After regenerating assets or changing controller behavior, rerun the relevant tests and check compatibility with existing weights.
 
-Generated arenas and experiment artifacts use [runtime roots](runtime.md). Tracked source assets remain in `assets/`. The release uses `main` as the maintained integration line; branch provenance is recorded in the [consolidation ledger](provenance.md).
+Generated scenes, data, and training outputs use the configured [storage paths](runtime.md). Source assets live in `assets/`. Development continues on `main`; the [archive ledger](provenance.md) records the earlier branches and their contributions.

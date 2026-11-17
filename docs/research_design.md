@@ -1,29 +1,29 @@
 # Research design
 
-**FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback** studies how robots complete insertion when visual alignment leaves an error larger than the available mating gap. FINEST stands for **Force-aware INsertion with Exploratory Search Trajectories**.
+The paper *FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback* studies insertion when the remaining alignment error is larger than the mating gap. This page explains the experiments and how their settings map to the code.
 
 [中文](zh/research_design.md) · [Run a first scene](quickstart.md) · [Collect demonstrations](il_product_workflow.md)
 
 ## The question behind the benchmark
 
-At generous clearances, aligning a part with its target and moving downward can be sufficient. As the fit tightens, residual errors from perception and execution can instead cause contact, misalignment, or jamming. A policy needs experience of **probing, correcting, withdrawing, and retrying**, together with observations that reveal what the contact means.
+With a generous clearance, a robot can often align a part and move it straight down. A tighter fit leaves less room for perception and control errors: the part may hit the rim, tilt, or jam. Recovering can require probing, pose corrections, withdrawal, and retries.
 
-FINEST separates two sources of help: **corrective experience in training demonstrations** and **force–torque information during execution**. The expert that generates a demonstration can use force feedback even when the downstream imitation policy is trained without a force input. These are different experimental choices.
+FINEST tests two ways to help a policy recover: training on demonstrations that include corrections, and providing wrist force–torque measurements during execution. These can be varied independently. For example, a force-aware expert can generate demonstrations for an imitation policy that does not receive force input.
 
 ```{figure} _static/finest-research.svg
 :alt: Three study controls: mating clearance, target-observation perturbation for generating exploratory demonstrations, and a direct/exploratory by without/with force-feedback comparison.
 :target: _static/finest-research.svg
 
-Conceptual study design. The drawn paths illustrate the mechanism; they are not measured trajectories or performance results.
+Experiment design. The paths are schematic illustrations, not recorded trajectories.
 ```
 
 ## Assembly clearance
 
-Parameterized assets make clearance an explicit difficulty variable. Peg cross-section controls symmetry and orientation sensitivity; the mating gap controls how much alignment error can be tolerated. Initial-pose and friction variations provide additional, separate controls over spatial configuration and contact dynamics.
+The asset generator lets you set the mating gap independently of the part size. Cross-section determines rotational symmetry, while clearance determines how much alignment error the fit allows. Initial pose and friction can also be varied.
 
-The regular-geometry asset specification contains seven **total-gap** settings: **2, 1, 0.5, 0.1, 0.05, 0.02, and 0.01 mm**. It separates geometry scaling (`sim_scale=1.5`) from gap scaling (`clearance_scale=1.0`), so enlarging the part does not silently enlarge the configured gap. The supplied connector assets use a total gap of 0.5 mm; specialized charger and gear assets retain their own geometry definitions.
+The regular-geometry specification provides seven total-gap settings: **2, 1, 0.5, 0.1, 0.05, 0.02, and 0.01 mm**. Part scaling (`sim_scale=1.5`) and gap scaling (`clearance_scale=1.0`) are separate, so enlarging a part leaves its configured gap unchanged. The supplied connectors use a 0.5 mm total gap. Charger and gear assets have their own geometry definitions.
 
-The generator supports one `--clearance-mm` value, `--all-clearances`, or seeded sampling with `--random-clearance-mm MIN MAX` and `--random-clearance-seed`. This sampling happens during asset generation; it does not change clearance every simulation step. New geometry must be registered in an appropriate profile and validated before use.
+Generate a single gap with `--clearance-mm`, all presets with `--all-clearances`, or sampled gaps with `--random-clearance-mm MIN MAX` and `--random-clearance-seed`. Sampling happens when assets are generated. To use a new geometry, add it to a profile and check it in simulation.
 
 ### Paper and code units
 
@@ -36,15 +36,15 @@ total_gap_mm = clearance_mm
 per_side_clearance_mm = total_gap_mm / 2
 ```
 
-For example, a `clearance_0p5mm` asset has a 0.5 mm total gap and a 0.25 mm per-side gap. The paper's `c=0.5 mm` instead corresponds to `clearance_mm=1.0`. Its six per-side settings `2, 1, 0.5, 0.1, 0.05, 0.01 mm` map to total gaps `4, 2, 1, 0.2, 0.1, 0.02 mm`; not all are supplied presets. Check exported geometry and metadata rather than equating asset filenames with the paper's axis labels. A nominal gap is not a claim of achieved robot positioning accuracy.
+A `clearance_0p5mm` asset therefore has a 0.5 mm total gap and a 0.25 mm per-side gap. The paper's `c=0.5 mm` corresponds to `clearance_mm=1.0`. Its six per-side settings `2, 1, 0.5, 0.1, 0.05, 0.01 mm` map to total gaps `4, 2, 1, 0.2, 0.1, 0.02 mm`; some require generating new assets. Check the exported geometry and metadata when matching a paper setting. These values describe the fit, not the robot's positioning accuracy.
 
 Source: [asset specification](https://github.com/Awilekong/InsertJoco/blob/main/assets/spec/asset_spec_rlscale1p5.yaml) and [asset generator](https://github.com/Awilekong/InsertJoco/blob/main/script/asset/generate_insert_assets.py).
 
 ## Exploratory demonstrations
 
-The paper uses task-specific, force-aware recurrent PPO experts. The actor combines an uncertain target-pose observation, proprioception, wrist force–torque measurements, and interaction history; the asymmetric critic has privileged state during training. Target-observation perturbation creates a reason to use contact information to resolve residual misalignment.
+The paper trains a force-aware recurrent PPO expert for each task. Its actor receives a perturbed target pose, proprioception, wrist force–torque measurements, and interaction history. An asymmetric critic uses privileged state during training. With an uncertain target estimate, the actor can use contact feedback to correct misalignment.
 
-The generation mechanism is:
+To generate demonstrations:
 
 1. Choose geometry, clearance, initial-state randomization, and contact conditions.
 2. Set the expert's target-position and orientation observation-noise regime.
@@ -52,11 +52,11 @@ The generation mechanism is:
 4. Collect its rollouts and retain complete successful episodes, including any probing, correction, withdrawal, or recovery before completion.
 5. Train downstream policies on separate demonstration corpora and compare them under matched evaluation conditions.
 
-Near-zero perturbation tends to produce direct-insertion-dominant data; higher uncertainty can produce exploration-rich data. The mechanism perturbs **what the expert observes**, not its actions or the RGB pixels. The default collector executes the learned expert deterministically; it does not inject a scripted search motion. Demonstration composition depends on the resulting trained policy and must be measured, not inferred from a noise value alone.
+Small observation perturbations tend to produce direct insertion; larger perturbations can lead to more probing and correction. The perturbation applies to the target estimate, leaving actions and RGB images unchanged. The default collector runs the trained expert deterministically. Inspect its rollouts to establish what behavior the demonstrations actually contain.
 
 ### Fixed bias and step noise
 
-The paper samples a target-observation perturbation at episode initialization and holds it fixed for that rollout. The implementation also supports fresh per-step noise. Keep these regimes distinct: generic default profiles can use step noise and are not automatically the paper's fixed-bias experiment.
+The paper samples a target-observation bias once at the start of each episode and keeps it fixed throughout the rollout. The code also supports noise resampled at every step. Check the profile before running this comparison: some defaults use step noise.
 
 This is the position-noise block from an existing 2 mm episode-bias profile:
 
@@ -71,24 +71,24 @@ environment:
       step_noise_std: 0.0
 ```
 
-Position standard deviations are in **metres** and angular standard deviations in **radians**. This block belongs to an environment profile; it is not a standalone training configuration. The [2 mm episode-bias profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml) and [zero-noise profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml) illustrate the controls. Audit their full resolved settings and use matched training budgets before treating runs as an ablation.
+Position standard deviations are in **metres**; angular standard deviations are in **radians**. This block is part of an environment profile. See the [2 mm episode-bias profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml) and [zero-noise profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml) for examples. Compare the full resolved configurations and match training budgets before using them for an ablation.
 
-Collection aligns front/wrist RGB, state, six-axis wrench, and actions. Successful episodes preserve recovery behavior rather than only the final insertion segment. The [collection workflow](il_product_workflow.md) explains checkpoint identity, storage, and conversion for each policy.
+Collection stores synchronized front/wrist RGB, state, six-axis wrench, and actions for the complete successful episode. See the [collection workflow](il_product_workflow.md) for commands, storage paths, and policy-specific conversion.
 
 ## Force feedback
 
-Wrist force and torque provide execution-time evidence of interaction that images alone may not resolve. FINEST exposes a common six-axis wrist-wrench interface to expert generation and the policy adapters that consume it. Current runtime processing includes episode tare and EMA filtering; datasets and policy manifests record the relevant signals and observation requirements.
+Wrist force and torque help distinguish contacts that are difficult to see in images. Experts and compatible policy adapters use the same six-axis wrist-wrench interface. The code supports per-episode taring and EMA filtering; dataset metadata and policy manifests record the signals used.
 
-The paper isolates demonstration experience from online force input with a 2 × 2 design:
+The paper compares four combinations of training data and policy input:
 
 | Training demonstrations | Policy without F/T input | Policy with F/T input |
 | --- | --- | --- |
-| Direct-dominant | Nominal insertion experience | Nominal experience + online contact evidence |
-| Exploratory | Corrective experience | Corrective experience + online contact evidence |
+| Mostly direct insertion | Direct-insertion examples | Direct-insertion examples + contact feedback |
+| Exploratory | Correction examples | Correction examples + contact feedback |
 
-Use matched variants of the same architecture and keep geometry, clearance, controller, seeds, demonstration count, training budget, and evaluation horizon fixed. This is a study design, not a claim that every adapter exposes a universal force toggle. ViTacFormer has force/no-force configurations; its force branch uses a wrist-wrench proxy, not tactile images. The current π0.5 adapter is a **visual-only reference** and receives neither proprioception nor wrench.
+Use variants of the same architecture, keeping geometry, clearance, controller, seeds, demonstration count, training budget, and evaluation horizon fixed. Available input options depend on the adapter: ViTacFormer has force/no-force configurations using wrist F/T as a tactile proxy; π0.5 uses images and a task prompt, with no proprioception or wrench input.
 
-Turning off an imitation policy's force input does not erase the expert's exploratory experience from its training data. Conversely, adding a force channel does not ensure that the training corpus contains examples of useful corrections. This distinction is central to the benchmark.
+A policy without force input can still learn corrections from exploratory demonstrations. A policy with force input still needs examples of how to respond to contact. The four combinations test these effects separately.
 
 ## Four suites and ten tasks
 
@@ -100,26 +100,26 @@ Turning off an imitation policy's force input does not erase the expert's explor
 | Gear | Gear Meshing | `gear_insert` |
 | Gear | Peg-Gear Assembly | `gear_assembly` |
 
-Ten benchmark tasks are represented by five code-level task IDs. The formal `insert_only` protocol starts with the part already grasped so that insertion is studied independently of grasp acquisition and transport. Full grasp-to-assembly execution remains an experimental mode in this checkout. See [release scope](release_scope.md) for the backend and mode boundaries.
+The standard `insert_only` mode starts with the part already grasped, allowing insertion to be evaluated separately from grasping and transport. The full grasp-to-assembly sequence is experimental. See [supported features](release_scope.md) for available backends and modes.
 
 ## Paper findings
 
-The manuscript reports three main observations across its controlled studies:
+The paper reports that:
 
-- **Clearance exposes capability limits.** Direct-insertion demonstrations become less effective as the fit tightens; exploratory demonstrations extend the range of successful insertion.
-- **Exploration is useful, but more perturbation is not always better.** Moderate perturbations give the strongest learning gains in the reported comparisons, while stronger perturbations increase behavioral variability.
-- **Experience and feedback are complementary.** Exploratory demonstrations supply corrective examples; force input supplies online contact evidence. Their combination improves success and reduces contact loads in simulation; the real-robot study further supports their complementary success-rate benefits.
+- Direct-insertion demonstrations become less effective as clearance shrinks. Exploratory demonstrations allow successful insertion over a wider range of fits.
+- Moderate observation perturbations give the largest learning gains in the reported comparisons. Stronger perturbations add behavioral variability without consistently improving learning.
+- Combining exploratory demonstrations with force input improves success and reduces contact loads in simulation. The real-robot study also finds that using both improves success rates.
 
-These are findings from the manuscript, not results of the repository's short runtime checks. Source: *FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback*, §III-A–D (benchmark design) and §IV-B–E (controlled studies).
+These results come from the paper, §III-A–D (experiment design) and §IV-B–E (experiments). The repository's runtime tests are listed separately in [validation](validation.md).
 
-### Reading the paper alongside this checkout
+### Differences from the paper
 
-| Topic | Paper | Current checkout |
+| Topic | Paper | Current code |
 | --- | --- | --- |
 | Clearance | Per-side `c` | Total-gap `clearance_mm`; convert units explicitly |
 | Observation perturbation | Episode-fixed Gaussian bias in the reported comparison | Both episode bias and step noise; choose the intended profile |
-| Wrench processing | Includes learned MLP gravity/inertia compensation | Tare and EMA are present; the paper's learned compensation is not established by this release |
+| Wrench processing | Includes learned MLP gravity/inertia compensation | Tare and EMA; the paper's learned compensation has not been verified here |
 | Contact-load metrics | TMCF/TMCT average the largest 5% over contact timesteps | Full-rollout wrench peaks and simulation duration; these are different metrics |
-| Datasets, trained results, real robot | Manuscript corpora and experiments | No implied dataset/weight download or hardware deployment package |
+| Datasets, trained results, real robot | Manuscript corpora and experiments | The repository does not include these datasets, trained weights, or a hardware deployment package |
 
-Use the [evaluation specification](evaluation.md) for the outputs actually produced here and the [validation record](validation.md) for executed engineering checks. The paper's quantitative tables, figures, and real-robot experiments should not be relabeled as checkout validation.
+See [evaluation](evaluation.md) for the metrics produced by the current code. The tests listed in [validation](validation.md) do not reproduce the paper's performance tables or hardware experiments.

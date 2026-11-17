@@ -2,63 +2,47 @@
 hide-toc: true
 ---
 
-# Precision insertion through exploration.
+# FINEST documentation
 
 ```{image} _static/finest-banner.svg
 :alt: FINEST — precision insertion and assembly, with a schematic peg and socket
 :class: finest-banner
 ```
 
-**FINEST — Force-aware INsertion with Exploratory Search Trajectories.**
+FINEST provides precision insertion tasks in MuJoCo and MJLab, with tools to train RL experts, collect demonstrations, and train and evaluate imitation policies.
 
-When residual alignment error exceeds the available clearance, a nominal align-and-insert trajectory is no longer enough. The robot needs to probe contact, correct its pose, and sometimes withdraw and retry.
+[Quickstart](quickstart.md) · [Installation](installation.md) · [中文文档](zh/index.md)
 
-FINEST is a benchmark for studying this transition to submillimeter insertion. It makes **assembly clearance**, **exploratory demonstrations**, and **execution-time force feedback** separate experimental variables.
+## Insertion tasks
 
-[Research design →](research_design.md) · [Run a first scene](quickstart.md) · [中文文档](zh/index.md)
-
-## Three controlled factors
-
-```{raw} html
-<div class="finest-steps">
-  <div class="finest-step"><span>01 / TASK DIFFICULTY</span><strong>Control the clearance</strong><p>Vary the mating gap independently of geometry scale. Change initial poses and friction to study distinct sources of difficulty.</p><a href="research_design.html#assembly-clearance">Geometry and units →</a></div>
-  <div class="finest-step"><span>02 / TRAINING EXPERIENCE</span><strong>Generate exploration</strong><p>Perturb the target pose observed by a force-aware RL expert to elicit probing, correction, withdrawal, and retry.</p><a href="research_design.html#exploratory-demonstrations">How data is generated →</a></div>
-  <div class="finest-step"><span>03 / ONLINE INFORMATION</span><strong>Use contact feedback</strong><p>Compare matched policy variants with and without wrist force–torque input, separately from the demonstration regime.</p><a href="research_design.html#force-feedback">Design the comparison →</a></div>
-</div>
-```
-
-## From direct insertion to exploratory demonstrations
-
-**Choose geometry and clearance → Set target-observation uncertainty → Train a force-aware expert → Retain successful rollouts, including recovery → Learn and evaluate a policy.**
-
-Near-zero observation perturbation favors direct alignment and insertion. Greater uncertainty encourages a trained expert to use contact evidence to resolve misalignment. The dataset preserves the full successful trajectory, including earlier probing or failed contacts followed by recovery; exploration is not a hand-scripted action pattern.
-
-The paper's central finding is that **exploratory demonstrations supply corrective experience during training, while force feedback supplies contact evidence during execution**. Their benefits are complementary; stronger perturbation does not automatically produce better training data. See the [research design and paper findings](research_design.md#paper-findings).
-
-## Four suites, ten insertion tasks
-
-| Suite | Concrete tasks | What changes |
+| Suite | Tasks | Task ID |
 | --- | --- | --- |
-| Peg-in-Hole | Circle, Triangle, Square, Pentagon, Octagon | Cross-section, symmetry, and controlled clearance |
-| Connector | Type-C, USB-A | Plug geometry and engagement constraints |
-| Charger | Charger Insertion | Two-prong alignment and insertion |
-| Gear | Gear Meshing, Peg-Gear Assembly | Tooth-phase alignment and coupled axial insertion |
+| Peg-in-Hole | Circle, triangle, square, pentagon, octagon | `regular_insert` |
+| Connector | Type-C, USB-A | `connector_insert` |
+| Charger | Two-prong charger insertion | `charger_insert` |
+| Gear | Gear meshing; peg-gear assembly | `gear_insert`, `gear_assembly` |
 
-These ten tasks are represented by [five public task IDs](release_scope.md#tasks-and-backends), with CPU/SB3 and GPU/MJLab backends. Formal evaluation uses **insert_only** to isolate insertion from grasp acquisition; **grasp_then_insert** remains experimental.
+All ten tasks run on CPU/SB3 and GPU/MJLab. The standard `insert_only` mode starts with the part already grasped. The full `grasp_then_insert` sequence is experimental.
 
-## Compare policies under a shared protocol
+Panda is the default robot. [Flexiv Rizon 4S + Grav](quickstart.md#flexiv-rizon-4s--grav) is available for `insert_only` RL training and evaluation. The imitation-learning adapters are ACT, DP, RDP, ViTacFormer, and visual-only π0.5; see [supported features](release_scope.md) for details.
 
-ACT, DP, RDP, ViTacFormer, and visual-only π0.5 connect to the same collection and evaluation interfaces. Keep geometry, clearance, controller, demonstration budget, and evaluation conditions matched when studying the effect of data or sensing. Force-input variants must declare their actual observation requirements; π0.5 remains a visual-only reference.
+## Experiments
+
+Tight clearances make insertion sensitive to small alignment errors. FINEST studies whether demonstrations that include probing and correction help a policy recover from these errors, and how wrist force–torque feedback affects its behavior.
+
+You can vary the assembly clearance, perturb an RL expert's target-pose observations to generate exploratory demonstrations, and compare policies trained with different data or force inputs. The [research design](research_design.md) describes these controls, the paper's findings, and the configuration details needed to reproduce a comparison.
+
+## Using FINEST
 
 ```{raw} html
 <div class="finest-steps">
-  <div class="finest-step"><strong>Run a scene</strong><a href="quickstart.html">Quickstart →</a></div>
-  <div class="finest-step"><strong>Build a demonstration corpus</strong><a href="il_product_workflow.html">Collection and learning →</a></div>
-  <div class="finest-step"><strong>Measure insertion behavior</strong><a href="evaluation.html">Evaluation →</a></div>
+  <div class="finest-step"><strong>Run a task</strong><p>Check a scene, choose a profile, and train an RL expert.</p><a href="quickstart.html">Quickstart →</a></div>
+  <div class="finest-step"><strong>Train an imitation policy</strong><p>Collect demonstrations, prepare a dataset, and train a policy adapter.</p><a href="il_product_workflow.html">Collection and training →</a></div>
+  <div class="finest-step"><strong>Evaluate a policy</strong><p>Serve a checkpoint and measure success, contact loads, and execution time.</p><a href="evaluation.html">Evaluation →</a></div>
 </div>
 ```
 
-[Supported integrations](release_scope.md) · [Validation evidence](validation.md) · [Architecture](multi_task_rl_architecture.md)
+For implementation details, see the [architecture](multi_task_rl_architecture.md) and [data and policy interfaces](contracts.md). [Test results](validation.md) record what has been run and which checks remain incomplete.
 
 ```{toctree}
 :hidden:

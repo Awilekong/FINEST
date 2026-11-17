@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>以探索式示范和力反馈研究亚毫米精密插入的基准平台。</strong><br />
-  可控装配间隙 · 探索式数据生成 · 力觉闭环反馈
+  <strong>面向亚毫米精密插入的仿真基准。</strong>
 </p>
 
 <p align="center">
@@ -20,42 +19,32 @@
   <a href="README.md">English</a>
 </p>
 
-**FINEST** 的全称是 **Force-aware INsertion with Exploratory Search Trajectories**。当残余对齐误差超过装配间隙时，直接对准再插入的轨迹可能失败；机器人需要通过接触试探、修正位姿，必要时退出并重试。
+FINEST（Force-aware INsertion with Exploratory Search Trajectories）基于 MuJoCo 和 MJLab，提供插入任务、RL 专家和模仿学习工具，支持专家训练、示范采集、策略训练和评测。
 
-## 🔬 研究思路
+## 为什么需要探索式示范
 
-FINEST 将这个问题拆成三个可独立控制的因素：
+当对齐误差大于插杆与孔的间隙时，直接插入往往会失败。机器人需要试探接触、调整位姿，有时还要退出重试。FINEST 在训练力觉 RL 专家时扰动目标位姿观测，让专家学会处理这些偏差；采集时保留成功回合的完整轨迹，包括成功前的调整过程。
 
-| 设计 | 可以研究什么 |
-| --- | --- |
-| **可控公差与装配间隙** | 调整插杆与孔的配合间隙，结合几何、初始位姿和摩擦变化，研究策略的精度边界。 |
-| **探索式示范生成** | 扰动力觉 RL 专家观测到的目标位姿，促使其试探、修正、退出与重试；保留最终成功的轨迹及其中的恢复过程。 |
-| **独立控制力反馈** | 将训练示范类型与执行时是否使用腕部六轴力/力矩作为两个实验因素，分别考察它们的作用。 |
+可以分别改变装配间隙、示范类型和腕部力/力矩输入，比较它们对插入效果的影响。[研究设计](docs/zh/research_design.md)介绍了实验方法，以及论文与当前代码的区别。
 
-探索行为来自专家学到的接触反馈策略，无需手工编写搜索动作或额外施加随机动作偏置。论文发现二者具有互补作用：**探索式示范在训练时提供修正经验，力反馈在执行时提供接触证据**。[研究设计](docs/zh/research_design.md)介绍生成机制、公差定义，以及论文与当前代码的对应关系。
+## 任务、机械臂与策略
 
-## 🧩 任务与策略
+| 类别 | 任务 | 任务 ID |
+| --- | --- | --- |
+| 规则插孔 | 圆形、三角形、方形、五边形、八边形 | `regular_insert` |
+| 接头 | Type-C、USB-A | `connector_insert` |
+| 充电器 | 双插片充电器插入 | `charger_insert` |
+| 齿轮 | 齿轮啮合插入、轴销与邻轮装配 | `gear_insert`、`gear_assembly` |
 
-**四个任务套件、十个具体任务**覆盖不同配合几何与接触约束：
+十个任务均支持 CPU/SB3 和 GPU/MJLab。标准模式 `insert_only` 从已经抓稳零件的状态开始；`grasp_then_insert` 仍是实验功能。
 
-| 套件 | 具体任务 |
-| --- | --- |
-| **规则插孔 · 5** | 圆形、三角形、方形、五边形、八边形 |
-| **接头 · 2** | Type-C、USB-A |
-| **充电器 · 1** | 双插片充电器插入 |
-| **齿轮 · 2** | 齿轮啮合插入（Gear Meshing）、轴销与邻轮装配（Peg-Gear Assembly） |
+默认机械臂为 Panda。**Flexiv Rizon 4S + Grav** 支持两种后端的 `insert_only` RL 训练、断点续训和评估，模型准备和配置选择见[Flexiv 使用说明](docs/zh/guide.md#flexiv-rizon-4s--grav)。
 
-这十个实例在代码中对应**五个任务 ID**，均接入 **CPU/SB3** 和 **GPU/MJLab** 后端。`insert_only` 是正式流程，`grasp_then_insert` 为实验功能。详见[任务映射](docs/zh/research_design.md)与[支持矩阵](docs/release_scope.md)。
+模仿学习支持 [ACT](policy/ACT/README.md)、[DP](policy/DP/README.md)、[RDP](policy/RDP/README.md)、[ViTacFormer](policy/ViTacFormer/README.md) 和 [π0.5](policy/pi05/README_zh.md)。各策略共用采集与评测工具，训练依赖分别安装。ViTacFormer 使用 RGB、本体状态和腕部力/力矩；π0.5 使用双路 RGB 与任务提示。具体支持情况见[功能说明](docs/release_scope.md)和[测试记录](docs/validation.md)。
 
-[**ACT**](policy/ACT/README.md) · [**DP**](policy/DP/README.md) · [**RDP**](policy/RDP/README.md) · [**ViTacFormer**](policy/ViTacFormer/README.md) · [**π0.5**](policy/pi05/README_zh.md)
+## 快速开始
 
-五种策略共用采集与评测接口，同时保留各自的训练环境。ViTacFormer 使用 RGB、本体状态和腕力/力矩；π0.5 使用双路 RGB 与任务提示。当前代码的实际运行检查见[验证记录](docs/validation.md)。
-
-默认机械臂为 Panda。**Flexiv Rizon 4S + Grav** 可用于两种后端的 `insert_only` RL 训练与评估，安装及配置命令见[中文指南](docs/zh/guide.md#flexiv-rizon-4s--grav)。
-
-## 🚀 快速开始
-
-创建 CPU 环境，并检查一份训练配置：
+创建 CPU 环境，检查训练配置：
 
 ```bash
 git clone https://github.com/Awilekong/InsertJoco.git FINEST
@@ -67,17 +56,17 @@ python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-`--resolve` 只校验配置，不启动训练。从仓库根目录运行命令，并在生成数据或 checkpoint 前配置[仓库外存储](docs/runtime.md)。GPU 环境和完整的训练 → 采集 → 学习 → 评测流程见[安装指南](docs/installation.md)与[中文指南](docs/zh/guide.md)。
+在仓库根目录运行命令。`--resolve` 只校验配置，不启动训练。生成数据集或 checkpoint 前，请先设置[存储路径](docs/runtime.md)。
 
-## 📖 继续探索
+场景运行、RL 训练和后续流程见[中文指南](docs/zh/guide.md)；GPU 依赖见[安装说明](docs/installation.md)。
 
-| 想做什么 | 从这里开始 |
+## 文档
+
+| 内容 | 说明 |
 | --- | --- |
-| 控制公差并生成探索式示范 | [研究设计](docs/zh/research_design.md) · [中文指南](docs/zh/guide.md) |
-| 训练和评测模仿学习策略 | [模仿学习工作流](docs/il_product_workflow.md) |
-| 理解观测、动作与评测指标 | [公共接口](docs/contracts.md) · [评测说明](docs/evaluation.md) |
-| 增加任务或接入自己的策略 | [扩展任务](docs/adding_rl_task.md) · [自定义策略](docs/custom_policy_integration.md) |
+| 间隙设置、探索式示范和力反馈 | [研究设计](docs/zh/research_design.md) |
+| 采集数据、训练模仿学习策略 | [模仿学习流程](docs/il_product_workflow.md) |
+| 观测、动作和评测指标 | [数据与策略接口](docs/contracts.md) · [评测说明](docs/evaluation.md) |
+| 添加任务或接入策略 | [任务配置](docs/adding_rl_task.md) · [策略适配器](docs/custom_policy_integration.md) |
 
----
-
-欢迎参与贡献，开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。FINEST 使用 [MIT 许可证](LICENSE)；第三方组件保留各自许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。FINEST 使用 [MIT 许可证](LICENSE)，第三方组件的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,15 +1,15 @@
-# Extending tasks and profiles
+# Adding task profiles
 
-The released task set is fixed at five insertion/assembly families. Adding another family is a scope change and should begin with a proposal and its required data/action/metric semantics.
+FINEST currently supports five insertion and assembly task families. Before adding a family, propose its observations, actions, success criteria, and evaluation metrics so that the interface changes can be reviewed.
 
-For a new supported profile within the existing task set:
+To add a profile for an existing task:
 
-1. Select a catalog task, supported backend, maintained asset, and task mode.
-2. Create the `environment.yaml`, `train.yaml`, and `eval.yaml` triplet using shared recipes.
-3. Resolve all three configurations and verify identity is stable across training and evaluation.
-4. Test reset, step, finite observations/actions, contact geometry, success, and termination. Add CPU/GPU parity checks when both backends are declared.
-5. Run a short smoke rollout, record the exact environment, and update the support/validation documentation.
+1. Choose a task from the catalog, a supported backend, an asset, and a task mode.
+2. Create `environment.yaml`, `train.yaml`, and `eval.yaml` using the shared recipes.
+3. Resolve all three files and check that training and evaluation select the same task and environment.
+4. Test reset, step, finite observations and actions, contact geometry, success, and termination. If the profile supports both backends, also check CPU/GPU consistency.
+5. Run a short rollout and record the environment and results in the support and validation documentation.
 
-For new assets, preserve generation parameters and provenance, validate XML and mesh references, and verify coordinate conventions, scale, collision geometry, grasp pose, and insertion depth. Do not update golden baselines without explaining the intended semantic change.
+For new assets, record the source and generation parameters. Check XML and mesh references, coordinates, scale, collision geometry, grasp pose, and insertion depth. Explain any intended behavior change when updating golden test references.
 
-Runtime-generated files belong under the configured external cache/output roots. A copied development script with hardcoded local paths is not a public task integration.
+Store generated files under the configured [cache and output paths](runtime.md). Use configuration values instead of machine-specific paths in task code and scripts.

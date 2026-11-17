@@ -1,35 +1,22 @@
 # FINEST Diffusion Policy
 
-Dual front/wrist RGB and a 16D Cartesian state (TCP position/rotation6D, wrist wrench, gripper). Schema V4 stores images as NHWC and returns 7D actions. Batched loading supports partial batches and zero-worker CPU runs. The earlier single-camera representation is not the release training default.
+DP uses front/wrist RGB and a 16-dimensional state: TCP position, rotation6D, wrist wrench, and gripper width. It predicts seven-dimensional actions. Schema V4 stores images in NHWC format; the loader supports partial batches and CPU runs with zero data-loader workers.
 
-The public workflow accepts all five task IDs (`regular_insert`, `connector_insert`,
-`charger_insert`, `gear_insert`, `gear_assembly`) and `sb3/<profile>` or
-`mjlab/<profile>`. `insert_only` is the release workflow; `grasp_then_insert` is
-experimental. Interface coverage does not establish training quality or success rates.
-No policy weights or demonstration datasets are bundled.
+The adapter accepts all five task IDs (`regular_insert`, `connector_insert`, `charger_insert`, `gear_insert`, `gear_assembly`) with `sb3/<profile>` or `mjlab/<profile>`. Use `insert_only` for the standard workflow; `grasp_then_insert` is experimental. You will need a dataset and a task-specific checkpoint. Completed runtime checks are listed in [validation](../../docs/validation.md).
 
-## Environment and storage
+## Setup
 
-Run from the repository root. Create the named environment with an external Conda
-manager; configure Conda's environment/package directories outside the checkout:
+Run commands from the repository root. Create the policy environment outside the checkout:
 
 ```bash
 conda env create -f policy/DP/environment.yml
 ```
 
-The environment manifest is a dependency recipe, not a verified CUDA deployment.
-Select a PyTorch build compatible with the machine before training if necessary.
-Launchers never install dependencies and never create `.venv`.
-`FINEST_DATA_ROOT`, `FINEST_MODEL_ROOT`, `FINEST_OUTPUT_ROOT`, `FINEST_CACHE_ROOT`
-select external project directories. Otherwise the shared `DATA_ROOT`, `MODEL_ROOT`,
-`OUTPUT_ROOT` and XDG/home defaults are used by `finest_runtime.py`.
-Config files use explicit `${finest_path:data}`, `${finest_path:models}`,
-`${finest_path:outputs}` interpolation. Pretrained weights belong under the model
-root; conversions and runs belong under the data/output roots.
+See [installation](../../docs/installation.md#policy-environments) for CUDA requirements and CPU-only options. Configure [data, model, output, and cache paths](../../docs/runtime.md) before starting. The launchers use the existing environment and do not install dependencies.
 
-## Public workflow
+## Train and evaluate
 
-Collect raw demonstrations using the root collection workflow first, then:
+First [collect demonstrations](../../docs/il_product_workflow.md#1-collect-demonstrations) from a trained RL expert, then convert the data, train, and start the policy service.
 
 ```bash
 bash policy/DP/process_data.sh regular_insert sb3/default 300
@@ -37,14 +24,13 @@ bash policy/DP/train.sh regular_insert sb3/default 300 0 0
 bash policy/DP/serve_policy.sh --checkpoint /absolute/path/to/packaged/checkpoint --gpu-id 0
 ```
 
-The positional training arguments are task, backend/profile, episode count, seed,
-and GPU ID. Set `CONDA_ENV` to override `finest-dp`.
-Use the root evaluation client in the environment for the selected simulator backend.
-The checkpoint manifest verifies task/profile identity, observation requirements,
-public action semantics and hashes of packaged files. A checkpoint is tied to its
-training task; support for five tasks does not imply one checkpoint solves all five.
+Training arguments are task, backend/profile, episode count, seed, and GPU ID. Set `CONDA_ENV` to use an environment other than `finest-dp`.
 
-Data: `<data root>/processed/DP/<task>/<backend>/<profile>/<episodes>`.
-Runs: `<output root>/policy/DP/<task>/<backend>/<profile>/<episodes>/<seed>/run`.
+Pass the packaged checkpoint directory, containing `policy_manifest.json`, to the server. Loading checks the task/profile, input fields, action format, and file hashes. Run the [evaluator](../../docs/evaluation.md) in the environment for the selected simulator backend.
 
-See the third-party license and provenance notices in this policy directory.
+| Output | Location |
+| --- | --- |
+| Converted data | `<data root>/processed/DP/<task>/<backend>/<profile>/<episodes>` |
+| Training run | `<output root>/policy/DP/<task>/<backend>/<profile>/<episodes>/<seed>/run` |
+
+Third-party licenses and source notices are included in this directory.

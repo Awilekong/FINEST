@@ -14,7 +14,7 @@ CONDA_ENV=finest bash eval_policy.sh \
   regular_insert sb3/default 200000
 ```
 
-The positional arguments are task, backend/profile and **starting seed**. The profile's `eval.yaml` owns `policy_endpoint` and `policy_evaluation`, including episode count, rollout horizon and video settings. For GPU evaluation, choose an `mjlab` profile and `CONDA_ENV=finest-mjlab`.
+The positional arguments are task, backend/profile and **starting seed**. The profile's `eval.yaml` sets `policy_endpoint` and `policy_evaluation`, including episode count, rollout horizon and video settings. For GPU evaluation, choose an `mjlab` profile and `CONDA_ENV=finest-mjlab`.
 
 To control the episode count, output location or video selection for an individual run, use the Python entrypoint in the appropriate environment:
 
@@ -30,7 +30,7 @@ This entrypoint evaluates a served IL policy. To evaluate an RL expert directly,
 
 ## Find your results
 
-The evaluator prints its output directory. With default paths, results are organized below `<output root>/evaluation/` by task, backend, profile and mode, then namespaced by policy when configured.
+The evaluator prints its output directory. With default paths, results are organized below `<output root>/evaluation/` by task, backend, profile and mode, with a policy subdirectory when configured.
 
 | File | What it contains |
 | --- | --- |
@@ -62,10 +62,10 @@ If `stop_on_stable_success` is false, the policy may continue after first reachi
 
 Keep task, assets, mode, backend, seed protocol, time limit and force-processing settings consistent when comparing policies. Report the number of completed episodes and account for crashed or missing runs.
 
-To study the paper's central question, vary **direct/exploratory training demonstrations** and **without/with policy F/T input** independently, using matched variants of the same architecture. Keep demonstration counts and training budgets consistent as well. The [research design](research_design.md#force-feedback) explains this comparison and adapter-specific observation limits.
+To compare demonstration types and force feedback, vary the training data and F/T input independently. Use variants of the same architecture with equal demonstration counts and training budgets. See [research design](research_design.md#force-feedback) for the four comparison groups and available input options.
 
 The paper's TMCF/TMCT summarize the largest 5% of loads over contact timesteps. The current evaluator reports full-rollout peaks instead; label these metrics explicitly rather than comparing them as the same statistic.
 
 Simulation duration is not wall-clock runtime. A failure's recorded duration only says how long it was observed; averages that include failed episodes do not estimate the expected time to success.
 
-Label experimental grasp workflows separately from formal `insert_only` results. The public metrics do not include fine-grained failure attribution or AA/MA contact-mask statistics. Short smoke rollouts verify execution and finite signals; actual baseline claims require trained-checkpoint evaluation. See the [validation record](validation.md) for the checks already performed.
+Report experimental grasp workflows separately from `insert_only` results. The evaluator does not report detailed failure categories or AA/MA contact-mask statistics. Short smoke runs check execution and finite signals; use trained-checkpoint evaluations to measure policy performance. Completed checks are listed in [test results](validation.md).

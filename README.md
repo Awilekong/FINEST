@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>A benchmark for submillimeter insertion with exploratory demonstrations and force feedback.</strong><br />
-  Controlled clearances · Exploratory demonstrations · Force feedback
+  <strong>A simulation benchmark for submillimeter robotic insertion.</strong>
 </p>
 
 <p align="center">
@@ -20,42 +19,32 @@
   <a href="README_zh.md">中文</a>
 </p>
 
-**FINEST** — **Force-aware INsertion with Exploratory Search Trajectories** — studies insertion when residual alignment error exceeds the available clearance. A nominal align-and-insert trajectory can then fail: the robot needs to probe contact, correct its pose, and sometimes withdraw and retry.
+FINEST (Force-aware INsertion with Exploratory Search Trajectories) provides insertion tasks, RL experts, and imitation-learning tools in MuJoCo and MJLab. It covers the workflow from expert training and demonstration collection to policy training and evaluation.
 
-## 🔬 Research idea
+## Why exploratory demonstrations?
 
-FINEST makes three parts of this problem controllable:
+When alignment error exceeds the peg–hole clearance, moving straight into the hole often fails. A robot may need to probe, adjust its pose, or withdraw and try again. FINEST generates examples of these behaviors by training a force-aware RL expert with perturbed target-pose observations, then collecting successful episodes in full, including the corrections that led to success.
 
-| Design | What it enables |
-| --- | --- |
-| **Controlled assembly clearances** | Vary peg–hole fit alongside geometry, initial pose, and friction to study where insertion policies reach their precision limits. |
-| **Exploratory demonstration generation** | Perturb a force-aware RL expert's target-pose observations to elicit probing, correction, withdrawal, and retry. Retain successful rollouts, including their recovery behavior. |
-| **Independent force-feedback comparisons** | Treat demonstration regime and policy access to six-axis wrist force–torque observations as separate experimental factors. |
+The benchmark lets you vary assembly clearance, demonstration type, and wrist force–torque input to study how each affects insertion. The [research design](docs/research_design.md) explains these experiments and the differences between the paper and the current code.
 
-Exploration comes from the expert's learned contact response, without hand-scripted search motions or added random-action bias. The paper finds complementary roles: **exploratory demonstrations provide corrective experience during training; force feedback supplies contact evidence during execution**. The [research design](docs/research_design.md) explains the mechanism, clearance conventions, and how the paper maps to this codebase.
+## Tasks, robots, and policies
 
-## 🧩 Tasks and policies
+| Suite | Tasks | Task ID |
+| --- | --- | --- |
+| Peg-in-Hole | Circle, triangle, square, pentagon, octagon | `regular_insert` |
+| Connector | Type-C, USB-A | `connector_insert` |
+| Charger | Two-prong charger insertion | `charger_insert` |
+| Gear | Gear meshing; peg-gear assembly | `gear_insert`, `gear_assembly` |
 
-**Ten concrete tasks across four suites** cover different mating geometries and contact constraints:
+All ten tasks support CPU/SB3 and GPU/MJLab. The standard `insert_only` mode starts with the part already grasped; `grasp_then_insert` is experimental.
 
-| Suite | Tasks |
-| --- | --- |
-| **Peg-in-Hole · 5** | Circle, Triangle, Square, Pentagon, Octagon |
-| **Connector · 2** | Type-C, USB-A |
-| **Charger · 1** | Charger Insertion |
-| **Gear · 2** | Gear Meshing, Peg-Gear Assembly |
+Panda is the default robot. **Flexiv Rizon 4S + Grav** is also available for `insert_only` RL training, checkpoint resume, and evaluation on both backends. See the [Flexiv setup](docs/quickstart.md#flexiv-rizon-4s--grav) for asset preparation and profiles.
 
-These instances map to **five code-level task IDs**, with **CPU/SB3** and **GPU/MJLab** backends. `insert_only` is the formal workflow; `grasp_then_insert` remains experimental. See the [task mapping](docs/research_design.md) and [support matrix](docs/release_scope.md).
+The imitation-learning adapters are [ACT](policy/ACT/README.md), [DP](policy/DP/README.md), [RDP](policy/RDP/README.md), [ViTacFormer](policy/ViTacFormer/README.md), and [π0.5](policy/pi05/README.md). They share collection and evaluation tools, with a separate training environment for each adapter. ViTacFormer uses RGB, proprioception, and wrist F/T; π0.5 uses dual RGB and a task prompt. See [supported features](docs/release_scope.md) and [test results](docs/validation.md) for current coverage.
 
-[**ACT**](policy/ACT/README.md) · [**DP**](policy/DP/README.md) · [**RDP**](policy/RDP/README.md) · [**ViTacFormer**](policy/ViTacFormer/README.md) · [**π0.5**](policy/pi05/README.md)
+## Quickstart
 
-The five policy adapters share collection and evaluation interfaces while retaining their own training environments. ViTacFormer uses RGB, proprioception, and wrist F/T; π0.5 uses dual RGB and a task prompt. Current runtime checks are recorded in [validation](docs/validation.md).
-
-Panda remains the default robot. **Flexiv Rizon 4S + Grav** is selectable for `insert_only` RL on both backends; see the [setup and profile commands](docs/quickstart.md#flexiv-rizon-4s--grav).
-
-## 🚀 Quickstart
-
-Create the CPU environment and validate a training configuration:
+Create the CPU environment and check a training configuration:
 
 ```bash
 git clone https://github.com/Awilekong/InsertJoco.git FINEST
@@ -67,17 +56,17 @@ python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-`--resolve` checks configuration without starting training. Run commands from the repository root, and configure [external storage](docs/runtime.md) before generating data or checkpoints. For GPU setup and the complete train → collect → learn → evaluate workflow, follow the [installation guide](docs/installation.md) and [quickstart](docs/quickstart.md).
+Run commands from the repository root. `--resolve` validates the configuration without starting training. Before generating datasets or checkpoints, set up [storage paths](docs/runtime.md).
 
-## 📖 Explore
+The [quickstart](docs/quickstart.md) covers a first rollout and RL training. For GPU dependencies, see [installation](docs/installation.md).
 
-| I want to… | Start here |
+## Documentation
+
+| Topic | Guide |
 | --- | --- |
-| Control clearances and generate exploratory demonstrations | [Research design](docs/research_design.md) · [Quickstart](docs/quickstart.md) |
-| Train and evaluate a learned policy | [Imitation-learning workflow](docs/il_product_workflow.md) |
-| Understand observations, actions, and metrics | [Public contracts](docs/contracts.md) · [Evaluation](docs/evaluation.md) |
-| Add a task or bring my own policy | [New tasks](docs/adding_rl_task.md) · [Custom policies](docs/custom_policy_integration.md) |
+| Clearances, exploratory demonstrations, and force feedback | [Research design](docs/research_design.md) |
+| Collecting data and training an imitation policy | [Imitation-learning workflow](docs/il_product_workflow.md) |
+| Observations, actions, and metrics | [Data and policy interfaces](docs/contracts.md) · [Evaluation](docs/evaluation.md) |
+| Adding tasks or policies | [Task profiles](docs/adding_rl_task.md) · [Policy adapters](docs/custom_policy_integration.md) |
 
----
-
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). FINEST is released under the [MIT license](LICENSE); third-party components retain their own licenses, documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+For development guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md). FINEST uses the [MIT license](LICENSE); third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

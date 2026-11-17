@@ -1,10 +1,10 @@
-# Consolidation and archive ledger
+# Source history and archives
 
-FINEST is the renamed insertion platform previously developed as InsertJoco. The following selection decisions define the initial FINEST release. A decision to integrate a capability is not a claim that every source branch was merged wholesale or every validation gate has passed.
+FINEST was previously developed as InsertJoco. This page records which parts of the earlier branches were used in the initial release and where the original snapshots are archived. For runtime test results, see [validation](validation.md).
 
 ## Source selection
 
-Original heads are preserved as `archive/insertjoco/<original-branch>` tags. Tags preserve historical identity and may contain excluded development work. Full hashes below identify the audited source snapshots.
+The original branch heads are preserved as `archive/insertjoco/<original-branch>` tags. These snapshots include historical work that is no longer supported. The table identifies each source commit and how it was used.
 
 | Original branch | Original head | Release disposition |
 | --- | --- | --- |
@@ -39,15 +39,15 @@ Original heads are preserved as `archive/insertjoco/<original-branch>` tags. Tag
 
 ## Final branch layout
 
-The target steady state is `main` plus three read-only backup branches:
+The planned branch layout is `main` and three read-only backups:
 
 - `backup/pre-finest-main`: the original main snapshot.
 - `backup/integrated-before-rename`: the integrated source before FINEST interface renaming.
 - `backup/finest-first-release`: the accepted first release snapshot.
 
-Temporary integration branches are removed after acceptance. The archive tags retain all original branch heads independently of the three backup branches. Do not use an artificial merge to imply that archived functionality is supported.
+Temporary integration branches are removed after acceptance. The archive tags retain all original branch heads independently of the three backup branches. Archive tags preserve the old code without adding it to `main`.
 
-Before deleting any old local or remote branch, verify its archive tag and the complete external Git mirror/bundle. Verify the final branch count and tag identities against the remote after publishing. Historical Git LFS payloads are tracked separately from Git object completeness, as described below. This document specifies the process; it is not evidence that remote renaming, public visibility, or branch deletion has occurred.
+Before deleting any old local or remote branch, verify its archive tag and the complete external Git mirror/bundle. Verify the final branch count and tag identities against the remote after publishing. Historical Git LFS payloads are tracked separately from Git object completeness, as described below. This section describes the procedure; check the remote for the current branch layout and visibility.
 
 ## Historical Git LFS exception
 
@@ -64,6 +64,6 @@ The archive tag and pointer are preserved, and the remote LFS store is not delet
 
 ## Version and compatibility
 
-The intended initial public version is FINEST 1.0; the candidate's `VERSION` file identifies its current version. The historical InsertJoco 0.1.0 label is not a performance baseline. The new namespace deliberately rejects old public schemas and paths; internal schema version numbers are not reset automatically by a brand rename.
+The initial public version is planned as FINEST 1.0; `VERSION` records the current version. InsertJoco 0.1.0 is a historical software label, with no associated performance guarantee. FINEST does not accept the old schemas or paths. Internal schema versions retain their own numbering.
 
-The release support boundary is [defined separately](release_scope.md). The repository-root `THIRD_PARTY_NOTICES.md` records verified upstream baselines, retained notices, excluded textures, and the remaining historical conversion limits. The random tabletop material pool was narrowed from 20 choices to 13 verified choices; old visual sampling distributions are not claimed to be identical.
+Current features are listed in [supported features](release_scope.md). The repository-root `THIRD_PARTY_NOTICES.md` records verified upstream baselines, retained notices, excluded textures, and the remaining historical conversion limits. The random tabletop material pool was narrowed from 20 choices to 13 verified choices, so visual randomization differs from the earlier 20-material pool.

@@ -1,9 +1,5 @@
 # Policies
 
-Each subdirectory owns one imitation-learning strategy and its preprocessing,
-training, deployment, and evaluation entrypoints. Reinforcement-learning
-experts belong under `envs/rl/`, not here.
+Each adapter contains its own data conversion, training, serving code, and dependency environment. See the [imitation-learning guide](../docs/il_product_workflow.md) for the shared collection and evaluation workflow.
 
-`ACT/` is the maintained reference implementation. Copy `Your_Policy/` when
-integrating another policy family.
-
+Use `ACT/` as a reference and copy `Your_Policy/` to start a new adapter. RL expert implementations are in `envs/rl/`.

@@ -1,6 +1,6 @@
 # Installation
 
-FINEST uses Python 3.11 and separate Conda environments for simulation backends and policies. Start with the CPU environment; add the GPU backend or a policy when you need it. Run commands from the repository root. There is no root editable-package installation.
+FINEST uses Python 3.11 and separate Conda environments for simulation backends and policies. Start with the CPU environment; add the GPU backend or a policy when you need it. Run commands from the repository root; no `pip install -e .` step is needed.
 
 ## CPU/SB3
 
@@ -11,7 +11,7 @@ python -m script.rl.train \
   --config config/regular_insert/sb3/default/train.yaml --resolve
 ```
 
-The recipe includes the CPU runtime and development tools. Its dependency lists are `envs/requirements-cpu.txt` and `envs/requirements-dev.txt`. The final command validates a profile without starting training.
+This installs the CPU runtime and development tools from `envs/requirements-cpu.txt` and `envs/requirements-dev.txt`. The final command validates a profile without starting training.
 
 Continue with [storage setup](runtime.md), then the [quickstart](quickstart.md).
 
@@ -51,9 +51,9 @@ conda env create -f policy/ACT/environment.yml
 conda activate finest-act
 ```
 
-Policy shell wrappers select their named environment. Set `CONDA_ENV` explicitly if you use another environment name. Conversion, training and serving stay in the policy environment; run the evaluator in the environment for its selected simulation backend.
+Policy shell scripts use the environment names above. Set `CONDA_ENV` explicitly if you use another environment name. Conversion, training and serving stay in the policy environment; run the evaluator in the environment for its selected simulation backend.
 
-π0.5 pins a LeRobot source revision that requires Gymnasium 0.29.1. Keep its service in `finest-pi05` and connect over WebSocket to the evaluator in `finest` or `finest-mjlab`. Fine-tuning also requires compatible external base weights; follow the π0.5 component README in the checkout. Do not override its dependency resolver to force the CPU simulator's Gymnasium version into the policy environment.
+π0.5 pins a LeRobot source revision that requires Gymnasium 0.29.1. Keep its service in `finest-pi05` and connect over WebSocket to the evaluator in `finest` or `finest-mjlab`. Fine-tuning also requires compatible external base weights; follow the [π0.5 README](https://github.com/Awilekong/InsertJoco/blob/main/policy/pi05/README.md). Let its environment recipe install the required Gymnasium version.
 
 ### Use CPU policy wheels
 
@@ -69,7 +69,7 @@ conda activate finest-rdp
 rm "$cpu_recipe"
 ```
 
-Select `cpu` for the device in the policy's configuration as well. Policy smoke runs and installation coverage are recorded in [validation](validation.md); the complete recipes have not all been independently installed from scratch.
+Select `cpu` for the device in the policy's configuration as well. See [test results](validation.md) for completed policy and installation checks. Some environment recipes have not yet been tested with a fresh installation.
 
 ## Headless rendering
 
@@ -85,7 +85,7 @@ Keep Conda environments outside the checkout. Configure [external data and outpu
 
 ## Build the documentation
 
-The documentation has its own small environment and imports no simulation modules:
+Build the documentation in a separate environment; simulation dependencies are not needed:
 
 ```bash
 conda create -n finest-docs python=3.11 pip
@@ -105,4 +105,4 @@ python -m http.server 8000 --bind 127.0.0.1 \
 
 Visit `http://127.0.0.1:8000` on the same machine. For a remote server, use SSH port forwarding to preview locally. This command does not publish the site.
 
-English documentation and the Chinese guide are built together with the Furo theme, local search, a light/dark appearance switch, and copy buttons for code examples. The generated static site is compatible with GitHub Pages; publication is a separate step.
+The build includes English and Chinese pages, local search, light/dark themes, and code-copy buttons. The output can also be hosted on GitHub Pages.

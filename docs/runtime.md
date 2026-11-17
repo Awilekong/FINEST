@@ -1,6 +1,6 @@
 # Data and output paths
 
-Keep the checkout for source code. FINEST stores datasets, downloaded models, training runs and caches in external directories so that experiments survive a new clone or a code update.
+FINEST stores datasets, downloaded models, training runs, and caches outside the checkout. Set the paths below to keep using the same files across clones and code updates.
 
 ## Set your project directories
 
@@ -55,7 +55,7 @@ Paths must be absolute after `~` expansion. Defaults use user storage, not the c
 
 ## Use paths in code and configuration
 
-The dependency-free `finest_runtime.py` owns these locations. Python code calls `data_root()`, `model_root()`, `output_root()` and `cache_root()`; YAML uses the corresponding resolver keys:
+`finest_runtime.py` resolves these paths without importing simulation or training dependencies. Python code calls `data_root()`, `model_root()`, `output_root()` and `cache_root()`; YAML uses the corresponding resolver keys:
 
 ```yaml
 output_dir: ${finest_path:outputs}/my_experiment
