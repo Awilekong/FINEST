@@ -72,3 +72,24 @@ All six configurations per backend completed real PPO, resume and checkpoint eva
 CPU uses MuJoCo 3.4.0, SB3/sb3-contrib 2.9.0 and PyTorch 2.12.1+cpu. GPU uses the existing A100 80 GB environment with MJLab 1.5.0, MuJoCo 3.10.0, MuJoCo Warp 3.10.0.2, RSL-RL 5.4.0 and PyTorch 2.12.1+cu126. No dependency upgrade is part of this integration.
 
 Reports, resolved training configurations, commands, JUnit XML and the rendered gear-assembly scene are under `$OUTPUT_ROOT/finest/validation/flexiv_rizon4s_grav/`. `cpu-smoke.json` and `gpu-smoke.json` record the task matrix. Trained-policy success rates and hardware deployment remain untested.
+
+### V3 regular shapes
+
+The default regular-insertion profile uses the original round peg. A follow-up
+checks all five 0.5 mm V3 assets explicitly: circle, upright triangle, square,
+pentagon and octagon. Each shape passed five CPU seeds × 50 steps and three GPU
+seeds × eight environments × 50 steps, adding **7,250 control steps** without
+unexpected termination, non-finite observations/rewards, or failed grasp/axis
+checks. These are reset and control checks, not insertion-success measurements.
+
+The triangular asset has a larger post-reset grasp-site offset: the maximum was
+14.54 mm on CPU and 14.09 mm on GPU, within the existing 15 mm check. The other
+four shapes stayed below 3.30 mm and 3.88 mm respectively. A separate CPU check
+tracked the triangle's relative grasp position in the gripper frame for five
+seeds × 100 steps. Its maximum change from the post-reset position was 0.033 mm;
+the larger absolute offset did not indicate continuing slip in these runs.
+
+The smoke command accepts `--asset-id` together with `--profile` and records the
+resolved asset in its JSON output. Reports and the reproduction script are under
+`$OUTPUT_ROOT/finest/validation/flexiv_rizon4s_grav/regular-v3/`:
+`sb3.json`, `mjlab.json`, `triangle-grasp-diagnostic.json` and `check.py`.

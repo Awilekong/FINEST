@@ -114,3 +114,16 @@ MUJOCO_GL=egl python -m script.smoke.smoke_flexiv_rl --backend sb3 \
 MUJOCO_GL=egl python -m script.smoke.smoke_flexiv_rl --backend mjlab \
   --output /absolute/output/path/flexiv-gpu.json
 ```
+
+To check a particular shape, pass its asset ID with a matching task profile:
+
+```bash
+MUJOCO_GL=egl python -m script.smoke.smoke_flexiv_rl --backend sb3 \
+  --profile regular_insert/sb3/flexiv_rizon4s_grav \
+  --asset-id square_clearance_0p5mm_rect_fixture_rlscale1p5_v3 \
+  --output /absolute/output/path/flexiv-square-cpu.json
+```
+
+For GPU checks, use `mjlab` for both the backend and profile directory. Reports
+include the resolved `asset_id`; the default regular-insertion profile uses the
+original round peg, so checking it alone does not cover the five V3 shapes.

@@ -30,6 +30,7 @@
 - 为五种插入任务的 CPU/SB3 与 GPU/MJLab RL 增加 `flexiv_rizon4s_grav`，保留 Panda 默认配置；USB-A、Type-C 提供独立 profile。
 - 接入固定版本 Rizon 4S 与 Grav 资产下载、校验与 MJCF 生成，资源位于仓库外模型目录；按机器人映射关节、夹爪、TCP、力矩限制和腕力传感器。
 - Flexiv 采用 0.5 ms 物理步长、20 ms 控制周期和夹持接触标定；恢复训练与评估校验机器人身份和模型指纹。当前范围为 `insert_only` RL，采集、IL、双臂及抓取流程明确拒绝。
+- 补齐五种 V3 规则孔型的 Flexiv CPU/GPU 控制验证；检查脚本支持 `--asset-id` 并记录实际装配件，文档说明三角形重置后的夹持偏移及稳定性检查结果。
 
 ### 新增
 

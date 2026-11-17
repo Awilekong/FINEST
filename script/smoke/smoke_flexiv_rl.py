@@ -21,11 +21,14 @@ def profiles(backend: str) -> tuple[str, ...]:
     )
 
 
-def cpu_check(profile: str, seeds: int, steps: int) -> dict:
+def cpu_check(
+    profile: str, seeds: int, steps: int, *, asset_id: str | None = None
+) -> dict:
     from envs.rl.sb3.config import structure_single_arm_config
     from envs.rl.sb3.environment import make_single_arm_environment
 
-    _, source = compose_profile(f"config/{profile}/train.yaml")
+    overrides = [] if asset_id is None else [f"environment.asset_id={asset_id}"]
+    _, source = compose_profile(f"config/{profile}/train.yaml", overrides=overrides)
     config = structure_single_arm_config("train", source)
     env = make_single_arm_environment(
         seed=0,
@@ -73,6 +76,7 @@ def cpu_check(profile: str, seeds: int, steps: int) -> dict:
                 )
         return {
             "profile": profile,
+            "asset_id": config.environment.asset_id,
             "seeds": seeds,
             "steps_per_seed": steps,
             "max_grasp_distance_m": max_distance,
@@ -82,7 +86,14 @@ def cpu_check(profile: str, seeds: int, steps: int) -> dict:
         env.close()
 
 
-def gpu_check(profile: str, seeds: int, steps: int, num_envs: int) -> dict:
+def gpu_check(
+    profile: str,
+    seeds: int,
+    steps: int,
+    num_envs: int,
+    *,
+    asset_id: str | None = None,
+) -> dict:
     import torch
     from envs.rl.mjlab.config import resolved_config, task_config
     from envs.rl.mjlab.env import (
@@ -90,9 +101,10 @@ def gpu_check(profile: str, seeds: int, steps: int, num_envs: int) -> dict:
         make_single_arm_insert_env_cfg,
     )
 
-    _, source = compose_profile(
-        f"config/{profile}/train.yaml", overrides=[f"runtime.num_envs={num_envs}"]
-    )
+    overrides = [f"runtime.num_envs={num_envs}"]
+    if asset_id is not None:
+        overrides.append(f"environment.asset_id={asset_id}")
+    _, source = compose_profile(f"config/{profile}/train.yaml", overrides=overrides)
     config = resolved_config(source, mode="train")
     env = ForceBenchManagerBasedRlEnv(
         make_single_arm_insert_env_cfg(task_config(config), num_envs=num_envs, seed=0),
@@ -138,6 +150,7 @@ def gpu_check(profile: str, seeds: int, steps: int, num_envs: int) -> dict:
                 )
         return {
             "profile": profile,
+            "asset_id": config["environment"]["asset_id"],
             "seeds": seeds,
             "num_envs": num_envs,
             "steps_per_seed": steps,
@@ -157,14 +170,21 @@ def main() -> None:
     parser.add_argument(
         "--profile", help="Run one task/backend/profile instead of the full matrix."
     )
+    parser.add_argument(
+        "--asset-id", help="Override the task asset; requires --profile."
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.asset_id is not None and args.profile is None:
+        parser.error("--asset-id requires --profile")
     rows = []
     for profile in (args.profile,) if args.profile else profiles(args.backend):
         row = (
-            cpu_check(profile, args.seeds, args.steps)
+            cpu_check(profile, args.seeds, args.steps, asset_id=args.asset_id)
             if args.backend == "sb3"
-            else gpu_check(profile, args.seeds, args.steps, args.num_envs)
+            else gpu_check(
+                profile, args.seeds, args.steps, args.num_envs, asset_id=args.asset_id
+            )
         )
         rows.append(row)
         args.output.parent.mkdir(parents=True, exist_ok=True)

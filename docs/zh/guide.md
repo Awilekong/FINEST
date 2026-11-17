@@ -173,3 +173,15 @@ python -m script.rl.train \
 模型由固定版本 MuJoCo Menagerie 机械臂与非夕官方 Grav 描述生成，附带文件哈希和许可说明，存入模型目录的 `robots/flexiv_rizon4s_grav/`。Grav 指尖使用按原网格尺寸构造的平面碰撞体，保留原视觉网格和联动关节；物理步长为 0.5 ms，控制周期为 20 ms。夹爪为转动关节，使用机器人专属的角度驱动增益，不沿用 Panda 滑动关节的数值。
 
 Flexiv 支持五类任务的 `insert_only` RL 训练、断点续训和评估，包括 USB-A 和 Type-C。数据采集、IL 评估、双臂和 `grasp_then_insert` 尚未支持，选择这些功能时会报错；真机部署也未包含在内。加载 checkpoint 时会检查机器人和模型哈希，因此不能直接使用 Panda 权重，也不能在更换模型后恢复旧训练。模型来源和检查命令见[英文说明](../quickstart.md#flexiv-rizon-4s--grav)，已完成的测试见[测试记录](../validation.md)。
+
+训练前可以指定装配件检查重置、夹持和小幅动作。例如，检查 V3 方形插孔：
+
+```bash
+MUJOCO_GL=egl python -m script.smoke.smoke_flexiv_rl --backend sb3 \
+  --profile regular_insert/sb3/flexiv_rizon4s_grav \
+  --asset-id square_clearance_0p5mm_rect_fixture_rlscale1p5_v3 \
+  --output /absolute/output/path/flexiv-square-cpu.json
+```
+
+GPU 检查需将 backend 和 profile 路径中的 `sb3` 都改成 `mjlab`，并使用相应环境。
+报告会记录实际的 `asset_id`。默认规则插孔 profile 使用原始圆柱，不能代替五种 V3 孔型的检查。
