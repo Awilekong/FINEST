@@ -2,12 +2,14 @@
 hide-toc: true
 ---
 
-# FINEST documentation
+# FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback
 
-```{image} _static/finest-banner.svg
-:alt: Ten simulated insertion tasks and the Flexiv Rizon 4s experimental setup from the FINEST paper.
-:target: _static/finest-banner.svg
-:class: finest-banner
+```{figure} _static/paper-fig1.png
+:alt: Fig. 1. Overview of the FINEST benchmark.
+:target: _static/paper-fig1.png
+:class: paper-figure
+
+Fig. 1. Overview of the FINEST benchmark.
 ```
 
 FINEST provides precision insertion tasks in MuJoCo and MJLab, with tools to train RL experts, collect demonstrations, and train and evaluate imitation policies.
@@ -15,6 +17,14 @@ FINEST provides precision insertion tasks in MuJoCo and MJLab, with tools to tra
 [Quickstart](quickstart.md) · [Installation](installation.md) · [中文文档](zh/index.md)
 
 ## Insertion tasks
+
+```{figure} _static/paper-fig2.png
+:alt: Fig. 2. FINEST task suite and shared grasp-to-assembly stages.
+:target: _static/paper-fig2.png
+:class: paper-figure
+
+Fig. 2. FINEST task suite and shared grasp-to-assembly stages.
+```
 
 | Suite | Tasks | Task ID |
 | --- | --- | --- |

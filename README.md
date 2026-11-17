@@ -1,10 +1,4 @@
-<p align="center">
-  <img src="docs/_static/finest-banner.svg" alt="FINEST: ten simulated insertion tasks and the paper’s Flexiv Rizon 4s experimental setup" width="960" />
-</p>
-
-<p align="center">
-  <strong>A simulation benchmark for submillimeter robotic insertion.</strong>
-</p>
+<h1 align="center">FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback</h1>
 
 <p align="center">
   <a href="docs/installation.md"><img src="https://img.shields.io/badge/Python-3.11-3977A8?style=flat-square" alt="Python 3.11" /></a>
@@ -19,6 +13,11 @@
   <a href="README_zh.md">中文</a>
 </p>
 
+<p align="center">
+  <a href="docs/_static/paper-fig1.png"><img src="docs/_static/paper-fig1.png" alt="Fig. 1. Overview of the FINEST benchmark." width="960" /></a>
+</p>
+<p align="center"><em>Fig. 1. Overview of the FINEST benchmark.</em></p>
+
 FINEST (Force-aware INsertion with Exploratory Search Trajectories) provides insertion tasks, RL experts, and imitation-learning tools in MuJoCo and MJLab. It covers the workflow from expert training and demonstration collection to policy training and evaluation.
 
 ## Why exploratory demonstrations?
@@ -28,6 +27,11 @@ When alignment error exceeds the peg–hole clearance, moving straight into the 
 The benchmark lets you vary assembly clearance, demonstration type, and wrist force–torque input to study how each affects insertion. The [research design](docs/research_design.md) explains these experiments and the differences between the paper and the current code.
 
 ## Tasks, robots, and policies
+
+<p align="center">
+  <a href="docs/_static/paper-fig2.png"><img src="docs/_static/paper-fig2.png" alt="Fig. 2. FINEST task suite and shared grasp-to-assembly stages." width="960" /></a>
+</p>
+<p align="center"><em>Fig. 2. FINEST task suite and shared grasp-to-assembly stages.</em></p>
 
 | Suite | Tasks | Task ID |
 | --- | --- | --- |

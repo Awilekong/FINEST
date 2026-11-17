@@ -1,10 +1,4 @@
-<p align="center">
-  <img src="docs/_static/finest-banner.svg" alt="FINEST：论文中的十种仿真插入任务与非夕 Rizon 4s 真机实验装置" width="960" />
-</p>
-
-<p align="center">
-  <strong>面向亚毫米精密插入的仿真基准。</strong>
-</p>
+<h1 align="center">FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback</h1>
 
 <p align="center">
   <a href="docs/installation.md"><img src="https://img.shields.io/badge/Python-3.11-3977A8?style=flat-square" alt="Python 3.11" /></a>
@@ -19,6 +13,11 @@
   <a href="README.md">English</a>
 </p>
 
+<p align="center">
+  <a href="docs/_static/paper-fig1.png"><img src="docs/_static/paper-fig1.png" alt="Fig. 1. Overview of the FINEST benchmark." width="960" /></a>
+</p>
+<p align="center"><em>Fig. 1. Overview of the FINEST benchmark.</em></p>
+
 FINEST（Force-aware INsertion with Exploratory Search Trajectories）基于 MuJoCo 和 MJLab，提供插入任务、RL 专家和模仿学习工具，支持专家训练、示范采集、策略训练和评测。
 
 ## 为什么需要探索式示范
@@ -28,6 +27,11 @@ FINEST（Force-aware INsertion with Exploratory Search Trajectories）基于 MuJ
 可以分别改变装配间隙、示范类型和腕部力/力矩输入，比较它们对插入效果的影响。[研究设计](docs/zh/research_design.md)介绍了实验方法，以及论文与当前代码的区别。
 
 ## 任务、机械臂与策略
+
+<p align="center">
+  <a href="docs/_static/paper-fig2.png"><img src="docs/_static/paper-fig2.png" alt="Fig. 2. FINEST task suite and shared grasp-to-assembly stages." width="960" /></a>
+</p>
+<p align="center"><em>Fig. 2. FINEST task suite and shared grasp-to-assembly stages.</em></p>
 
 | 类别 | 任务 | 任务 ID |
 | --- | --- | --- |

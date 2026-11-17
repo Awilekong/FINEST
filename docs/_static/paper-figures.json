@@ -1,0 +1,43 @@
+{
+  "source_file": "FINEST.pdf",
+  "source_sha256": "c71509705c3c5540f59ee86bbed3d1680c431f87a8f317689e1794bf235bdcd0",
+  "figures": [
+    {
+      "file": "paper-fig1.png",
+      "figure": 1,
+      "page": 1,
+      "caption": "Overview of the FINEST benchmark.",
+      "clip_points": [
+        54.0,
+        125.04957999999999,
+        558.0000072,
+        302.785
+      ],
+      "render_scale": 6,
+      "size_px": [
+        3024,
+        1067
+      ],
+      "sha256": "52576aed2b288a468639105d8dc63d9c9a42585cd4081ca924bdddd141215eac"
+    },
+    {
+      "file": "paper-fig2.png",
+      "figure": 2,
+      "page": 3,
+      "caption": "FINEST task suite and shared grasp-to-assembly stages.",
+      "clip_points": [
+        79.202,
+        54.32197570800781,
+        532.7979736328125,
+        269.85198974609375
+      ],
+      "render_scale": 4.171112862504332,
+      "size_px": [
+        1893,
+        900
+      ],
+      "sha256": "5420a711ed28d203d891160a514e07da5824f84a732a433adacce6a64fa03d91"
+    }
+  ],
+  "method": "Complete original figures rendered directly from the author-provided PDF onto white PNGs. No panel rearrangement, relabeling, retouching, or generated content. Original captions are displayed separately in the pages."
+}

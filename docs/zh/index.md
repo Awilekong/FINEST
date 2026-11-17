@@ -2,12 +2,14 @@
 hide-toc: true
 ---
 
-# FINEST 文档
+# FINEST: A Benchmark for Submillimeter Robotic Insertion with Exploratory Demonstrations and Force Feedback
 
-```{image} ../_static/finest-banner.svg
-:alt: FINEST 论文中的十种仿真插入任务与非夕 Rizon 4s 真机实验装置。
-:target: ../_static/finest-banner.svg
-:class: finest-banner
+```{figure} ../_static/paper-fig1.png
+:alt: Fig. 1. Overview of the FINEST benchmark.
+:target: ../_static/paper-fig1.png
+:class: paper-figure
+
+Fig. 1. Overview of the FINEST benchmark.
 ```
 
 FINEST 基于 MuJoCo 和 MJLab 提供精密插入任务，配套工具支持 RL 专家训练、示范采集、模仿学习和策略评测。
@@ -15,6 +17,14 @@ FINEST 基于 MuJoCo 和 MJLab 提供精密插入任务，配套工具支持 RL 
 [中文指南](guide.md) · [安装说明](../installation.md) · [English](../index.md)
 
 ## 插入任务
+
+```{figure} ../_static/paper-fig2.png
+:alt: Fig. 2. FINEST task suite and shared grasp-to-assembly stages.
+:target: ../_static/paper-fig2.png
+:class: paper-figure
+
+Fig. 2. FINEST task suite and shared grasp-to-assembly stages.
+```
 
 | 类别 | 任务 | 任务 ID |
 | --- | --- | --- |
