@@ -600,6 +600,7 @@ def build_robot_arena_xml(
     include_grasp_fixture: bool = False,
 ) -> Path:
     """Compose the existing task arena with the selected robot."""
+    from envs.flexiv_visuals import flexiv_visual_model
     from envs.robots import get_robot, robot_xml
 
     robot = get_robot(robot_id)
@@ -611,9 +612,11 @@ def build_robot_arena_xml(
     )
     if robot_id == "panda":
         return source
-    model_path = robot_xml(robot_id)
+    # Apply render materials to the verified robot MJCF before including it.
+    # Its generated mesh paths are absolute, so its elements can be inlined.
+    visual_model = flexiv_visual_model(robot_xml(robot_id))
     fingerprint = hashlib.sha256(
-        source.read_bytes() + str(source).encode() + model_path.read_bytes()
+        source.read_bytes() + str(source).encode() + ET.tostring(visual_model)
         + str(robot.identity()).encode() + b"rethink-pedestal-v1"
     ).hexdigest()[:16]
     destination = GENERATED_ARENA_ROOT / f"{robot_id}_{fingerprint}.xml"
@@ -624,7 +627,7 @@ def build_robot_arena_xml(
         filename = element.get("file")
         if filename:
             path = (source.parent / filename).resolve()
-            element.set("file", str(model_path if path.name == "finest_panda_hand.xml" else path))
+            element.set("file", str(path))
     for key in root.findall("keyframe"):
         root.remove(key)
 
@@ -642,6 +645,11 @@ def build_robot_arena_xml(
         mount, "geom", name="rizon_mount_plate", type="cylinder",
         pos="0 0 -0.013", size="0.10 0.013", rgba="0.32 0.34 0.36 1",
     )
+    panda_include = next(
+        inc for inc in root.findall("include") if Path(inc.attrib["file"]).name == "finest_panda_hand.xml"
+    )
+    index = list(root).index(panda_include)
+    root[index:index + 1] = list(visual_model)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
     ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=True)

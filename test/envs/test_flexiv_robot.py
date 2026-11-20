@@ -150,6 +150,80 @@ def test_single_arm_arena_has_grounded_pedestal(robot):
         assert plate[2] - half_height <= world_z.max() <= base[2]
 
 
+def test_flexiv_appearance_preserves_workcell_materials_and_lighting():
+    import mujoco
+    from envs.assets import SINGLE_XML_PATH, build_robot_arena_xml
+
+    if not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    arena = build_robot_arena_xml(None, bimanual=False, robot_id=FLEXIV.robot_id)
+    original = mujoco.MjModel.from_xml_path(str(SINGLE_XML_PATH))
+    styled = mujoco.MjModel.from_xml_path(str(arena))
+    for field in ("ambient", "diffuse", "specular"):
+        np.testing.assert_array_equal(getattr(original.vis.headlight, field), getattr(styled.vis.headlight, field))
+        np.testing.assert_array_equal(getattr(original, f"light_{field}"), getattr(styled, f"light_{field}"))
+    for name in ("table_visual", "floor", "wall_rear_visual", "pedestal_vis"):
+        before, after = original.geom(name), styled.geom(name)
+        np.testing.assert_array_equal(before.rgba, after.rgba)
+        if before.matid[0] < 0:
+            assert after.matid[0] < 0
+        else:
+            a, b = original.material(before.matid[0]), styled.material(after.matid[0])
+            assert a.name == b.name
+            np.testing.assert_array_equal(a.rgba, b.rgba)
+
+
+def test_flexiv_rings_and_fingertips_match_vendor_geometry():
+    import mujoco
+    from envs.assets import build_robot_arena_xml
+
+    if not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    arena = build_robot_arena_xml(None, bimanual=False, robot_id=FLEXIV.robot_id)
+    model = mujoco.MjModel.from_xml_path(str(arena))
+    raw = mujoco.MjModel.from_xml_path(str(robot_xml(FLEXIV.robot_id)))
+
+    for i in range(1, 8):
+        link = model.body(f"link{i}")
+        ring = model.geom(f"rizon_link{i}_ring")
+        assert ring.bodyid[0] == link.id
+        assert ring.contype[0] == ring.conaffinity[0] == 0
+        assert model.material(ring.matid[0]).name == "rizon_ring"
+        mesh = model.mesh(ring.dataid[0])
+        assert mesh.facenum[0] == 124
+        start, count = int(mesh.vertadr[0]), int(mesh.vertnum[0])
+        rotation = np.empty(9)
+        mujoco.mju_quat2Mat(rotation, ring.quat)
+        points = model.mesh_vert[start:start + count] @ rotation.reshape(3, 3).T + ring.pos
+        radius = 0.062 if i <= 2 else 0.051
+        span = [2 * radius] * 3
+        axis = 2 if i % 2 else 1
+        span[axis] = 0.004
+        center = np.zeros(3)
+        center[axis] = -0.0025
+        np.testing.assert_allclose(np.ptp(points, axis=0), span, atol=1e-6)
+        np.testing.assert_allclose((points.max(axis=0) + points.min(axis=0)) / 2, center, atol=1e-6)
+
+    for side in ("left", "right"):
+        for i, (faces, color) in enumerate((
+            (170, [142, 142, 142]), (24, [229, 234, 237]), (452, [57, 57, 57]),
+        )):
+            tip = model.geom(f"grav_{side}_finger_tip_visual_{i}")
+            assert tip.contype[0] == tip.conaffinity[0] == 0
+            assert model.mesh_facenum[tip.dataid[0]] == faces
+            mat = model.material(tip.matid[0])
+            assert mat.name == f"grav_fingertip_mat{i + 1}"
+            np.testing.assert_allclose(mat.rgba[:3], np.array(color) / 255)
+        collision = f"grav_{side}_finger_tip_collision_0"
+        for field in ("size", "pos", "quat", "friction", "contype", "conaffinity"):
+            np.testing.assert_array_equal(getattr(model.geom(collision), field), getattr(raw.geom(collision), field))
+
+    for body_id in range(1, raw.nbody):
+        body = raw.body(body_id)
+        np.testing.assert_array_equal(model.body(body.name).mass, body.mass)
+        np.testing.assert_array_equal(model.body(body.name).inertia, body.inertia)
+
+
 def test_installed_model_has_named_effort_control_and_live_grasp():
     if not (robot_asset_root() / "manifest.json").is_file():
         pytest.skip(
