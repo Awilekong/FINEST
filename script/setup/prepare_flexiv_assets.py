@@ -14,6 +14,8 @@ from scipy.spatial.transform import Rotation
 
 from envs.robots import FLEXIV, ROOT, robot_asset_root
 
+FINGERTIP_OBJ = "grav_finger_tip.obj"
+
 
 def _numbers(values) -> str:
     return " ".join(str(float(value)) for value in values)
@@ -33,6 +35,14 @@ def _origin(element: ET.Element | None) -> dict[str, str]:
 def build_robot(destination: Path) -> None:
     arm = destination / "arm/flexiv_rizon4s"
     grav = destination / "grav"
+    # MuJoCo reads only the first OBJ group. Both fingertips use one MJCF
+    # material, so combine the three CAD groups without changing face indices.
+    tip_source = grav / "meshes/Grav/visual/finger_tip.obj"
+    tip_visual = destination / FINGERTIP_OBJ
+    tip_visual.write_text("\n".join(
+        line for line in tip_source.read_text().splitlines()
+        if not line.startswith(("g ", "usemtl ", "mtllib "))
+    ) + "\n")
     root = ET.parse(arm / "flexiv_rizon4s.xml").getroot()
     compiler = root.find("compiler")
     compiler.attrib.clear()
@@ -125,6 +135,8 @@ def build_robot(destination: Path) -> None:
             for index, shape in enumerate(link.findall(kind)):
                 mesh = shape.find("geometry/mesh")
                 file = grav / mesh.get("filename").replace("${mesh_prefix_path}", "")
+                if file == tip_source:
+                    file = tip_visual
                 mesh_name = f"grav_{name}_{kind}_{index}"
                 ET.SubElement(
                     asset,
@@ -280,9 +292,8 @@ def main() -> None:
                 data
             ).hexdigest()
     build_robot(destination)
-    hashes["robot.xml"] = hashlib.sha256(
-        (destination / "robot.xml").read_bytes()
-    ).hexdigest()
+    for filename in ("robot.xml", FINGERTIP_OBJ):
+        hashes[filename] = hashlib.sha256((destination / filename).read_bytes()).hexdigest()
     (destination / "manifest.json").write_text(
         json.dumps({"robot": FLEXIV.identity(), "sha256": hashes}, indent=2) + "\n"
     )

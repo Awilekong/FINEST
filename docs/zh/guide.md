@@ -170,7 +170,7 @@ python -m script.rl.train \
 
 `regular_insert`、`charger_insert`、`gear_insert`、`gear_assembly` 均有 `flexiv_rizon4s_grav` profile；连接器使用 `usb_a_flexiv_rizon4s_grav` 或 `type_c_flexiv_rizon4s_grav`。机器人由 `environment.robot_id: flexiv_rizon4s_grav` 指定，每个 profile 都包含 environment/train/eval 三个文件。评估时选用同一机器人对应的 `eval.yaml`，SB3 传入 `eval.run_dir=实际训练目录`，MJLab 传入 `run.dir=实际训练目录`。
 
-模型由固定版本 MuJoCo Menagerie 机械臂与非夕官方 Grav 描述生成，附带文件哈希和许可说明，存入模型目录的 `robots/flexiv_rizon4s_grav/`。Grav 指尖使用按原网格尺寸构造的平面碰撞体，保留原视觉网格和联动关节；物理步长为 0.5 ms，控制周期为 20 ms。夹爪为转动关节，使用机器人专属的角度驱动增益，不沿用 Panda 滑动关节的数值。
+模型由固定版本 MuJoCo Menagerie 机械臂与非夕官方 Grav 描述生成，附带文件哈希和许可说明，存入模型目录的 `robots/flexiv_rizon4s_grav/v2/`。Grav 指尖使用按原网格尺寸构造的平面碰撞体，保留原视觉网格和联动关节；物理步长为 0.5 ms，控制周期为 20 ms。夹爪为转动关节，使用机器人专属的角度驱动增益，不沿用 Panda 滑动关节的数值。
 
 Flexiv 支持五类任务的 `insert_only` RL 训练、断点续训和评估，包括 USB-A 和 Type-C。数据采集、IL 评估、双臂和 `grasp_then_insert` 尚未支持，选择这些功能时会报错；真机部署也未包含在内。加载 checkpoint 时会检查机器人和模型哈希，因此不能直接使用 Panda 权重，也不能在更换模型后恢复旧训练。模型来源和检查命令见[英文说明](../quickstart.md#flexiv-rizon-4s--grav)，已完成的测试见[测试记录](../validation.md)。
 

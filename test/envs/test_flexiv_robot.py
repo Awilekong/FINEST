@@ -120,6 +120,36 @@ def test_evaluation_rejects_checkpoint_for_another_robot(monkeypatch, tmp_path):
         evaluation.evaluate_checkpoint(tmp_path, expected_robot_id=FLEXIV.robot_id)
 
 
+@pytest.mark.parametrize("robot", [PANDA, FLEXIV], ids=lambda robot: robot.robot_id)
+def test_single_arm_arena_has_grounded_pedestal(robot):
+    import mujoco
+    from envs.assets import build_robot_arena_xml
+
+    if robot == FLEXIV and not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    arena = build_robot_arena_xml(None, bimanual=False, robot_id=robot.robot_id)
+    model = mujoco.MjModel.from_xml_path(str(arena))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+
+    stand = model.geom("pedestal_vis")
+    mesh = model.mesh(int(stand.dataid[0]))
+    start, count = int(mesh.vertadr[0]), int(mesh.vertnum[0])
+    vertices = model.mesh_vert[start : start + count]
+    stand_pose = data.geom("pedestal_vis")
+    world_z = vertices @ stand_pose.xmat.reshape(3, 3)[2] + stand_pose.xpos[2]
+    assert world_z.min() == pytest.approx(data.geom("floor").xpos[2], abs=0.005)
+    assert model.geom("pedestal_col").contype[0] != 0
+
+    if robot == FLEXIV:
+        plate = data.geom("rizon_mount_plate").xpos
+        half_height = model.geom("rizon_mount_plate").size[1]
+        base = data.body("base").xpos
+        np.testing.assert_allclose(plate[:2], base[:2])
+        assert plate[2] + half_height == pytest.approx(base[2])
+        assert plate[2] - half_height <= world_z.max() <= base[2]
+
+
 def test_installed_model_has_named_effort_control_and_live_grasp():
     if not (robot_asset_root() / "manifest.json").is_file():
         pytest.skip(
@@ -130,6 +160,11 @@ def test_installed_model_has_named_effort_control_and_live_grasp():
 
     model = mujoco.MjModel.from_xml_path(str(robot_xml(FLEXIV.robot_id)))
     assert model.nu == 8
+    tip_obj = robot_asset_root() / "grav/meshes/Grav/visual/finger_tip.obj"
+    source_triangles = sum(line.startswith("f ") for line in tip_obj.read_text().splitlines())
+    for side in ("left", "right"):
+        geom = model.geom(f"grav_{side}_finger_tip_visual_0")
+        assert model.mesh_facenum[geom.dataid[0]] == source_triangles
     for name, limit in zip(FLEXIV.arm_actuators, FLEXIV.torque_limits):
         actuator = model.actuator(name).id
         np.testing.assert_allclose(model.actuator_ctrlrange[actuator], [-limit, limit])
@@ -147,6 +182,10 @@ def test_installed_model_has_named_effort_control_and_live_grasp():
     )
     try:
         env.reset(seed=0)
+        # The arena's 0.8 m extent sets an 8 mm near plane for wrist RGB-D.
+        # Recomputing mass and inertia on reset must preserve that framing.
+        assert env.model.stat.extent * env.model.vis.map.znear == pytest.approx(0.008)
+        np.testing.assert_allclose(env.model.stat.center, [0.3, 0.0, 0.4])
         assert env.physics_dt == FLEXIV.physics_dt
         assert env.control_dt == 0.02
         assert env.action_space.shape == (6,)

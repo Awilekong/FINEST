@@ -434,6 +434,14 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
     def _apply_held_peg_nominal_dynamics(self) -> None:
         self._set_body_mass_and_inertia(self._peg_body_id, self._peg_mass0, self._peg_inertia0)
 
+    def _refresh_physics_constants(self) -> None:
+        # mj_setConst also overwrites the XML camera framing and clipping scale.
+        stat = self._model.stat
+        center, extent = stat.center.copy(), stat.extent
+        mujoco.mj_setConst(self._model, mujoco.MjData(self._model))
+        stat.center[:] = center
+        stat.extent = extent
+
     def _configure_single_rl_physics(self) -> None:
         self._apply_held_peg_nominal_dynamics()
         self._apply_physics_profile()
@@ -453,7 +461,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         if self.robot_id != "panda":
             # Updated mass/inertia and gravcomp require derived constants
             # (including inverse constraint weights). Preserve rollout data.
-            mujoco.mj_setConst(self._model, mujoco.MjData(self._model))
+            self._refresh_physics_constants()
 
     def _randomize_table_height(self) -> None:
         config = self._reset_randomization_config["table_height"]
@@ -994,7 +1002,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             )
 
         if self.robot_id != "panda":
-            mujoco.mj_setConst(self._model, mujoco.MjData(self._model))
+            self._refresh_physics_constants()
             mujoco.mj_forward(self._model, self._data)
 
         self.env_step = 0

@@ -126,7 +126,7 @@ def get_robot(robot_id: str = "panda") -> RobotSpec:
 
 
 def robot_asset_root() -> Path:
-    return model_root() / "robots" / FLEXIV.robot_id
+    return model_root() / "robots" / FLEXIV.robot_id / "v2"
 
 
 def robot_xml(robot_id: str) -> Path:

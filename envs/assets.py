@@ -614,7 +614,7 @@ def build_robot_arena_xml(
     model_path = robot_xml(robot_id)
     fingerprint = hashlib.sha256(
         source.read_bytes() + str(source).encode() + model_path.read_bytes()
-        + str(robot.identity()).encode()
+        + str(robot.identity()).encode() + b"rethink-pedestal-v1"
     ).hexdigest()[:16]
     destination = GENERATED_ARENA_ROOT / f"{robot_id}_{fingerprint}.xml"
     if destination.is_file():
@@ -627,6 +627,21 @@ def build_robot_arena_xml(
             element.set("file", str(model_path if path.name == "finest_panda_hand.xml" else path))
     for key in root.findall("keyframe"):
         root.remove(key)
+
+    # The Panda include carries the workcell stand. Restore it in the arena
+    # when that include is replaced by the standalone Rizon arm model.
+    stand_dir = _XML_ROOT / "rethink_mount"
+    ET.SubElement(root.find("asset"), "mesh", name="pedestal", file=str(stand_dir / "pedestal.stl"))
+    mount = ET.SubElement(
+        root.find("worldbody"), "body", name="rizon_mount",
+        pos=" ".join(map(str, robot.base_position)),
+    )
+    ET.SubElement(mount, "include", file=str(stand_dir / "stand_bodies.xml"))
+    # Bridge the recessed mounting face. The plate top is at the arm origin.
+    ET.SubElement(
+        mount, "geom", name="rizon_mount_plate", type="cylinder",
+        pos="0 0 -0.013", size="0.10 0.013", rgba="0.32 0.34 0.36 1",
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
     ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=True)
