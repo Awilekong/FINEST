@@ -58,13 +58,21 @@ The packaged checkpoint then loaded after the original dataset path was moved an
 
 Artifacts, Hydra overrides and logs are under `$OUTPUT_ROOT/finest/validation/policy-runtime/rdp/{at,ldp,packaged/latest,evaluation}`. The environment used PyTorch 2.12.1+cpu, torchvision 0.27.1+cpu, MuJoCo 3.4.0, NumPy 1.26.4, Diffusers 0.43.0 and Accelerate 1.15.0; this was a combined validation environment, not a fresh installation of the complete RDP recipe. The focused RDP regressions passed 48 tests, and the checkpoint-manifest suite passed 7 tests, including preservation of packaged weights when a native checkpoint is overwritten.
 
+## Flexiv Grav fingertip contact audit (2026-11-21)
+
+The v4 robot asset adds convex collision surfaces for the exposed backing of both Grav fingertips. The surfaces follow the backing in the pinned vendor visual CAD, including the counterbore above its shoulder. The inner pad still provides a planar contact face.
+
+A 0.9 × 1.0 × 0.9 mm box approached each fingertip along its local surface normal with the wrist fixed. At the rear lip, v3 first registered contact 11.10 mm inside the visible surface on both sides. The error at that location fell below 0.01 mm in v4. A 0.5 mm scan over 1,846 rear-face positions per fingertip found a maximum absolute discrepancy below 0.104 mm in CPU MuJoCo. At 21 inner-face positions per side, contact remained 0.10 mm inside the visible face. The reference is the first intersection of the entire box footprint with the rendered CAD triangles.
+
+GPU MuJoCo Warp and CPU agreed on all 216 clear/contact checks bracketing the 108 paired approach positions by 0.03 mm. Their estimated contact boundaries differed by less than 0.001 mm. A separate sweep on the four sloped side-wing locations retained contact at every sampled inward displacement from 0.001 through 0.100 mm in 0.001 mm increments.
+
 ## Flexiv model and reset audit (2026-11-21)
 
 The v3 model uses the manufacturer's fixed-base inertia and the Grav description's explicit zero mass for both fixed fingertip links. The gripper pad collision boxes remain a simulation approximation. A 32-configuration check compared the seven arm links, flange, gripper linkage and TCP against forward kinematics derived from the pinned Flexiv description. The wrist retains its physical ±3.0543 rad joint range.
 
 For Flexiv, CPU MuJoCo and MJLab evaluate an alternative wrist IK seed at reset, sample the midpoint and end of a nominal vertical insertion, and prefer a reachable path with greater minimum joint clearance. Both torque controllers use the chosen pregrasp posture as the null-space reference. A candidate that reaches the starting pose is still available when neither candidate passes the vertical probes. The probes approximate a vertical path at the requested orientation.
 
-On the V3 square peg with 0.5 mm clearance, the original 20 paired XY/yaw offsets improved from 9/20 to 20/20 stable insertions on CPU with the same scripted controller and timing. Both ±2° yaw cases at a 3 mm lateral offset also reached the bottom and held for 25 control steps on GPU. These checks use pregrasped parts and simulated pose feedback. Model preparation installs v3 alongside v2. New Flexiv runs use the v3 fingerprint.
+On the V3 square peg with 0.5 mm clearance, the original 20 paired XY/yaw offsets improved from 9/20 to 20/20 stable insertions on CPU with the same scripted controller and timing. Both ±2° yaw cases at a 3 mm lateral offset also reached the bottom and held for 25 control steps on GPU. These checks use pregrasped parts and simulated pose feedback. Model preparation installs v3 alongside v2. The audited runs used the v3 fingerprint.
 
 ## Flexiv Rizon 4S + Grav (2026-11-17)
 

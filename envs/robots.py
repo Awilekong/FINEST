@@ -62,6 +62,7 @@ class RobotSpec:
             for name in (
                 "assets/robots/flexiv_sources.json",
                 "script/setup/prepare_flexiv_assets.py",
+                "script/setup/grav_backing.py",
             ):
                 payload[name] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
         return {
@@ -131,7 +132,7 @@ def get_robot(robot_id: str = "panda") -> RobotSpec:
 
 
 def robot_asset_root() -> Path:
-    return model_root() / "robots" / FLEXIV.robot_id / "v3"
+    return model_root() / "robots" / FLEXIV.robot_id / "v4"
 
 
 def robot_xml(robot_id: str) -> Path:

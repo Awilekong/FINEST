@@ -224,6 +224,97 @@ def test_flexiv_rings_and_fingertips_match_vendor_geometry():
         np.testing.assert_array_equal(model.body(body.name).inertia, body.inertia)
 
 
+@pytest.fixture
+def grav_gauge_scene():
+    import mujoco
+    from envs.assets import build_robot_arena_xml
+
+    if not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    arena = build_robot_arena_xml(None, bimanual=False, robot_id=FLEXIV.robot_id)
+    spec = mujoco.MjSpec.from_file(str(arena))
+    gauge = spec.worldbody.add_body(name="test_gauge", pos=[0, 0, 3])
+    gauge.add_freejoint(name="test_gauge_joint")
+    gauge.add_geom(name="test_block", type=mujoco.mjtGeom.mjGEOM_BOX,
+                   size=[0.00045, 0.0005, 0.00045], mass=0.0001)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    # Recorded wrist pose for the fingertip contact regression.
+    arm = (0.88441322, -0.75816326, -0.65930855, 1.47902892, 0.49911664, 0.49462086, 0.18760526)
+    for joint, value in zip(FLEXIV.arm_joints, arm, strict=True):
+        data.qpos[model.joint(joint).qposadr[0]] = value
+    for joint, value in zip(FLEXIV.finger_joints, FLEXIV.finger_positions(0.05), strict=True):
+        data.qpos[model.joint(joint).qposadr[0]] = value
+    mujoco.mj_forward(model, data)
+    return model, data
+
+
+def test_grav_gauge_contacts_pad_and_recessed_backing(grav_gauge_scene):
+    import mujoco
+
+    model, data = grav_gauge_scene
+    block = model.geom("test_block").id
+    adr = model.joint("test_gauge_joint").qposadr[0]
+    for side in ("left", "right"):
+        tip = model.body(f"{side}_finger_tip").id
+        # Gauge centre in the fingertip frame (mm). Opposite directions probe
+        # the flat inner pad, the protruding rear lip, and the counterbore.
+        for y, z, touching in (
+            (13.94, 18, False), (13.86, 18, True),
+            (-7.04, 3, False), (-6.96, 3, True),
+            (3.25, 11, False), (3.55, 11, True),
+        ):
+            data.qpos[adr:adr + 3] = data.xpos[tip] + data.xmat[tip].reshape(3, 3) @ (np.array([0, y, z]) * 0.001)
+            data.qpos[adr + 3:adr + 7] = data.xquat[tip]
+            mujoco.mj_forward(model, data)
+            touching_bodies = {
+                model.geom_bodyid[c.geom2 if c.geom1 == block else c.geom1]
+                for c in data.contact if block in (c.geom1, c.geom2) and c.dist <= 0
+            }
+            assert touching_bodies == ({tip} if touching else set()), (side, y, z)
+
+
+def test_grav_gpu_contact_is_continuous_on_sloped_wings(grav_gauge_scene):
+    warp_mj = pytest.importorskip("mujoco_warp")
+    import warp as wp
+
+    if not wp.is_cuda_available():
+        pytest.skip("CUDA is unavailable")
+    model, data = grav_gauge_scene
+    model.opt.noslip_iterations = 0
+    model.opt.ccd_iterations = 50
+    adr = model.joint("test_gauge_joint").qposadr[0]
+    block = model.geom("test_block").id
+    poses = []
+    expected = []
+    for side in ("left", "right"):
+        tip = model.body(f"{side}_finger_tip").id
+        for x in (-6.2, 6.2):
+            # At z=9 the finite gauge meets the sloped CAD surface at
+            # y=-5.662 mm. Its centre is another 0.5 mm behind its face.
+            for offset in (-0.03, 0.005, 0.030, 0.080):
+                local = np.array([x, -5.662 - 0.5 + offset, 9]) * 0.001
+                pose = data.qpos.copy()
+                pose[adr:adr + 3] = data.xpos[tip] + data.xmat[tip].reshape(3, 3) @ local
+                pose[adr + 3:adr + 7] = data.xquat[tip]
+                poses.append(pose)
+                expected.append({tip} if offset > 0 else set())
+    with wp.ScopedDevice("cuda:0"):
+        gpu_model = warp_mj.put_model(model)
+        gpu = warp_mj.make_data(model, nworld=len(poses), nconmax=100, njmax=512)
+        wp.copy(gpu.qpos, wp.array(np.asarray(poses, dtype=np.float32), dtype=wp.float32))
+        warp_mj.forward(gpu_model, gpu)
+        count = gpu.nacon.numpy()[0]
+        pairs = gpu.contact.geom.numpy()[:count]
+        worlds = gpu.contact.worldid.numpy()[:count]
+        distances = gpu.contact.dist.numpy()[:count]
+    actual = [set() for _ in poses]
+    for world, (first, second), distance in zip(worlds, pairs, distances, strict=True):
+        if block in (first, second) and distance <= 0:
+            actual[world].add(model.geom_bodyid[second if first == block else first])
+    assert actual == expected
+
+
 def test_installed_model_has_named_effort_control_and_live_grasp():
     if not (robot_asset_root() / "manifest.json").is_file():
         pytest.skip(

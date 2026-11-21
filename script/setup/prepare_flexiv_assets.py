@@ -13,6 +13,7 @@ import yaml
 from scipy.spatial.transform import Rotation
 
 from envs.robots import FLEXIV, ROOT, robot_asset_root
+from script.setup.grav_backing import add_backing_meshes
 
 FINGERTIP_OBJ = "grav_finger_tip.obj"
 
@@ -99,6 +100,7 @@ def build_robot(destination: Path) -> None:
     links = {element.get("name"): element for element in macro.findall("link")}
     joints = macro.findall("joint")
     asset = root.find("asset")
+    backing_meshes = add_backing_meshes(asset, tip_source)
     equality = ET.SubElement(root, "equality")
 
     def add_link(name: str, parent: ET.Element, joint: ET.Element) -> None:
@@ -182,6 +184,11 @@ def build_robot(destination: Path) -> None:
                         # pad by a box so MuJoCo supplies a contact manifold.
                         # Dimensions follow the distal pad in finger_tip.stl;
                         # the full manufacturer mesh remains the visual.
+                        for part, backing in enumerate(backing_meshes):
+                            ET.SubElement(
+                                body, "geom", {**attributes, "mesh": backing, "density": "0",
+                                               "name": f"grav_{name}_backing_{part}"},
+                            )
                         attributes.pop("mesh")
                         attributes.update(
                             type="box",
