@@ -55,6 +55,16 @@ def build_robot(destination: Path) -> None:
             root.remove(element)
     base = root.find("worldbody/body")
     base.set("pos", _numbers(FLEXIV.base_position))
+    # Menagerie omits the inertial of the fixed base. Without an explicit
+    # tensor MuJoCo assigns it a mass inferred from its visual mesh.
+    base_inertia = yaml.safe_load(
+        (grav / "config/Rizon4s/inertia_parameters.yaml").read_text()
+    )["inertia_parameters"]["base_link"]
+    ET.SubElement(
+        base, "inertial", mass=str(base_inertia["mass"]),
+        pos=_numbers(base_inertia["origin"][k] for k in "xyz"),
+        fullinertia=_numbers(base_inertia["inertia"][k] for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")),
+    )
     # Keep upstream inertias/geometry; use effort control for the task OSC.
     for joint, armature in zip(
         base.iter("joint"), (3.17, 3.17, 1.38, 1.38, 0.13, 0.13, 0.13)
@@ -131,6 +141,11 @@ def build_robot(destination: Path) -> None:
                     for key in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
                 ),
             )
+        else:
+            # The vendor accounts for mass on other links in the assembly.
+            # Otherwise MuJoCo infers a second mass from the fixed pad's box.
+            ET.SubElement(body, "inertial", pos=inertial.find("origin").get("xyz"),
+                          mass="0", diaginertia="0 0 0")
         for kind in ("visual", "collision"):
             for index, shape in enumerate(link.findall(kind)):
                 mesh = shape.find("geometry/mesh")

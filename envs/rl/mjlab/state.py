@@ -17,7 +17,7 @@ from mjlab.utils.lab_api.math import (
 )
 
 from envs import assets as insert_assets
-from envs.robots import get_robot
+from envs.robots import FLEXIV_IK_TRAVEL_FRACTIONS, FLEXIV_IK_WRIST_OFFSET, get_robot
 from envs.rl.mjlab.math import (
     densify_mass_matrix,
     down_quat,
@@ -509,6 +509,7 @@ class SingleArmInsertState:
         self.home = torch.tensor(
             self.robot.home, device=self.device, dtype=torch.float32
         )
+        self.posture_reference = self.home.expand(self.num_envs, -1).clone()
         self.default_dof_pos = torch.tensor(
             self.robot.home if self.robot.robot_id != "panda" else CONTRACT.isaaclab_default_dof_position,
             device=self.device,
@@ -955,17 +956,7 @@ class SingleArmInsertState:
 
         target_pos = self.target_pos[env_ids]
         target_quat = self.target_quat[env_ids]
-        self._ik(env_ids, target_pos, target_quat, iterations=250)
-        current_pos = self.data.site_xpos[env_ids, self.pinch_site_id]
-        current_quat = quat_from_matrix(
-            self.data.site_xmat[env_ids, self.pinch_site_id]
-        )
-        self.ik_solved[env_ids] = (
-            torch.linalg.vector_norm(target_pos - current_pos, dim=-1) < 2.0e-3
-        ) & (
-            torch.linalg.vector_norm(rotation_error(target_quat, current_quat), dim=-1)
-            < 2.0e-3
-        )
+        self.ik_solved[env_ids] = self._solve_reset_ik(env_ids, target_pos, target_quat)
         self.data.mocap_pos[env_ids, self.mocap_id] = target_pos
         self.data.mocap_quat[env_ids, self.mocap_id] = target_quat
         self.env.sim.forward()
@@ -1347,19 +1338,7 @@ class SingleArmInsertState:
                 )
             target_quat = down_quat(target_yaw)
             self.current_yaw[unresolved] = target_yaw
-            self._ik(unresolved, grasp_target, target_quat, iterations=250)
-            current_pos = self.data.site_xpos[unresolved, self.pinch_site_id]
-            current_quat = quat_from_matrix(
-                self.data.site_xmat[unresolved, self.pinch_site_id]
-            )
-            solved = (
-                torch.linalg.vector_norm(grasp_target - current_pos, dim=-1) < 2.0e-3
-            ) & (
-                torch.linalg.vector_norm(
-                    rotation_error(target_quat, current_quat), dim=-1
-                )
-                < 2.0e-3
-            )
+            solved = self._solve_reset_ik(unresolved, grasp_target, target_quat)
             self.target_pos[unresolved] = grasp_target
             self.target_quat[unresolved] = target_quat
             self.ik_solved[unresolved] = solved
@@ -1404,6 +1383,49 @@ class SingleArmInsertState:
         self._invalid_physics_step = -1
         self._noise_step = -1
 
+    def _solve_reset_ik(
+        self, env_ids: torch.Tensor, target: torch.Tensor, quat: torch.Tensor,
+    ) -> torch.Tensor:
+        if self.robot.robot_id == "panda":
+            return self._ik(env_ids, target, quat, iterations=250)
+
+        # Use the same wrist seeds and vertical probes as CPU reset. Select
+        # each world's solution independently, including during partial regrasp.
+        ids = (env_ids[:, None], self.arm_qpos_ids[None, :])
+        seed = self.home.expand(len(env_ids), -1).clone()
+        best_q = seed.clone()
+        best_valid = torch.zeros(len(env_ids), device=self.device, dtype=torch.bool)
+        best_reach = best_valid.clone()
+        best_margin = torch.full_like(target[:, 2], -torch.inf)
+        bottom = self.data.site_xpos[env_ids, self.socket_site_id, 2]
+        travel = (target[:, 2] - bottom - (self.peg_grasp_local[2] - self.peg_tip_local[2])).clamp_min(0)
+
+        def margin(q):
+            return torch.minimum(q - self.arm_joint_lower, self.arm_joint_upper - q).amin(dim=1)
+
+        for _ in range(2):
+            self.data.qpos[ids] = seed
+            solved = self._ik(env_ids, target, quat, iterations=250)
+            start = self.data.qpos[ids].clone()
+            seed[:, -1] = torch.where(start[:, -1] < 0, FLEXIV_IK_WRIST_OFFSET, -FLEXIV_IK_WRIST_OFFSET)
+            clearance = margin(start)
+            reachable = solved.clone()
+            for fraction in FLEXIV_IK_TRAVEL_FRACTIONS:
+                probe = target.clone()
+                probe[:, 2] -= fraction * travel
+                reachable &= self._ik(env_ids, probe, quat, iterations=250)
+                clearance = torch.where(reachable, torch.minimum(clearance, margin(self.data.qpos[ids])), clearance)
+            prefer = solved & (~best_valid | (reachable & ~best_reach) |
+                               ((reachable == best_reach) & (clearance > best_margin)))
+            best_q = torch.where(prefer[:, None], start, best_q)
+            best_margin = torch.where(prefer, clearance, best_margin)
+            best_reach = torch.where(prefer, reachable, best_reach)
+            best_valid |= solved
+        self.data.qpos[ids] = best_q
+        self.posture_reference[env_ids] = best_q
+        self.env.sim.forward()
+        return best_valid
+
     def _ik(
         self,
         env_ids: torch.Tensor,
@@ -1411,7 +1433,7 @@ class SingleArmInsertState:
         target_quat: torch.Tensor,
         *,
         iterations: int,
-    ) -> None:
+    ) -> torch.Tensor:
         eye = torch.eye(6, device=self.device).expand(len(env_ids), -1, -1)
         for _ in range(iterations):
             self.env.sim.forward()
@@ -1444,6 +1466,11 @@ class SingleArmInsertState:
             self.data.qpos[env_ids[:, None], self.arm_qpos_ids[None, :]] = qpos
             self.data.qvel[env_ids[:, None], self.arm_dof_ids[None, :]] = 0.0
         self.env.sim.forward()
+        pos = self.data.site_xpos[env_ids, self.pinch_site_id]
+        quat = quat_from_matrix(self.data.site_xmat[env_ids, self.pinch_site_id])
+        return (torch.linalg.vector_norm(target_pos - pos, dim=-1) < 2e-3) & (
+            torch.linalg.vector_norm(rotation_error(target_quat, quat), dim=-1) < 2e-3
+        )
 
     def _set_peg_from_grasp(self, env_ids: torch.Tensor) -> None:
         held_cfg = self.cfg["randomization"]["reset"]["held_peg_position"]
@@ -1583,7 +1610,7 @@ class SingleArmInsertState:
         tau = jac.transpose(-1, -2) @ (task_mass @ task_acc.unsqueeze(-1))
         tau = tau.squeeze(-1)
         q = self.data.qpos[:, self.arm_qpos_ids]
-        joint_error = q - self.home
+        joint_error = q - self.posture_reference
         ddq = -0.5 * joint_error - 2.0 * np.sqrt(0.5) * dq
         jac_bar = mass_inv @ jac.transpose(-1, -2) @ task_mass
         identity = torch.eye(7, device=self.device).expand(self.num_envs, -1, -1)
@@ -1615,7 +1642,8 @@ class SingleArmInsertState:
         tau = (jac.transpose(-1, -2) @ wrench.unsqueeze(-1)).squeeze(-1)
         mass = self.arm_mass_matrix()
         qpos = self.data.qpos[:, self.arm_qpos_ids]
-        joint_dist = wrap_to_pi(self.default_dof_pos - qpos)
+        reference = self.default_dof_pos if self.robot.robot_id == "panda" else self.posture_reference
+        joint_dist = wrap_to_pi(reference - qpos)
         u_null = (
             CONTRACT.isaaclab_nullspace_stiffness * joint_dist
             - CONTRACT.isaaclab_nullspace_damping * dq

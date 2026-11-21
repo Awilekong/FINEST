@@ -121,6 +121,10 @@
           "git_blob_sha1": "224ebc4d88acbb69c9df228f513aacd4fa60095e"
         },
         {
+          "path": "config/Rizon4s/inertia_parameters.yaml",
+          "git_blob_sha1": "1c27a8ecdf0ec87d3c9febd539a6e906580bcb83"
+        },
+        {
           "path": "meshes/Grav/collision/base.stl",
           "git_blob_sha1": "9f49772d06ff397987617c51299e2abc5d384c43"
         },

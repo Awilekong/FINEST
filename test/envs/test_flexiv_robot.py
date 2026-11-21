@@ -282,3 +282,125 @@ def test_installed_model_has_named_effort_control_and_live_grasp():
         assert len(contacting_bodies) == 2
     finally:
         env.close()
+
+
+def test_flexiv_compiled_mass_and_grav_frames_match_vendor():
+    import mujoco
+    import yaml
+    from scipy.spatial.transform import Rotation
+
+    if not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    root = robot_asset_root() / "grav/config/Rizon4s"
+    spec = yaml.safe_load((root / "inertia_parameters.yaml").read_text())["inertia_parameters"]
+    kin = yaml.safe_load((root / "default_kinematics.yaml").read_text())["kinematics"]
+    model = mujoco.MjModel.from_xml_path(str(robot_xml(FLEXIV.robot_id)))
+    data = mujoco.MjData(model)
+    for i in range(8):
+        body = model.body(f"link{i}" if i else "base")
+        props = spec[f"link{i}" if i else "base_link"]
+        np.testing.assert_allclose(body.mass, props["mass"])
+        np.testing.assert_allclose(body.ipos, [props["origin"][v] for v in "xyz"])
+        inertia = props["inertia"]
+        tensor = [[inertia["i" + "".join(sorted((a, b)))] for b in "xyz"] for a in "xyz"]
+        rot = Rotation.from_quat(body.iquat, scalar_first=True).as_matrix()
+        np.testing.assert_allclose(rot @ np.diag(body.inertia) @ rot.T, tensor, atol=5e-8)
+    for finger in FLEXIV.finger_bodies:
+        assert model.body(finger).mass[0] == 0
+    q = np.array([0.2, -0.6, 0.3, 1.2, -0.7, 0.4, -1.1])
+    for joint, angle in zip(FLEXIV.arm_joints, q):
+        data.qpos[model.joint(joint).qposadr] = angle
+    mujoco.mj_forward(model, data)
+    pos = np.array(FLEXIV.base_position)
+    rot = Rotation.identity()
+    for frame in (*FLEXIV.arm_joints, "link7_to_flange"):
+        props = kin[frame]
+        pos += rot.apply([props[k] for k in "xyz"])
+        rot *= Rotation.from_euler("xyz", [props[k] for k in ("roll", "pitch", "yaw")])
+        if frame != "link7_to_flange":
+            axis = np.fromstring(props.get("axis", "0 0 1"), sep=" ")
+            rot *= Rotation.from_rotvec(axis * q[FLEXIV.arm_joints.index(frame)])
+    np.testing.assert_allclose(data.body("flange").xpos, pos, atol=1e-8)
+    np.testing.assert_allclose(data.site("pinch").xpos, pos + rot.apply([0, 0, 0.18]), atol=1e-8)
+    np.testing.assert_allclose(data.site("pinch").xmat.reshape(3, 3), rot.as_matrix(), atol=1e-8)
+
+
+@pytest.mark.parametrize("yaw_deg", [-2., 2.])
+def test_flexiv_square_insertion_keeps_wrist_clear_of_limit(yaw_deg):
+    from envs.rl.sb3.environment import make_single_arm_environment
+
+    if not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("Flexiv model is not installed")
+    _, source = compose_profile(
+        "config/regular_insert/sb3/flexiv_rizon4s_grav/train.yaml",
+        overrides=["environment.asset_id=square_clearance_0p5mm_rect_fixture_rlscale1p5_v3"],
+    )
+    cfg = structure_single_arm_config("train", source)
+    reset = cfg.environment.randomization["reset"]
+    for item in reset.values():
+        item["enabled"] = False
+    for key, value in (("hand_position", [0.003, 0.00002, 0.0]), ("hand_yaw", float(np.deg2rad(yaw_deg)))):
+        reset[key].update(enabled=True, low=value, high=value)
+    cfg.environment.observation_noise["enabled"] = False
+    env = make_single_arm_environment(seed=11, camera_keys=(), render_mode=None,
+                                      environment_config=cfg.environment, policy_config=cfg.policy)
+    try:
+        env.reset(seed=11)
+        wrist = env.model.joint("joint7")
+        entry = env.data.site_xpos[env.socket_entry_site_id].copy()
+        bottom = env.data.site_xpos[env.socket_site_id].copy()
+        hold = 0
+        for i in range(300):
+            tip = env.data.site_xpos[env.peg_tip_site_id]
+            progress = np.clip((i - 65) / 135, 0.0, 1.0)
+            target = entry.copy()
+            target[2] = (1 - progress) * (entry[2] + 0.009) + progress * (bottom[2] - 0.001)
+            action = np.zeros(6)
+            action[:3] = np.clip((target - tip) / env._pos_action_threshold, -0.45, 0.45)
+            action[5] = np.clip(-env._current_yaw / env._rot_action_threshold[2], -0.28, 0.28)
+            _, _, terminated, truncated, info = env.step(action)
+            assert not terminated and not truncated, info
+            assert abs(env.data.qpos[wrist.qposadr[0]]) < wrist.range[1] - np.deg2rad(5)
+            seated = info["strict_success"] and abs(tip[2] - bottom[2]) < 0.001
+            hold = hold + 1 if seated else 0
+            if hold == 25:
+                break
+        assert hold == 25
+    finally:
+        env.close()
+
+
+def test_mjlab_flexiv_partial_reset_keeps_peer_posture():
+    pytest.importorskip("mjlab")
+    import torch
+    from envs.rl.mjlab.config import task_config
+    from envs.rl.mjlab.env import ForceBenchManagerBasedRlEnv, make_single_arm_insert_env_cfg
+
+    if not torch.cuda.is_available() or not (robot_asset_root() / "manifest.json").is_file():
+        pytest.skip("CUDA and installed Flexiv model required")
+    _, source = compose_profile(
+        "config/regular_insert/mjlab/flexiv_rizon4s_grav/train.yaml",
+        overrides=["runtime.num_envs=2", "environment.asset_id=square_clearance_0p5mm_rect_fixture_rlscale1p5_v3"],
+    )
+    cfg = task_config(resolved_config(source, mode="train"))
+    settings = cfg["environment"]
+    settings["reset_mode"] = "independent"
+    reset = settings["randomization"]["reset"]
+    for item in reset.values():
+        item["enabled"] = False
+    reset["hand_yaw"].update(enabled=True, low=0.035, high=0.035)
+    env = ForceBenchManagerBasedRlEnv(make_single_arm_insert_env_cfg(cfg, num_envs=2, seed=11), device="cuda:0")
+    try:
+        env.reset(seed=11)
+        state = env.forcebench_state
+        assert state.ik_solved.all()
+        peer = state.posture_reference[0].clone()
+        first = state.posture_reference[1].clone()
+        state.cfg["randomization"]["reset"]["hand_yaw"].update(low=-0.035, high=-0.035)
+        state.reset(torch.tensor([1], device=state.device))
+        assert state.ik_solved.all()
+        torch.testing.assert_close(state.posture_reference[0], peer, rtol=0, atol=0)
+        assert not torch.allclose(state.posture_reference[1], first)
+        assert (state.posture_reference[:, -1].abs() < np.deg2rad(160)).all()
+    finally:
+        env.close()

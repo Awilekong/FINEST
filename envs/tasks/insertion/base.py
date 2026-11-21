@@ -20,6 +20,7 @@ from envs.bimanual_assembly import (
     _PandaAssemblyBase,
 )
 from envs.controllers import opspace
+from envs.robots import FLEXIV_IK_TRAVEL_FRACTIONS, FLEXIV_IK_WRIST_OFFSET
 
 from .cpu_contract import (
     SingleArmInsertRolloutSnapshot,
@@ -347,6 +348,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         self._ee_angvel = np.zeros((3,), dtype=np.float64)
         self._prev_fingertip_pos = np.zeros((3,), dtype=np.float64)
         self._prev_fingertip_quat = np.asarray([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        self._posture_reference = np.array(self.robot.home)
         self._current_yaw = 0.0
         self._fixed_pos_obs_frame = np.zeros((3,), dtype=np.float64)
         self._fixed_pos_obs_noise = np.zeros((3,), dtype=np.float64)
@@ -686,6 +688,49 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
         rot_error = np.linalg.norm((target_rot * current_rot.inv()).as_rotvec())
         return bool(pos_error < 2.0e-3 and rot_error < 2.0e-3)
 
+    def _solve_reset_ik(self, target: np.ndarray, quat: np.ndarray) -> bool:
+        if self.robot_id == "panda":
+            return self._solve_ik_to_site_pose(target, quat)
+
+        # At a downward target the home wrist can be a half-turn away. Both
+        # rotation directions can solve the approach but exhaust different joints.
+        qids = self._panda_qpos_ids["single"]
+        limits = self._model.jnt_range[[self._model.joint(n).id for n in self.robot.arm_joints]]
+
+        def margin(q):
+            return np.min(np.minimum(q - limits[:, 0], limits[:, 1] - q))
+
+        bottom = self._data.site_xpos[self.socket_site_id, 2]
+        travel = max(0.0, target[2] - bottom - (self._rl_peg_grasp_local[2] - self._rl_peg_tip_local[2]))
+        seed = np.array(self.robot.home)
+        best_q = None
+        best_score = (False, -np.inf)
+        for _ in range(2):
+            self._data.qpos[qids] = seed
+            solved = self._solve_ik_to_site_pose(target, quat)
+            start = self._data.qpos[qids].copy()
+            seed[-1] = -np.copysign(FLEXIV_IK_WRIST_OFFSET, start[-1])
+            if solved:
+                clearance = margin(start)
+                for fraction in FLEXIV_IK_TRAVEL_FRACTIONS:
+                    probe = target - np.array([0.0, 0.0, fraction * travel])
+                    reachable = self._solve_ik_to_site_pose(probe, quat)
+                    if not reachable:
+                        break
+                    clearance = min(clearance, margin(self._data.qpos[qids]))
+                score = (reachable, clearance)
+                if best_q is None or score > best_score:
+                    best_score, best_q = score, start
+        if best_q is None:
+            return False
+        self._data.qpos[qids] = best_q
+        self._data.qvel[self._panda_dof_ids["single"]] = 0.0
+        self._posture_reference = best_q
+        self._data.mocap_pos[self._mocap_ids["single"]] = target
+        self._data.mocap_quat[self._mocap_ids["single"]] = quat
+        mujoco.mj_forward(self._model, self._data)
+        return True
+
     def _set_peg_pose_from_grasp(self, grasp_pos: np.ndarray, yaw: float, pos_noise: np.ndarray | None = None) -> None:
         peg_rot = R.from_euler("z", float(yaw) - self._hand_yaw_offset)
         peg_quat = peg_rot.as_quat(scalar_first=True)
@@ -724,7 +769,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             dof_ids=self._panda_dof_ids["single"],
             pos=self._data.mocap_pos[self._mocap_ids["single"]],
             ori=self._data.mocap_quat[self._mocap_ids["single"]],
-            joint=np.asarray(self.robot.home),
+            joint=self._posture_reference,
             gravity_comp=True,
             pos_gains=pos_gains,
             ori_gains=ori_gains,
@@ -770,7 +815,7 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
 
         mass = self._arm_mass_matrix(dof_ids)
         qpos = self._data.qpos[qpos_ids].copy()
-        joint_dist = ((np.asarray(self.robot.home) if self.robot_id != "panda" else _RL_ISAACLAB_DEFAULT_DOF_POS) - qpos + np.pi) % (2.0 * np.pi) - np.pi
+        joint_dist = ((self._posture_reference if self.robot_id != "panda" else _RL_ISAACLAB_DEFAULT_DOF_POS) - qpos + np.pi) % (2.0 * np.pi) - np.pi
         u_null = _RL_ISAACLAB_NULLSPACE_STIFFNESS * joint_dist - _RL_ISAACLAB_NULLSPACE_DAMPING * qvel
         mass_inv = np.linalg.pinv(mass, rcond=1.0e-6)
         task_mass_inv = jac @ mass_inv @ jac.T
@@ -970,11 +1015,14 @@ class _SingleArmInsertionCore(_PandaAssemblyBase):
             )
             self._current_yaw = socket_yaw + yaw_noise
             target_quat = self._down_quat(self._current_yaw)
-            ik_solved = self._solve_ik_to_site_pose(grasp_target, target_quat)
+            ik_solved = self._solve_reset_ik(grasp_target, target_quat)
             if ik_solved:
                 break
             if ik_attempt < 19:
                 self._reset_single_robot_pregrasp()
+
+        if self.robot_id != "panda" and not ik_solved:
+            raise RuntimeError("Flexiv reset could not reach the sampled pregrasp pose")
 
         held_config = self._reset_randomization_config["held_peg_position"]
         held_noise = (

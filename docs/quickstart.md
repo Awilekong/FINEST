@@ -102,7 +102,7 @@ python -m script.rl.eval \
   run.dir=/absolute/path/to/mjlab/run
 ```
 
-Assets are generated under `$FINEST_MODEL_ROOT/robots/flexiv_rizon4s_grav/v2` (or the resolved shared model root). The source lock records upstream revisions and file hashes, which are checked at startup. If assets are missing or outdated, rerun preparation. Start a new training run after changing the model. Resume and warm-start require a matching robot, so Panda checkpoints cannot be used on Flexiv.
+Assets are generated under `$FINEST_MODEL_ROOT/robots/flexiv_rizon4s_grav/v3` (or the resolved shared model root). The source lock records upstream revisions and file hashes, which are checked at startup. If assets are missing or outdated, rerun preparation. Start a new training run after changing the model. Resume and warm-start require a matching robot, so Panda checkpoints cannot be used on Flexiv.
 
 The arm comes from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/370c43965323c0944b433b202aac5058b5f907a9/flexiv_rizon4s), and Grav geometry/kinematics from [Flexiv's robot description](https://github.com/flexivrobotics/flexiv_description/tree/2fc4f62329fa95e0280b7a1e45c4392397b401fb). [Isaac Lab's gear training tutorial](https://docs.nvidia.com/isaaclab/3.0/resources/sim-2-real-deployment-of-policies-trained-in-isaac-lab/training-a-gear-insertion-policy-and-ros-deployment) is a reference for the robot combination; this integration uses FINEST's existing MuJoCo tasks and rewards. See the [supported robot features](release_scope.md#robot-selection).
 

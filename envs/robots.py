@@ -15,6 +15,11 @@ from finest_runtime import model_root
 RobotId = Literal["panda", "flexiv_rizon4s_grav"]
 ROOT = Path(__file__).resolve().parents[1]
 
+# Alternative wrist seed for the two directions of the reset rotation, and
+# checkpoints on the nominal vertical insertion used to score the IK branches.
+FLEXIV_IK_WRIST_OFFSET = np.pi / 4
+FLEXIV_IK_TRAVEL_FRACTIONS = (0.5, 1.0)
+
 
 @dataclass(frozen=True)
 class RobotSpec:
@@ -126,7 +131,7 @@ def get_robot(robot_id: str = "panda") -> RobotSpec:
 
 
 def robot_asset_root() -> Path:
-    return model_root() / "robots" / FLEXIV.robot_id / "v2"
+    return model_root() / "robots" / FLEXIV.robot_id / "v3"
 
 
 def robot_xml(robot_id: str) -> Path:
