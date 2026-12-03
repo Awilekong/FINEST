@@ -14,7 +14,7 @@ Fig. 1. Overview of the FINEST benchmark.
 
 FINEST 基于 MuJoCo 和 MJLab 提供精密插入任务，配套工具支持 RL 专家训练、示范采集、模仿学习和策略评测。
 
-[中文指南](guide.md) · [安装说明](../installation.md) · [English](../index.md)
+[中文指南](guide.md) · [安装说明](../installation.md) · [代码仓库](https://github.com/Awilekong/FINEST) · [论文网站](https://awilekong.github.io/FINEST-Paper/) · [English](../index.md)
 
 ## 插入任务
 

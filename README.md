@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/index.md"><strong>Documentation</strong></a> ·
-  <a href="docs/quickstart.md">Quickstart</a> ·
-  <a href="docs/research_design.md">Research design</a> ·
+  <a href="https://awilekong.github.io/FINEST/"><strong>Documentation</strong></a> ·
+  <a href="https://awilekong.github.io/FINEST/quickstart.html">Quickstart</a> ·
+  <a href="https://awilekong.github.io/FINEST-Paper/">Paper website</a> ·
   <a href="README_zh.md">中文</a>
 </p>
 
@@ -51,7 +51,7 @@ The imitation-learning adapters are [ACT](policy/ACT/README.md), [DP](policy/DP/
 Create the CPU environment and check a training configuration:
 
 ```bash
-git clone https://github.com/Awilekong/InsertJoco.git FINEST
+git clone https://github.com/Awilekong/FINEST.git FINEST
 cd FINEST
 conda env create -f envs/environment.yml
 conda activate finest

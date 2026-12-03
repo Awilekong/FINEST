@@ -39,7 +39,7 @@ FINEST 分别考察两种做法：用包含修正动作的示范训练策略，�
 
 例如，`clearance_0p5mm` 资产的总间隙为 0.5 mm，单边间隙为 0.25 mm；论文的 `c=0.5 mm` 对应 `clearance_mm=1.0`。论文六档单边间隙 `2、1、0.5、0.1、0.05、0.01 mm` 对应总间隙 `4、2、1、0.2、0.1、0.02 mm`，其中部分需要另行生成资产。复现实验时应核对导出的几何和元数据。这些数值描述的是配合间隙，不是机器人的定位精度。
 
-实现来源：[资产规格](https://github.com/Awilekong/InsertJoco/blob/main/assets/spec/asset_spec_rlscale1p5.yaml)与[资产生成器](https://github.com/Awilekong/InsertJoco/blob/main/script/asset/generate_insert_assets.py)。
+实现来源：[资产规格](https://github.com/Awilekong/FINEST/blob/main/assets/spec/asset_spec_rlscale1p5.yaml)与[资产生成器](https://github.com/Awilekong/FINEST/blob/main/script/asset/generate_insert_assets.py)。
 
 (exploratory-demonstrations-zh)=
 ## 探索式数据生成
@@ -73,7 +73,7 @@ environment:
       step_noise_std: 0.0
 ```
 
-位置标准差以**米**为单位，角度标准差以**弧度**为单位。上面的片段属于环境配置。完整示例见 [2 mm 回合偏置配置](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml)和[无扰动配置](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml)。用于消融实验前，还需比较解析后的完整配置，并统一训练预算。
+位置标准差以**米**为单位，角度标准差以**弧度**为单位。上面的片段属于环境配置。完整示例见 [2 mm 回合偏置配置](https://github.com/Awilekong/FINEST/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml)和[无扰动配置](https://github.com/Awilekong/FINEST/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml)。用于消融实验前，还需比较解析后的完整配置，并统一训练预算。
 
 采集器保存完整成功回合中同步的前视/腕视 RGB、状态、六轴力/力矩和动作。运行命令、存储路径和策略数据转换见[采集与模仿学习](../il_product_workflow.md)。
 

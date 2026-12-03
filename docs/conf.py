@@ -26,8 +26,8 @@ html_show_sourcelink = False
 html_show_sphinx = False
 html_use_index = False
 html_copy_source = False
-html_baseurl = os.environ.get("FINEST_DOCS_BASE_URL", "")
-repository = os.environ.get("GITHUB_REPOSITORY", "Awilekong/InsertJoco")
+html_baseurl = os.environ.get("FINEST_DOCS_BASE_URL", "https://awilekong.github.io/FINEST/")
+repository = os.environ.get("GITHUB_REPOSITORY", "Awilekong/FINEST")
 html_theme_options = {
     "light_css_variables": {
         "color-brand-primary": "#087f8c",

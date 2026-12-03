@@ -53,7 +53,7 @@ conda activate finest-act
 
 Policy shell scripts use the environment names above. Set `CONDA_ENV` explicitly if you use another environment name. Conversion, training and serving stay in the policy environment; run the evaluator in the environment for its selected simulation backend.
 
-π0.5 pins a LeRobot source revision that requires Gymnasium 0.29.1. Keep its service in `finest-pi05` and connect over WebSocket to the evaluator in `finest` or `finest-mjlab`. Fine-tuning also requires compatible external base weights; follow the [π0.5 README](https://github.com/Awilekong/InsertJoco/blob/main/policy/pi05/README.md). Let its environment recipe install the required Gymnasium version.
+π0.5 pins a LeRobot source revision that requires Gymnasium 0.29.1. Keep its service in `finest-pi05` and connect over WebSocket to the evaluator in `finest` or `finest-mjlab`. Fine-tuning also requires compatible external base weights; follow the [π0.5 README](https://github.com/Awilekong/FINEST/blob/main/policy/pi05/README.md). Let its environment recipe install the required Gymnasium version.
 
 ### Use CPU policy wheels
 
@@ -105,4 +105,4 @@ python -m http.server 8000 --bind 127.0.0.1 \
 
 Visit `http://127.0.0.1:8000` on the same machine. For a remote server, use SSH port forwarding to preview locally. This command does not publish the site.
 
-The build includes English and Chinese pages, local search, light/dark themes, and code-copy buttons. The output can also be hosted on GitHub Pages.
+The build includes English and Chinese pages, local search, light/dark themes, and code-copy buttons. The published site is available at [awilekong.github.io/FINEST](https://awilekong.github.io/FINEST/). Changes to `docs/`, `VERSION`, or the documentation deployment workflow on `main` trigger a strict build and automatic GitHub Pages deployment.

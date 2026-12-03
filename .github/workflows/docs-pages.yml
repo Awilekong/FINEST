@@ -1,0 +1,63 @@
+name: Publish FINEST documentation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "VERSION"
+      - ".github/workflows/docs-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finest-documentation-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build English and Chinese documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: Install documentation requirements
+        run: python -m pip install -r docs/requirements.txt
+      - name: Build with warnings as errors
+        env:
+          FINEST_DOCS_BASE_URL: ${{ steps.pages.outputs.base_url }}/
+        run: python -m sphinx -nW --keep-going -b html docs "${RUNNER_TEMP}/finest-docs"
+      - name: Upload documentation website
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/finest-docs
+
+  deploy:
+    name: Deploy documentation to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4

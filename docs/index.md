@@ -14,7 +14,7 @@ Fig. 1. Overview of the FINEST benchmark.
 
 FINEST provides precision insertion tasks in MuJoCo and MJLab, with tools to train RL experts, collect demonstrations, and train and evaluate imitation policies.
 
-[Quickstart](quickstart.md) · [Installation](installation.md) · [中文文档](zh/index.md)
+[Quickstart](quickstart.md) · [Installation](installation.md) · [Code](https://github.com/Awilekong/FINEST) · [Paper website](https://awilekong.github.io/FINEST-Paper/) · [中文文档](zh/index.md)
 
 ## Insertion tasks
 

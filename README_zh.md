@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/zh/index.md"><strong>中文文档</strong></a> ·
+  <a href="https://awilekong.github.io/FINEST/zh/"><strong>中文文档</strong></a> ·
   <a href="docs/zh/guide.md">快速开始</a> ·
   <a href="docs/zh/research_design.md">研究设计</a> ·
   <a href="README.md">English</a>
@@ -51,7 +51,7 @@ FINEST（Force-aware INsertion with Exploratory Search Trajectories）基于 MuJ
 创建 CPU 环境，检查训练配置：
 
 ```bash
-git clone https://github.com/Awilekong/InsertJoco.git FINEST
+git clone https://github.com/Awilekong/FINEST.git FINEST
 cd FINEST
 conda env create -f envs/environment.yml
 conda activate finest

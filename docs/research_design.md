@@ -38,7 +38,7 @@ per_side_clearance_mm = total_gap_mm / 2
 
 A `clearance_0p5mm` asset therefore has a 0.5 mm total gap and a 0.25 mm per-side gap. The paper's `c=0.5 mm` corresponds to `clearance_mm=1.0`. Its six per-side settings `2, 1, 0.5, 0.1, 0.05, 0.01 mm` map to total gaps `4, 2, 1, 0.2, 0.1, 0.02 mm`; some require generating new assets. Check the exported geometry and metadata when matching a paper setting. These values describe the fit, not the robot's positioning accuracy.
 
-Source: [asset specification](https://github.com/Awilekong/InsertJoco/blob/main/assets/spec/asset_spec_rlscale1p5.yaml) and [asset generator](https://github.com/Awilekong/InsertJoco/blob/main/script/asset/generate_insert_assets.py).
+Source: [asset specification](https://github.com/Awilekong/FINEST/blob/main/assets/spec/asset_spec_rlscale1p5.yaml) and [asset generator](https://github.com/Awilekong/FINEST/blob/main/script/asset/generate_insert_assets.py).
 
 ## Exploratory demonstrations
 
@@ -71,7 +71,7 @@ environment:
       step_noise_std: 0.0
 ```
 
-Position standard deviations are in **metres**; angular standard deviations are in **radians**. This block is part of an environment profile. See the [2 mm episode-bias profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml) and [zero-noise profile](https://github.com/Awilekong/InsertJoco/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml) for examples. Compare the full resolved configurations and match training budgets before using them for an ablation.
+Position standard deviations are in **metres**; angular standard deviations are in **radians**. This block is part of an environment profile. See the [2 mm episode-bias profile](https://github.com/Awilekong/FINEST/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_episode_noise_2mm_yaw0deg_fine_xy_30m/environment.yaml) and [zero-noise profile](https://github.com/Awilekong/FINEST/blob/main/config/regular_insert/mjlab/circle_v3_clearance_0p5mm_no_observation_noise_fine_xy_il/environment.yaml) for examples. Compare the full resolved configurations and match training budgets before using them for an ablation.
 
 Collection stores synchronized front/wrist RGB, state, six-axis wrench, and actions for the complete successful episode. See the [collection workflow](il_product_workflow.md) for commands, storage paths, and policy-specific conversion.
 
